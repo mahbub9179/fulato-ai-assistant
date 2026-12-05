@@ -5,14 +5,14 @@
 # FULATO
 
 **Your own JARVIS-style AI voice assistant for Windows and Android.**<br>
-It runs on your PC, understands **Bangla and English**, talks back and controls your computer, with or without the internet.
+It runs on your PC, understands **all languages and voices**, talks back and controls your computer, with or without the internet.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f8cff.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/mahbub9179/fulato-ai-assistant?color=10b981&label=release)](https://github.com/mahbub9179/fulato-ai-assistant/releases/latest)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?logo=windows&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-8%2B-3ddc84?logo=android&logoColor=white)
 ![Offline first](https://img.shields.io/badge/offline-first-10b981)
-![Bangla + English](https://img.shields.io/badge/voice-Bangla%20%2B%20English-f59e0b)
+![All languages](https://img.shields.io/badge/voice-all%20languages%20supported-f59e0b)
 
 [Features](#features) · [Screenshots](#screenshots) · [Install on Windows](#-install-on-windows-step-by-step) · [Install on Android](#-install-on-android-step-by-step) · [How to use](#how-to-use) · [Security](#security) · [Downloads](#downloads)
 
@@ -20,20 +20,20 @@ It runs on your PC, understands **Bangla and English**, talks back and controls 
 
 ---
 
-**বাংলায়:** FULATO একটা ব্যক্তিগত AI ভয়েস অ্যাসিস্ট্যান্ট, যেটা আপনার নিজের পিসিতে চলে। নাম ধরে ডাকলে সাড়া দেয়, বাংলা ও ইংরেজি বোঝে, কথা বলে উত্তর দেয়, আর পিসির কাজ করে দেয়: অ্যাপ খোলা, গান বাজানো, ভলিউম, রিমাইন্ডার, স্ক্রিন দেখে উত্তর দেওয়া। ইন্টারনেট ছাড়াও চলে। ফোনের অ্যাপ দিয়ে দূর থেকেও কথা বলা যায়। ইনস্টল করার ধাপগুলো নিচে [Windows](#-install-on-windows-step-by-step) আর [Android](#-install-on-android-step-by-step) অংশে আছে।
+**বাংলায়:** FULATO একটা ব্যক্তিগত AI ভয়েস অ্যাসিস্ট্যান্ট, যেটা আপনার নিজের পিসিতে চলে। নাম ধরে ডাকলে সাড়া দেয়, সব ভাষা বোঝে, কথা বলে উত্তর দেয়, আর পিসির কাজ করে দেয়: অ্যাপ খোলা, গান বাজানো, ভলিউম, রিমাইন্ডার, স্ক্রিন দেখে উত্তর দেওয়া। ইন্টারনেট ছাড়াও চলে। ফোনের অ্যাপ দিয়ে দূর থেকেও কথা বলা যায়। ইনস্টল করার ধাপগুলো নিচে [Windows](#-install-on-windows-step-by-step) আর [Android](#-install-on-android-step-by-step) অংশে আছে।
 
 ## Features
 
 | | |
 |---|---|
-| 🎙️ **Wake word and voice** | Say its name and talk. Speech-to-text runs offline (Whisper large-v3 + a Bangla-tuned Whisper). |
-| 🗣️ **Natural voices** | Speaks Bangla and English offline (chatterbox-bangla, Kokoro), or online voices when you want. |
+| 🎙️ **Wake word and voice** | Say its name and talk. Understands all languages: speech-to-text runs offline with Whisper large-v3 (99+ languages), plus a Bangla-tuned model. |
+| 🗣️ **Natural voices** | All voices supported: offline voices on your PC (Kokoro, chatterbox) or any online voice in any language when you want. |
 | 🧠 **Local AI brain** | Thinks on your PC with Ollama models (Qwen, Gemma). Add Gemini, Groq, OpenRouter and more if you like: every API is optional. |
 | 🖥️ **PC control** | Opens apps, files and websites, plays music, controls volume and media, types text, takes screenshots, locks the PC. |
 | 👀 **Screen helper** | Looks at your screen and answers questions about it. |
 | ⏰ **Reminders, alarms, notes** | "Remind me at 6 PM to call Sam." Alerts arrive on the PC and the phone, and can go to Telegram. |
 | 🗂️ **Workspaces** | Writing, documents, research, code, design and video studios. Create and edit Excel, PowerPoint, Word and PDF files, with a preview before any edit is saved. |
-| 🔎 **Ask your files** | Searches your own documents by meaning (Bangla and English) and answers with the file it came from, or says when the answer is not there. |
+| 🔎 **Ask your files** | Searches your own documents by meaning, in any language, and answers with the file it came from, or says when the answer is not there. |
 | 🚀 **Autopilot** | Give it a goal: it plans the steps, works through them and checks each one. Risky steps wait for your approval. |
 | 🌐 **Browser helper** | Opens websites in its own separate browser profile, reads pages and fills simple forms. Risky clicks wait for your approval. |
 | 🔀 **Model picker** | Choose the AI model beside the chat box, or leave it on Auto. Every account has its own API keys and models. |
@@ -242,7 +242,7 @@ Found a security problem? Please open a [private security advisory](https://gith
 
 ## Roadmap
 
-- [x] Offline voice loop (Bangla + English), PC tools, local web page
+- [x] Offline voice loop (all languages), PC tools, local web page
 - [x] Desktop app, browser and responsive layout
 - [x] Android app that controls the PC by voice
 - [x] Accounts, customer isolation, device pairing, emergency stop
