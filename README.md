@@ -20,13 +20,11 @@ It runs on your PC, understands **all languages and voices**, talks back and con
 
 ---
 
-**বাংলায়:** FULATO একটা ব্যক্তিগত AI ভয়েস অ্যাসিস্ট্যান্ট, যেটা আপনার নিজের পিসিতে চলে। নাম ধরে ডাকলে সাড়া দেয়, সব ভাষা বোঝে, কথা বলে উত্তর দেয়, আর পিসির কাজ করে দেয়: অ্যাপ খোলা, গান বাজানো, ভলিউম, রিমাইন্ডার, স্ক্রিন দেখে উত্তর দেওয়া। ইন্টারনেট ছাড়াও চলে। ফোনের অ্যাপ দিয়ে দূর থেকেও কথা বলা যায়। ইনস্টল করার ধাপগুলো নিচে [Windows](#-install-on-windows-step-by-step) আর [Android](#-install-on-android-step-by-step) অংশে আছে।
-
 ## Features
 
 | | |
 |---|---|
-| 🎙️ **Wake word and voice** | Say its name and talk. Understands all languages: speech-to-text runs offline with Whisper large-v3 (99+ languages), plus a Bangla-tuned model. |
+| 🎙️ **Wake word and voice** | Say its name and talk. Understands all languages: speech-to-text runs offline with Whisper large-v3 (99+ languages). |
 | 🗣️ **Natural voices** | All voices supported: offline voices on your PC (Kokoro, chatterbox) or any online voice in any language when you want. |
 | 🧠 **Local AI brain** | Thinks on your PC with Ollama models (Qwen, Gemma). Add Gemini, Groq, OpenRouter and more if you like: every API is optional. |
 | 🖥️ **PC control** | Opens apps, files and websites, plays music, controls volume and media, types text, takes screenshots, locks the PC. |
@@ -197,7 +195,7 @@ The **Auto / Online / Offline** switch is in the top bar.
 Open **Settings** and type any name, or edit `config/assistant.json`:
 ```json
 "name": "Friday",
-"wake_words": ["friday", "ফ্রাইডে"]
+"wake_words": ["friday", "hey friday"]
 ```
 
 ### Update to a new version
@@ -265,10 +263,8 @@ Pull requests are welcome. Please run the tests before you send one:
 
 ## Credits and licenses
 
-The code in this repository is [MIT](LICENSE). The models and tools are downloaded by the installer, and each keeps its own license (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)):
+The code in this repository is [MIT](LICENSE). The models and tools are downloaded by the installer, and each keeps its own license (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full list):
 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT) ·
-[whisper-large-v3-turbo-bn](https://huggingface.co/mozilla-ai/whisper-large-v3-turbo-bn) (Apache-2.0) ·
-[chatterbox-bangla](https://huggingface.co/jongy5/chatterbox-bangla) (MIT) ·
 [chatterbox-finetuning](https://github.com/gokhaneraslan/chatterbox-finetuning) (Apache-2.0) ·
 [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) (Apache-2.0) ·
 [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) ·
