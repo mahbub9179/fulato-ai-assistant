@@ -231,6 +231,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     bad_tokens: dict[str, list[float]] = {}  # ip -> times a wrong pair code was sent
     sent: dict[str, list[float]] = {}  # account -> recent command times
+    key_tests: dict[str, list[float]] = {}  # account -> recent API key checks (each one calls an outside service)
 
     def too_many(store: dict, key: str, limit: int, window: float) -> bool:
         now = time.time()
@@ -1063,7 +1064,9 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return providers.listing()
 
     @app.post("/api/providers")
-    def prov_save(body: dict):
+    def prov_save(body: dict, request: Request):
+        if body.get("test", True) and (r := key_check_limited(request)):
+            return r
         try:
             p = providers.save_provider(body)
         except ValueError as e:
@@ -1077,7 +1080,9 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return {**providers.listing(), **out}
 
     @app.post("/api/providers/{pid}/test")
-    def prov_test(pid: str):
+    def prov_test(pid: str, request: Request):
+        if r := key_check_limited(request):
+            return r
         try:
             t = providers.test_provider(pid)
         except Exception as e:
@@ -1085,8 +1090,10 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return {**providers.listing(), "test": t}
 
     @app.post("/api/providers/{pid}/chat")
-    def prov_chat(pid: str, body: dict):
+    def prov_chat(pid: str, body: dict, request: Request):
         """Send one short message to a model, to check it really answers."""
+        if r := key_check_limited(request):
+            return r
         t = time.time()
         try:
             r = providers.chat(f"api:{pid}/{body.get('model', '')}", [{"role": "user", "content": "Say hi in 3 words."}], [])
@@ -1125,6 +1132,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def need_admin(request: Request):
         if request.state.user.get("role") != "admin":
             raise PermissionError("Only an admin can use this on the owner's PC.")
+
+    def key_check_limited(request: Request) -> JSONResponse | None:
+        """Members may check their API keys 10 times a minute, so the PC cannot be used to hammer a provider."""
+        u = request.state.user
+        if u.get("role") != "admin":
+            if too_many(key_tests, u["id"], 10, 60):
+                return JSONResponse({"error": "Too many key checks. Wait a minute and try again."}, status_code=429)
+            key_tests.setdefault(u["id"], []).append(time.time())
+        return None
 
     def limited(request: Request) -> JSONResponse | None:
         u = request.state.user
