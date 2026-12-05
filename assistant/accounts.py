@@ -150,7 +150,7 @@ def _clean_name(v, field: str) -> str:
 
 def _clean_email(v) -> str:
     v = str(v or "").strip().lower()
-    if len(v) > 254 or not EMAIL_RE.match(v):
+    if len(v) > 254 or not EMAIL_RE.fullmatch(v):
         raise Problem("Please enter a valid email address.")
     return v
 

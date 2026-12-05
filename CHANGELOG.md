@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+- Fuzz test (atheris) for the parsers that read any account's text: video requests, document exports and id checks.
+  Runs on every pull request and weekly (`.github/workflows/fuzz.yml`).
+
+### Fixed
+- Word export: text with control characters produced a file Word could not open (found by the fuzz test).
+- Document export (Word, Markdown, text) of broken HTML could take minutes; it now takes under a second.
+- Item ids with a trailing line break were accepted.
+
 ## [1.1.0] - 2026-12-05
 
 ### Security

@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
 
 from .config import DATA
@@ -42,7 +43,7 @@ def _home(uid: str) -> Path:
 
 
 def _check_id(i: str) -> str:
-    if not _ID.match(i or ""):
+    if not _ID.fullmatch(i or ""):
         raise ValueError("Unknown item.")
     return i
 
@@ -303,7 +304,49 @@ def delete_doc(uid: str, did: str) -> None:
 
 
 # ── export: real files ────────────────────────────────────────────────────────
+_VOID = {"br", "hr", "img", "input", "meta", "link", "wbr", "col", "area", "source", "base", "embed", "track"}
+
+
+class _Balancer(HTMLParser):
+    """Rewrites any HTML so every tag that opens also closes and a stray "<" in the text is escaped. The exporters'
+    patterns then always find their closing tag at once, so odd or broken HTML cannot make them crawl."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out, self.open = [], []
+
+    def handle_starttag(self, tag, attrs):
+        a = "".join(f' {k}="{html.escape(v or "")}"' for k, v in attrs if re.fullmatch(r"[\w:-]+", k))
+        self.out.append(f"<{tag}{a}>")
+        if tag not in _VOID:
+            self.open.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in _VOID:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        if tag in self.open:
+            while self.open:
+                t = self.open.pop()
+                self.out.append(f"</{t}>")
+                if t == tag:
+                    break
+
+    def handle_data(self, data):
+        self.out.append(html.escape(data, quote=False))
+
+
+def _balanced(h: str) -> str:
+    b = _Balancer()
+    # a "<" that never reaches a ">" before the next "<" is text, not a tag (the parser rescans such input slowly)
+    b.feed(re.sub(r"<(?=[^<>]*(?:<|$))", "&lt;", h or ""))
+    b.close()
+    return "".join(b.out) + "".join(f"</{t}>" for t in reversed(b.open))
+
+
 def html_to_text(h: str) -> str:
+    h = _balanced(h)
     h = re.sub(r"(?i)<br\s*/?>", "\n", h)
     h = re.sub(r"(?i)</(p|h[1-6]|li|tr|div|blockquote)>", "\n", h)
     h = re.sub(r"(?i)<li[^>]*>", "• ", h)
@@ -312,6 +355,7 @@ def html_to_text(h: str) -> str:
 
 
 def html_to_md(h: str) -> str:
+    h = _balanced(h)
     for n in range(1, 7):
         h = re.sub(rf"(?is)<h{n}[^>]*>(.*?)</h{n}>", lambda m, n=n: "\n" + "#" * n + " " + m.group(1) + "\n", h)
     h = re.sub(r"(?is)<(strong|b)>(.*?)</\1>", r"**\2**", h)
@@ -319,6 +363,14 @@ def html_to_md(h: str) -> str:
     h = re.sub(r"(?is)<li[^>]*>(.*?)</li>", r"- \1\n", h)
     h = re.sub(r'(?is)<a [^>]*href="([^"]+)"[^>]*>(.*?)</a>', r"[\2](\1)", h)
     return html_to_text(h)
+
+
+_XML_BAD = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def _xml(t: str, quote: bool = True) -> str:
+    """Text made safe for Word's XML: escaped, and without the control characters XML does not allow."""
+    return html.escape(_XML_BAD.sub("", t), quote=quote)
 
 
 def html_to_docx(h: str, title: str) -> bytes:
@@ -333,10 +385,11 @@ def html_to_docx(h: str, title: str) -> bytes:
                 rpr = "<w:rPr><w:b/></w:rPr>" if m.group(1).lower() in ("strong", "b") else "<w:rPr><w:i/></w:rPr>"
             else:
                 continue
-            txt = html.escape(html.unescape(txt), quote=False)
+            txt = _xml(html.unescape(txt), quote=False)
             if txt:
                 out.append(f'<w:r>{rpr}<w:t xml:space="preserve">{txt}</w:t></w:r>')
         return "".join(out)
+    h = _balanced(h)
     body = []
     for m in re.finditer(r"(?is)<(table|h[1-3]|p|li|div|blockquote)[^>]*>(.*?)</\1>", h or ""):
         tag, inner = m.group(1).lower(), m.group(2)
@@ -360,7 +413,7 @@ def html_to_docx(h: str, title: str) -> bytes:
         bullet = '<w:r><w:t xml:space="preserve">' + pre + '</w:t></w:r>' if pre else ""
         body.append(f"<w:p>{ppr}{bullet}{runs(inner)}</w:p>")
     if not body:
-        body = [f'<w:p><w:r><w:t xml:space="preserve">{html.escape(l)}</w:t></w:r></w:p>' for l in html_to_text(h).splitlines()]
+        body = [f'<w:p><w:r><w:t xml:space="preserve">{_xml(l)}</w:t></w:r></w:p>' for l in html_to_text(h).splitlines()]
     W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
     styles = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles {W}>'
               + "".join(f'<w:style w:type="paragraph" w:styleId="Heading{n}"><w:name w:val="heading {n}"/><w:basedOn w:val="Normal"/>'
@@ -388,7 +441,7 @@ def html_to_docx(h: str, title: str) -> bytes:
         z.writestr("word/document.xml", doc)
         z.writestr("word/styles.xml", styles)
         z.writestr("docProps/core.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
-                   f'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{html.escape(title)}</dc:title><dc:creator>FULATO</dc:creator></cp:coreProperties>')
+                   f'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{_xml(title)}</dc:title><dc:creator>FULATO</dc:creator></cp:coreProperties>')
     return buf.getvalue()
 
 

@@ -1,0 +1,32 @@
+# Fuzz test (atheris, coverage-guided) for the parsers that read text from any account.
+# Short run on every pull request and push to main; a longer run every week.
+name: Fuzz
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.12' }
+      - run: python -m pip install --require-hashes -r fuzz/requirements.txt
+      - name: Fuzz the parsers
+        run: |
+          secs=120
+          if [ "${{ github.event_name }}" = "schedule" ]; then secs=1200; fi
+          mkdir -p crashes
+          python fuzz/fuzz_parsers.py -max_total_time=$secs -timeout=10 -rss_limit_mb=2048 -artifact_prefix=crashes/
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: fuzz-crashes, path: crashes/ }
