@@ -224,7 +224,7 @@ def opts_from_request(text: str) -> dict:
         o["quality"] = "4k"
     elif has("1080", "hd"):
         o["quality"] = "1080p"
-    m = re.search(r"(?:title|টাইটেল|শিরোনাম)\s*[:\-]?\s*[\"“']?([^\"”'\n]{2,60})", text or "", re.I)
+    m = re.search(r"(?:title|টাইটেল|শিরোনাম)(?:\s*[:\-])?\s*[\"“']?([^\"”'\n]{2,60})", text or "", re.I)
     if m:
         o["title"] = m.group(1).strip()
     return o

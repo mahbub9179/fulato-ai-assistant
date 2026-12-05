@@ -325,5 +325,54 @@ class PrivateState(unittest.TestCase):
                 self.assertEqual(video.get("j1")["id"], "j1")
 
 
+class StudioMedia(unittest.TestCase):
+    """One account must never reach another account's video files, by id, by path or through a project."""
+    def setUp(self):
+        from assistant import studio
+        self.studio, self.tmp = studio, tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.patches = [mock.patch.object(studio, "PROJECTS", root / "projects"),
+                        mock.patch.object(studio, "MEDIA", root / "media.json"),
+                        mock.patch.object(studio, "probe", return_value={"duration": 5.0, "has_audio": True})]
+        for p in self.patches:
+            p.start()
+        (root / "projects").mkdir()
+        self.clip = root / "clip.mp4"
+        self.clip.write_bytes(b"x")
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def test_same_file_added_by_two_accounts_gives_two_items(self):
+        a = self.studio.add_media(self.clip, "memA")
+        b = self.studio.add_media(self.clip, "memB")
+        self.assertNotEqual(a["id"], b["id"])
+        self.assertEqual(self.studio.add_media(self.clip, "memA")["id"], a["id"])
+
+    def test_media_ids_are_private(self):
+        mid = self.studio.add_media(self.clip, "memA")["id"]
+        self.assertTrue(self.studio.may_use(mid, "memA", False))
+        self.assertFalse(self.studio.may_use(mid, "memB", False))
+        self.assertTrue(self.studio.may_use(mid, "own1", True))
+        self.assertFalse(self.studio.may_use("nothere", "memA", False))
+
+    def test_a_project_cannot_borrow_another_accounts_file(self):
+        mine = self.studio.add_media(self.clip, "memB")["id"]
+        theirs = self.studio.add_media(self.clip, "memA")["id"]
+        pr = self.studio.create("memB")
+        saved = self.studio.save(pr["id"], {"clips": [{"media": theirs}, {"media": mine}]}, "memB", False)
+        self.assertEqual([c["media"] for c in saved["clips"]], [mine])
+        self.assertFalse(self.studio.may_use(theirs, "memB", False))
+
+    def test_server_guards_paths_and_media_routes(self):
+        src = Path(__file__).resolve().parent.parent.joinpath("assistant", "server.py").read_text(encoding="utf-8")
+        self.assertIn('raise studio.Problem("Upload the file to add it.")', src)
+        self.assertIn("path = own_upload(request, path)", src)
+        self.assertEqual(src.count("own_media(request, mid)"), 4)  # file, keyed, clean, thumb
+        self.assertEqual(src.count("dest = upload_dir(request) /"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -133,7 +133,7 @@ def add_media(path: str | Path, uid: str = "") -> dict:
     with _lock:
         m = media()
         for mid, it in m.items():
-            if it["path"] == str(p) and it.get("owner", "") in ("", uid):
+            if it["path"] == str(p) and it.get("owner", "") == uid:  # never hand one account's media to another
                 return {"id": mid, **it}
         info = probe(p) if kind != "image" else {"duration": 0, "has_audio": False, **_image_size(p)}
         if kind == "video" and not info["duration"]:
@@ -155,6 +155,24 @@ def media_for(uid: str, admin: bool, pr: dict | None = None) -> dict:
     used = {c["media"] for c in (pr or {}).get("clips", []) + (pr or {}).get("audio", []) + (pr or {}).get("overlays", [])}
     return {k: {x: v for x, v in it.items() if x != "path"} for k, it in media().items()
             if admin or it.get("owner") == uid or k in used}
+
+
+def _used(pr: dict) -> set:
+    return {c.get("media") for c in pr.get("clips", []) + pr.get("audio", []) + pr.get("overlays", [])}
+
+
+def may_use(mid: str, uid: str, admin: bool) -> bool:
+    """A file is open to an admin, to the account that added it, and to the owner of a project that uses it."""
+    it = media().get(mid)
+    if not it:
+        return False
+    if admin or it.get("owner") == uid:
+        return True
+    for p in PROJECTS.glob("*.json"):
+        pr = _read(p)
+        if pr and pr.get("owner") == uid and mid in _used(pr):
+            return True
+    return False
 
 
 def media_path(mid: str) -> Path:
@@ -210,7 +228,7 @@ def create(uid: str, name: str = "", aspect: str = "9:16", mids: list[str] | Non
     if from_job:
         _from_job(pr, from_job)
     for mid in mids or []:
-        _append(pr, mid)
+        _append(pr, mid)  # the server passes only ids this account may use (may_use)
     _write(_pp(pr["id"]), pr)
     return pr
 
@@ -314,7 +332,8 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
     """Store an edited project after checking every value."""
     with _lock:
         pr = get(pid, uid, admin)
-        m = media()
+        used = _used(pr)
+        m = {k: v for k, v in media().items() if admin or v.get("owner") == uid or k in used}  # never another account's files
         pr["name"] = str(body.get("name") or pr["name"]).strip()[:60] or "Untitled video"
         if body.get("aspect") in SIZES:
             pr["w"], pr["h"] = SIZES[body["aspect"]]

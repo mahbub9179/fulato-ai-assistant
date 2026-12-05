@@ -9,6 +9,7 @@ import logging
 import datetime
 import collections
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -18,7 +19,7 @@ from pathlib import Path
 import urllib.parse
 
 import psutil
-from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -706,16 +707,35 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def video_list():
         return {"jobs": [video.public(j) for j in video.jobs()[::-1] if video.mine(j)], "styles": video.STYLES}
 
+    def upload_dir(request: Request) -> Path:
+        """Admins upload into the shared folder; every customer gets a folder of their own."""
+        u = request.state.user
+        d = video.UPLOADS if u.get("role") == "admin" else video.UPLOADS / (re.sub(r"[^a-zA-Z0-9]", "", u["id"]) or "x")
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def own_upload(request: Request, path: str) -> str:
+        """A customer may only point at files it uploaded itself, never at other files on the owner's PC.
+        Returns the checked full path, or raises."""
+        base = os.path.realpath(upload_dir(request))
+        full = os.path.realpath(path)
+        if not full.startswith(base + os.sep):
+            raise Problem("Upload the video first.")
+        return full
+
     @app.post("/api/video/edit")
-    def video_edit(body: dict):
+    def video_edit(body: dict, request: Request):
         try:
             req = str(body.get("request", ""))
+            path = str(body.get("path", ""))
+            if not body.get("job") and request.state.user.get("role") != "admin":
+                path = own_upload(request, path)
             if body.get("job"):
                 j = video.change(str(body["job"]), req, str(body.get("style", "")), body.get("opts") or None)
             else:
                 # the person says what they want; the style is read from their words (nothing picked in the UI)
                 style = video.style_from(str(body.get("style", ""))) or video.style_from(req) or ("clean" if req.strip() else "vlog")
-                j = video.submit(str(body.get("path", "")), style,
+                j = video.submit(path, style,
                                  video.opts_from_request(req) | (body.get("opts") or {}), request=req)
             return {"job": video.public(j)}
         except Exception as e:
@@ -727,6 +747,13 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def _who(request: Request):
         u = request.state.user
         return u["id"], u.get("role") == "admin"
+
+    def own_media(request: Request, mid: str) -> str:
+        """Stops one account from opening another account's media by guessing its id."""
+        uid, admin = _who(request)
+        if not studio.may_use(mid, uid, admin):
+            raise HTTPException(404, "Media not found.")
+        return mid
 
     def _sp(fn):
         try:
@@ -740,14 +767,14 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     @app.post("/api/video/studio/projects")
     async def studio_new(body: dict, request: Request):
-        uid, _ = _who(request)
+        uid, admin = _who(request)
 
         def make():
             job = video.get(body["job"]) if body.get("job") else None
             if body.get("job") and (not job or job.get("status") != "done"):
                 raise studio.Problem("That edit is not finished yet.")
             return {"project": studio.create(uid, body.get("name", ""), body.get("aspect", "9:16"),
-                                             [str(m) for m in body.get("media") or []], job)}
+                                             [str(m) for m in body.get("media") or [] if studio.may_use(str(m), uid, admin)], job)}
         return await asyncio.to_thread(_sp, make)
 
     @app.get("/api/video/studio/projects/{pid}")
@@ -788,7 +815,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     @app.post("/api/video/studio/media")
     async def studio_add(body: dict, request: Request):
-        uid, _ = _who(request)
+        uid, admin = _who(request)
 
         def add():
             if body.get("job"):
@@ -796,6 +823,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 if not j:
                     raise studio.Problem("That edit was not found.")
                 return {"media": studio.add_media(j["output"] if body.get("which") != "source" else j["input"], uid)}
+            if not admin:  # a path names a file on the owner's PC: only admins may pick those; customers upload
+                raise studio.Problem("Upload the file to add it.")
             return {"media": studio.add_media(video.find_video(str(body.get("path", ""))), uid)}
         return await asyncio.to_thread(_sp, add)
 
@@ -805,9 +834,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
         name = Path(unquote(request.headers.get("x-filename", "file"))).name
         if Path(name).suffix.lower() not in studio.VIDEO_EXT | studio.AUDIO_EXT | studio.IMAGE_EXT:
             return fail(Problem("Choose a video, audio or picture file."))
-        video.UPLOADS.mkdir(parents=True, exist_ok=True)
         safe = re.sub(r'[^\w.\- ]', '_', name)
-        dest = video.UPLOADS / f"{int(time.time())}-{safe}"
+        dest = upload_dir(request) / f"{int(time.time())}-{safe}"
         size = 0
         with open(dest, "wb") as f:
             async for chunk in request.stream():
@@ -821,12 +849,13 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return await asyncio.to_thread(_sp, lambda: {"media": studio.add_media(dest, uid)})
 
     @app.get("/api/video/studio/media/{mid}/file")
-    def studio_media_file(mid: str):
-        return _sp(lambda: FileResponse(studio.media_path(mid)))
+    def studio_media_file(mid: str, request: Request):
+        return _sp(lambda: FileResponse(studio.media_path(own_media(request, mid))))
 
     @app.get("/api/video/studio/media/{mid}/keyed")
-    async def studio_keyed(mid: str, color: str = "#00ff00", strength: float = 0.15):
+    async def studio_keyed(mid: str, request: Request, color: str = "#00ff00", strength: float = 0.15):
         """The overlay with its background colour removed, for the live preview (the export makes the same file)."""
+        own_media(request, mid)
         def go():
             if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
                 raise Problem("Pick a colour like #00ff00.")
@@ -838,7 +867,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return await asyncio.to_thread(_sp, go)
 
     @app.get("/api/video/studio/media/{mid}/clean")
-    async def studio_clean(mid: str):
+    async def studio_clean(mid: str, request: Request):
+        own_media(request, mid)
         from . import studio_ai
         return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.clean(mid)))
 
@@ -856,7 +886,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return _sp(lambda: {"ai": studio_ai.state(pid, uid, admin)})
 
     @app.get("/api/video/studio/media/{mid}/thumb")
-    async def studio_thumb(mid: str):
+    async def studio_thumb(mid: str, request: Request):
+        own_media(request, mid)
         return await asyncio.to_thread(_sp, lambda: FileResponse(studio.thumb(mid), media_type="image/jpeg"))
 
     @app.post("/api/video/upload")
@@ -865,9 +896,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
         name = Path(unquote(request.headers.get("x-filename", "video.mp4"))).name
         if Path(name).suffix.lower() not in video.VIDEO_EXT:
             return fail(Problem("Please choose a video file (mp4, mov, mkv, webm…)."))
-        video.UPLOADS.mkdir(parents=True, exist_ok=True)
         safe = re.sub(r'[^\w.\- ]', '_', name)
-        dest = video.UPLOADS / f"{int(time.time())}-{safe}"
+        dest = upload_dir(request) / f"{int(time.time())}-{safe}"
         size = 0
         with open(dest, "wb") as f:
             async for chunk in request.stream():
