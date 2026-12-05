@@ -1,0 +1,29 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Downloaded by the installer (too big for git)
+models/
+vendor/
+tools/
+setup/cache/
+setup/install.lock
+*.part
+
+# App
+app/node_modules/
+app/dist/
+
+# Personal data and logs
+data/
+logs/
+.env
+
+# Built apps
+release/
+app/android/.gradle/
+app/android/app/build/
+app/android/build/
+app/android/local.properties
+app/android/app/src/main/assets/public/

@@ -1,0 +1,209 @@
+"""Ears: microphone, voice activity detection, wake name and speech-to-text (all offline, on the GPU)."""
+from __future__ import annotations
+
+import collections
+import logging
+import queue
+import re
+import threading
+
+import numpy as np
+
+from .config import path
+
+log = logging.getLogger("assistant.ears")
+SR = 16000
+BN_CHARS = re.compile(r"[ঀ-৿]")
+FRAME = 512  # 32 ms, the size Silero VAD expects at 16 kHz
+
+# Phrases Whisper tends to invent from silence or noise.
+HALLUCINATIONS = {
+    "", ".", "you", "thank you.", "thank you", "thanks for watching!", "thanks for watching.",
+    "bye.", "subscribe", "সাবস্ক্রাইব করুন", "ধন্যবাদ।",
+}
+
+
+
+def wake_list(cfg: dict) -> list[str]:
+    """The locked name, the admin's wake words, and any extra names the user calls it by."""
+    words = [cfg["name"], cfg.get("name_bn", ""), *cfg.get("wake_words", []), *cfg.get("call_names", [])]
+    return list(dict.fromkeys(w.lower().strip() for w in words if str(w).strip()))
+
+
+class Listener:
+    def __init__(self, cfg: dict):
+        import torch  # noqa: F401  (loads the CUDA libraries before CTranslate2)
+        from faster_whisper import WhisperModel
+        from silero_vad import load_silero_vad
+
+        self.cfg = cfg
+        self.langs = cfg.get("languages") or ["bn", "en"]
+        self.wake_words = wake_list(cfg)
+        st = cfg["stt"]
+        log.info("loading speech models")
+        self.vad = load_silero_vad()
+        self.main = WhisperModel(str(path(st["main"])), device="cuda", compute_type="int8_float16")
+        bn = path(st.get("bangla", ""))
+        self.bangla = (WhisperModel(str(bn), device="cuda", compute_type="float16")
+                       if (bn / "model.bin").exists() else None)
+        self._q: queue.Queue = queue.Queue()
+        self._muted = threading.Event()
+        self._epoch = 0
+        self._off = threading.Event()       # the user turned the microphone off: the device is closed
+        self._on_again = threading.Event()
+        if cfg.get("mic_on") is False:
+            self._off.set()
+
+    def set_on(self, on: bool) -> None:
+        if on:
+            self._off.clear()
+            self._on_again.set()
+        else:
+            self._on_again.clear()
+            self._off.set()
+            self._epoch += 1
+
+    @property
+    def is_on(self) -> bool:
+        return not self._off.is_set()
+
+    # ── microphone ──────────────────────────────────────────────────────────
+    def mute(self):
+        self._muted.set()
+        self._epoch += 1
+
+    def unmute(self):
+        while not self._q.empty():
+            self._q.get_nowait()
+        self._epoch += 1
+        self._muted.clear()
+
+    def _callback(self, indata, frames, t, status):
+        if not self._muted.is_set():
+            self._q.put(indata[:, 0].copy())
+
+    def utterances(self):
+        """Yield one float32 array per spoken phrase, cut by voice activity detection."""
+        import sounddevice as sd
+        import torch
+
+        L = self.cfg["listen"]
+        th, silence_limit = L["vad_threshold"], int(L["silence_ms"] / 1000 * SR)
+        max_len = int(L["max_seconds"] * SR)
+        pre = collections.deque(maxlen=10)  # 320 ms kept before speech starts
+        while True:
+            if self._off.is_set():  # microphone turned off by the user: keep the device closed
+                log.info("microphone off")
+                self._on_again.wait()
+            yield from self._open_stream(sd, torch, th, silence_limit, max_len, pre)
+
+    def _open_stream(self, sd, torch, th, silence_limit, max_len, pre):
+        buf, speaking, silence, epoch = [], False, 0, self._epoch
+        while not self._q.empty():
+            self._q.get_nowait()
+        with sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=FRAME,
+                            callback=self._callback):
+            log.info("microphone open")
+            while not self._off.is_set():
+                try:
+                    frame = self._q.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                if epoch != self._epoch:  # we were muted while speaking: start clean
+                    buf, speaking, silence, epoch = [], False, 0, self._epoch
+                    pre.clear()
+                    self.vad.reset_states()
+                if len(frame) != FRAME:
+                    continue
+                p = self.vad(torch.from_numpy(frame), SR).item()
+                if p >= th:
+                    if not speaking:
+                        speaking, buf = True, list(pre)
+                    buf.append(frame)
+                    silence = 0
+                elif speaking:
+                    buf.append(frame)
+                    silence += FRAME
+                else:
+                    pre.append(frame)
+                if speaking and (silence >= silence_limit or len(buf) * FRAME >= max_len):
+                    audio = np.concatenate(buf)
+                    buf, speaking, silence = [], False, 0
+                    self.vad.reset_states()
+                    if len(audio) >= int(0.35 * SR):
+                        yield audio
+
+    # ── speech to text ──────────────────────────────────────────────────────
+    def _run(self, model, audio, lang):
+        segs, info = model.transcribe(audio, language=lang, beam_size=1, condition_on_previous_text=False)
+        segs = list(segs)
+        self._last_lang = info.language
+        self._last_prob = float(getattr(info, "language_probability", 0) or 0)
+        if not segs:
+            return "", -9.0, 1.0
+        return (" ".join(s.text for s in segs).strip(), float(np.mean([s.avg_logprob for s in segs])),
+                float(np.mean([s.no_speech_prob for s in segs])))
+
+    def quick_listen(self, audio) -> tuple[str, str]:
+        """Rough transcript plus the spoken language.
+
+        Whisper's own language guess is poor for short Bangla phrases, so the phrase is transcribed once
+        per configured language and the most confident result wins."""
+        best = None
+        tried = {}
+        for lang in self.langs:
+            model = self.bangla if (lang == "bn" and self.bangla) else self.main
+            text, lp, nsp = self._run(model, audio, lang)
+            if lang == "bn" and not BN_CHARS.search(text):
+                lp -= 0.3  # the Bangla model wrote Latin letters: it was English
+            tried[lang] = (lang, text, lp, nsp)
+            if best is None or lp > best[2]:
+                best = (lang, text, lp, nsp)
+        # any other language in the world: let Whisper detect it and compare
+        text, lp, nsp = self._run(self.main, audio, None)
+        auto, sure = getattr(self, "_last_lang", "en"), getattr(self, "_last_prob", 0.0)
+        if auto not in self.langs and (best is None or lp > best[2] + 0.15):
+            best = (auto, text, lp, nsp)
+        elif best and best[0] == "bn" and auto != "bn" and sure >= 0.8:
+            # The Bangla model also writes English (or Hindi...) speech in Bangla letters, quite confidently.
+            # When Whisper itself is sure it heard another language, trust that.
+            alt = tried.get(auto) or (auto, text, lp, nsp)
+            if alt[1] and alt[2] > best[2] - 0.7:
+                best = alt
+        log.info("heard lang=%s (whisper guess %s %.2f) %r", best[0], auto, sure, best[1][:60])
+        lang, text, _, nsp = best
+        return ("" if nsp > 0.7 else text), lang
+
+    def transcribe(self, audio, lang: str) -> str:
+        model = self.bangla if (lang == "bn" and self.bangla) else self.main
+        segs, _ = model.transcribe(audio, language=lang, beam_size=5, condition_on_previous_text=False)
+        text = " ".join(s.text for s in segs).strip()
+        return "" if text.lower() in HALLUCINATIONS else text
+
+    # ── wake name ───────────────────────────────────────────────────────────
+    def _words(self, text):
+        return re.findall(r"[\wঀ-৿]+", text.lower())
+
+    def heard_name(self, text: str) -> bool:
+        from rapidfuzz import fuzz
+        words = self._words(text)
+        for ww in self.wake_words:
+            if " " in ww:
+                if fuzz.partial_ratio(ww, text.lower()) >= 85:
+                    return True
+            elif any(fuzz.ratio(w, ww) >= 78 for w in words):
+                return True
+        return False
+
+    def strip_name(self, text: str) -> str:
+        """Remove the wake name (and a leading hey/ok) from a command."""
+        from rapidfuzz import fuzz
+        out = text
+        for token in re.findall(r"[\wঀ-৿]+", text):
+            if any(fuzz.ratio(token.lower(), ww) >= 78 for ww in self.wake_words if " " not in ww):
+                out = out.replace(token, "", 1)
+        for ww in self.wake_words:
+            if " " in ww:
+                out = re.sub(re.escape(ww), "", out, flags=re.I)
+        out = re.sub(r"^\W*(hey|hi|ok|okay|হেই|হে|এই)\b\W*", "", out.strip(), flags=re.I)
+        return out.strip(" ,.!?।")

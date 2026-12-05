@@ -1,0 +1,283 @@
+"""Smart tools for the Video Studio editor. Everything runs on this PC with models that are already here:
+captions with Whisper (the same models as the auto edit), beats with librosa, auto reframe from motion + saliency
+(numpy), noise removal with ffmpeg. A tool returns a *change* for the editor to apply, so the user can undo it.
+
+Run as `python -m assistant.studio_ai transcribe <file> <lang> <out.json>` for the GPU part (own process, so the
+models leave the GPU memory when it ends).
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from .config import ROOT
+from . import studio
+from .studio import Problem, NO_WINDOW
+
+WORDS = studio.DATA / "words"
+BEATS = studio.DATA / "beats"
+CLEAN = studio.DATA / "clean"
+TOOLS = ("captions", "beats", "reframe")
+_state: dict[str, dict] = {}
+_lock = threading.Lock()
+
+
+def state(pid: str, uid: str, admin: bool) -> dict:
+    studio.get(pid, uid, admin)
+    return _state.get(pid) or {"status": ""}
+
+
+def start(pid: str, uid: str, admin: bool, body: dict) -> dict:
+    pr = studio.get(pid, uid, admin)
+    tool = body.get("tool")
+    if tool not in TOOLS:
+        raise Problem("Unknown tool.")
+    with _lock:
+        if (_state.get(pid) or {}).get("status") == "running":
+            raise Problem("A smart tool is already working on this video. Wait for it to finish.")
+        _state[pid] = {"tool": tool, "status": "running", "step": "Starting…", "started": time.time()}
+    fn = {"captions": _captions, "beats": _beats, "reframe": _reframe}[tool]
+
+    def run():
+        try:
+            res = fn(pid, pr, body)
+            _state[pid] = {"tool": tool, "status": "done", "result": res}
+        except Exception as e:  # shown to the user
+            _state[pid] = {"tool": tool, "status": "error", "error": str(e)[:300] if isinstance(e, Problem) else f"{tool} failed: {e}"[:300]}
+    threading.Thread(target=run, daemon=True, name=f"studio-ai-{tool}").start()
+    return _state[pid]
+
+
+def _step(pid: str, text: str) -> None:
+    if pid in _state:
+        _state[pid]["step"] = text
+
+
+# ── captions ─────────────────────────────────────────────────────────────────
+def words_of(mid: str, lang: str = "auto") -> list[dict]:
+    """Every spoken word of a media file with its time in the file (made once, then kept)."""
+    lang = lang if lang in ("auto", "bn", "en", "hi", "ar", "ur") else "auto"
+    out = WORDS / f"{mid}-{lang}.json"
+    if out.exists():
+        return json.loads(out.read_text(encoding="utf-8"))["words"]
+    WORDS.mkdir(parents=True, exist_ok=True)
+    py = ROOT / ".venv" / "Scripts" / "python.exe"
+    r = subprocess.run([str(py if py.exists() else sys.executable), "-m", "assistant.studio_ai", "transcribe",
+                        str(studio.media_path(mid)), lang, str(out)], cwd=ROOT, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=3600)
+    if r.returncode or not out.exists():
+        raise Problem("Could not make captions: " + (r.stderr.strip().splitlines() or ["speech model failed"])[-1][:200])
+    return json.loads(out.read_text(encoding="utf-8"))["words"]
+
+
+def group(words: list[tuple[float, float, str]], n: int = 3) -> list[dict]:
+    """Short captions: up to n words, and a new one after a pause."""
+    groups: list[list] = []
+    for w in words:
+        if not groups or len(groups[-1]) >= n or w[0] - groups[-1][-1][1] > 0.7:
+            groups.append([])
+        groups[-1].append(w)
+    out = []
+    for k, g in enumerate(groups):
+        end = g[-1][1] + 0.15
+        if k + 1 < len(groups):
+            end = min(end if groups[k + 1][0][0] - g[-1][1] > 0.7 else groups[k + 1][0][0], groups[k + 1][0][0])
+        out.append({"text": " ".join(x[2] for x in g).strip(), "start": round(g[0][0], 3),
+                    "dur": round(max(0.3, min(end - g[0][0], 1.2 * len(g) + 0.6)), 3)})
+    return out
+
+
+def _captions(pid: str, pr: dict, body: dict) -> dict:
+    m = studio.media()
+    clips = [c for c in pr["clips"] if c["media"] in m]
+    st = studio.clip_starts(clips)
+    talk = [c["media"] for c in clips if m[c["media"]]["kind"] == "video" and m[c["media"]].get("has_audio") and c["volume"] > 0]
+    if not talk:
+        raise Problem("No clip with sound to make captions from.")
+    lang = str(body.get("lang") or "auto")
+    cache: dict[str, list] = {}
+    for k, mid in enumerate(dict.fromkeys(talk)):
+        _step(pid, f"Listening to {m[mid]['name']} ({k + 1}/{len(set(talk))})…")
+        cache[mid] = words_of(mid, lang)
+    _step(pid, "Placing captions…")
+    words = []
+    for i, c in enumerate(clips):
+        for w in cache.get(c["media"], []):
+            if c["in"] <= w["s"] < c["out"]:
+                words.append((st[i] + (w["s"] - c["in"]) / c["speed"], st[i] + (min(w["e"], c["out"]) - c["in"]) / c["speed"], w["w"]))
+    words.sort()
+    n = max(1, min(8, int(body.get("words") or 3)))
+    return {"captions": group(words, n), "count": len(words)}
+
+
+def _transcribe_main(path: str, lang: str, out: str) -> None:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("autoedit", ROOT / "skills" / "video-edit" / "autoedit.py")
+    ae = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ae)
+    timing, words, language = ae.transcribe(Path(path), lang)
+    tmp = Path(out).with_suffix(".part")
+    tmp.write_text(json.dumps({"language": language, "words": words}, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(out)
+
+
+# ── beats ────────────────────────────────────────────────────────────────────
+def beats_of(mid: str) -> dict:
+    out = BEATS / f"{mid}.json"
+    if out.exists():
+        return json.loads(out.read_text(encoding="utf-8"))
+    import warnings
+    import librosa
+    import numpy as np
+    warnings.filterwarnings("ignore")
+    y, sr = librosa.load(str(studio.media_path(mid)), sr=22050, mono=True, duration=1200)
+    if not len(y):
+        raise Problem("That file has no sound.")
+    tempo, frames = librosa.beat.beat_track(y=y, sr=sr, units="frames")
+    times = librosa.frames_to_time(frames, sr=sr)
+    res = {"bpm": round(float(np.atleast_1d(tempo)[0]), 1), "beats": [round(float(t), 3) for t in times]}
+    BEATS.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(res), encoding="utf-8")
+    return res
+
+
+def _beats(pid: str, pr: dict, body: dict) -> dict:
+    mid = str(body.get("media") or "")
+    if mid not in {a["media"] for a in pr["audio"]} | {c["media"] for c in pr["clips"]}:
+        raise Problem("Put the music on the timeline first.")
+    _step(pid, "Finding the beat…")
+    return {"media": mid, **beats_of(mid)}
+
+
+# ── auto reframe ─────────────────────────────────────────────────────────────
+def subject(path: Path, a: float, b: float, w: int, h: int) -> tuple[float, float, bool]:
+    """Where the main subject is between a and b seconds: (x, y) from 0..1 and whether it is a face.
+    People first: the highest patch of skin tone is the face. Otherwise what stands out (spectral-residual
+    saliency). No face model needed."""
+    import numpy as np
+    from scipy import ndimage
+    W = 160
+    H = max(2, round(W * h / max(w, 1) / 2) * 2)
+    n = 10
+    fps = n / max(0.2, b - a)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(a), "-t", str(max(0.2, b - a)), "-i", str(path),
+                        "-vf", f"fps={fps:.4f},scale={W}:{H}", "-frames:v", str(n), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                       capture_output=True, creationflags=NO_WINDOW, timeout=300)
+    raw = np.frombuffer(r.stdout, dtype=np.uint8)
+    k = len(raw) // (W * H * 3)
+    if k < 1:
+        return 0.5, 0.5, False
+    f = raw[: k * W * H * 3].reshape(k, H, W, 3).astype(np.float32)
+    R, G, B = f[..., 0], f[..., 1], f[..., 2]
+    Y = 0.299 * R + 0.587 * G + 0.114 * B
+    cr, cb = (R - Y) * 0.713 + 128, (B - Y) * 0.564 + 128
+    skin = ((cr > 135) & (cr < 180) & (cb > 80) & (cb < 130) & (Y > 45)).mean(axis=0)
+    skin = ndimage.gaussian_filter(skin.astype(np.float32), 2)
+    if skin.mean() > 0.004:
+        rows = skin.mean(axis=1)
+        top = np.nonzero(rows > rows.max() * 0.35)[0]
+        band = [top[0]]
+        for i in top[1:]:  # first run of skin rows from the top = the head
+            if i - band[-1] > 2:
+                break
+            band.append(i)
+        y0, y1 = band[0], band[-1] + 1
+        cols = skin[y0:y1].sum(axis=0)
+        x = float((cols * (np.arange(W) + 0.5)).sum() / max(cols.sum(), 1e-6)) / W
+        return x, (y0 + y1) / 2 / H, True
+    g = Y / 255
+
+    def norm(m):
+        m = m - m.min()
+        return m / m.max() if m.max() > 1e-6 else m
+    sal = np.zeros((H, W), np.float32)
+    for img in g:
+        s = np.fft.fft2(img)
+        amp, ph = np.log(np.abs(s) + 1e-8), np.angle(s)
+        sal += np.abs(np.fft.ifft2(np.exp(amp - ndimage.uniform_filter(amp, 3) + 1j * ph))) ** 2
+    sal = norm(ndimage.gaussian_filter(sal, 3))
+
+    def peak(prof):  # centre of the strongest part only, not of the whole frame
+        prof = ndimage.gaussian_filter1d(prof, 2)
+        prof = np.clip(prof / max(prof.max(), 1e-6) - 0.55, 0, None) ** 2
+        return float((prof * (np.arange(len(prof)) + 0.5)).sum() / max(prof.sum(), 1e-9)) / len(prof) if prof.sum() > 0 else 0.5
+    return peak(sal.mean(axis=0)), peak(sal.mean(axis=1)), False
+
+
+def focus_for(src_w: int, src_h: int, fw: int, fh: int, x: float, y: float, face: bool = False) -> tuple[float, float]:
+    """object-position (0..1) that keeps (x, y) of the source inside a fw×fh frame filled with it (object-fit: cover).
+    A face sits a little above the middle, where a camera operator would put it."""
+    sa, fa = src_w / max(src_h, 1), fw / max(fh, 1)
+
+    def pos(c, part, at=0.5):  # part = visible share of the source along this axis
+        if part >= 0.999:
+            return 0.5
+        left = min(max(c - part * at, 0), 1 - part)
+        return round(float(left / (1 - part)), 3)
+    return (pos(x, fa / sa), 0.5) if sa > fa else (0.5, pos(y, sa / fa, 0.36 if face else 0.5))
+
+
+def _reframe(pid: str, pr: dict, body: dict) -> dict:
+    m = studio.media()
+    out = {}
+    vids = [c for c in pr["clips"] if m.get(c["media"], {}).get("kind") in ("video", "image")]
+    for k, c in enumerate(vids):
+        it = m[c["media"]]
+        _step(pid, f"Finding the subject in clip {k + 1} of {len(vids)}…")
+        if it["kind"] == "image":
+            x, y, face = subject(Path(it["path"]), 0, 0.2, it["w"], it["h"])
+        else:
+            x, y, face = subject(Path(it["path"]), c["in"], c["out"], it["w"], it["h"])
+        fx, fy = focus_for(it["w"], it["h"], pr["w"], pr["h"], x, y, face)
+        out[c["id"]] = {"fx": fx, "fy": fy}
+    return {"focus": out}
+
+
+# ── noise removal ────────────────────────────────────────────────────────────
+DENOISE = ("highpass=f=70,afftdn=nf=-25:tn=1,acompressor=threshold=-20dB:ratio=3:attack=5:release=80,"
+           "loudnorm=I=-16:TP=-1.5:LRA=11")
+
+
+_clean_lock = threading.Lock()
+
+
+def clean(mid: str) -> Path:
+    """A copy of the file with background noise and hum taken out of the voice, made once and kept."""
+    with _clean_lock:
+        return _clean(mid)
+
+
+def _clean(mid: str) -> Path:
+    it = studio.media().get(mid) or {}
+    src = studio.media_path(mid)
+    CLEAN.mkdir(parents=True, exist_ok=True)
+    if it.get("kind") == "audio":
+        out = CLEAN / f"{mid}.m4a"
+        cmd = [["-vn", "-af", DENOISE, "-c:a", "aac", "-b:a", "192k"]]
+    elif it.get("kind") == "video" and it.get("has_audio"):
+        out = CLEAN / f"{mid}.mp4"
+        base = ["-map", "0:v:0", "-map", "0:a:0", "-af", DENOISE, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
+        cmd = [base + ["-c:v", "copy"], base + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]]
+    else:
+        raise Problem("This file has no sound to clean.")
+    if out.exists():
+        return out
+    tmp = out.with_name(out.stem + ".part" + out.suffix)
+    err = ""
+    for extra in cmd:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), *extra, str(tmp)],
+                           capture_output=True, text=True, creationflags=NO_WINDOW, timeout=3600)
+        if not r.returncode and tmp.exists():
+            tmp.replace(out)
+            return out
+        err = r.stderr.strip()[-200:]
+    tmp.unlink(missing_ok=True)
+    raise Problem("Could not clean the sound: " + err)
+
+
+if __name__ == "__main__" and len(sys.argv) == 5 and sys.argv[1] == "transcribe":
+    _transcribe_main(sys.argv[2], sys.argv[3], sys.argv[4])

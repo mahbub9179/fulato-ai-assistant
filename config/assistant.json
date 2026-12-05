@@ -1,0 +1,76 @@
+{
+  "name": "MAHBUB",
+  "wake_words": [
+    "mahbub",
+    "মাহবুব",
+    "mahabub",
+    "মাহাবুব",
+    "mahboob",
+    "mehboob",
+    "mahbob",
+    "মেহবুব",
+    "মাহবূব"
+  ],
+  "help": "Change 'name' and 'wake_words' to any name you like (English or Bangla). Nothing else in the code uses a fixed name.",
+  "languages": [
+    "bn",
+    "en"
+  ],
+  "offline": true,
+  "stt": {
+    "wake": "models/stt/faster-whisper-small",
+    "main": "models/stt/faster-whisper-large-v3",
+    "bangla": "models/stt/whisper-turbo-bn-ct2"
+  },
+  "tts": {
+    "bn": {
+      "engine": "chatterbox-bangla",
+      "model": "models/tts/chatterbox-bangla",
+      "voice": "builtin"
+    },
+    "en": {
+      "engine": "kokoro",
+      "model": "models/tts/kokoro",
+      "voice": "bm_george"
+    }
+  },
+  "llm": {
+    "main": "qwen3.5:9b",
+    "small": "qwen3.5:4b",
+    "heavy": "qwen3.8:latest",
+    "bangla_alt": "gemma4:12b",
+    "embed": "qwen3-embedding:0.6b"
+  },
+  "user_title": "Mahbub",
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8765
+  },
+  "listen": {
+    "vad_threshold": 0.5,
+    "silence_ms": 1100,
+    "max_seconds": 25,
+    "follow_up_seconds": 12
+  },
+  "mode": "auto",
+  "lan": false,
+  "online": {
+    "llm": "",
+    "voices": true,
+    "bn_voice": "bn-BD-PradeepNeural",
+    "en_voice": "en-GB-RyanNeural"
+  },
+  "name_bn": "মাহবুব",
+  "name_say_en": "Mahboob",
+  "pc_access": true,
+  "allow_commands": true,
+  "pc_access_locked": true,
+  "call_names": [],
+  "companion": false,
+  "companion_minutes": 45,
+  "screen_helper": false,
+  "screen_minutes": 8,
+  "mic_on": true,
+  "voice_rate": 8,
+  "catalog_core": false
+}

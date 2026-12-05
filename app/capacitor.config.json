@@ -1,0 +1,7 @@
+{
+  "appId": "io.github.offlineassistant.app",
+  "appName": "FULATO",
+  "webDir": "dist",
+  "server": { "androidScheme": "http", "cleartext": true },
+  "android": { "allowMixedContent": true }
+}

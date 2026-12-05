@@ -1,0 +1,327 @@
+import { Capacitor, registerPlugin } from '@capacitor/core'
+
+/** Native hands-free listening on Android (WakeService). */
+export const Wake = registerPlugin<{
+  start(o: { base: string; token: string; session: string }): Promise<{ running: boolean }>
+  stop(): Promise<void>
+  status(): Promise<{ running: boolean }>
+}>('Wake')
+export const wakeWanted = () => localStorage.getItem('wake') !== 'off'
+
+/** Start phone hands-free listening once paired (on by default). */
+export async function startWake() {
+  const c = useStore.getState().conn
+  if (!isNative || !c || !wakeWanted()) return
+  const session = getSession()
+  if (!session) return
+  try { await Wake.start({ base: c.base, token: c.token, session }) } catch (e: any) { toast(String(e.message || e), false) }
+}
+import { create } from 'zustand'
+
+export const isNative = Capacitor.isNativePlatform()
+export const desktop = (window as any).desktop as
+  | { minimize(): void; maximize(): void; close(): void }
+  | undefined
+
+export type Msg = { type: 'user' | 'reply'; text: string; source?: string; t: number; images?: number; thumbs?: string[]; model?: string }
+export type Conn = { base: string; token: string }
+export type User = { id: string; first: string; last: string; email: string; role: 'admin' | 'user'; provider?: string; photo_v?: number }
+export type Alert = { kind: string; text: string; id: string; t: number }
+export type VideoJob = {
+  id: string; name: string; input: string; output: string; style: string; opts: Record<string, any>
+  status: 'queued' | 'running' | 'done' | 'error' | 'cancelled'; step: string; error?: string
+  created: number; finished?: number; duration_in?: number; duration_out?: number
+  parent?: string; request?: string; version?: number
+}
+export type Task = { label: string; short: string; prompt: string }
+export type Site = {
+  brand: string; tagline: string; headline: string; subline: string; owner_name: string; owner_role: string
+  announcement: string; signup_open: boolean; tasks: Task[]; sign_in_with: string[]; photo_v: number
+  features?: { video_studio?: boolean }
+}
+export const DEFAULT_SITE: Site = {
+  brand: 'FULATO', tagline: 'Your personal assistant', headline: 'How can I help you today?',
+  subline: 'Talk or type. I can open apps, read and fix documents, research, write and much more.',
+  owner_name: 'Mahbub', owner_role: 'Admin', announcement: '', signup_open: true, tasks: [], sign_in_with: [], photo_v: 0, features: { video_studio: false },
+}
+/** Video Studio is shown to everyone once the admin turns it on; the admin always sees it to keep improving it. */
+export const videoOn = (s: Site, u?: { role?: string } | null) => !!s.features?.video_studio || u?.role === 'admin'
+export const getSession = () => localStorage.getItem('session') || ''
+export function setSession(token: string, user: User | null) {
+  if (token) localStorage.setItem('session', token)
+  else localStorage.removeItem('session')
+  useStore.getState().set({ user, needSignin: !token })
+}
+export async function signOut() {
+  try { await post('/api/auth/logout', {}) } catch {}
+  // nothing of this account may stay on screen for whoever signs in next
+  useStore.getState().set({ msgs: [], partial: '', approvals: [], video: null, thumbs: [] })
+  if (isNative) { try { await Wake.stop() } catch {} }
+  setSession('', null)
+}
+
+function initialConn(): Conn | null {
+  const q = new URLSearchParams(location.search)
+  if (q.get('token')) {  // a share link (…/?token=CODE) pairs this browser, then the code leaves the address bar
+    localStorage.setItem('token', q.get('token')!)
+    q.delete('token')
+    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash)
+  }
+  if (!isNative) {
+    const base = import.meta.env.DEV ? 'http://127.0.0.1:8765' : location.origin
+    return { base, token: localStorage.getItem('token') || '' }
+  }
+  const s = localStorage.getItem('conn')
+  return s ? JSON.parse(s) : null
+}
+
+type Store = {
+  conn: Conn | null
+  connected: boolean
+  needPair: boolean
+  name: string
+  state: string
+  status: string
+  online: boolean
+  mode: string
+  local: boolean
+  mic: boolean
+  msgs: Msg[]
+  stats: Record<string, number>
+  toast: { text: string; ok: boolean; t: number } | null
+  audio: { volume: number; muted: boolean } | null
+  listenUntil: number
+  pcAccess: boolean
+  pcLocked: boolean
+  thumbs: string[]
+  draft: { text: string; n: number }
+  user: User | null
+  needSignin: boolean
+  site: Site
+  usersTick: number
+  micOn: boolean
+  partial: string
+  alert: Alert | null
+  scheduleTick: number
+  video: VideoJob | null
+  studio: boolean
+  about: '' | 'about' | 'profile'
+  studioEvt: { project: string; export: any; t: number } | null
+  halted: boolean
+  approvals: Approval[]
+  set: (p: Partial<Store>) => void
+  add: (m: Msg) => void
+}
+
+export const useStore = create<Store>((set) => ({
+  conn: initialConn(),
+  connected: false,
+  needPair: false,
+  name: 'Assistant',
+  state: 'starting',
+  status: 'Connecting...',
+  online: false,
+  mode: 'auto',
+  local: false,
+  mic: false,
+  msgs: [],
+  stats: {},
+  toast: null,
+  audio: null,
+  listenUntil: 0,
+  pcAccess: true,
+  pcLocked: false,
+  thumbs: [],
+  draft: { text: '', n: 0 },
+  user: null,
+  needSignin: false,
+  site: (() => { try { return { ...DEFAULT_SITE, ...JSON.parse(localStorage.getItem('site') || '{}') } } catch { return DEFAULT_SITE } })(),
+  usersTick: 0,
+  micOn: true,
+  partial: '',
+  alert: null,
+  scheduleTick: 0,
+  video: null,
+  studio: false,
+  about: '',
+  studioEvt: null,
+  halted: false,
+  approvals: [],
+  set: (p) => set(p),
+  add: (m) => set((s) => ({ msgs: [...s.msgs.slice(-100), m] })),
+}))
+
+export function saveConn(c: Conn) {
+  localStorage.setItem('conn', JSON.stringify(c))
+  localStorage.setItem('token', c.token)
+  useStore.getState().set({ conn: c, needPair: false })
+}
+
+export type Approval = { id: string; tool: string; who: string; args: Record<string, string>; wait: number; t: number }
+
+function deviceName(): string {
+  const ua = navigator.userAgent
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone' : /Windows/.test(ua) ? 'Windows'
+    : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Device'
+  const app = isNative ? 'FULATO app' : /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox'
+    : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser'
+  return `${app} on ${os}`
+}
+
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]']
+const exchanges: Record<string, Promise<string>> = {}
+
+/** The 6-digit pair code is only shown once: this device trades it for its own token, which the owner can see
+ *  and revoke in Admin → Devices. Requests from this PC itself need neither. */
+async function deviceToken(c: Conn): Promise<string> {
+  if (!c.token || c.token.startsWith('dev_')) return c.token
+  try { if (LOCAL_HOSTS.includes(new URL(c.base).hostname)) return c.token } catch {}
+  const key = c.base + '|' + c.token
+  exchanges[key] ??= (async () => {
+    const r = await fetch(c.base + '/api/devices/pair', { method: 'POST', body: JSON.stringify({ name: deviceName() }),
+      headers: { 'X-Token': c.token, 'Content-Type': 'application/json' } })
+    if (!r.ok) {
+      delete exchanges[key]
+      let j: any = {}
+      try { j = await r.json() } catch {}
+      if (r.status === 401) { useStore.getState().set({ needPair: true }); throw new Error('pair code needed') }
+      throw new Error(j.error || `${r.status} ${r.statusText}`)
+    }
+    return (await r.json()).token as string
+  })()
+  const tok = await exchanges[key]
+  const cur = useStore.getState().conn
+  if (cur && cur.base === c.base && cur.token === c.token) {
+    const n = { ...cur, token: tok }
+    if (isNative) localStorage.setItem('conn', JSON.stringify(n))
+    localStorage.setItem('token', tok)
+    useStore.getState().set({ conn: n })
+  }
+  return tok
+}
+
+export async function api<T = any>(path: string, opts: RequestInit = {}, conn?: Conn): Promise<T> {
+  const c = conn || useStore.getState().conn
+  if (!c) throw new Error('not connected')
+  const headers: Record<string, string> = { 'X-Token': await deviceToken(c), 'X-Session': getSession() }
+  if (opts.body && !(opts.body instanceof FormData)) headers['Content-Type'] = 'application/json'
+  const r = await fetch(c.base + path, { ...opts, headers: { ...headers, ...(opts.headers as any) } })
+  if (!r.ok) {
+    let j: any = {}
+    try { j = await r.json() } catch {}
+    if (r.status === 401 && j.signin) {
+      localStorage.removeItem('session')
+      useStore.getState().set({ user: null, needSignin: true })
+      throw new Error(j.error || 'Please sign in')
+    }
+    if (r.status === 401 && j.error === 'pair code needed') {
+      localStorage.removeItem('token')  // revoked or expired on the PC: pair again
+      useStore.getState().set({ needPair: true })
+      throw new Error('pair code needed')
+    }
+    throw new Error(j.error || `${r.status} ${r.statusText}`)
+  }
+  return r.json()
+}
+
+export const post = (path: string, body: unknown) => api(path, { method: 'POST', body: JSON.stringify(body) })
+
+/** Live events from the assistant over a WebSocket, reconnecting on its own. */
+export function connectLive(): () => void {
+  let ws: WebSocket | null = null
+  let stop = false
+  let timer: number | undefined
+  const st = useStore.getState()
+  const open = async () => {
+    if (!useStore.getState().conn || stop) return
+    try {
+      const me = await api('/api/auth/me')
+      st.set({ user: me.user, needSignin: false })
+      const s = await api('/api/status')
+      st.set({ name: s.name, state: s.state, status: s.status, online: s.online, mode: s.mode,
+               local: s.local, mic: s.mic, micOn: s.mic_on ?? true, pcAccess: s.pc_access ?? true, pcLocked: !!s.pc_locked, msgs: s.recent })
+    } catch {
+      st.set({ connected: false })
+      if (!useStore.getState().needSignin && !useStore.getState().needPair) timer = window.setTimeout(open, 2500)
+      return
+    }
+    const c = useStore.getState().conn!  // after api(): holds this device's own token
+    ws = new WebSocket(c.base.replace(/^http/, 'ws') + '/ws?token=' + encodeURIComponent(c.token) + '&session=' + encodeURIComponent(getSession()))
+    ws.onopen = () => { st.set({ connected: true }); startWake() }
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data)
+      if (m.type === 'state') st.set({ state: m.state, ...(m.active ? { listenUntil: Date.now() + 12000 } : m.state !== 'listening' ? { listenUntil: 0 } : {}) })
+      else if (m.type === 'status') st.set({ status: m.text })
+      else if (m.type === 'settings') st.set({ name: m.name })
+      else if (m.type === 'site') { localStorage.setItem('site', JSON.stringify(m.site)); st.set({ site: m.site }) }
+      else if (m.type === 'users') st.set({ usersTick: Date.now() })
+      else if (m.type === 'mic') st.set({ micOn: !!m.on })
+      else if (m.type === 'partial') st.set({ partial: useStore.getState().partial + m.text })
+      else if (m.type === 'schedule') st.set({ scheduleTick: Date.now() })
+      else if (m.type === 'alert') st.set({ alert: { kind: m.kind, text: m.text, id: m.id, t: Date.now() }, scheduleTick: Date.now() })
+      else if (m.type === 'video') st.set({ video: m.job })
+      else if (m.type === 'video_done') st.set({ video: m.job, studio: true })
+      else if (m.type === 'hello') st.set({ halted: !!m.halted })
+      else if (m.type === 'halt') st.set({ halted: !!m.on, ...(m.on ? { approvals: [] } : {}) })
+      else if (m.type === 'approval') st.set({ approvals: [...useStore.getState().approvals, { ...m, t: Date.now() }] })
+      else if (m.type === 'approval_done') st.set({ approvals: useStore.getState().approvals.filter((a) => a.id !== m.id) })
+      else if (m.type === 'studio') st.set({ studioEvt: { project: m.project, export: m.export, t: Date.now() } })
+      else if (m.type === 'user' && m.images) {
+        const thumbs = useStore.getState().thumbs
+        st.set({ thumbs: [] })
+        st.add({ ...m, thumbs })
+      } else if (m.type === 'user' || m.type === 'reply') {
+        if (m.type === 'reply') st.set({ partial: '' })
+        st.add(m)
+      }
+    }
+    ws.onclose = (e) => {
+      st.set({ connected: false })
+      if (e.code === 4403) { localStorage.removeItem('session'); st.set({ user: null, needSignin: true }); return }
+      if (e.code === 4401) { st.set({ needPair: true }); return }
+      if (!stop) timer = window.setTimeout(open, 2500)
+    }
+  }
+  open()
+  return () => {
+    stop = true
+    clearTimeout(timer)
+    ws?.close()
+  }
+}
+
+/** Public site content (brand, headline, photo...), changed live by the admin. */
+export async function loadSite(conn?: Conn) {
+  try {
+    const s = await api<Site>('/api/site', {}, conn)
+    localStorage.setItem('site', JSON.stringify(s))
+    useStore.getState().set({ site: s })
+  } catch {}
+}
+export const photoUrl = (s: Site, c: Conn | null) =>
+  c ? `${c.base}/api/site/photo?v=${s.photo_v}` : './owner.webp'
+
+/** The signed-in person's own picture (an <img> can't send headers either). */
+export function myPhotoUrl(v = 0) {
+  const c = useStore.getState().conn
+  if (!c) return ''
+  return `${c.base}/api/auth/photo?token=${encodeURIComponent(c.token)}&session=${encodeURIComponent(getSession())}&v=${v}`
+}
+
+/** Any GET under /api/video/ as a URL a <video>, <audio> or <img> tag can load. */
+export function mediaUrl(path: string) {
+  const c = useStore.getState().conn
+  if (!c) return ''
+  return `${c.base}${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(c.token)}&session=${encodeURIComponent(getSession())}`
+}
+
+/** A URL a <video> tag can play (it can't send headers, so the session goes in the query). */
+export function videoUrl(id: string, which: 'file' | 'source', v = 0) {
+  const c = useStore.getState().conn
+  if (!c) return ''
+  return `${c.base}/api/video/${id}/${which}?token=${encodeURIComponent(c.token)}&session=${encodeURIComponent(getSession())}&v=${v}`
+}
+
+export function toast(text: string, ok = true) {
+  useStore.getState().set({ toast: { text, ok, t: Date.now() } })
+}

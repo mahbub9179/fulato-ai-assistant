@@ -1,0 +1,1208 @@
+import { AnimatePresence, motion } from 'framer-motion'
+import {
+  AlarmClock, Rocket, Bot, Clapperboard, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
+  Maximize2, Minus, MonitorCog, MonitorSmartphone, Paperclip, PenLine, Play, Plug, Search, Send, Settings, SkipForward,
+  Sparkles, Square, Volume1, Volume2, VolumeX, Wifi, WifiOff, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
+  CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
+} from 'lucide-react'
+import Scenery, { phaseOf } from './Scenery'
+import { useEffect, useRef, useState } from 'react'
+import { api, connectLive, desktop, isNative, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
+import { Logo, greeting } from './brand'
+import ConnectScreen from './Connect'
+import AuthScreen from './Auth'
+import AdminPanel from './Admin'
+import Studio from './Studio'
+import { ModelPicker, chatModel } from './ModelPicker'
+import { Autopilot, openAutopilot } from './Autopilot'
+import { Workspace, openWorkspace, type WsId } from './Workspace'
+import { AboutModal, ProfileModal } from './Profile'
+import { ApprovalPrompt, EmergencyStop } from './Safety'
+
+/** Brand, owner and photo: set by the admin, updated live. */
+function useBrand() {
+  const site = useStore((s) => s.site)
+  const conn = useStore((s) => s.conn)
+  return { site, photo: photoUrl(site, conn) }
+}
+
+/** The signed-in person's picture: the owner photo for admins, otherwise their initials. */
+function Avatar({ className = '' }: { className?: string }) {
+  const user = useStore((s) => s.user)
+  const { photo } = useBrand()
+  if (user?.photo_v) return <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className={`rounded-full object-cover ${className}`} />
+  if (!user || user.role === 'admin') return <img src={photo} alt="" draggable={false} className={`rounded-full object-cover ${className}`} />
+  return (
+    <span className={`rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white font-semibold ${className}`}>
+      {(user.first[0] || '') + (user.last[0] || '')}
+    </span>
+  )
+}
+
+function Headline({ text, className = '' }: { text: string; className?: string }) {
+  const i = text.toLowerCase().indexOf('help you')
+  const words = text.split(' ')
+  const [a, b, c] = i >= 0 ? [text.slice(0, i), text.slice(i, i + 8), text.slice(i + 8)]
+    : [words.slice(0, -2).join(' ') + ' ', words.slice(-2).join(' '), '']
+  return <h1 className={className}>{a}<span className="grad-text">{b}</span>{c}<span className="caret" /></h1>
+}
+
+function Announcement() {
+  const text = useStore((s) => s.site.announcement)
+  if (!text) return null
+  return (
+    <div dir="auto" className="bn flex items-start gap-2.5 rounded-xl border border-amber-300/30 bg-amber-300/10 px-3.5 py-2.5 text-[14px] text-amber-100">
+      <Megaphone size={16} className="shrink-0 mt-0.5 text-amber-300" /><span className="min-w-0 break-words">{text}</span>
+    </div>
+  )
+}
+import SettingsPanel from './SettingsPanel'
+
+function useMedia(q: string) {
+  const [m, setM] = useState(() => window.matchMedia(q).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(q)
+    const on = () => setM(mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [q])
+  return m
+}
+
+const STATE_LABEL: Record<string, string> = {
+  listening: 'Listening', idle: 'Ready', thinking: 'Thinking', speaking: 'Speaking', starting: 'Starting', error: 'Error', offline: 'Offline',
+}
+
+export default function App() {
+  const { conn, needPair, connected, needSignin, user, studio, set } = useStore()
+  const canVideo = useStore((s) => videoOn(s.site, s.user))
+  useEffect(() => { if (!canVideo && studio) set({ studio: false }) }, [canVideo, studio])
+  const brand = useStore((s) => s.site.brand)
+  const [panel, setPanel] = useState<string | null>(null)
+  const [apps, setApps] = useState(false)
+  const [admin, setAdmin] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const wide = useMedia('(min-width: 768px)')
+
+  useEffect(() => { if (conn) loadSite() }, [conn])
+  useEffect(() => (conn && !needSignin ? connectLive() : undefined), [conn, needSignin])
+  useEffect(() => { document.title = brand }, [brand])
+  useEffect(() => { if (user?.role !== 'admin') setAdmin(false) }, [user])
+  useStatsPolling()
+  useAudioState()
+
+  if (!conn || (needPair && !connected)) return <ConnectScreen />
+  if (needSignin) return <AuthScreen />
+  if (!user) return <div className="h-full grid place-items-center"><Loader2 className="animate-spin text-[#4aa8ff]" /></div>
+
+  return (
+    <div className="h-full flex flex-col pt-safe pb-safe">
+      <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} />
+      <div className="flex-1 min-h-0 flex gap-3 p-2.5 sm:p-3 lg:gap-4 lg:p-4">
+        <Sidebar onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col gap-2.5 sm:gap-3 md:grid md:grid-cols-[minmax(0,1fr)_minmax(290px,38%)] lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
+          {wide ? <Home onApps={() => setApps(true)} onOpen={setPanel} /> : <PhoneHeader />}
+          <Chat wide={wide} onApps={() => setApps(true)} />
+        </main>
+      </div>
+      <Toast />
+      <ApprovalPrompt />
+      <AnimatePresence>
+        {panel && <SettingsPanel key="s" initial={panel} onClose={() => setPanel(null)} onAdmin={() => { setPanel(null); setAdmin(true) }} />}
+        {admin && <AdminPanel key="adm" onClose={() => setAdmin(false)} />}
+        {apps && <AppsSheet key="a" onClose={() => setApps(false)} />}
+        {studio && canVideo && <Studio key="v" onClose={() => set({ studio: false })} />}
+      </AnimatePresence>
+      <Workspace />
+      <Autopilot />
+      <AnimatePresence>
+        {menu && <MobileNav key="nav" onClose={() => setMenu(false)} onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />}
+      </AnimatePresence>
+      <AlertModal />
+      <AboutLayer />
+    </div>
+  )
+}
+
+// ── screen helper on/off (it looks at the PC screen now and then and warns about mistakes) ──
+function ScreenSwitch() {
+  const [on, setOn] = useState<boolean | null>(null)
+  useEffect(() => { api('/api/settings').then((s) => setOn(!!s.screen_helper)).catch(() => {}) }, [])
+  if (on === null) return null
+  const flip = async () => {
+    const v = !on
+    setOn(v)
+    try { await post('/api/settings', { screen_helper: v }); toast(v ? 'Screen helper on: it looks at your screen now and then' : 'Screen helper off: it does not look at your screen', v) }
+    catch (e: any) { setOn(!v); toast(String(e.message || e), false) }
+  }
+  const tip = on ? 'Screen helper on: it looks at your screen now and then to warn about mistakes. Click to turn off.' : 'Screen helper off. Click to let it look at your screen and help.'
+  return (
+    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
+      className={`no-drag hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        on ? 'border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
+      {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
+    </motion.button>
+  )
+}
+
+// ── microphone on/off (wake name listening) ──────────────────────────────────
+function MicSwitch() {
+  const { micOn, mic, set, state, listenUntil } = useStore()
+  const name = useStore((s) => s.name)
+  const [, tick] = useState(0)
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t) }, [])
+  if (!mic) return null  // engine started without a microphone
+  // One clear word for what the microphone is doing right now.
+  const hearing = micOn && state === 'listening' && Date.now() < listenUntil
+  const label = !micOn ? 'Muted' : hearing ? 'Listening…' : state === 'thinking' ? 'Thinking…' : state === 'speaking' ? 'Speaking' : 'Mic on'
+  const tip = !micOn ? 'Microphone muted: it hears nothing. Click to turn on.'
+    : hearing ? 'Listening to you now. Speak your command.'
+    : `Microphone on: say "${name}" to talk. Click to mute.`
+  const flip = async () => {
+    const on = !micOn
+    set({ micOn: on })
+    try {
+      const r = await post('/api/mic', { on })
+      set({ micOn: r.on })
+      toast(r.on ? 'Microphone on: listening for its name' : 'Microphone off: it hears nothing now', r.on)
+    } catch (e: any) { set({ micOn: !on }); toast(String(e.message || e), false) }
+  }
+  return (
+    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip}
+      className={`no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        !micOn ? 'border-rose-400/60 bg-rose-500/15 text-rose-200'
+          : hearing ? 'border-emerald-400/70 bg-emerald-400/15 text-emerald-100 shadow-[0_0_14px_-2px_#34d399]'
+          : 'border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
+      {micOn ? <Mic size={15} className={hearing ? 'animate-pulse' : ''} /> : <MicOff size={15} />}
+      <span className="hidden sm:inline min-w-[64px] text-left">{label}</span>
+    </motion.button>
+  )
+}
+
+// ── reminder / alarm popup ───────────────────────────────────────────────────
+function AlertModal() {
+  const { alert, set } = useStore()
+  if (!alert) return null
+  const close = () => { set({ alert: null }); post('/api/stop', {}).catch(() => {}) }
+  const snooze = async () => {
+    close()
+    try {
+      await post('/api/schedule', { kind: alert.kind === 'alarm' ? 'alarm' : 'remind', when: 'in 10 minutes', text: alert.text || 'Alarm' })
+      toast('Snoozed for 10 minutes')
+    } catch (e: any) { toast(String(e.message || e), false) }
+  }
+  const title = alert.kind === 'alarm' ? 'Alarm' : alert.kind === 'task' ? 'Scheduled task' : 'Reminder'
+  return (
+    <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 backdrop-blur-sm p-4">
+      <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
+        className="glass w-full max-w-sm p-6 text-center border border-amber-400/40">
+        <AlarmClock size={38} className="mx-auto text-amber-300 animate-pulse" />
+        <div className="text-amber-200 text-sm mt-3 tracking-wider uppercase">{title}</div>
+        <div dir="auto" className="bn text-white text-xl font-semibold mt-1 break-words">{alert.text || 'Time is up'}</div>
+        <div className="text-slate-500 text-xs mt-1">{new Date(alert.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
+        <div className="flex gap-2 mt-5">
+          {alert.kind !== 'task' && <button className="hud-btn flex-1 justify-center" onClick={snooze}>Snooze 10 min</button>}
+          <button className="hud-btn on flex-1 justify-center" onClick={close}>{alert.kind === 'alarm' ? 'Stop' : 'OK'}</button>
+        </div>
+      </motion.div>
+    </div>
+  )
+}
+
+/** Message text with web addresses turned into short, clickable links (the source's site name). */
+function Linked({ text }: { text: string }) {
+  const parts = text.split(/(https?:\/\/[^\s<>()"']+)/g)
+  return <>{parts.map((p, i) => {
+    if (i % 2 === 0) return p
+    const url = p.replace(/[.,;:!?]+$/, ''), tail = p.slice(url.length)
+    let host = url
+    try { host = new URL(url).hostname.replace(/^www\./, '') } catch {}
+    return <span key={i}><a href={url} target="_blank" rel="noopener noreferrer" title={url}
+      className="underline decoration-sky-300/60 underline-offset-2 text-sky-200 hover:text-white break-all">{host} ↗</a>{tail}</span>
+  })}</>
+}
+
+// ── a video edit in progress or just finished (in the chat) ──────────────────
+function VideoNotice() {
+  const { video, studio, set } = useStore()
+  const canVideo = useStore((s) => videoOn(s.site, s.user))
+  if (!canVideo || !video || studio || video.status === 'cancelled' || (video.finished && Date.now() / 1000 - video.finished > 600)) return null
+  const running = video.status === 'running' || video.status === 'queued'
+  return (
+    <button onClick={() => set({ studio: true })}
+      className="w-full flex items-center gap-3 rounded-xl border border-cyan-400/30 bg-cyan-400/5 px-3.5 py-2.5 text-left hover:bg-cyan-400/10">
+      {running ? <Loader2 size={18} className="animate-spin text-cyan-300 shrink-0" /> : <Clapperboard size={18} className="text-cyan-300 shrink-0" />}
+      <div className="min-w-0 flex-1">
+        <div className="text-sm text-white truncate">{running ? `Editing ${video.name} (${video.style})…` : video.status === 'done' ? `${video.name}: ${video.style} edit is ready` : `Video edit failed: ${video.error || ''}`}</div>
+        <div className="text-[11px] text-slate-400 truncate">{running ? video.step : 'Open Video Studio to watch and change it'}</div>
+      </div>
+    </button>
+  )
+}
+
+// ── title bar ────────────────────────────────────────────────────────────────
+function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () => void }) {
+  const { connected, online, mode, pcAccess, pcLocked, set } = useStore()
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const brand = useStore((s) => s.site.brand)
+  const togglePc = async () => {
+    if (pcLocked) return toast('PC access is on permanently. It stays on until the app is uninstalled.')
+    if (useStore.getState().user?.role !== 'admin') return toast('Only an admin can give PC access.', false)
+    if (!confirm('Give full PC access? The assistant will be able to open apps, type, press keys and control this PC by voice. This stays on permanently until the app is uninstalled.')) return
+    try { await post('/api/settings', { pc_access: true }); set({ pcAccess: true, pcLocked: true }); toast('PC access granted', true) }
+    catch (e: any) { toast(String(e.message || e), false) }
+  }
+  const setMode = async (m: string) => {
+    set({ mode: m })
+    try { await post('/api/settings', { mode: m }); const s = await api('/api/status'); set({ online: s.online }) } catch {}
+  }
+  return (
+    <header className="drag flex items-center gap-2 sm:gap-2.5 px-3 sm:px-5 h-12 sm:h-[60px] shrink-0 border-b border-[var(--color-line)] bg-[#070c16]/85 backdrop-blur">
+      <button className="no-drag lg:hidden -ml-1 p-2 rounded-lg hover:bg-white/5 text-slate-200" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={20} /></button>
+      <Logo size={28} />
+      <div className="flex flex-col justify-center shrink-0 leading-none">
+        <span className="font-bold tracking-[0.12em] text-[15px] sm:text-[16px] text-white truncate">{brand}</span>
+        <span className="hidden lg:block text-[11px] text-slate-400 mt-1 tracking-wide">Personal AI Assistant</span>
+      </div>
+      <div className="flex-1" />
+      <span title={connected ? 'Connected to this PC' : 'Connecting…'}
+        className={`hidden xl:flex items-center gap-2 h-8 px-3 rounded-full text-[12.5px] font-medium ring-1 ${connected ? 'ring-emerald-400/25 bg-emerald-400/[0.07] text-emerald-200' : 'ring-amber-300/30 bg-amber-300/[0.07] text-amber-200'}`}>
+        <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-300 animate-pulse'}`} />{connected ? 'Connected' : 'Connecting…'}</span>
+      <span title={connected ? 'Connected' : 'Connecting…'} className={`xl:hidden w-2 h-2 rounded-full shrink-0 ${connected ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-300 animate-pulse'}`} />
+      {isAdmin && <><div className="no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
+        {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
+          <button key={m} onClick={() => setMode(m)}
+            className={`px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mode === m ? 'bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
+            {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
+          </button>
+        ))}
+      </div>
+      <motion.button whileTap={{ scale: 0.92 }} onClick={togglePc} title="PC Mode: let the assistant control this PC"
+        className={`no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
+          pcAccess ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-200' : 'border-[var(--color-line)] text-slate-400'}`}>
+        <MonitorCog size={15} /><span className="hidden min-[400px]:inline">{pcAccess ? 'PC Mode' : 'Grant PC access'}</span>
+        {pcLocked ? <Lock size={11} className="text-emerald-300/80" /> : <span className={`w-1.5 h-1.5 rounded-full ${pcAccess ? 'bg-emerald-400' : 'bg-slate-500'}`} />}
+      </motion.button>
+      <ScreenSwitch />
+      <MicSwitch />
+      <EmergencyStop /></>}
+      {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="no-drag hidden min-[360px]:inline">
+        {online ? <Wifi size={18} className="text-[#4aa8ff]" /> : <WifiOff size={18} className="text-slate-500" />}
+      </span>}
+      <button className="no-drag p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onSettings} title="Settings"><Settings size={18} /></button>
+      {desktop && (
+        <div className="no-drag flex ml-1 text-slate-400">
+          <button className="p-2 hover:bg-white/5 rounded" onClick={desktop.minimize}><Minus size={16} /></button>
+          <button className="p-2 hover:bg-white/5 rounded" onClick={desktop.maximize}><Maximize2 size={14} /></button>
+          <button className="p-2 hover:bg-rose-500/70 hover:text-white rounded" onClick={desktop.close}><X size={16} /></button>
+        </div>
+      )}
+    </header>
+  )
+}
+
+// ── sidebar (laptops and larger) ─────────────────────────────────────────────
+type NavProps = { onOpen: (t: string) => void; onApps: () => void; onAdmin: () => void }
+
+function useNav({ onOpen, onApps, onAdmin }: NavProps) {
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const canVideo = useStore((s) => videoOn(s.site, s.user))
+  const items: [any, string, () => void, boolean?][] = [
+    [MessageSquare, 'Chat', () => {}, true],
+    ...(isAdmin ? [[LayoutGrid, 'Apps', onApps]] as [any, string, () => void][] : []),  // the owner's PC apps
+    [Sparkles, 'Skills', () => onOpen('skills')], [Bot, 'Agents', () => onOpen('agents')],
+    ...(isAdmin ? [[Layers, 'Models', () => onOpen('apis')]] as [any, string, () => void][] : []),  // API keys: admin only
+    ...(canVideo ? [[Clapperboard, 'Video Studio', () => useStore.getState().set({ studio: true })]] as [any, string, () => void][] : []),
+    [Rocket, 'Autopilot', openAutopilot],
+    [AlarmClock, 'Tasks', () => onOpen('tasks')],
+    [Settings, 'Settings', () => onOpen('general')],
+    [Info, 'About', () => useStore.getState().set({ about: 'about' })],
+    ...(isAdmin ? [[Shield, 'Admin', onAdmin] as [any, string, () => void]] : []),
+  ]
+  return items
+}
+
+function Sidebar(p: NavProps) {
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const items = useNav(p)
+  return (
+    <aside className="hidden lg:flex flex-col w-[64px] xl:w-[210px] shrink-0 glass p-2 xl:p-3">
+      <nav className="flex flex-col gap-1">
+        {items.map(([Icon, label, fn, active]) => (
+          <button key={label} onClick={fn} title={label}
+            className={`flex items-center gap-3 h-11 rounded-xl px-0 xl:px-3.5 justify-center xl:justify-start text-[15px] transition ${
+              active ? 'bg-gradient-to-r from-[#2f8cff] to-[#1f6fe5] text-white shadow-[0_8px_20px_-10px_#2f8cff]' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
+            <Icon size={19} /><span className="hidden xl:inline">{label}</span>
+          </button>
+        ))}
+      </nav>
+      <div className="flex-1" />
+      <button onClick={() => { if (confirm('Sign out?')) signOut() }} title="Sign out"
+        className="flex items-center gap-3 h-10 rounded-xl xl:px-3.5 justify-center xl:justify-start text-[14px] text-slate-400 hover:bg-white/5 hover:text-white mb-2">
+        <LogOut size={17} /><span className="hidden xl:inline">Sign out</span>
+      </button>
+      {isAdmin ? <OwnerCard /> : <AccountCard onOpen={p.onOpen} />}
+    </aside>
+  )
+}
+
+/** Phones and small windows: the same sections in a slide-in menu. */
+function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const items = useNav(p)
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [onClose])
+  return (
+    <motion.div className="fixed inset-0 z-[60] bg-black/60 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
+      <motion.nav role="dialog" aria-label="Menu" onClick={(e) => e.stopPropagation()}
+        className="absolute inset-y-0 left-0 w-[min(84vw,300px)] bg-[#0a1220] border-r border-[var(--color-line)] flex flex-col pt-safe pb-safe"
+        initial={{ x: -320 }} animate={{ x: 0 }} exit={{ x: -320 }} transition={{ type: 'spring', stiffness: 380, damping: 36 }}>
+        <div className="flex items-center gap-2 px-4 h-14 border-b border-[var(--color-line)]">
+          <Logo size={24} /><span className="font-semibold tracking-[0.14em] text-white flex-1">{useStore.getState().site.brand}</span>
+          <button className="p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onClose} aria-label="Close menu"><X size={18} /></button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-2.5 flex flex-col gap-1">
+          {items.map(([Icon, label, fn, active]) => (
+            <button key={label} onClick={() => { onClose(); fn() }}
+              className={`flex items-center gap-3 min-h-12 rounded-xl px-3.5 text-[15px] text-left transition ${
+                active ? 'bg-gradient-to-r from-[#2f8cff] to-[#1f6fe5] text-white' : 'text-slate-200 hover:bg-white/5'}`}>
+              <Icon size={19} />{label}
+            </button>
+          ))}
+        </div>
+        <div className="p-2.5 border-t border-[var(--color-line)] grid gap-2">
+          {isAdmin ? <OwnerCard wide /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide />}
+          <button onClick={() => { if (confirm('Sign out?')) signOut() }}
+            className="flex items-center gap-3 min-h-11 rounded-xl px-3.5 text-[14px] text-slate-300 hover:bg-white/5"><LogOut size={17} />Sign out</button>
+        </div>
+      </motion.nav>
+    </motion.div>
+  )
+}
+
+/** A member's own account: their name, photo and role. Opens their profile settings. */
+function AccountCard({ onOpen, wide = false }: { onOpen: (t: string) => void; wide?: boolean }) {
+  const user = useStore((s) => s.user)
+  if (!user) return null
+  const name = `${user.first} ${user.last}`.trim()
+  return (
+    <button onClick={() => onOpen('general')} title={`${name}: your profile`}
+      className={`${wide ? 'card p-3' : 'xl:card xl:p-3'} flex items-center gap-3 ${wide ? '' : 'justify-center xl:justify-start'} text-left w-full hover:ring-1 hover:ring-[#2f8cff]/40 transition rounded-xl`}>
+      {user.photo_v
+        ? <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className="w-10 h-10 rounded-full object-cover ring-2 ring-[#2f8cff]/60 shrink-0" />
+        : <span className="w-10 h-10 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-sm font-semibold shrink-0">
+            {((user.first[0] || '') + (user.last[0] || '')).toUpperCase() || '?'}</span>}
+      <div className={`${wide ? 'block' : 'hidden xl:block'} min-w-0 flex-1`}>
+        <div className="text-sm font-semibold text-white truncate">{name}</div>
+        <div className="text-[11px] text-slate-400">Member</div>
+      </div>
+    </button>
+  )
+}
+
+/** The owner's card. Locked: only an admin can change it (Admin > Content). Tap it for the owner's profile. */
+function OwnerCard({ wide = false }: { wide?: boolean }) {
+  const { site, photo } = useBrand()
+  return (
+    <button onClick={() => useStore.getState().set({ about: 'profile' })} title={`${site.owner_name} (${site.owner_role}): view profile`}
+      className={`${wide ? 'card p-3' : 'xl:card xl:p-3 justify-center xl:justify-start'} flex items-center gap-3 text-left w-full hover:ring-1 hover:ring-[#facc15]/40 transition rounded-xl`}>
+      <img src={photo} alt="" draggable={false} className="w-10 h-10 rounded-full object-cover ring-2 ring-[#2f8cff]/60 shrink-0" />
+      <div className={`${wide ? 'block' : 'hidden xl:block'} min-w-0 flex-1`}>
+        <div className="text-sm font-semibold text-white truncate">{site.owner_name}</div>
+        <div className="text-[11px] text-slate-400 flex items-center gap-1"><ShieldCheck size={11} className="text-emerald-400" />{site.owner_role}</div>
+      </div>
+      <Lock size={13} className={`${wide ? 'block' : 'hidden xl:block'} text-slate-500`} />
+    </button>
+  )
+}
+
+/** About and the owner's profile popups (opened from the sidebar, the owner card, or Settings). */
+function AboutLayer() {
+  const { site, photo } = useBrand()
+  const { about, set } = useStore()
+  const close = () => set({ about: '' })
+  return (
+    <>
+      <AboutModal on={about === 'about'} close={close} brand={site.brand} name={site.owner_name} photo={photo}
+        onProfile={() => set({ about: 'profile' })} />
+      <ProfileModal on={about === 'profile'} close={close} name={site.owner_name} photo={photo} />
+    </>
+  )
+}
+
+// ── home (tablets and larger) ────────────────────────────────────────────────
+function Greeting({ small = false }: { small?: boolean }) {
+  const [, tick] = useState(0)
+  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 60_000); return () => clearInterval(t) }, [])
+  const user = useStore((s) => s.user)
+  const tagline = useStore((s) => s.site.tagline)
+  return (
+    <div className="flex items-center gap-3 min-w-0">
+      <div className="relative shrink-0">
+        <Avatar className={`${small ? 'w-10 h-10 text-sm' : 'w-12 h-12 lg:w-14 lg:h-14 text-base'} ring-2 ring-[#2f8cff]/50`} />
+        <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-400 ring-2 ring-[#0b1220]" />
+      </div>
+      <div className="min-w-0">
+        <div className={`${small ? 'text-base' : 'text-lg lg:text-xl'} font-semibold text-white truncate`}>{greeting()}, <span className="text-[#4aa8ff]">{user?.first || ''}</span></div>
+        <div className="text-[13px] text-slate-400 truncate">{tagline}</div>
+      </div>
+    </div>
+  )
+}
+
+function useClock(ms = 15_000) {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), ms); return () => clearInterval(t) }, [ms])
+  return now
+}
+
+const WX_ICON = (code: number | undefined, day: boolean) =>
+  code == null ? Cloud : code === 0 ? (day ? Sun : Moon) : code <= 2 ? (day ? CloudSun : CloudMoon) : code === 3 ? Cloud
+    : code <= 48 ? CloudFog : code <= 67 || (code >= 80 && code <= 82) ? CloudRain : code <= 86 ? CloudSnow : CloudLightning
+
+function HeroChip({ icon: Icon, children, onClick, title }: { icon: any; children: any; onClick?: () => void; title?: string }) {
+  const C: any = onClick ? 'button' : 'div'
+  return (
+    <C onClick={onClick} title={title}
+      className={`flex items-center gap-2 h-9 px-3 rounded-lg bg-[#0b0f17]/60 ring-1 ring-white/12 text-[13px] text-slate-100 whitespace-nowrap ${onClick ? 'hover:bg-[#0b0f17]/80 hover:ring-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] transition-colors duration-150' : ''}`}>
+      <Icon size={17} className="text-white/85 shrink-0" />{children}
+    </C>
+  )
+}
+
+/** Weather for the city the user picked (kept on this device). */
+function WeatherChip() {
+  const [city, setCity] = useState(() => localStorage.getItem('fulato.city') || '')
+  const [wx, setWx] = useState<{ place: string; temp: number; sky: string; code: number; is_day: boolean } | null>(null)
+  const online = useStore((s) => s.online)
+  useEffect(() => {
+    if (!city || !online) return setWx(null)
+    const load = () => api('/api/weather?city=' + encodeURIComponent(city)).then(setWx).catch(() => setWx(null))
+    load()
+    const t = setInterval(load, 15 * 60_000)
+    return () => clearInterval(t)
+  }, [city, online])
+  const pick = () => {
+    const c = prompt('Your city for the weather (for example London or Dhaka):', city)
+    if (c == null) return
+    localStorage.setItem('fulato.city', c.trim()); setCity(c.trim())
+  }
+  if (!city) return <HeroChip icon={MapPin} onClick={pick} title="Show the weather for your city">Add your city</HeroChip>
+  if (!wx) return <HeroChip icon={Cloud} onClick={pick} title="Change city">{online ? city : 'Weather offline'}</HeroChip>
+  return (
+    <HeroChip icon={WX_ICON(wx.code, wx.is_day)} onClick={pick} title="Change city">
+      <span className="font-medium">{wx.place}</span><span className="text-white/90 font-semibold">{wx.temp}°C</span>
+      <span className="hidden 2xl:inline text-white/75">{wx.sky}</span>
+    </HeroChip>
+  )
+}
+
+/** The greeting over a sky that follows the time of day. */
+function Hero() {
+  const now = useClock()
+  const user = useStore((s) => s.user)
+  const site = useStore((s) => s.site)
+  const forced = new URLSearchParams(location.search).get('sky') as any  // ?sky=morning to preview a scene
+  const phase = ['morning', 'noon', 'afternoon', 'evening', 'night'].includes(forced) ? forced : phaseOf(now.getHours() + now.getMinutes() / 60)
+  return (
+    <div className="relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[196px] lg:min-h-[240px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
+      <AnimatePresence initial={false}>
+        <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 1 }}>
+          <Scenery phase={phase} className="saturate-[.8]" />
+        </motion.div>
+      </AnimatePresence>
+      <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(8,11,17,.78)_0%,rgba(8,11,17,.5)_45%,rgba(8,11,17,.18)_75%)]" />
+      <div className="relative h-full flex flex-col justify-between gap-5 p-5 lg:p-7">
+        <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
+          <div className="mb-3"><StatusPill /></div>
+          <h1 className="text-[32px] lg:text-[42px] 2xl:text-[48px] font-semibold tracking-[-0.025em] text-white leading-[1.06] drop-shadow-[0_2px_10px_rgba(0,0,0,.3)]">
+            {greeting(now)}, {user?.first || 'there'}.
+          </h1>
+          <p dir="auto" className="bn mt-2 text-[15px] lg:text-[17px] text-slate-200/90">{site.headline || 'What would you like to work on today?'}</p>
+        </motion.div>
+        <div className="flex flex-wrap gap-2">
+          <WeatherChip />
+          <HeroChip icon={CalendarDays}>{now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</HeroChip>
+          <HeroChip icon={Clock}>{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</HeroChip>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** The next few reminders, alarms and jobs, with a link to all of them. */
+function TodayTasks({ onOpen }: { onOpen: (t: string) => void }) {
+  const [items, setItems] = useState<{ id: string; text: string; at: number; kind: string }[] | null>(null)
+  const connected = useStore((s) => s.connected)
+  useEffect(() => {
+    if (!connected) return
+    const load = () => api('/api/schedule').then((r) => setItems((r.items || []).filter((i: any) => i.status === 'waiting').slice(0, 4))).catch(() => {})
+    load()
+    const t = setInterval(load, 30_000)
+    return () => clearInterval(t)
+  }, [connected])
+  const label = (at: number) => {
+    const d = new Date(at * 1000), now = new Date()
+    const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5)
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    return days === 0 ? time : days === 1 ? `Tomorrow, ${time}` : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  }
+  return (
+    <div className="card !rounded-2xl p-4 min-w-0 flex flex-col">
+      <div className="flex items-center gap-2">
+        <h3 className="text-[15px] font-semibold text-white flex-1">Upcoming</h3>
+        <button onClick={() => onOpen('tasks')} className="text-[13px] text-[#6cb6ff] hover:text-white inline-flex items-center gap-0.5 transition">View all<ChevronRight size={14} /></button>
+      </div>
+      <div className="mt-3 flex-1 flex flex-col gap-1">
+        {items === null ? <div className="h-16 rounded-lg bg-white/[0.03] animate-pulse" />
+          : !items.length ? <p className="text-[13px] text-slate-400 leading-relaxed">Nothing scheduled. Try “Remind me at 6 PM to call Sam.”</p>
+          : items.map((i) => (
+            <div key={i.id} className="flex items-center gap-3 h-9 px-2 -mx-2 rounded-lg hover:bg-white/[0.03]">
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${i.kind === 'alarm' ? 'bg-amber-300' : i.kind === 'task' ? 'bg-violet-400' : 'bg-[#4aa8ff]'}`} />
+              <span dir="auto" className="bn text-[13.5px] text-slate-100 truncate flex-1 leading-normal">{i.text || 'Alarm'}</span>
+              <span className="text-[12px] text-slate-400 shrink-0 tabular-nums">{label(i.at)}</span>
+            </div>
+          ))}
+      </div>
+    </div>
+  )
+}
+
+function Home({ onApps, onOpen }: { onApps: () => void; onOpen: (t: string) => void }) {
+  return (
+    <section className="glass min-h-0 flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3.5 lg:p-5 flex flex-col gap-3.5 lg:gap-4">
+        <Hero />
+        <Announcement />
+        <TaskCards onApps={onApps} className="grid grid-cols-2 xl:grid-cols-3 gap-2.5 lg:gap-3 shrink-0" />
+        <div className="grid xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-3 shrink-0">
+          <SystemStatus />
+          <TodayTasks onOpen={onOpen} />
+        </div>
+      </div>
+      <div className="shrink-0 border-t border-[var(--color-line)] bg-[#0c1119]/90 p-3 lg:px-5 lg:py-3.5 flex flex-col gap-2.5">
+        <ActionStrip />
+        <div className="rounded-xl bg-[#0a0e15] ring-1 ring-white/10 focus-within:ring-[#5b9dff]/60 transition-shadow duration-150"><Composer big /></div>
+      </div>
+    </section>
+  )
+}
+
+/** Small, honest status: idle, listening, processing, speaking, muted, offline or error. Moves only while active. */
+function StatusPill() {
+  const { state, connected, mic, listenUntil } = useStore()
+  useClock(1000)  // re-check when a listening window ends
+  const [born] = useState(Date.now())  // the first seconds after opening are "connecting", not "offline"
+  const s = !connected ? (Date.now() - born < 10000 ? 'connecting' : 'offline') : state === 'error' ? 'error' : state === 'listening' && listenUntil > Date.now() ? 'listening'
+    : state === 'thinking' ? 'processing' : state === 'speaking' ? 'speaking' : state === 'starting' ? 'starting' : mic === false ? 'muted' : 'idle'
+  const look: Record<string, [string, string]> = {
+    idle: ['Ready', 'bg-emerald-400'], listening: ['Listening', 'bg-emerald-400'], processing: ['Processing', 'bg-[#5b9dff]'],
+    speaking: ['Speaking', 'bg-sky-300'], starting: ['Starting', 'bg-amber-300'], muted: ['Mic off', 'bg-slate-400'],
+    offline: ['Offline', 'bg-slate-500'], connecting: ['Connecting', 'bg-amber-300'], error: ['Error', 'bg-rose-400'],
+  }
+  const [label, dot] = look[s]
+  const live = s === 'listening' || s === 'processing' || s === 'speaking'
+  return (
+    <span role="status" aria-live="polite" className="inline-flex items-center gap-2 h-7 px-2.5 rounded-full bg-[#0b0f17]/70 ring-1 ring-white/12 text-[12px] font-medium text-slate-200 whitespace-nowrap">
+      <span className="relative flex w-2 h-2">
+        {live && <span className={`absolute inset-0 rounded-full ${dot} opacity-60 motion-safe:animate-ping`} />}
+        <span className={`relative w-2 h-2 rounded-full ${dot}`} />
+      </span>
+      {label}
+    </span>
+  )
+}
+
+/** Live "is it on?" indicator: rings that move with the assistant's state. */
+export function Presence({ size = 88, bare = false }: { size?: number; bare?: boolean }) {
+  const { state, connected, online } = useStore()
+  const s = connected ? state : 'offline'
+  const off = s === 'offline' || s === 'error'
+  const speed = s === 'thinking' ? 2.2 : s === 'listening' || s === 'speaking' ? 5 : 14
+  const tone = off ? '#64748b' : s === 'listening' ? '#34d399' : s === 'speaking' ? '#38bdf8' : '#2f8cff'
+  return (
+    <div className={`flex flex-col items-center ${bare ? 'gap-1' : 'gap-2'}`}>
+      <div className="relative" style={{ width: size, height: size }}>
+        {(s === 'listening' || s === 'speaking') && [0, 0.7].map((d) => (
+          <motion.span key={d} className="absolute inset-0 rounded-full border" style={{ borderColor: tone }}
+            animate={{ scale: [1, 1.45], opacity: [0.55, 0] }} transition={{ duration: 1.4, repeat: Infinity, delay: d, ease: 'easeOut' }} />
+        ))}
+        <motion.svg viewBox="0 0 100 100" className="absolute inset-0" animate={{ rotate: 360 }} transition={{ duration: speed, repeat: Infinity, ease: 'linear' }}>
+          <circle cx="50" cy="50" r="46" fill="none" stroke={tone} strokeOpacity=".25" strokeWidth="1.2" strokeDasharray="2 5" />
+          <circle cx="50" cy="50" r="46" fill="none" stroke={tone} strokeWidth="2.4" strokeLinecap="round" strokeDasharray="60 229" />
+        </motion.svg>
+        <motion.svg viewBox="0 0 100 100" className="absolute inset-0" animate={{ rotate: -360 }} transition={{ duration: speed * 1.6, repeat: Infinity, ease: 'linear' }}>
+          <circle cx="50" cy="50" r="37" fill="none" stroke={tone} strokeOpacity=".7" strokeWidth="1.6" strokeLinecap="round" strokeDasharray="34 199" />
+        </motion.svg>
+        <motion.div className="absolute inset-[24%] rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-white/10"
+          animate={{ boxShadow: off ? '0 0 0 0 rgba(0,0,0,0)' : [`0 0 14px 0 ${tone}55`, `0 0 30px 4px ${tone}88`, `0 0 14px 0 ${tone}55`] }}
+          transition={{ duration: s === 'speaking' ? 0.8 : 2.6, repeat: Infinity }}>
+          <Logo size={Math.round(size * 0.34)} className={off ? 'grayscale opacity-60' : ''} />
+        </motion.div>
+      </div>
+      {bare ? <span className="text-[11px] leading-none" style={{ color: off ? '#94a3b8' : tone }}>{STATE_LABEL[s] || s}</span> : <div className="flex items-center gap-2 text-[12px] px-3 py-1 rounded-full border border-[var(--color-line)] bg-black/20">
+        <span className={`w-1.5 h-1.5 rounded-full ${off ? 'bg-slate-500' : 'bg-emerald-400 animate-pulse'}`} />
+        <span className="text-slate-200">{off ? 'Offline' : online ? 'Online' : 'Offline mode'}</span>
+        <span className="text-slate-500">·</span>
+        <span style={{ color: off ? '#94a3b8' : tone }}>{STATE_LABEL[s] || s}</span>
+      </div>}
+    </div>
+  )
+}
+
+const TASK_LOOK: [any, string][] = [
+  [PenLine, '#4aa8ff'], [FileText, '#f87171'], [Film, '#a78bfa'], [Code2, '#fb923c'], [Search, '#38bdf8'], [Plug, '#34d399'],
+  [ImageIcon, '#f472b6'], [Sparkles, '#facc15'],
+]
+const DEFAULT_TASKS = [
+  { label: 'Write & Create', short: 'Write', prompt: 'Write a ' },
+  { label: 'PDF & Documents', short: 'PDF & Docs', prompt: 'Fix this PDF: ' },
+  { label: 'Edit Video', short: 'Edit Video', prompt: 'Edit my video: ' },
+  { label: 'Code & Develop', short: 'Code', prompt: 'Help me build ' },
+  { label: 'Research & Search', short: 'Research', prompt: 'Search the web for ' },
+  { label: 'Apps & Connect', short: 'Apps', prompt: '' },
+]
+
+function describe(t: string, apps: boolean) {
+  return apps ? 'Open and control your PC apps'
+    : /pdf|doc/i.test(t) ? 'Read, summarize and fix files'
+    : /code|develop|build/i.test(t) ? 'Generate, fix and explain code'
+    : /research|search/i.test(t) ? 'Up-to-date answers with sources'
+    : /video/i.test(t) ? 'Cut, caption and polish videos'
+    : /write|creat|draft/i.test(t) ? 'Draft, rewrite or improve text'
+    : 'Ask in your own words'
+}
+
+/** Which work environment a Home card opens (the cards' text comes from the admin, so match by meaning). */
+function envFor(t: { label: string; prompt: string; apps: boolean; image: boolean }, admin: boolean): WsId | null {
+  const s = `${t.label} ${t.prompt}`
+  if (t.image || /image|picture|photo|visual/i.test(t.label)) return 'visual'
+  if (t.apps) return admin ? 'apps' : null
+  if (/video/i.test(s)) return null  // Video Studio keeps its own screen
+  if (/pdf|doc|file/i.test(s)) return 'docs'
+  if (/code|develop|program|build/i.test(s)) return admin ? 'code' : null
+  if (/research|search|news/i.test(s)) return 'research'
+  if (/writ|creat|draft|email/i.test(s)) return 'write'
+  return null
+}
+
+function TaskCards({ onApps, className = '' }: { onApps: () => void; className?: string }) {
+  const draft = (t: string) => useStore.getState().set({ draft: { text: t, n: Date.now() } })
+  const list = useStore((s) => s.site.tasks)
+  const canVideo = useStore((s) => videoOn(s.site, s.user))
+  const isAdmin = useStore((s) => s.user?.role === 'admin')  // the Apps card opens the owner's PC apps
+  const base = (list.length ? list : DEFAULT_TASKS).filter((t) => (canVideo || !/video/i.test(t.label + t.prompt)) && (isAdmin || !!t.prompt.trim()))
+  const tasks = [...base.map((t, i) => {
+    const apps = !t.prompt.trim()
+    const [icon, color] = apps ? [Plug, '#34d399'] : TASK_LOOK[i % TASK_LOOK.length]
+    return { ...t, icon, color, apps, image: false, desc: describe(t.label + ' ' + t.prompt, apps) }
+  }), ...(base.some((t) => /image|picture|photo/i.test(t.label)) ? [] : [
+    { label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#f472b6', apps: false, image: true, desc: 'Upload a picture and ask about it' }])]
+  return (
+    <div className={className}>
+      {tasks.map((t) => (
+        <button key={t.label} className="card group flex items-center gap-3 p-3 lg:p-3.5 text-left min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff]"
+          onClick={() => { const w = envFor(t, isAdmin); return w ? openWorkspace(w) : draft(t.prompt) }}>
+          <span className="w-10 h-10 rounded-lg grid place-items-center shrink-0 bg-white/[0.05] ring-1 ring-white/10 text-slate-300 transition-colors duration-150 group-hover:text-[#8ab8ff] group-hover:ring-[#5b9dff]/40"><t.icon size={19} /></span>
+          <span className="min-w-0">
+            <span className="block text-[14.5px] font-semibold text-slate-50 truncate">{t.label}</span>
+            <span className="block text-[12.5px] text-slate-400 truncate mt-0.5">{t.desc}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// ── phone ────────────────────────────────────────────────────────────────────
+function PhoneHeader() {
+  return (
+    <div className="flex items-center justify-between gap-2 px-1 shrink-0">
+      <Greeting small />
+      <StatusPill />
+    </div>
+  )
+}
+
+// ── conversation ─────────────────────────────────────────────────────────────
+function when(t: number) {
+  if (!t) return ''
+  const d = new Date(t < 1e12 ? t * 1000 : t)
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
+  const { msgs, partial } = useStore()
+  const site = useStore((s) => s.site)
+  const end = useRef<HTMLDivElement>(null)
+  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs.length, partial.length > 0])
+  return (
+    <section className="glass flex flex-col flex-1 min-h-0">
+      <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--color-line)] shrink-0">
+        <MessageSquare size={17} className="text-slate-300" />
+        <span className="font-semibold text-white text-[15px]">Conversation</span>
+        <div className="flex-1" />
+        {msgs.length > 0 && <span className="text-[11px] text-slate-500">{msgs.length} messages</span>}
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3 sm:p-4 space-y-4">
+        {msgs.length === 0 && (wide ? (
+          <div className="h-full grid place-items-center text-center text-sm text-slate-500 px-6">
+            <div><Logo size={40} className="mx-auto mb-3 opacity-80" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-4 py-2">
+            <Announcement />
+            <Headline text={site.headline} className="bn text-[24px] font-bold text-white text-center leading-tight" />
+            <TaskCards onApps={onApps} className="grid grid-cols-2 gap-2" />
+          </div>
+        ))}
+        <VideoNotice />
+        {msgs.map((m, i) => {
+          const me = m.type === 'user'
+          return (
+            <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex gap-2.5 ${me ? 'flex-row-reverse' : ''}`}>
+              {me ? <Avatar className="w-8 h-8 text-[11px] shrink-0 mt-0.5" />
+                : <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>}
+              <div className={`min-w-0 max-w-[82%] flex flex-col ${me ? 'items-end' : 'items-start'}`}>
+                <div dir="auto" className={`bn rounded-2xl px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words select-text ${
+                  me ? 'bg-[#1a2436] border border-white/10 text-slate-100 rounded-tr-md' : 'bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white rounded-tl-md'}`}>
+                  {m.thumbs && m.thumbs.length > 0 && (
+                    <div className="flex gap-1.5 mb-1.5 flex-wrap">{m.thumbs.map((t, j) => <img key={j} src={t} className="max-h-40 max-w-full rounded-lg" />)}</div>
+                  )}
+                  {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-200/80 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
+                  <Linked text={m.text} />
+                </div>
+                <span className="text-[10px] text-slate-500 mt-1 px-1">{when(m.t)}{!me && m.model ? ` · ${m.model.replace(/^api:[^/]+\//, '')}` : ''}</span>
+              </div>
+            </motion.div>
+          )
+        })}
+        {partial && (
+          <div className="flex gap-2.5">
+            <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>
+            <div dir="auto" className="bn max-w-[82%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white">
+              {partial}<span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
+            </div>
+          </div>
+        )}
+        <div ref={end} />
+      </div>
+      {!wide && (
+        <div className="border-t border-[var(--color-line)] p-2 space-y-2">
+          <ActionStrip />
+          <Composer />
+        </div>
+      )}
+    </section>
+  )
+}
+
+// ── composer ─────────────────────────────────────────────────────────────────
+function play(b64?: string | null) {
+  if (!b64) return
+  new Audio('data:audio/wav;base64,' + b64).play().catch(() => {})
+}
+
+/** Shrink a picture to at most 1280 px and return it as base64 JPEG (keeps uploads fast on Wi-Fi). */
+function shrink(file: File): Promise<string> {
+  return new Promise((res, rej) => {
+    const img = new Image()
+    img.onload = () => {
+      const k = Math.min(1, 1280 / Math.max(img.width, img.height))
+      const c = document.createElement('canvas')
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k)
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+      URL.revokeObjectURL(img.src)
+      res(c.toDataURL('image/jpeg', 0.85))
+    }
+    img.onerror = () => rej(new Error('Not a picture'))
+    img.src = URL.createObjectURL(file)
+  })
+}
+
+function Composer({ big = false }: { big?: boolean }) {
+  const { local, state, set, listenUntil, mic: micOn, draft } = useStore()
+  const [text, setText] = useState('')
+  const [pics, setPics] = useState<string[]>([])
+  const [rec, setRec] = useState<MediaRecorder | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [drag, setDrag] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const listening = local && listenUntil > Date.now()
+
+  useEffect(() => { if (draft.n) { setText(draft.text); setTimeout(() => inputRef.current?.focus(), 30) } }, [draft.n])
+  useEffect(() => {
+    const pickPicture = () => fileRef.current?.click()
+    window.addEventListener('fulato:attach', pickPicture)
+    return () => window.removeEventListener('fulato:attach', pickPicture)
+  }, [])
+  useEffect(() => {
+    if (!listenUntil) return
+    const h = setTimeout(() => set({ listenUntil: 0 }), Math.max(0, listenUntil - Date.now()))
+    return () => clearTimeout(h)
+  }, [listenUntil])
+  useEffect(() => { if (state === 'thinking' || state === 'speaking') set({ listenUntil: 0 }) }, [state])
+
+  const addFiles = async (files: FileList | File[] | null) => {
+    const list = Array.from(files || []).filter((f) => f.type.startsWith('image/')).slice(0, 4 - pics.length)
+    if (!list.length) return toast('Only pictures can be attached for now', false)
+    try { const out = await Promise.all(list.map(shrink)); setPics((p) => [...p, ...out].slice(0, 4)) }
+    catch (e: any) { toast(String(e.message || e), false) }
+  }
+
+  const send = async () => {
+    const t = text.trim()
+    if (!t && !pics.length) return
+    const images = pics
+    setText(''); setPics([])
+    setBusy(true)
+    if (images.length) set({ thumbs: images })
+    const model = chatModel()
+    try { const r = await post('/api/command', { text: t, speak: true, images, model }); play(r.audio) }
+    catch (e: any) { toast(String(e.message || e) + (model !== 'auto' ? ' Pick Auto in the model menu to use the best available model.' : ''), false); if (t) setText(t) }
+    finally { setBusy(false) }
+  }
+
+  // Mic button = dictation: what you say is typed into the box; nothing is sent until you press Enter / Send.
+  const listenOnPc = async () => {
+    try {
+      await post('/api/listen', {})
+      set({ listenUntil: Date.now() + 12000 })
+      toast(micOn ? 'Listening on the PC… speak now' : 'PC microphone is off', micOn)
+    } catch (e: any) { toast(String(e.message || e), false) }
+  }
+  const mic = async () => {
+    if (listening) { set({ listenUntil: 0 }); return }
+    if (rec) { rec.stop(); return }
+    let stream: MediaStream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+    } catch {
+      if (local && useStore.getState().user?.role === 'admin') return listenOnPc()  // no browser microphone here: let the PC microphone listen instead
+      return toast('Microphone permission denied', false)
+    }
+    const r = new MediaRecorder(stream)
+    const chunks: Blob[] = []
+    r.ondataavailable = (e) => chunks.push(e.data)
+    r.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop())
+      setRec(null)
+      setBusy(true)
+      const type = r.mimeType || 'audio/webm'
+      const fd = new FormData()
+      fd.append('file', new Blob(chunks, { type }), 'voice.' + (type.includes('mp4') ? 'mp4' : type.includes('ogg') ? 'ogg' : 'webm'))
+      try {
+        const res = await api('/api/transcribe', { method: 'POST', body: fd })
+        if (res.text) {
+          setText((old) => (old.trim() ? old.trimEnd() + ' ' : '') + res.text)
+          setTimeout(() => inputRef.current?.focus(), 30)
+        } else toast(res.error || 'I did not catch that. Try again a little closer to the mic.', false)
+      } catch (e: any) { toast(String(e.message || e), false) }
+      finally { setBusy(false) }
+    }
+    r.start()
+    setRec(r)
+    toast('Listening… tap the mic again when you finish')
+  }
+
+  const speaking = state === 'speaking'
+  const active = rec || listening
+  const h = big ? 'h-11 w-11' : 'h-10 w-10'
+  return (
+    <div className={`rounded-2xl ${drag ? 'bg-[#2f8cff]/10' : ''}`}
+      onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
+      onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
+      {pics.length > 0 && (
+        <div className="flex gap-2 px-3 pt-3 flex-wrap">
+          {pics.map((p, i) => (
+            <div key={i} className="relative shrink-0">
+              <img src={p} className="h-14 w-14 object-cover rounded-lg border border-[#2f8cff]/40" />
+              <button className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black/80 border border-white/20 grid place-items-center"
+                onClick={() => setPics((x) => x.filter((_, j) => j !== i))} title="Remove"><X size={12} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className={`flex items-center gap-1.5 ${big ? 'p-2.5 pl-3' : 'p-1'}`}>
+        <button className={`${h} shrink-0 rounded-full grid place-items-center text-slate-400 hover:text-white hover:bg-white/5`}
+          onClick={() => fileRef.current?.click()} title="Attach a picture"><Paperclip size={19} /></button>
+        <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+        <input ref={inputRef} className={`bn min-w-0 flex-1 bg-transparent outline-none text-slate-100 placeholder:text-slate-500 ${big ? 'text-[16px] px-1' : 'text-[15px]'}`}
+          placeholder={pics.length ? 'Ask about the picture…' : 'Type your message here…'} value={text}
+          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()}
+          onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files) } }} />
+        <ModelPicker compact={!big} />
+        <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec}
+          title={rec ? 'Stop: your words go into the box' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec ? 'Stop recording' : 'Speak to type'}
+          className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
+            rec ? 'bg-rose-500/25 text-rose-100' : listening ? 'bg-emerald-400/20 text-emerald-200' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
+          {active && [0, 0.6].map((d) => (
+            <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec ? 'border-rose-400' : 'border-emerald-300'}`}
+              animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
+          ))}
+          {rec ? <MicOff size={19} /> : <Mic size={19} />}
+        </motion.button>
+        {speaking ? (
+          <button className={`${h} shrink-0 rounded-full grid place-items-center btn-primary`} onClick={() => post('/api/stop', {})} title="Stop speaking"><Square size={16} /></button>
+        ) : (
+          <motion.button whileTap={{ scale: 0.88 }} className={`${h} shrink-0 rounded-full grid place-items-center btn-primary disabled:opacity-40`}
+            onClick={send} disabled={busy || (!text.trim() && !pics.length)} title="Send">
+            {busy ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} className="-ml-0.5" />}
+          </motion.button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ── system meters ────────────────────────────────────────────────────────────
+function useStatsPolling() {
+  const { set, connected } = useStore()
+  useEffect(() => {
+    if (!connected) return
+    const tick = () => api('/api/stats').then((s) => set({ stats: s })).catch(() => {})
+    tick()
+    const t = setInterval(tick, 3000)
+    return () => clearInterval(t)
+  }, [connected])
+}
+
+function SystemStatus() {
+  const stats = useStore((s) => s.stats)
+  const items: [string, number | undefined, string, any][] = [
+    ['CPU', stats.cpu, '#3b93ff', Cpu], ['RAM', stats.ram, '#22c55e', MemoryStick],
+    ['GPU', stats.gpu, '#a855f7', MonitorSmartphone], ['VRAM', stats.vram, '#f59e0b', Layers],
+  ]
+  const peak = Math.max(...items.map(([, v]) => v ?? 0))
+  const [tag, tone] = stats.cpu == null ? ['Checking', 'text-slate-300 bg-white/5 ring-white/10']
+    : peak >= 92 ? ['Under load', 'text-rose-200 bg-rose-500/10 ring-rose-400/30']
+    : peak >= 80 ? ['Busy', 'text-amber-200 bg-amber-400/10 ring-amber-300/30'] : ['Healthy', 'text-emerald-200 bg-emerald-400/10 ring-emerald-400/30']
+  return (
+    <div className="card !rounded-2xl p-4 min-w-0">
+      <div className="flex items-center gap-2.5">
+        <Activity size={16} className="text-slate-400" />
+        <h3 className="text-[15px] font-semibold text-white">System status</h3>
+        <span className={`text-[11.5px] font-medium px-2 py-0.5 rounded-full ring-1 ${tone}`}>{tag}</span>
+      </div>
+      <div className="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
+        {items.map(([k, v, c, Icon]) => (
+          <div key={k} className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[12px]"><Icon size={13} className="text-slate-500" /><span className="text-slate-400 flex-1">{k}</span>
+              <span className="text-white font-semibold tabular-nums">{v == null ? '—' : Math.round(v) + '%'}</span></div>
+            <div className="h-1.5 mt-2 rounded-full bg-white/[0.07] overflow-hidden"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, v ?? 0)}%`, background: c }} /></div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function MiniStats() {
+  const stats = useStore((s) => s.stats)
+  const items: [string, number | undefined, string, any][] = [
+    ['CPU', stats.cpu, '#2f8cff', Cpu], ['RAM', stats.ram, '#22c55e', MemoryStick],
+    ['GPU', stats.gpu, '#a855f7', MonitorSmartphone], ['VRAM', stats.vram, '#f59e0b', Layers],
+  ]
+  return (
+    <div className="mid-only grid grid-cols-2 lg:grid-cols-4 gap-2 lg:gap-2.5">
+      {items.map(([k, v, c, Icon]) => (
+        <div key={k} className="card px-3 py-2.5 flex items-center gap-2.5 min-w-0">
+          <Icon size={18} className="text-slate-400 shrink-0" />
+          <div className="flex-1 min-w-0">
+            <div className="flex justify-between text-[12px]"><span className="text-slate-300">{k}</span><span className="text-white font-semibold">{v == null ? '—' : Math.round(v) + '%'}</span></div>
+            <div className="h-1.5 mt-1.5 rounded-full bg-white/10 overflow-hidden"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, v ?? 0)}%`, background: c }} /></div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// ── quick controls ───────────────────────────────────────────────────────────
+type ActionDef = { id: string; icon: any; label: string; name: string; args: Record<string, unknown> }
+const ACTIONS: ActionDef[] = [
+  { id: 'play', icon: <Play size={18} />, label: 'Play', name: 'media_control', args: { action: 'play_pause' } },
+  { id: 'next', icon: <SkipForward size={18} />, label: 'Next', name: 'media_control', args: { action: 'next' } },
+  { id: 'vdown', icon: <Volume1 size={18} />, label: 'Vol −', name: 'change_volume', args: { step: -10 } },
+  { id: 'vup', icon: <Volume2 size={18} />, label: 'Vol +', name: 'change_volume', args: { step: 10 } },
+  { id: 'mute', icon: <VolumeX size={18} />, label: 'Mute', name: 'toggle_mute', args: {} },
+  { id: 'lock', icon: <Lock size={18} />, label: 'Lock', name: 'lock_pc', args: {} },
+]
+
+function ActionButton({ a }: { a: ActionDef }) {
+  const audio = useStore((s) => s.audio)
+  const [phase, setPhase] = useState<'idle' | 'busy' | 'ok' | 'err'>('idle')
+  const run = async () => {
+    setPhase('busy')
+    try {
+      const r = await post('/api/action', { name: a.name, args: a.args })
+      if (r.audio) useStore.getState().set({ audio: r.audio })
+      toast(r.result || r.error || 'Done', !r.error)
+      setPhase(r.error ? 'err' : 'ok')
+    } catch (e: any) {
+      toast(String(e.message || e), false)
+      setPhase('err')
+    }
+    setTimeout(() => setPhase('idle'), 900)
+  }
+  const muted = a.id === 'mute' && audio?.muted
+  const label = a.id === 'mute' ? (muted ? 'Unmute' : 'Mute') : a.id === 'vup' && audio && !audio.muted ? `${audio.volume}%` : a.label
+  const icon = a.id === 'mute' ? (muted ? <VolumeX size={18} /> : <Volume2 size={18} />) : a.icon
+  return (
+    <motion.button whileTap={{ scale: 0.92 }} onClick={run} disabled={phase === 'busy'} title={a.id === 'vup' ? 'Volume up' : label}
+      className={`hud-btn hud-tile w-full ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
+      {phase === 'busy' ? <Loader2 size={18} className="animate-spin" /> : icon}
+      <span className="truncate max-w-full">{label}</span>
+    </motion.button>
+  )
+}
+
+function useAudioState() {
+  const { set, connected } = useStore()
+  useEffect(() => {
+    if (!connected) return
+    const tick = () => api('/api/audio').then((a) => set({ audio: a })).catch(() => {})
+    tick()
+    const t = setInterval(tick, 5000)
+    return () => clearInterval(t)
+  }, [connected])
+}
+
+function ActionStrip() {
+  const owner = useStore((s) => s.user?.role === 'admin')
+  if (!owner) return null  // these buttons control the owner's PC
+  return (
+    <div className="grid grid-cols-6 gap-1.5 lg:gap-2.5">
+      {ACTIONS.map((a) => <ActionButton key={a.id} a={a} />)}
+    </div>
+  )
+}
+
+// ── apps ─────────────────────────────────────────────────────────────────────
+const APPS: { name: string; color: string; letter: string; action: string; args: Record<string, string> }[] = [
+  { name: 'WhatsApp', color: '#25D366', letter: 'W', action: 'open_app', args: { name: 'WhatsApp' } },
+  { name: 'Facebook', color: '#1877F2', letter: 'f', action: 'open_website', args: { url: 'https://www.facebook.com' } },
+  { name: 'Messenger', color: '#7B61FF', letter: 'M', action: 'open_website', args: { url: 'https://www.messenger.com' } },
+  { name: 'Gmail', color: '#EA4335', letter: 'G', action: 'open_website', args: { url: 'https://mail.google.com' } },
+  { name: 'YouTube', color: '#FF0033', letter: '▶', action: 'open_website', args: { url: 'https://www.youtube.com' } },
+  { name: 'Telegram', color: '#26A5E4', letter: 'T', action: 'open_app', args: { name: 'Telegram' } },
+  { name: 'Chrome', color: '#FBBC04', letter: 'C', action: 'open_app', args: { name: 'Chrome' } },
+  { name: 'Files', color: '#F59E0B', letter: 'F', action: 'open_folder', args: { name: 'home' } },
+  { name: 'Downloads', color: '#38BDF8', letter: '↓', action: 'open_folder', args: { name: 'downloads' } },
+]
+
+/** Neutral app tile: one calm style for every app (the PC gives no real icons here). */
+function AppGlyph({ name, busy, big = false }: { name: string; busy: boolean; big?: boolean }) {
+  return (
+    <span className={`${big ? 'w-10 h-10 text-[15px]' : 'w-8 h-8 text-[13px]'} rounded-lg grid place-items-center shrink-0 bg-white/[0.06] ring-1 ring-white/10 text-slate-300 font-semibold`}>
+      {busy ? <Loader2 size={big ? 17 : 14} className="animate-spin" /> : (name.match(/[a-z0-9]/i)?.[0] || '•').toUpperCase()}
+    </span>
+  )
+}
+
+function AppsSheet({ onClose }: { onClose: () => void }) {
+  const [busy, setBusy] = useState('')
+  const [all, setAll] = useState<string[] | null>(null)
+  const [q, setQ] = useState('')
+  // A member never controls the PC: they get web shortcuts that open in their own browser.
+  const member = useStore((s) => s.user?.role !== 'admin')  // customers get web shortcuts in their own browser, never the owner's PC apps
+  useEffect(() => { if (!member) api('/api/apps').then((r) => setAll(r.apps)).catch(() => setAll([])); else setAll([]) }, [member])
+  const run = async (key: string, action: string, args: Record<string, string>) => {
+    if (member) { if (args.url) window.open(args.url, '_blank', 'noopener'); return }
+    setBusy(key)
+    try { const r = await post('/api/action', { name: action, args }); toast(r.result || r.error || 'Done', !r.error) }
+    catch (e: any) { toast(String(e.message || e), false) }
+    setBusy('')
+  }
+  const list = (all || []).filter((n) => n.toLowerCase().includes(q.trim().toLowerCase()))
+  const groups: [string, string[]][] = []
+  for (const n of list) {
+    const L = /[a-z]/i.test(n[0]) ? n[0].toUpperCase() : '#'
+    const g = groups.find((x) => x[0] === L)
+    g ? g[1].push(n) : groups.push([L, [n]])
+  }
+  return (
+    <motion.div className="fixed inset-0 z-50 grid place-items-end sm:place-items-center bg-black/55 p-0 sm:p-6" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
+      <motion.div role="dialog" aria-modal="true" aria-labelledby="apps-title"
+        className="w-full sm:max-w-2xl bg-[#10151f] ring-1 ring-white/10 rounded-t-2xl sm:rounded-2xl pb-safe h-[86dvh] sm:h-auto sm:max-h-[82vh] flex flex-col overflow-hidden shadow-[0_30px_80px_-20px_rgba(0,0,0,.8)]"
+        onClick={(e) => e.stopPropagation()} initial={{ y: 24, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 24, opacity: 0 }} transition={{ duration: 0.2 }}>
+        <div className="shrink-0 px-5 pt-4 pb-3 border-b border-white/[0.07]">
+          <div className="sm:hidden mx-auto mb-3 h-1 w-10 rounded-full bg-white/15" />
+          <div className="flex items-start gap-3">
+            <div className="flex-1 min-w-0">
+              <h2 id="apps-title" className="text-[18px] font-semibold text-white">Apps</h2>
+              <p className="text-[13px] text-slate-400 mt-0.5">{member ? 'Quick links. They open in your own browser.' : <>Open any app on {isNative ? 'the paired PC' : 'this PC'}, or just say “open CapCut”.</>}</p>
+            </div>
+            <button aria-label="Close" className="w-9 h-9 -mr-1.5 grid place-items-center rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff]" onClick={onClose}><X size={18} /></button>
+          </div>
+          {!member && <div className="mt-3 relative">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+            <input autoFocus type="search" name="app-search" autoComplete="off" spellCheck={false} aria-label="Search apps"
+              className="field !pl-9 !pr-9 h-10" placeholder={all ? `Search ${all.length} apps` : 'Loading apps…'} value={q} onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') { if (q) { e.stopPropagation(); setQ('') } else onClose() } }} />
+            {q && <button aria-label="Clear search" onClick={() => setQ('')} className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 grid place-items-center rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06]"><X size={14} /></button>}
+          </div>}
+          {all && q && <div className="mt-2 text-[12px] text-slate-500">{list.length} {list.length === 1 ? 'result' : 'results'}</div>}
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-3 sm:px-4 py-3">
+          {!q && (
+            <>
+              <div className="px-2 pb-1.5 text-[11.5px] font-medium text-slate-500">Favorites</div>
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 mb-3">
+                {APPS.filter((a) => !member || a.action === 'open_website').map((a) => (
+                  <button key={a.name} className="card flex flex-col items-center gap-2 py-3 px-1 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff]" onClick={() => run(a.name, a.action, a.args)}>
+                    <AppGlyph name={a.name} busy={busy === a.name} big />
+                    <span className="text-[12.5px] text-slate-200 text-center leading-tight break-words max-w-full">{a.name}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {all === null && <div className="py-8 grid place-items-center text-slate-500"><Loader2 className="animate-spin" /></div>}
+          {all && !list.length && <p className="text-sm text-slate-500 py-8 text-center">No app matches “{q}”. You can still ask for it by voice.</p>}
+          {groups.map(([L, names]) => (
+            <div key={L} className="mt-1.5">
+              <div className="sticky top-[-12px] z-10 bg-[#10151f] text-[11.5px] font-semibold text-slate-500 px-2 py-1.5">{L}</div>
+              <div className="grid sm:grid-cols-2 gap-0.5">
+                {names.map((n) => (
+                  <button key={n} onClick={() => run(n, 'open_app', { name: n })} title={n}
+                    className="flex items-center gap-3 px-2 py-2 rounded-lg hover:bg-white/[0.05] text-left min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] transition-colors duration-150">
+                    <AppGlyph name={n} busy={busy === n} />
+                    <span className="text-[13.5px] text-slate-200 leading-snug break-words min-w-0">{n}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+/** Short message that pops up after every button press. */
+function Toast() {
+  const t = useStore((s) => s.toast)
+  const [show, setShow] = useState(false)
+  useEffect(() => {
+    if (!t) return
+    setShow(true)
+    const h = setTimeout(() => setShow(false), 2600)
+    return () => clearTimeout(h)
+  }, [t?.t])
+  return (
+    <AnimatePresence>
+      {show && t && (
+        <motion.div key={t.t} initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}
+          className={`fixed top-16 left-1/2 -translate-x-1/2 z-[60] max-w-[90vw] px-4 py-2 rounded-xl border text-sm bn backdrop-blur-md ${
+            t.ok ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-100' : 'bg-rose-500/15 border-rose-400/50 text-rose-100'}`}>
+          {t.text}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
+}

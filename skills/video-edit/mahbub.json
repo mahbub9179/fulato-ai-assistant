@@ -1,0 +1,12 @@
+{
+  "title": "Video Edit",
+  "category": "video",
+  "size_gb": 3.3,
+  "requires": [
+    {"type": "command", "label": "FFmpeg (video engine)", "commands": ["ffmpeg", "ffprobe"], "size_mb": 200,
+     "install": "winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements"},
+    {"type": "pip", "label": "faster-whisper (speech to text)", "modules": ["faster_whisper"], "packages": ["faster-whisper"], "size_mb": 120},
+    {"type": "hf", "label": "Whisper large-v3 model (GPU)", "repo": "Systran/faster-whisper-large-v3",
+     "dest": "{ROOT}/models/stt/faster-whisper-large-v3", "size_mb": 3100}
+  ]
+}

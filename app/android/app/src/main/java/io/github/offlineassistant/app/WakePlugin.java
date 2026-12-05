@@ -1,0 +1,74 @@
+package io.github.offlineassistant.app;
+
+import android.Manifest;
+import android.content.Intent;
+import android.os.Build;
+
+import androidx.core.content.ContextCompat;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+
+/** JavaScript bridge: Wake.start({ base, token }), Wake.stop(), Wake.status(). */
+@CapacitorPlugin(name = "Wake", permissions = {
+        @Permission(alias = "microphone", strings = { Manifest.permission.RECORD_AUDIO }),
+        @Permission(alias = "notifications", strings = { "android.permission.POST_NOTIFICATIONS" }),
+})
+public class WakePlugin extends Plugin {
+
+    @PluginMethod
+    public void start(PluginCall call) {
+        boolean needNotes = Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED;
+        if (getPermissionState("microphone") != PermissionState.GRANTED || needNotes) {
+            String[] aliases = Build.VERSION.SDK_INT >= 33 ? new String[] { "microphone", "notifications" } : new String[] { "microphone" };
+            requestPermissionForAliases(aliases, call, "afterPermission");
+            return;
+        }
+        begin(call);
+    }
+
+    @PermissionCallback
+    private void afterPermission(PluginCall call) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            call.reject("Microphone permission is needed for hands-free listening");
+            return;
+        }
+        begin(call);
+    }
+
+    private void begin(PluginCall call) {
+        Intent i = new Intent(getContext(), WakeService.class)
+                .putExtra("base", call.getString("base", ""))
+                .putExtra("token", call.getString("token", ""))
+                .putExtra("session", call.getString("session", ""));
+        try {
+            ContextCompat.startForegroundService(getContext(), i);
+        } catch (Exception e) {
+            call.reject("Could not start listening: " + e.getMessage());
+            return;
+        }
+        JSObject r = new JSObject();
+        r.put("running", true);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        WakeService.prefs(getContext()).edit().putBoolean("enabled", false).apply();
+        getContext().stopService(new Intent(getContext(), WakeService.class));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void status(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("running", WakeService.running);
+        call.resolve(r);
+    }
+}

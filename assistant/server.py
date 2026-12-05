@@ -1,0 +1,1573 @@
+"""Local server for every client: the desktop app, a browser (http://localhost:8765) and the phone app.
+
+Requests from this PC need nothing extra. Requests from other devices (phones on the same Wi-Fi) must
+send the pair code shown in Settings, as the X-Token header or ?token=..."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import datetime
+import collections
+import json
+import re
+import secrets
+import subprocess
+import threading
+import time
+from pathlib import Path
+import urllib.parse
+
+import psutil
+from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import accounts, tools
+from .accounts import Problem
+from .config import DATA, ROOT
+from . import checks, devices, mcp_client, safety, secure
+
+LOCAL = {"127.0.0.1", "::1", "localhost"}
+UI_DIST = ROOT / "app" / "dist"
+
+
+class Hub:
+    """Connects the assistant (threads) with the web clients (asyncio)."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self.state = "starting"
+        self.status = "Starting..."
+        self.recent = collections.deque(maxlen=40)
+        self.clients: set[WebSocket] = set()
+        self.online: dict[WebSocket, str] = {}  # socket -> signed-in user id
+        self.admins: set[WebSocket] = set()
+        self.local_admins: set[WebSocket] = set()  # admins on this PC: the only ones who can approve actions
+        self.sessions: dict[WebSocket, str] = {}  # socket -> the sign-in session it was opened with
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    # Events that belong to one conversation. They only ever go to the account that is talking, never to everyone:
+    # streamed answer pieces ("partial") and the thinking/speaking state used to reach every signed-in account.
+    PRIVATE = {"user", "reply", "partial", "state", "video", "video_done", "studio"}
+
+    @staticmethod
+    def talker() -> str:
+        """The account the current conversation belongs to. The PC itself (voice, wake word, timers) is the owner's
+        admin account."""
+        uid = tools.who()["uid"]
+        if not uid:
+            try:
+                uid = next((u["id"] for u in accounts.users() if u.get("role") == "admin"), "")
+            except Exception:
+                uid = ""
+        return uid or "admin"
+
+    def emit(self, kind: str, to: str | None = None, **data) -> None:
+        """to: "admin" (every admin), "local_admin", a user id (only that account), or None (everyone).
+        Conversation events (PRIVATE) default to the account that is talking, never to everyone."""
+        if to is None and kind in self.PRIVATE:
+            to = self.talker()
+        ev = {"type": kind, "t": time.time(), **data, **({"to": to} if to else {})}
+        if kind == "state":
+            self.state = data.get("state", self.state)
+        elif kind == "status":
+            self.status = data.get("text", self.status)
+        elif kind in ("user", "reply"):
+            self.recent.append(ev)
+        if self.loop:
+            asyncio.run_coroutine_threadsafe(self._broadcast(ev), self.loop)
+
+    def may_see(self, ws, ev: dict) -> bool:
+        to = ev.get("to")
+        if to == "local_admin":
+            return ws in self.local_admins
+        return not to or (ws in self.admins if to == "admin" else self.online.get(ws) == to)
+
+    def drop(self, session: str | None = None, uid: str | None = None, code: int = 4403) -> None:
+        """Close live connections of a session that ended (sign-out) or of an account that was disabled or
+        deleted, so nothing more reaches a screen that is no longer signed in."""
+        socks = [ws for ws in list(self.clients) if (session and self.sessions.get(ws) == session)
+                 or (uid and self.online.get(ws) == uid)]
+        for ws in socks:
+            self.forget(ws)
+            if self.loop:
+                asyncio.run_coroutine_threadsafe(ws.close(code=code), self.loop)
+
+    def forget(self, ws) -> None:
+        self.clients.discard(ws)
+        self.online.pop(ws, None)
+        self.admins.discard(ws)
+        self.local_admins.discard(ws)
+        self.sessions.pop(ws, None)
+
+    def recent_for(self, user: dict) -> list:
+        return [e for e in self.recent if not e.get("to") or
+                (user.get("role") == "admin" if e["to"] == "admin" else e["to"] == user["id"])]
+
+    async def _broadcast(self, ev: dict) -> None:
+        msg = json.dumps(ev, ensure_ascii=False)
+        for ws in list(self.clients):
+            if not self.may_see(ws, ev):
+                continue
+            try:
+                await ws.send_text(msg)
+            except Exception:
+                self.forget(ws)
+
+
+def pair_code(new: bool = False) -> str:
+    f = DATA / "pair_code.txt"
+    DATA.mkdir(exist_ok=True)
+    if new or not f.exists():
+        f.write_text(f"{secrets.randbelow(10 ** 6):06d}", encoding="utf-8")
+    return f.read_text(encoding="utf-8").strip()
+
+
+def lan_ips() -> list[str]:
+    ips = []
+    for addrs in psutil.net_if_addrs().values():
+        for a in addrs:
+            ip = getattr(a, "address", "")
+            if a.family.name == "AF_INET" and (ip.startswith("192.168.") or ip.startswith("10.")
+                                                or (ip.startswith("172.") and 16 <= int(ip.split(".")[1]) <= 31)):
+                ips.append(ip)
+    return ips
+
+
+_stats = {"t": 0.0, "v": {}}
+
+
+def stats() -> dict:
+    if time.time() - _stats["t"] < 1.5:
+        return _stats["v"]
+    v = {"cpu": psutil.cpu_percent(None), "ram": psutil.virtual_memory().percent,
+         "disk": psutil.disk_usage("C:/").percent}
+    try:
+        g = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=3,
+                           creationflags=0x08000000).stdout.strip().split(", ")
+        v.update(gpu=float(g[0]), vram=round(float(g[1]) / float(g[2]) * 100, 1), gpu_temp=float(g[3]))
+    except Exception:
+        pass
+    _stats.update(t=time.time(), v=v)
+    return v
+
+
+class Text(BaseModel):
+    text: str = ""
+    speak: bool = True
+    images: list[str] = []  # base64 JPEG/PNG, without the data: prefix
+    model: str = ""  # "" or "auto" = Auto; otherwise the exact model from /api/ws/info
+
+
+class PairBody(BaseModel):
+    name: str = ""
+
+
+class HaltBody(BaseModel):
+    on: bool = True
+
+
+class Answer(BaseModel):
+    allow: bool = False
+
+
+class Action(BaseModel):
+    name: str
+    args: dict = {}
+
+
+def create_app(hub: Hub, asst) -> FastAPI:
+    app = FastAPI(title="Assistant local API")
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+    PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "forwarded", "cf-connecting-ip", "cf-ray", "x-real-ip")
+
+    def is_local(host: str | None, headers=None) -> bool:
+        """True only for a request made on this PC itself. A tunnel (cloudflared, ngrok…) also connects from
+        127.0.0.1, so anything that came through a proxy, or asked for a public host name, is not local."""
+        if (host or "") not in LOCAL:
+            return False
+        if headers is None:
+            return True
+        if any(h in headers for h in PROXY_HEADERS):
+            return False
+        name = (headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        return name in ("localhost", "127.0.0.1", "::1", "")
+
+    def trusted_origin(origin: str | None, host_header: str | None) -> bool:
+        """A request from this PC skips the pair code only if no other website sent it.
+        Browsers add an Origin header to cross-site requests; our own page has Origin == its own host."""
+        if not origin:
+            return True  # not from a web page (desktop app, curl, the Python side)
+        o = origin.split("://", 1)[-1].rstrip("/")
+        return bool(host_header) and o == host_header
+
+    accounts.ensure_admin()
+    accounts.seal_admin_note()  # no password in plain text on disk
+    PUBLIC = {"/api/ping", "/api/site", "/api/site/photo", "/api/auth/signup", "/api/auth/login", "/api/devices/pair"}
+    safety.attach(hub)
+    secure.lock_down(DATA)  # only this Windows user may read data/ (accounts, keys, tokens)
+    secure.migrate()  # API keys, bot token and OAuth secrets saved before sealing existed
+
+    def is_public(path: str) -> bool:
+        return path in PUBLIC or path.startswith("/api/auth/oauth/")
+
+    # Customers can chat, search, use skills and agents, and keep their own reminders, notes and memory. Anything
+    # that controls the owner's PC (apps, buttons, mic, speakers), changes shared settings, installs code or uses the
+    # owner's credentials (API keys, Telegram) is for admins only.
+    OWNER_PATHS = ("/api/apps", "/api/action", "/api/mic", "/api/listen", "/api/stop", "/api/telegram", "/api/settings",
+                   "/api/apis")
+    OWNER_WRITES = ("/api/skills", "/api/agents")  # /api/providers: every account manages its own keys
+
+    def admin_only(path: str, method: str) -> bool:
+        if path.startswith(("/api/admin/", "/api/mcp")) or path == "/api/pair":  # admin pages and tool servers
+            return True
+        if any(path == p or path.startswith(p + "/") for p in OWNER_PATHS):
+            return method != "GET" or path in ("/api/apps", "/api/apis")
+        return method != "GET" and any(path == p or path.startswith(p + "/") for p in OWNER_WRITES)
+
+    bad_tokens: dict[str, list[float]] = {}  # ip -> times a wrong pair code was sent
+    sent: dict[str, list[float]] = {}  # account -> recent command times
+
+    def too_many(store: dict, key: str, limit: int, window: float) -> bool:
+        now = time.time()
+        hits = [t for t in store.get(key, []) if now - t < window]
+        store[key] = hits
+        return len(hits) >= limit
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/api/") and request.method != "OPTIONS" and path not in ("/api/ping", "/api/site/photo"):
+            token = request.headers.get("x-token") or request.query_params.get("token")
+            local = is_local(request.client.host if request.client else None, request.headers) and \
+                trusted_origin(request.headers.get("origin"), request.headers.get("host"))
+            ip = request.client.host if request.client else "?"
+            request.state.local = local
+            if not local and too_many(bad_tokens, ip, 10, 900):
+                return JSONResponse({"error": "Too many wrong pair codes. Try again in 15 minutes."}, status_code=429)
+            if not local:
+                # The 6-digit pair code only buys a device token (POST /api/devices/pair). Everything else needs
+                # that device's own token, which the owner can revoke and which expires when unused.
+                if path == "/api/devices/pair" and request.method == "POST":
+                    ok = secrets.compare_digest(str(token or ""), pair_code())
+                else:
+                    ok = await asyncio.to_thread(devices.check, str(token or ""), ip) is not None
+                if not ok:
+                    bad_tokens.setdefault(ip, []).append(time.time())
+                    return JSONResponse({"error": "pair code needed"}, status_code=401)
+            if path == "/api/listen" and local and not request.headers.get("x-session"):
+                pass  # the desktop app's hotkey on this PC (no account): start listening
+            elif not is_public(path):
+                sess = request.headers.get("x-session") or (  # a <video> tag can't send headers
+                    request.query_params.get("session") if (path.startswith(("/api/video/", "/api/ws/apps/icon/")) or path == "/api/auth/photo" or (path.startswith("/api/ws/files/") and path.endswith("/raw"))) and request.method == "GET"
+                    else None)
+                user = await asyncio.to_thread(accounts.session_user, sess)
+                if not user:
+                    return JSONResponse({"error": "sign in needed", "signin": True}, status_code=401)
+                if admin_only(path, request.method) and user.get("role") != "admin":
+                    return JSONResponse({"error": "Only an admin can change this. Ask the admin, or sign in "
+                                                  "with an admin account."}, status_code=403)
+                if (path.startswith("/api/video/") and user.get("role") != "admin"
+                        and not await asyncio.to_thread(accounts.feature, "video_studio")):
+                    return JSONResponse({"error": "Video Studio is not available yet."}, status_code=403)
+                request.state.user = user
+                tools.set_who(user, remote=not local)
+        return await call_next(request)
+
+    def fail(e: Exception, code: int = 400):
+        return JSONResponse({"error": str(e)}, status_code=code)
+
+    def push_site():
+        hub.emit("site", site=accounts.public_site())
+
+    # ── accounts ────────────────────────────────────────────────────────────
+    @app.get("/api/site")
+    def get_site():
+        return accounts.public_site()
+
+    @app.get("/api/site/photo")
+    def site_photo():
+        p = accounts.PHOTO if accounts.PHOTO.exists() else UI_DIST / "owner.webp"
+        if not p.exists():
+            return JSONResponse({"error": "no photo"}, status_code=404)
+        return FileResponse(p, media_type="image/webp", headers={"Cache-Control": "no-cache"})
+
+    def signed_in(u: dict, request: Request) -> dict:
+        token = accounts.new_session(u, request.headers.get("user-agent", ""))
+        return {"session": token, "user": accounts.public_user(u)}
+
+    @app.post("/api/auth/signup")
+    def signup(body: dict, request: Request):
+        try:
+            u = accounts.signup(body.get("first"), body.get("last"), body.get("email"), body.get("password"))
+        except Problem as e:
+            return fail(e)
+        hub.emit("users")
+        return signed_in(u, request)
+
+    @app.post("/api/auth/login")
+    def login(body: dict, request: Request):
+        try:
+            u = accounts.login(body.get("email"), body.get("password"), request.client.host if request.client else "")
+        except Problem as e:
+            return fail(e, 401)
+        return signed_in(u, request)
+
+    @app.get("/api/auth/me")
+    def me(request: Request):
+        return {"user": accounts.public_user(request.state.user)}
+
+    @app.post("/api/auth/logout")
+    def logout(request: Request):
+        accounts.end_session(request.headers.get("x-session"))
+        hub.drop(session=request.headers.get("x-session"))  # its live connection stops receiving at once
+        return {"ok": True}
+
+    @app.post("/api/auth/profile")
+    def profile(body: dict, request: Request):
+        try:
+            u = accounts.update_profile(request.state.user["id"], body.get("first"), body.get("last"))
+        except Problem as e:
+            return fail(e)
+        return {"user": accounts.public_user(u)}
+
+    @app.post("/api/auth/photo")
+    async def my_photo(request: Request, file: UploadFile = File(...)):
+        try:
+            u = await asyncio.to_thread(accounts.set_user_photo, request.state.user["id"],
+                                        await file.read(8 * 1024 * 1024 + 1))
+        except Problem as e:
+            return fail(e)
+        return {"user": accounts.public_user(u)}
+
+    @app.delete("/api/auth/photo")
+    def my_photo_reset(request: Request):
+        return {"user": accounts.public_user(accounts.set_user_photo(request.state.user["id"], None))}
+
+    @app.get("/api/auth/photo")
+    def my_photo_file(request: Request):
+        p = accounts.user_photo(request.state.user["id"])
+        if not p.exists():
+            return JSONResponse({"error": "no photo"}, status_code=404)
+        return FileResponse(p, media_type="image/webp", headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/auth/password")
+    def password(body: dict, request: Request):
+        try:
+            accounts.change_password(request.state.user["id"], body.get("old", ""), body.get("new", ""))
+        except Problem as e:
+            return fail(e)
+        return {"ok": True}
+
+    def oauth_redirect(provider: str) -> str:
+        return f"http://localhost:{asst.cfg['server']['port']}/api/auth/oauth/{provider}/callback"
+
+    @app.post("/api/auth/oauth/{provider}/begin")
+    def oauth_begin(provider: str):
+        try:
+            return accounts.oauth_begin(provider, oauth_redirect(provider))
+        except Problem as e:
+            return fail(e)
+
+    @app.get("/api/auth/oauth/{provider}/callback", response_class=HTMLResponse)
+    async def oauth_callback(provider: str, request: Request, state: str = "", code: str = "", error: str = ""):
+        import html
+        ok, msg = await asyncio.to_thread(accounts.oauth_finish, state, code, error,
+                                          request.headers.get("user-agent", ""))
+        if ok:
+            hub.emit("users")
+        color = "#38bdf8" if ok else "#f87171"
+        return (f"<!doctype html><meta charset=utf-8><title>FULATO</title><body style='background:#060a12;"
+                f"color:#e2e8f0;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0'>"
+                f"<div style='text-align:center'><h2 style='color:{color}'>{html.escape(msg)}</h2>"
+                f"<p>You can close this tab and go back to the app.</p></div>")
+
+    @app.get("/api/auth/oauth/poll/{poll}")
+    def oauth_poll(poll: str):
+        r = accounts.oauth_poll(poll)
+        if r.get("token"):
+            u = accounts.session_user(r["token"])
+            return {"session": r["token"], "user": accounts.public_user(u) if u else None}
+        return r
+
+    # ── admin ───────────────────────────────────────────────────────────────
+    def online_uids() -> set[str]:
+        return set(hub.online.values())
+
+    # ── paired devices, emergency stop, approvals ───────────────────────────
+    @app.post("/api/devices/pair")
+    def devices_pair(body: PairBody, request: Request):
+        ip = request.client.host if request.client else ""
+        return {"token": devices.pair(body.name or request.headers.get("user-agent", "")[:60], ip)}
+
+    @app.get("/api/admin/devices")
+    def devices_list():
+        return {"devices": devices.listing(), "halted": safety.halted()}
+
+    @app.delete("/api/admin/devices/{did}")
+    def devices_revoke(did: str):
+        devices.revoke(did)
+        return {"devices": devices.listing()}
+
+    @app.post("/api/admin/devices/revoke_all")
+    def devices_revoke_all():
+        devices.revoke_all()
+        pair_code(True)  # and a new pair code, so an old one written down somewhere stops working
+        return {"devices": []}
+
+    @app.post("/api/admin/halt")
+    def halt(body: HaltBody, request: Request):
+        if not body.on and not getattr(request.state, "local", False):
+            return JSONResponse({"error": "The emergency stop can only be turned off on the PC itself."},
+                                status_code=403)
+        safety.halt(body.on)
+        if body.on:
+            try:
+                asst.stop_speaking()
+            except Exception:
+                pass
+        return {"halted": safety.halted()}
+
+    @app.post("/api/admin/approvals/{aid}")
+    def approve(aid: str, body: Answer, request: Request):
+        if not getattr(request.state, "local", False):
+            return JSONResponse({"error": "Approve actions on the PC itself."}, status_code=403)
+        if not safety.answer(aid, body.allow):
+            return JSONResponse({"error": "That request already ended."}, status_code=404)
+        return {"ok": True}
+
+    @app.get("/api/admin/dashboard")
+    def admin_dashboard():
+        return accounts.dashboard(online_uids())
+
+    @app.get("/api/admin/system")
+    def admin_system():
+        """Real hardware, the model that fits it, and the models actually installed in Ollama."""
+        from . import hardware
+        hw = hardware.info()
+        installed = asst.models()
+        cat = hardware.catalog().get("llm", [])
+        return {"hardware": hw, "recommended": hardware.recommend(hw), "current": asst.cfg["llm"].get("main"),
+                "installed": installed, "ollama": bool(installed),
+                "catalog": [m | {"installed": m["id"] in installed} for m in cat]}
+
+    @app.get("/api/admin/users")
+    def admin_users():
+        on = online_uids()
+        return {"users": [accounts.public_user(u) | {"online": u["id"] in on} for u in accounts.users()]}
+
+    @app.post("/api/admin/users")
+    def admin_user_create(body: dict):
+        try:
+            u = accounts.admin_create_user(body)
+        except Problem as e:
+            return fail(e)
+        hub.emit("users")
+        return {"user": accounts.public_user(u)}
+
+    @app.post("/api/admin/users/{uid}")
+    def admin_user_update(uid: str, body: dict, request: Request):
+        try:
+            u = accounts.admin_update_user(request.state.user, uid, body)
+        except Problem as e:
+            return fail(e)
+        hub.drop(uid=uid, code=4000)  # role or status changed: reconnect with the new rights (or be refused)
+        hub.emit("users")
+        return {"user": accounts.public_user(u)}
+
+    @app.delete("/api/admin/users/{uid}")
+    def admin_user_delete(uid: str, request: Request):
+        try:
+            accounts.admin_delete_user(request.state.user, uid)
+        except Problem as e:
+            return fail(e)
+        hub.drop(uid=uid)
+        hub.emit("users")
+        return {"ok": True}
+
+    @app.get("/api/admin/site")
+    def admin_site(request: Request):
+        s = accounts.admin_site()
+        s["oauth_redirects"] = {p: oauth_redirect(p) for p in accounts.OAUTH}
+        return s
+
+    @app.post("/api/admin/site")
+    def admin_site_save(body: dict):
+        try:
+            s = accounts.save_site(body)
+        except Problem as e:
+            return fail(e)
+        hub.emit("site", site=s)
+        return s
+
+    @app.post("/api/admin/photo")
+    async def admin_photo(file: UploadFile = File(...)):
+        try:
+            await asyncio.to_thread(accounts.save_photo, await file.read(8 * 1024 * 1024 + 1))
+        except Problem as e:
+            return fail(e)
+        push_site()
+        return accounts.public_site()
+
+    @app.delete("/api/admin/photo")
+    def admin_photo_reset():
+        accounts.PHOTO.unlink(missing_ok=True)
+        push_site()
+        return accounts.public_site()
+
+    @app.on_event("startup")
+    async def _startup():
+        hub.loop = asyncio.get_running_loop()
+
+    @app.get("/api/ping")
+    def ping():
+        return {"app": "offline-assistant", "name": hub.name}
+
+    @app.get("/api/status")
+    def status(request: Request):
+        admin = request.state.user.get("role") == "admin"  # what the PC is doing right now is not a member's business
+        return {"name": hub.name, "state": hub.state if admin or hub.state in ("starting", "error") else "idle",
+                "status": hub.status if admin else ("Ready" if asst.ready.is_set() else hub.status),
+                "ready": asst.ready.is_set(),
+                "error": asst.error, "mode": asst.cfg.get("mode", "auto"), "online": asst.online(),
+                "mic": asst.use_mic, "mic_on": asst.mic_live() if asst.ready.is_set() else asst.cfg.get("mic_on", True), "pc_access": asst.cfg.get("pc_access", False), "pc_locked": asst.cfg.get("pc_access_locked", False), "local": is_local(request.client.host if request.client else None, request.headers),
+                "recent": hub.recent_for(request.state.user)}
+
+    @app.get("/api/weather")
+    async def weather(city: str = ""):
+        if not city.strip():
+            return fail(Problem("Add your city."))
+        try:
+            return await asyncio.to_thread(tools.weather_now, city[:80])
+        except Exception as e:
+            return fail(Problem(str(e) if isinstance(e, ValueError) else "Weather is not available right now."), 502)
+
+    @app.get("/api/stats")
+    def get_stats():
+        return stats()
+
+    @app.get("/api/settings")
+    def get_settings(request: Request):
+        s = asst.settings()
+        if request.state.user.get("role") != "admin":  # a customer never sees how the owner's PC is set up
+            for k in ("lan", "wake_words", "call_names", "user_title", "allow_commands"):
+                s.pop(k, None)
+        return s
+
+    # Settings that open this PC to the network or to remote commands stay with the admin; everything else is for all.
+    ADMIN_SETTINGS = {"lan", "allow_commands", "pc_access", "pc_access_locked"}
+
+    @app.post("/api/settings")
+    def set_settings(new: dict, request: Request):
+        if request.state.user.get("role") != "admin":
+            current = asst.settings()
+            blocked = [k for k, v in new.items() if k in ADMIN_SETTINGS and current.get(k) != v]
+            if blocked:
+                return JSONResponse({"error": "Only an admin can change: " + ", ".join(sorted(blocked))},
+                                    status_code=403)
+        return asst.update_settings(new)
+
+    @app.get("/api/pair")
+    def pair(request: Request, renew: bool = False):
+        if not is_local(request.client.host if request.client else None, request.headers):
+            return JSONResponse({"error": "only from this PC"}, status_code=403)
+        port = asst.cfg["server"]["port"]
+        return {"code": pair_code(renew), "lan": asst.cfg.get("lan", False),
+                "addresses": [f"{ip}:{port}" for ip in lan_ips()]}
+
+    @app.post("/api/command")
+    def command(c: Text, request: Request):
+        """Typed command. From this PC the answer is spoken here; from a phone it is returned."""
+        u = request.state.user
+        if u.get("role") != "admin":
+            if too_many(sent, u["id"], 20, 60):
+                return JSONResponse({"error": "Too many messages. Wait a minute and try again."}, status_code=429)
+            sent.setdefault(u["id"], []).append(time.time())
+        accounts.count_command(request.state.user["id"])
+        text = c.text.strip() or ("What is in this picture?" if c.images else "")
+        images = [i.split(",", 1)[-1] for i in c.images[:4]] or None
+        model = ""
+        if c.model and c.model != "auto":
+            try:  # checked against the same model list the selector shows; never swapped for another
+                model, _ = wsp.pick_model(c.model, asst.brain.model if asst.brain else "", bool(images), asst.online())
+            except ValueError as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+        if is_local(request.client.host if request.client else None, request.headers) and request.state.user.get("role") == "admin":
+            asst.submit_pc(text, "app", images, model)
+            return {"queued": True}
+        reply = asst.ask(text, "phone", images, model=model)
+        return {"reply": reply, "model": getattr(asst.brain, "last_model", ""),
+                "audio": asst.reply_audio(reply) if c.speak else None}
+
+    @app.post("/api/voice")
+    async def voice(request: Request, file: UploadFile = File(...), speak: bool = Form(True),
+                    wake: bool = Form(False), follow: bool = Form(False)):
+        """wake=true: hands-free audio from the phone's background service; only acts if the wake name was said
+        (or follow=true: the phrase right after "Yes?")."""
+        data = await file.read()
+        suffix = "." + (file.filename or "a.webm").rsplit(".", 1)[-1]
+        r = await asyncio.to_thread(asst.voice_from_phone, data, suffix, speak, wake and not follow)
+        if r.get("wake", True) and r.get("heard"):
+            await asyncio.to_thread(accounts.count_command, request.state.user["id"])
+        return r
+
+    @app.post("/api/transcribe")
+    async def transcribe(file: UploadFile = File(...)):
+        """Dictation: speech from the app's mic button becomes text in the message box. Nothing is sent or done."""
+        data = await file.read()
+        if len(data) > 15 * 1024 * 1024:
+            return fail(Problem("That recording is too long."), 413)
+        suffix = "." + (file.filename or "a.webm").rsplit(".", 1)[-1][:5]
+        try:
+            return await asyncio.to_thread(asst.dictate, data, suffix)
+        except Exception as e:
+            logging.getLogger("assistant.server").exception("dictation failed")
+            return fail(Problem(f"Could not understand the recording ({e})."), 500)
+
+    @app.get("/api/audio")
+    def audio():
+        from . import tools
+        try:
+            return tools.audio_state()
+        except Exception as e:
+            return JSONResponse({"error": str(e)}, status_code=500)
+
+    # ── reminders, alarms, tasks, notes, Telegram ───────────────────────────
+    from . import planner
+
+    @app.get("/api/schedule")
+    def schedule_list():
+        now = time.time()
+        its = planner.mine()
+        return {"items": sorted(its, key=lambda i: (i["status"] != "waiting", i["at"] if i["status"] == "waiting" else -i["at"])),
+                "notes": planner.notes()[::-1], "telegram": planner.tg_public(),
+                "now": now, "tz_offset": int(datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60),
+                "tz_name": time.strftime("%Z")}
+
+    @app.post("/api/schedule")
+    def schedule_add(body: dict, request: Request):
+        kind = body.get("kind", "remind")
+        if kind != "remind" and request.state.user.get("role") != "admin":
+            return JSONResponse({"error": "Alarms and timed tasks run on the owner's PC, so only the owner can set them."},
+                                status_code=403)
+        fn = {"remind": planner.set_reminder, "alarm": planner.set_alarm, "task": planner.schedule_task}.get(kind)
+        if not fn or not str(body.get("text", "")).strip() and kind != "alarm":
+            return fail(Problem("Please write what it is for."))
+        try:
+            return {"result": fn(body.get("when", ""), str(body.get("text", "")).strip(), body.get("repeat", "none"))}
+        except Exception as e:
+            return fail(Problem(f"I couldn't understand that time ({e})."))
+
+    @app.delete("/api/schedule/{iid}")
+    def schedule_cancel(iid: str):
+        return {"result": planner.cancel_schedule(iid)}
+
+    @app.post("/api/notes")
+    def notes_add(body: dict):
+        if not str(body.get("text", "")).strip():
+            return fail(Problem("The note is empty."))
+        return {"result": planner.add_note(str(body["text"]).strip())}
+
+    @app.delete("/api/notes/{nid}")
+    def notes_delete(nid: str):
+        return {"result": planner.delete_note(nid)}
+
+    @app.post("/api/telegram")
+    def telegram_setup(body: dict):
+        try:
+            if body.get("token"):
+                return planner.tg_set_token(body["token"])
+            if body.get("find"):
+                return planner.tg_find_chats()
+            if body.get("default"):
+                return planner.tg_set_default(body["default"])
+            if body.get("test"):
+                return {"result": planner.telegram_send(text="Hello from FULATO. Telegram is connected.")}
+            if body.get("remove"):
+                planner._write(planner.TELEGRAM, {"token": "", "chats": {}, "default": ""})
+                return planner.tg_public()
+        except Exception as e:
+            return fail(Problem(str(e)))
+        return planner.tg_public()
+
+    # ── video edits ─────────────────────────────────────────────────────────
+    from . import video
+
+    @app.get("/api/video/jobs")
+    def video_list():
+        return {"jobs": [video.public(j) for j in video.jobs()[::-1] if video.mine(j)], "styles": video.STYLES}
+
+    @app.post("/api/video/edit")
+    def video_edit(body: dict):
+        try:
+            req = str(body.get("request", ""))
+            if body.get("job"):
+                j = video.change(str(body["job"]), req, str(body.get("style", "")), body.get("opts") or None)
+            else:
+                # the person says what they want; the style is read from their words (nothing picked in the UI)
+                style = video.style_from(str(body.get("style", ""))) or video.style_from(req) or ("clean" if req.strip() else "vlog")
+                j = video.submit(str(body.get("path", "")), style,
+                                 video.opts_from_request(req) | (body.get("opts") or {}), request=req)
+            return {"job": video.public(j)}
+        except Exception as e:
+            return fail(Problem(str(e)))
+
+    # ── Video Studio editor (edit by hand; export with HyperFrames) ──────────
+    from . import studio
+
+    def _who(request: Request):
+        u = request.state.user
+        return u["id"], u.get("role") == "admin"
+
+    def _sp(fn):
+        try:
+            return fn()
+        except (studio.Problem, ValueError, FileNotFoundError) as e:
+            return fail(Problem(str(e)))
+
+    @app.get("/api/video/studio/projects")
+    def studio_list(request: Request):
+        return {"projects": studio.projects(*_who(request))}
+
+    @app.post("/api/video/studio/projects")
+    async def studio_new(body: dict, request: Request):
+        uid, _ = _who(request)
+
+        def make():
+            job = video.get(body["job"]) if body.get("job") else None
+            if body.get("job") and (not job or job.get("status") != "done"):
+                raise studio.Problem("That edit is not finished yet.")
+            return {"project": studio.create(uid, body.get("name", ""), body.get("aspect", "9:16"),
+                                             [str(m) for m in body.get("media") or []], job)}
+        return await asyncio.to_thread(_sp, make)
+
+    @app.get("/api/video/studio/projects/{pid}")
+    def studio_get(pid: str, request: Request):
+        def load():
+            uid, adm = _who(request)
+            pr = studio.get(pid, uid, adm)
+            return {"project": pr, "media": studio.media_for(uid, adm, pr)}
+        return _sp(load)
+
+    @app.post("/api/video/studio/projects/{pid}")
+    def studio_save(pid: str, body: dict, request: Request):
+        return _sp(lambda: {"project": studio.save(pid, body, *_who(request))})
+
+    @app.delete("/api/video/studio/projects/{pid}")
+    def studio_delete(pid: str, request: Request):
+        return _sp(lambda: studio.delete(pid, *_who(request)) or {"ok": True})
+
+    @app.post("/api/video/studio/projects/{pid}/export")
+    def studio_export(pid: str, body: dict, request: Request):
+        return _sp(lambda: {"export": studio.export(pid, *_who(request), body.get("quality", "looks"))})
+
+    @app.post("/api/video/studio/projects/{pid}/cancel")
+    def studio_cancel(pid: str, request: Request):
+        return _sp(lambda: studio.cancel(pid, *_who(request)) or {"ok": True})
+
+    @app.post("/api/video/studio/projects/{pid}/preview")
+    async def studio_preview(pid: str, request: Request):
+        return await asyncio.to_thread(_sp, lambda: {"url": studio.preview(pid, *_who(request))})
+
+    @app.get("/api/video/studio/media")
+    def studio_media(request: Request):
+        return {"media": studio.media_for(*_who(request))}
+
+    @app.post("/api/video/studio/projects/{pid}/reveal")
+    def studio_reveal(pid: str, request: Request):
+        return _sp(lambda: studio.reveal(pid, *_who(request)) or {"ok": True})
+
+    @app.post("/api/video/studio/media")
+    async def studio_add(body: dict, request: Request):
+        uid, _ = _who(request)
+
+        def add():
+            if body.get("job"):
+                j = video.get(body["job"])
+                if not j:
+                    raise studio.Problem("That edit was not found.")
+                return {"media": studio.add_media(j["output"] if body.get("which") != "source" else j["input"], uid)}
+            return {"media": studio.add_media(video.find_video(str(body.get("path", ""))), uid)}
+        return await asyncio.to_thread(_sp, add)
+
+    @app.post("/api/video/studio/upload")
+    async def studio_upload(request: Request):
+        from urllib.parse import unquote
+        name = Path(unquote(request.headers.get("x-filename", "file"))).name
+        if Path(name).suffix.lower() not in studio.VIDEO_EXT | studio.AUDIO_EXT | studio.IMAGE_EXT:
+            return fail(Problem("Choose a video, audio or picture file."))
+        video.UPLOADS.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r'[^\w.\- ]', '_', name)
+        dest = video.UPLOADS / f"{int(time.time())}-{safe}"
+        size = 0
+        with open(dest, "wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > 4 * 1024 ** 3:
+                    f.close()
+                    dest.unlink(missing_ok=True)
+                    return fail(Problem("The file is larger than 4 GB."))
+                f.write(chunk)
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio.add_media(dest, uid)})
+
+    @app.get("/api/video/studio/media/{mid}/file")
+    def studio_media_file(mid: str):
+        return _sp(lambda: FileResponse(studio.media_path(mid)))
+
+    @app.get("/api/video/studio/media/{mid}/keyed")
+    async def studio_keyed(mid: str, color: str = "#00ff00", strength: float = 0.15):
+        """The overlay with its background colour removed, for the live preview (the export makes the same file)."""
+        def go():
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                raise Problem("Pick a colour like #00ff00.")
+            it = studio.media().get(mid) or {}
+            if it.get("kind") not in ("image", "video"):
+                raise Problem("Media not found.")
+            out = studio._keyed(studio.media_path(mid), mid, color, max(0.02, min(0.6, strength)), it["kind"])
+            return FileResponse(out, media_type="image/png" if it["kind"] == "image" else "video/webm")
+        return await asyncio.to_thread(_sp, go)
+
+    @app.get("/api/video/studio/media/{mid}/clean")
+    async def studio_clean(mid: str):
+        from . import studio_ai
+        return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.clean(mid)))
+
+    @app.post("/api/video/studio/projects/{pid}/ai")
+    async def studio_ai_start(pid: str, request: Request):
+        from . import studio_ai
+        uid, admin = _who(request)
+        body = await request.json()
+        return await asyncio.to_thread(_sp, lambda: {"ai": studio_ai.start(pid, uid, admin, body)})
+
+    @app.get("/api/video/studio/projects/{pid}/ai")
+    async def studio_ai_state(pid: str, request: Request):
+        from . import studio_ai
+        uid, admin = _who(request)
+        return _sp(lambda: {"ai": studio_ai.state(pid, uid, admin)})
+
+    @app.get("/api/video/studio/media/{mid}/thumb")
+    async def studio_thumb(mid: str):
+        return await asyncio.to_thread(_sp, lambda: FileResponse(studio.thumb(mid), media_type="image/jpeg"))
+
+    @app.post("/api/video/upload")
+    async def video_upload(request: Request):
+        from urllib.parse import unquote
+        name = Path(unquote(request.headers.get("x-filename", "video.mp4"))).name
+        if Path(name).suffix.lower() not in video.VIDEO_EXT:
+            return fail(Problem("Please choose a video file (mp4, mov, mkv, webm…)."))
+        video.UPLOADS.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r'[^\w.\- ]', '_', name)
+        dest = video.UPLOADS / f"{int(time.time())}-{safe}"
+        size = 0
+        with open(dest, "wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > 4 * 1024 ** 3:
+                    f.close()
+                    dest.unlink(missing_ok=True)
+                    return fail(Problem("The video is larger than 4 GB."))
+                f.write(chunk)
+        return {"path": str(dest)}
+
+    @app.delete("/api/video/{jid}")
+    def video_delete(jid: str):
+        if not video.get(jid):
+            return fail(Problem("No such video edit."), 404)
+        try:
+            return {"ok": video.delete(jid)}
+        except Exception as e:
+            return fail(Problem(str(e)))
+
+    @app.post("/api/video/{jid}/cancel")
+    def video_cancel(jid: str):
+        if not video.get(jid):
+            return fail(Problem("No such video edit."), 404)
+        return {"ok": video.cancel(jid)}
+
+    @app.post("/api/video/{jid}/open")
+    def video_open(jid: str, request: Request):
+        if request.state.user.get("role") != "admin":  # opens Explorer on the PC: never for customers
+            return fail(Problem("Only the admin can open files on the PC."), 403)
+        j = video.get(jid)
+        if not j or not Path(j["output"]).exists():
+            return fail(Problem("That file isn't ready."), 404)
+        subprocess.Popen(["explorer", "/select,", j["output"]])
+        return {"ok": True}
+
+    @app.get("/api/video/{jid}/{which}")
+    def video_file(jid: str, which: str):
+        j = video.get(jid)
+        p = Path(j["output"] if which == "file" else j["input"]) if j and which in ("file", "source") else None
+        if not p or not p.is_file():
+            return JSONResponse({"error": "not found"}, status_code=404)
+        return FileResponse(p, media_type="video/mp4" if p.suffix.lower() in (".mp4", ".m4v") else None)
+
+    @app.post("/api/mic")
+    def mic(body: dict):
+        asst.set_mic(bool(body.get("on", True)))
+        # While the voice models are still loading there is no listener yet: report the saved choice.
+        return {"on": asst.mic_live() if asst.ready.is_set() and asst.listener else bool(asst.cfg.get("mic_on", True))}
+
+    @app.post("/api/listen")
+    def listen():
+        asst.listen_now()
+        return {"ok": True}
+
+    @app.post("/api/stop")
+    def stop():
+        asst.stop_speaking()
+        return {"ok": True}
+
+    # ── component catalog (admin only: every /api/admin/ path is) ───────────
+    def cat_call(fn, *a, **k):
+        async def run():
+            try:
+                return await asyncio.to_thread(fn, *a, **k)
+            except Exception as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+        return run()
+
+    @app.get("/api/admin/catalog")
+    async def catalog_summary():
+        return await cat_call(asst.catalog.summary)
+
+    @app.get("/api/admin/catalog/items")
+    async def catalog_items(q: str = "", type: str = "", category: str = "", status: str = "", risk: str = "",
+                            offset: int = 0, limit: int = 60):
+        return await cat_call(asst.catalog.search, q, type, category, status, risk, max(0, offset), min(200, limit))
+
+    @app.get("/api/admin/catalog/item")
+    async def catalog_item(id: str):
+        return await cat_call(asst.catalog.detail, id)
+
+    @app.get("/api/admin/catalog/logs")
+    def catalog_logs():
+        return {"logs": asst.catalog.logs(), "licenses": asst.catalog.licenses()}
+
+    @app.post("/api/admin/catalog/{action}")
+    async def catalog_action(action: str, body: dict):
+        c, cid, ok = asst.catalog, str(body.get("id", "")), bool(body.get("approve"))
+        fns = {"index": lambda: c.download_index(), "core": lambda: c.install_core(), "check": lambda: c.check_updates(),
+               "install": lambda: c.install(cid, approve=ok), "update": lambda: c.update(cid, approve=ok),
+               "rollback": lambda: c.rollback(cid), "remove": lambda: c.remove(cid),
+               "enable": lambda: c.set_enabled(cid, bool(body.get("on")))}
+        if action not in fns:
+            return JSONResponse({"error": "Unknown action."}, status_code=404)
+        r = await cat_call(fns[action])
+        return r if isinstance(r, JSONResponse) else {"result": r}
+
+    # ── skills and agents ───────────────────────────────────────────────────
+    def skills_payload():
+        return {"skills": asst.skills.listing(), "agents": asst.skills.agents(),
+                "allow_commands": asst.cfg.get("allow_commands", False)}
+
+    @app.get("/api/skills")
+    def skills_list():
+        asst.skills.reload()
+        return skills_payload()
+
+    @app.post("/api/skills/install")
+    async def skills_install(body: dict):
+        try:
+            r = await asyncio.to_thread(asst.skills.install, str(body.get("source", "")))
+        except Exception as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        return {"added": r, **skills_payload()}
+
+    @app.post("/api/skills/create")
+    def skills_create(body: dict):
+        if not str(body.get("name", "")).strip() or not str(body.get("body", "")).strip():
+            return JSONResponse({"error": "name and instructions are needed"}, status_code=400)
+        asst.skills.create(body["name"], body.get("description", ""), body["body"])
+        return skills_payload()
+
+    @app.post("/api/skills/{sid}")
+    def skills_flags(sid: str, body: dict):
+        asst.skills.set_flags(sid, body.get("enabled"), body.get("trusted"))
+        return skills_payload()
+
+    @app.post("/api/skills/{sid}/download")
+    def skills_download(sid: str):
+        try:
+            asst.skills.download(sid)
+        except Exception as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        return skills_payload()
+
+    @app.delete("/api/skills/{sid}")
+    def skills_remove(sid: str):
+        return {"result": asst.skills.remove(sid), **skills_payload()}
+
+    @app.post("/api/agents")
+    def agents_save(body: dict):
+        if not str(body.get("name", "")).strip():
+            return JSONResponse({"error": "name is needed"}, status_code=400)
+        asst.skills.save_agent(body)
+        return skills_payload()
+
+    @app.post("/api/agents/active")
+    def agents_active(body: dict):
+        asst.skills.set_active_agent(str(body.get("id", "")))
+        return skills_payload()
+
+    @app.post("/api/agents/{aid}/test")
+    def agents_test(aid: str, body: dict):
+        try:
+            return checks.test_agent(asst, aid, str(body.get("task") or ""))
+        except Exception as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    @app.post("/api/skills/{sid}/check")
+    def skills_check(sid: str):
+        try:
+            return checks.check_skill(asst, sid)
+        except Exception as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    # ── MCP servers (owner only; see mcp_client) ──────────────────────────
+    @app.get("/api/mcp")
+    def mcp_list():
+        return {"servers": [mcp_client.public(s) for s in mcp_client.servers()]}
+
+    @app.post("/api/mcp")
+    def mcp_save(body: dict):
+        try:
+            return mcp_client.save_server(body)
+        except Exception as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    @app.post("/api/mcp/{sid}/test")
+    def mcp_test(sid: str):
+        return mcp_client.test(sid)
+
+    @app.delete("/api/mcp/{sid}")
+    def mcp_delete(sid: str):
+        mcp_client.delete_server(sid)
+        return {"ok": True}
+
+    @app.delete("/api/agents/{aid}")
+    def agents_delete(aid: str):
+        asst.skills.delete_agent(aid)
+        return skills_payload()
+
+    # ── optional AI APIs (keys stay on this PC) ─────────────────────────────
+    from . import providers
+
+    @app.get("/api/providers")
+    def prov_list():
+        return providers.listing()
+
+    @app.post("/api/providers")
+    def prov_save(body: dict):
+        try:
+            p = providers.save_provider(body)
+        except ValueError as e:
+            return fail(e)
+        out = {"id": p["id"]}
+        if body.get("test", True):
+            try:
+                out["test"] = providers.test_provider(p["id"])
+            except Exception as e:
+                out["test"] = {"ok": False, "error": str(e)[:300]}
+        return {**providers.listing(), **out}
+
+    @app.post("/api/providers/{pid}/test")
+    def prov_test(pid: str):
+        try:
+            t = providers.test_provider(pid)
+        except Exception as e:
+            t = {"ok": False, "error": str(e)[:300]}
+        return {**providers.listing(), "test": t}
+
+    @app.post("/api/providers/{pid}/chat")
+    def prov_chat(pid: str, body: dict):
+        """Send one short message to a model, to check it really answers."""
+        t = time.time()
+        try:
+            r = providers.chat(f"api:{pid}/{body.get('model', '')}", [{"role": "user", "content": "Say hi in 3 words."}], [])
+            return {"ok": True, "reply": r.message.content[:300] or "(it answered — thinking only)", "ms": int((time.time() - t) * 1000)}
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:300]}
+
+    @app.delete("/api/providers/{pid}")
+    def prov_delete(pid: str):
+        providers.delete_provider(pid)
+        return providers.listing()
+
+    @app.post("/api/apis")
+    def apis_save(body: dict):
+        providers.save_api(body)
+        return providers.listing()
+
+    @app.post("/api/apis/{aid}/test")
+    def apis_test(aid: str, body: dict):
+        out = providers.call_api(aid, str(body.get("path", "")), "GET")
+        return {"ok": out.startswith("HTTP 2"), "result": out[:1500]}
+
+    @app.delete("/api/apis/{aid}")
+    def apis_delete(aid: str):
+        providers.delete_api(aid)
+        return providers.listing()
+
+    # ── work environments (Writing, Documents, Development, Research, Apps, Visual) ──────────────────────
+    from . import workspace as wsp
+    from . import office, knowledge
+    from fastapi.responses import Response
+
+    def uid_of(request: Request) -> str:
+        return request.state.user["id"]
+
+    def need_admin(request: Request):
+        if request.state.user.get("role") != "admin":
+            raise PermissionError("Only an admin can use this on the owner's PC.")
+
+    def limited(request: Request) -> JSONResponse | None:
+        u = request.state.user
+        if u.get("role") != "admin":
+            if too_many(sent, u["id"], 20, 60):
+                return JSONResponse({"error": "Too many requests. Wait a minute and try again."}, status_code=429)
+            sent.setdefault(u["id"], []).append(time.time())
+        return None
+
+    def wsfail(e: Exception):
+        if isinstance(e, PermissionError):
+            return JSONResponse({"error": str(e)}, status_code=403)
+        if isinstance(e, ValueError):
+            return JSONResponse({"error": str(e)}, status_code=400)
+        logging.getLogger("assistant.server").exception("workspace error")
+        return JSONResponse({"error": f"Something went wrong: {e}"}, status_code=500)
+
+    @app.get("/api/ws/info")
+    async def ws_info(request: Request):
+        admin = request.state.user.get("role") == "admin"
+        online = await asyncio.to_thread(asst.online)
+        main = asst.brain.model if asst.brain else ""
+        return {"capabilities": wsp.capabilities(admin, online), "models": await asyncio.to_thread(wsp.models, main),
+                "online": online, "main": main}
+
+    @app.post("/api/ws/ai")
+    def ws_ai(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            kind = str(body.get("kind") or "write")
+            if kind == "code":
+                need_admin(request)
+            images = [str(i).split(",", 1)[-1] for i in (body.get("images") or [])[:4]]
+            for fid in (body.get("image_ids") or [])[:4]:
+                images.append(wsp.image_b64(uid_of(request), fid))
+            context = str(body.get("context") or "")
+            if body.get("file_id"):
+                context = wsp.doc_text(uid_of(request), body["file_id"])[0]
+            accounts.count_command(uid_of(request))
+            return wsp.assist(asst, kind, str(body.get("prompt") or ""), context, str(body.get("selection") or ""),
+                             images or None, str(body.get("model") or "auto"), asst.online())
+        except Exception as e:
+            return wsfail(e)
+
+    # ── multi-step tasks (plan → run → verify), same brain and tools as the chat ────────────────
+    from . import tasks as tasklib
+
+    def engine():
+        e = getattr(asst, "tasks", None)
+        if not e:
+            raise ValueError("FULATO is still starting. Try again in a moment.")
+        return e
+
+    @app.post("/api/tasks")
+    def task_new(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            model = str(body.get("model") or "auto")
+            if model != "auto":
+                wsp.pick_model(model, asst.brain.model if asst.brain else "", False, asst.online())
+            accounts.count_command(uid_of(request))
+            return engine().submit(request.state.user, not request.state.local, str(body.get("goal") or ""), model)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/tasks")
+    def task_list(request: Request):
+        return {"tasks": tasklib.listing(uid_of(request))}
+
+    @app.get("/api/tasks/{tid}")
+    def task_get(tid: str, request: Request):
+        try:
+            t = tasklib.get(uid_of(request), tid)
+            t.pop("who", None)
+            return t
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/tasks/{tid}/cancel")
+    def task_cancel(tid: str, request: Request):
+        try:
+            engine().cancel(uid_of(request), tid)
+            return {"ok": True}
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/models/check")
+    def ws_model_check(body: dict, request: Request):
+        """Is this model really usable now? One tiny real request (for the model menu)."""
+        if (r := limited(request)):
+            return r
+        try:
+            model, _ = wsp.pick_model(str(body.get("model") or ""), asst.brain.model if asst.brain else "", False,
+                                      asst.online())
+            return wsp.check_model(asst, model)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/docs")
+    def ws_docs(request: Request, kind: str = ""):
+        return {"docs": wsp.list_docs(uid_of(request), kind)}
+
+    @app.get("/api/ws/docs/{did}")
+    def ws_doc(did: str, request: Request):
+        try:
+            return wsp.get_doc(uid_of(request), did)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/docs")
+    def ws_doc_save(body: dict, request: Request):
+        try:
+            return wsp.save_doc(uid_of(request), body)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/docs/{did}/duplicate")
+    def ws_doc_dup(did: str, request: Request):
+        try:
+            return wsp.duplicate_doc(uid_of(request), did)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.delete("/api/ws/docs/{did}")
+    def ws_doc_del(did: str, request: Request):
+        try:
+            wsp.delete_doc(uid_of(request), did)
+            return {"ok": True}
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/export")
+    def ws_export(body: dict):
+        try:
+            data, name, mime = wsp.export(str(body.get("title") or "Document"), str(body.get("html") or ""),
+                                         str(body.get("format") or "html"))
+            q = urllib.parse.quote(name)
+            return Response(data, media_type=mime, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{q}"})
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/files")
+    def ws_files(request: Request, kind: str = ""):
+        return {"files": wsp.list_files(uid_of(request), kind)}
+
+    @app.post("/api/ws/files")
+    async def ws_upload(request: Request, file: UploadFile = File(...)):
+        try:
+            data = await file.read(wsp.MAX_UPLOAD + 1)
+            return await asyncio.to_thread(wsp.add_file, uid_of(request), file.filename or "file", data)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/files/{fid}")
+    def ws_file_info(fid: str, request: Request):
+        try:
+            m = wsp.file_meta(uid_of(request), fid)
+            if m["kind"] == "doc" and not m.get("error"):
+                text, pages = wsp.doc_text(uid_of(request), fid, 200000)
+                m["pages_text"] = pages[:400]
+            return m
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/files/{fid}/raw")
+    def ws_file_raw(fid: str, request: Request):
+        try:
+            p = wsp.file_path(uid_of(request), fid)
+            return FileResponse(p, filename=wsp.file_meta(uid_of(request), fid)["name"], content_disposition_type="inline")
+        except Exception as e:
+            return wsfail(e)
+
+    @app.delete("/api/ws/files/{fid}")
+    def ws_file_del(fid: str, request: Request):
+        try:
+            wsp.delete_file(uid_of(request), fid)
+            return {"ok": True}
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/files/{fid}/search")
+    def ws_file_search(fid: str, q: str, request: Request):
+        try:
+            return {"hits": wsp.search_doc(uid_of(request), fid, q)}
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/pdf/merge")
+    def ws_merge(body: dict, request: Request):
+        try:
+            return wsp.pdf_merge(uid_of(request), list(body.get("ids") or []), str(body.get("name") or "Merged"))
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/pdf/split")
+    def ws_split(body: dict, request: Request):
+        try:
+            return wsp.pdf_split(uid_of(request), str(body.get("id")), int(body.get("first") or 1), int(body.get("last") or 1))
+        except Exception as e:
+            return wsfail(e)
+
+    # Office files: create (from the AI or from Markdown) and edit (always into a new file)
+    @app.post("/api/ws/office/create")
+    def ws_office_create(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            accounts.count_command(uid_of(request))
+            return office.ai_create(asst, uid_of(request), str(body.get("kind") or ""), str(body.get("prompt") or "")[:4000],
+                                    str(body.get("model") or "auto"), str(body.get("context") or "")[:20000], asst.online())
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/office/build")
+    def ws_office_build(body: dict, request: Request):
+        try:
+            return office.create(uid_of(request), str(body.get("kind") or ""), str(body.get("title") or "Document")[:120],
+                                 str(body.get("markdown") or "")[:200000])
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/office/edit")
+    def ws_office_edit(body: dict, request: Request):
+        try:
+            return office.edit(uid_of(request), str(body.get("id") or ""), body.get("ops") or [], body.get("save", True) is not False)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/office/ai-edit")
+    def ws_office_ai_edit(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            accounts.count_command(uid_of(request))
+            return office.ai_edit(asst, uid_of(request), str(body.get("id") or ""), str(body.get("instruction") or "")[:3000],
+                                  str(body.get("model") or "auto"), asst.online())
+        except Exception as e:
+            return wsfail(e)
+
+    # Read aloud in the workspaces: the assistant's own voice, rendered here and played on the user's device
+    @app.post("/api/ws/speak")
+    def ws_speak(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        text = str(body.get("text") or "").strip()[:1500]
+        if not text:
+            return wsfail(ValueError("Nothing to read."))
+        audio = asst.reply_audio(text)
+        return {"audio": audio} if audio else wsfail(ValueError("The voice is not available right now."))
+
+    # Search and questions across all of the account's own files (each account has its own index)
+    @app.post("/api/ws/knowledge/ask")
+    def ws_knowledge_ask(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            accounts.count_command(uid_of(request))
+            return knowledge.ask(asst, uid_of(request), str(body.get("question") or "")[:1000],
+                                 str(body.get("model") or "auto"), asst.online())
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/knowledge/search")
+    def ws_knowledge_search(q: str, request: Request):
+        try:
+            return {"hits": knowledge.search(uid_of(request), q[:500], 8)}
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/knowledge/status")
+    def ws_knowledge_status(request: Request):
+        try:
+            return knowledge.sync(uid_of(request))
+        except Exception as e:
+            return wsfail(e)
+
+    # What FULATO remembers about the signed-in account (its own memory file only)
+    @app.get("/api/memory")
+    def memory_list(request: Request):
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return {"items": tools.memories()}
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/memory/forget")
+    def memory_forget(body: dict, request: Request):
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            items = tools.memories()
+            i = int(body.get("index", -1))
+            if not 0 <= i < len(items) or items[i] != body.get("text"):
+                return wsfail(ValueError("That memory changed; reload and try again."))
+            items.pop(i)
+            f = tools._memory_file()
+            f.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+            return {"items": items}
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/ws/research")
+    def ws_research(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            accounts.count_command(uid_of(request))
+            return wsp.research(asst, str(body.get("question") or "").strip()[:500], str(body.get("depth") or "standard"),
+                               str(body.get("model") or "auto"), asst.online())
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/code/tree")
+    def ws_tree(path: str, request: Request):
+        try:
+            need_admin(request)
+            return wsp.tree(path)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/code/file")
+    def ws_code_read(path: str, request: Request):
+        try:
+            need_admin(request)
+            return wsp.read_code(path)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/code/file")
+    def ws_code_save(body: dict, request: Request):
+        try:
+            need_admin(request)
+            return wsp.save_code(str(body.get("path") or ""), str(body.get("text") or ""), body.get("mtime"))
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/code/checkpoints")
+    def ws_cks(request: Request):
+        try:
+            need_admin(request)
+            return {"checkpoints": wsp.checkpoints()}
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/code/restore")
+    def ws_restore(body: dict, request: Request):
+        try:
+            need_admin(request)
+            return wsp.restore(str(body.get("id") or ""))
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/apps")
+    async def ws_apps(request: Request):
+        try:
+            need_admin(request)
+            return {"apps": await asyncio.to_thread(wsp.apps_catalog)}
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/ws/apps/icon/{key}")
+    def ws_icon(key: str, request: Request):
+        p = wsp.icon_file(key)
+        if not p or request.state.user.get("role") != "admin":
+            return JSONResponse({"error": "no icon"}, status_code=404)
+        return FileResponse(p, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
+    @app.get("/api/apps")
+    async def apps_list():
+        from . import tools
+        return {"apps": await asyncio.to_thread(tools.installed_apps)}
+
+    @app.post("/api/action")
+    def action(a: Action):
+        try:
+            result = asst.quick_action(a.name, a.args)
+            try:
+                from . import tools
+                return {"result": result, "audio": tools.audio_state()}
+            except Exception:
+                return {"result": result}
+        except Exception as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    @app.websocket("/ws")
+    async def ws(sock: WebSocket):
+        host = sock.client.host if sock.client else None
+        local = is_local(host, sock.headers) and trusted_origin(sock.headers.get("origin"), sock.headers.get("host"))
+        if not local and await asyncio.to_thread(devices.check, str(sock.query_params.get("token") or ""),
+                                                 host or "") is None:
+            await sock.close(code=4401)
+            return
+        user = await asyncio.to_thread(accounts.session_user, sock.query_params.get("session"))
+        if not user:
+            await sock.close(code=4403)
+            return
+        await sock.accept()
+        hub.clients.add(sock)
+        hub.online[sock] = user["id"]
+        hub.sessions[sock] = str(sock.query_params.get("session") or "")
+        if user.get("role") == "admin":
+            hub.admins.add(sock)
+            if local:
+                hub.local_admins.add(sock)
+        adm = user.get("role") == "admin"
+        await sock.send_text(json.dumps({"type": "hello", "name": hub.name, "local": local,
+                                         "state": hub.state if adm or hub.state in ("starting", "error") else "idle",
+                                         "halted": safety.halted(),
+                                         "status": hub.status if adm else "Ready", "recent": hub.recent_for(user)},
+                                        ensure_ascii=False))
+        try:
+            while True:
+                await sock.receive_text()  # clients send commands over HTTP; this keeps the socket open
+        except (WebSocketDisconnect, Exception):
+            hub.forget(sock)
+
+    if (UI_DIST / "index.html").exists():
+        app.mount("/", StaticFiles(directory=UI_DIST, html=True), name="ui")
+    else:
+        @app.get("/", response_class=HTMLResponse)
+        def no_ui():
+            return "<h2>App UI not built yet. Run: cd app &amp;&amp; npm run build</h2>"
+    return app
+
+
+class ServerControl:
+    def __init__(self, hub: Hub, asst, port: int):
+        self.hub, self.asst, self.port = hub, asst, port
+        self.server = None
+        self.thread = None
+
+    def start(self, lan: bool) -> None:
+        import uvicorn
+        host = "0.0.0.0" if lan else "127.0.0.1"
+        self.server = uvicorn.Server(uvicorn.Config(create_app(self.hub, self.asst), host=host, port=self.port,
+                                                    log_level="warning"))
+        self.thread = threading.Thread(target=self.server.run, daemon=True, name="server")
+        self.thread.start()
+
+    def restart(self) -> None:
+        if self.server:
+            self.server.should_exit = True
+            self.thread.join(timeout=10)
+        time.sleep(0.5)
+        self.start(self.asst.cfg.get("lan", False))

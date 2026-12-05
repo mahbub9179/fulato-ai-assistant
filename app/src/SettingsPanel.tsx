@@ -1,0 +1,980 @@
+import { AnimatePresence, motion } from 'framer-motion'
+import { AlarmClock, Bot, Check, Download, ExternalLink, Info, Lock, LogOut, Shield, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import QRCode from 'qrcode'
+import { useEffect, useState } from 'react'
+import { api, isNative, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
+
+type ApiModel = { value: string; label: string; group: string }
+type S = {
+  name: string; pc_access: boolean; pc_access_locked: boolean; call_names: string[]; allow_commands: boolean; companion: boolean; companion_minutes: number; screen_helper: boolean; screen_minutes: number; user_title: string; mode: string; lan: boolean
+  llm: string; en_voice: string; voice_rate: number; voice_gain: number; premium_voice: boolean; mic_on: boolean
+  online: { llm?: string; voices?: boolean; bn_voice?: string; en_voice?: string }
+  choices: { en_voices: string[]; online_voices: { bn: string[]; en: string[] }; models: string[]; api_models: ApiModel[] }
+}
+type Job = { running: boolean; step: string; done_mb: number; total_mb: number; error: string }
+type Skill = {
+  id: string; title: string; description: string; source: string; category?: string; enabled: boolean; trusted: boolean
+  requirements: { label: string; size_mb: number; installed: boolean }[]; installed: boolean; size_gb?: number; job?: Job | null
+}
+type Agent = { id: string; name: string; description?: string; instructions?: string; model?: string; active: boolean }
+type Prov = { id: string; kind: string; name: string; base_url: string; key: string; models: string[]; tested?: number }
+type ApiTool = { id: string; name: string; base_url: string; description: string; headers: Record<string, string> }
+type Provs = { member?: boolean; presets: Record<string, { name: string; base_url: string; key_url?: string; no_key?: boolean; tier?: string; note?: string }>; providers: Prov[]; apis: ApiTool[] }
+
+const TABS = [
+  { id: 'general', label: 'General', icon: Settings2 },
+  { id: 'apis', label: 'API Keys', icon: KeyRound },
+  { id: 'tasks', label: 'Tasks', icon: AlarmClock },
+  { id: 'skills', label: 'Skills', icon: Sparkles },
+  { id: 'agents', label: 'Agents', icon: Bot },
+] as const
+
+/** Offline voice ids like "bm_george" as a readable name: "George · British male". */
+function voiceName(v: string) {
+  const m = /^([abefhijpz])([fm])_(.+)$/.exec(v)
+  if (!m) return v
+  const accent: Record<string, string> = { a: 'American', b: 'British', e: 'Spanish', f: 'French', h: 'Hindi', i: 'Italian', j: 'Japanese', p: 'Portuguese', z: 'Chinese' }
+  return `${m[3][0].toUpperCase()}${m[3].slice(1)} · ${accent[m[1]] || ''} ${m[2] === 'f' ? 'female' : 'male'}`
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: any }) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="block text-[13px] text-slate-200 font-medium">{label}</span>
+      {children}
+      {hint && <span className="block text-[12px] text-slate-500 leading-relaxed">{hint}</span>}
+    </label>
+  )
+}
+
+/** What the assistant remembers about this account (its own memory only); each item can be removed. */
+function MemoryList() {
+  const [items, setItems] = useState<string[] | null>(null)
+  useEffect(() => { api<{ items: string[] }>('/api/memory').then((r) => setItems(r.items)).catch(() => setItems([])) }, [])
+  const drop = async (i: number) => {
+    if (!items || !confirm(`Forget this?\n\n${items[i]}`)) return
+    try { setItems((await post('/api/memory/forget', { index: i, text: items[i] })).items); toast('Forgotten') } catch (e: any) { toast(String(e.message || e), false) }
+  }
+  return (
+    <Section title={`Memory${items ? ` (${items.length})` : ''}`}>
+      <p className="text-[12.5px] text-slate-500">Things you asked it to remember. They are used in every chat with this account and are never shown to other accounts. Say “remember …” or “forget …” to change them.</p>
+      {items === null ? <Loader2 size={15} className="animate-spin text-slate-500" /> : !items.length ? <p className="text-[13px] text-slate-500">Nothing remembered yet.</p> : (
+        <ul className="space-y-1">{items.map((m, i) => (
+          <li key={i} className="flex items-start gap-2 rounded-lg bg-white/[0.03] ring-1 ring-white/5 px-3 py-2 text-[13.5px]">
+            <span className="flex-1 min-w-0 break-words" dir="auto">{m}</span>
+            <button className="p-1 text-slate-500 hover:text-rose-200" title="Forget" aria-label={`Forget ${m}`} onClick={() => drop(i)}><Trash2 size={14} /></button>
+          </li>))}</ul>)}
+    </Section>
+  )
+}
+
+function Section({ title, right, children }: { title: string; right?: any; children: any }) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 pb-2 border-b border-[var(--color-line)]">
+        <h3 className="text-[15px] font-semibold text-white tracking-[-0.01em] flex-1">{title}</h3>{right}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+const Toggle = ({ on, set, label }: { on: boolean; set: (v: boolean) => void; label: string }) => (
+  <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)} title={label}
+    className={`shrink-0 h-6 w-11 rounded-full relative transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d121b] ${on ? 'bg-[#3b82f6]' : 'bg-white/[0.12]'}`}>
+    <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-150 ${on ? 'left-[22px]' : 'left-0.5'}`} />
+  </button>
+)
+
+export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }: { onClose: () => void; onAdmin: () => void; initial?: string }) {
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const [tab, setTab] = useState<(typeof TABS)[number]['id']>((TABS.some((t) => t.id === initial) ? initial : 'general') as any)
+  // Customers manage their own account, reminders and notes; API keys and PC settings belong to the owner.
+  const tabs = TABS  // every account manages its own private API keys
+  const [msg, setMsg] = useState('')
+  const say = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 4000) }
+  return (
+    <motion.div className="fixed inset-0 z-50 flex justify-end bg-black/50" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
+      <motion.div role="dialog" aria-modal="true" aria-label="Settings" className="w-full sm:max-w-xl h-full flex flex-col pt-safe pb-safe bg-[#0d121b] border-l border-white/[0.08] shadow-[-30px_0_80px_-20px_rgba(0,0,0,.7)]" onClick={(e) => e.stopPropagation()}
+        initial={{ x: 40, opacity: 0.6 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 40, opacity: 0 }} transition={{ duration: 0.2 }}>
+        <div className="flex items-center px-5 h-14 border-b border-[var(--color-line)]">
+          <h2 className="text-[17px] font-semibold text-white">Settings</h2>
+          <div className="flex-1" />
+          <span role="status" className="text-xs text-slate-300 mr-2 truncate">{msg}</span>
+          <button aria-label="Close settings" className="w-9 h-9 grid place-items-center rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff]" onClick={onClose}><X size={18} /></button>
+        </div>
+        <div className="shrink-0 flex gap-1 px-3 border-b border-[var(--color-line)] overflow-x-auto no-scrollbar" role="tablist">
+          {tabs.map((t) => (
+            <button key={t.id} onClick={() => setTab(t.id)} role="tab" aria-selected={tab === t.id}
+              className={`relative h-11 px-3 shrink-0 inline-flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#5b9dff] rounded-t-md ${tab === t.id ? 'text-white' : 'text-slate-400 hover:text-slate-200'}`}>
+              <t.icon size={15} /><span>{t.label}</span>
+              {tab === t.id && <span className="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-[#5b9dff]" />}</button>
+          ))}
+        </div>
+        <div className="flex-1 overflow-y-auto scroll-thin p-4 sm:p-5 pb-0 sm:pb-0">
+          {tab === 'general' && <><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} /></>}
+          {tab === 'skills' && <Skills say={say} />}
+          {tab === 'agents' && <Agents say={say} />}
+          {tab === 'apis' && <Apis say={say} />}
+        {tab === 'tasks' && <TasksTab say={say} />}
+        </div>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+// ── Account ──────────────────────────────────────────────────────────────────
+function Account({ onAdmin, say }: { onAdmin: () => void; say: (t: string) => void }) {
+  const user = useStore((s) => s.user)
+  const [pw, setPw] = useState<{ old: string; new: string } | null>(null)
+  if (!user) return null
+  const change = async () => {
+    if (!pw) return
+    try { await post('/api/auth/password', pw); setPw(null); say('Password changed ✓') } catch (e: any) { say(String(e.message || e)) }
+  }
+  return (
+    <div className="mb-6"><Section title="Account">
+      <div className="flex items-center gap-3">
+        <span className="w-11 h-11 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white font-semibold shrink-0">
+          {user.role === 'admin' ? <Shield size={18} /> : (user.first[0] || '') + (user.last[0] || '')}</span>
+        <div className="min-w-0 flex-1">
+          <div className="text-white font-medium truncate">{user.first} {user.last}</div>
+          <div className="text-xs text-slate-400 truncate">{user.email} · {user.role === 'admin' ? 'Admin' : 'Member'}</div>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {user.role === 'admin' && <button className="btn btn-primary" onClick={onAdmin}><Shield size={15} />Admin panel</button>}
+        {user.provider === 'password' || user.role === 'admin' ? <button className="btn" onClick={() => setPw(pw ? null : { old: '', new: '' })}><UserRound size={15} />Change password</button> : null}
+        <button className="btn" onClick={() => { if (confirm('Sign out?')) signOut() }}><LogOut size={15} />Sign out</button>
+      </div>
+      {pw && (
+        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+          <input className="field" type="password" autoComplete="current-password" placeholder="Current password" value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} />
+          <input className="field" type="password" autoComplete="new-password" placeholder="New password (8+ characters)" value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} />
+          <button className="btn btn-primary" onClick={change}>Update</button>
+        </div>
+      )}
+    </Section></div>
+  )
+}
+
+// ── General ──────────────────────────────────────────────────────────────────
+/** Each person's own picture, shown next to "Good morning". */
+function MyPhoto() {
+  const user = useStore((s) => s.user)
+  const [busy, setBusy] = useState(false)
+  if (!user) return null
+  const setUser = (u: any) => useStore.getState().set({ user: { ...user, ...u } })
+  const pick = async (file?: File) => {
+    if (!file) return
+    setBusy(true)
+    const fd = new FormData(); fd.append('file', file)
+    try { const r = await api('/api/auth/photo', { method: 'POST', body: fd }); setUser(r.user); toast('Photo updated ✓') }
+    catch (e: any) { toast(String(e.message || e), false) } finally { setBusy(false) }
+  }
+  const remove = async () => {
+    try { const r = await api('/api/auth/photo', { method: 'DELETE' }); setUser(r.user); toast('Photo removed') }
+    catch (e: any) { toast(String(e.message || e), false) }
+  }
+  return (
+    <Section title="Your photo">
+      <div className="flex items-center gap-4">
+        {user.photo_v
+          ? <img src={myPhotoUrl(user.photo_v)} alt="" className="w-16 h-16 rounded-full object-cover ring-2 ring-[#2f8cff]/50" />
+          : <span className="w-16 h-16 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-lg font-semibold">
+              {(user.first[0] || '') + (user.last[0] || '')}</span>}
+        <div className="flex flex-wrap gap-2">
+          <label className="btn btn-primary !h-9 !px-4 text-sm cursor-pointer">
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <Camera size={15} />}{user.photo_v ? 'Change photo' : 'Add photo'}
+            <input type="file" accept="image/*" className="hidden" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }} />
+          </label>
+          {!!user.photo_v && <button className="btn !h-9 !px-3 text-sm" onClick={remove}><Trash2 size={14} />Remove</button>}
+        </div>
+      </div>
+      <p className="text-[11px] text-slate-500">Any picture of you. It shows next to your greeting on the home screen. Only you can change it.</p>
+    </Section>
+  )
+}
+
+/** The signed-in person's own name (their account, not the assistant's "Call me"). */
+function MyName() {
+  const user = useStore((s) => s.user)
+  const [f, setF] = useState({ first: user?.first || '', last: user?.last || '' })
+  const [busy, setBusy] = useState(false)
+  if (!user) return null
+  const dirty = f.first.trim() !== user.first || f.last.trim() !== user.last
+  const ok = f.first.trim().length > 0 && f.first.length <= 40 && f.last.length <= 40
+  const save = async () => {
+    setBusy(true)
+    try {
+      const r = await post('/api/auth/profile', { first: f.first.trim(), last: f.last.trim() })
+      useStore.getState().set({ user: { ...user, ...r.user } }); toast('Name saved ✓')
+    } catch (e: any) { toast(String(e.message || e), false) } finally { setBusy(false) }
+  }
+  return (
+    <Section title="Your name">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2">
+        <label className="grid gap-1"><span className="text-[12px] text-slate-400">First name</span>
+          <input className="field" maxLength={40} autoComplete="given-name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} /></label>
+        <label className="grid gap-1"><span className="text-[12px] text-slate-400">Last name</span>
+          <input className="field" maxLength={40} autoComplete="family-name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} /></label>
+      </div>
+      {!f.first.trim() && <p className="text-[11px] text-rose-300">First name is required.</p>}
+      <div className="flex items-center gap-2">
+        <span className="text-[11px] text-slate-500 flex-1">{user.email} · {user.role === 'admin' ? 'Admin' : 'Member'}</span>
+        <button className="btn btn-primary !h-9 !px-4 text-sm" disabled={!dirty || !ok || busy} onClick={save}>
+          {busy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}Save name</button>
+      </div>
+    </Section>
+  )
+}
+
+function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void }) {
+  const local = useStore((s) => s.local)
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const [s, setS] = useState<S | null>(null)
+  const [names, setNames] = useState('')
+  const [pair, setPair] = useState<{ code: string; lan: boolean; addresses: string[] } | null>(null)
+  const [qr, setQr] = useState('')
+  const loadPair = async (renew = false) => {
+    if (!local) return
+    const p = await api('/api/pair' + (renew ? '?renew=1' : ''))
+    setPair(p)
+    if (p.addresses[0]) setQr(await QRCode.toDataURL(`http://${p.addresses[0]}/?token=${p.code}`, { margin: 1, width: 180 }))
+  }
+  useEffect(() => { api<S>('/api/settings').then((v) => { setS(v); setNames((v.call_names || []).join(', ')) }).catch((e) => say(String(e))); loadPair().catch(() => {}) }, [])
+  const up = (p: Partial<S>) => setS((o) => (o ? { ...o, ...p } : o))
+  const payload = (x: S, n: string) => ({ ...(x.pc_access ? { pc_access: true } : {}), call_names: n.split(',').map((w) => w.trim()).filter(Boolean), companion: x.companion, companion_minutes: x.companion_minutes, screen_helper: x.screen_helper, screen_minutes: x.screen_minutes, allow_commands: x.allow_commands, user_title: x.user_title,
+    mode: x.mode, lan: x.lan, llm: x.llm, en_voice: x.en_voice, online: x.online,
+    voice_rate: x.voice_rate ?? 8, voice_gain: x.voice_gain ?? 100, premium_voice: !!x.premium_voice })
+  // What was last loaded or saved; the Save bar appears as soon as anything differs from it.
+  const [saved, setSaved] = useState<{ s: S; names: string } | null>(null)
+  useEffect(() => { if (s && !saved) setSaved({ s, names }) }, [s])
+  const dirty = !!(s && saved && JSON.stringify(payload(s, names)) !== JSON.stringify(payload(saved.s, saved.names)))
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<{ ok: boolean; text: string; t: number } | null>(null)  // what the server last answered
+  useEffect(() => { if (result?.ok) { const h = setTimeout(() => setResult(null), 3500); return () => clearTimeout(h) } }, [result])
+  const save = async () => {
+    if (!s || busy) return
+    setBusy(true); setResult(null)
+    try {
+      const v = await post('/api/settings', payload(s, names))
+      const n = (v.call_names || []).join(', ')
+      setS(v); setNames(n); setSaved({ s: v, names: n })
+      useStore.getState().set({ mode: v.mode, pcAccess: v.pc_access, pcLocked: v.pc_access_locked })
+      setResult({ ok: true, text: 'Saved', t: Date.now() })
+      setTimeout(() => loadPair().catch(() => {}), 1500)
+    } catch (e: any) { setResult({ ok: false, text: String(e.message || e), t: Date.now() }) }
+    finally { setBusy(false) }
+  }
+  const discard = () => { if (saved) { setS(saved.s); setNames(saved.names) } }
+  useEffect(() => {  // Ctrl+S saves
+    const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirty) save() } }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  })
+  if (!s) return <p className="text-slate-400">Loading…</p>
+  if (!isAdmin) return (
+    <div className="space-y-6">
+      <MyPhoto />
+      <MyName />
+      <p className="text-[13px] text-slate-400 leading-relaxed rounded-xl bg-white/[0.03] ring-1 ring-white/[0.07] p-3.5">
+        The assistant's AI brain, voice and computer settings are managed by the owner of this assistant.</p>
+    </div>
+  )
+  const groups = [...new Set(s.choices.api_models.map((m) => m.group))]
+  return (
+    <div className="space-y-6">
+      <MyPhoto />
+      <MyName />
+      {<Section title="AI brain">
+        <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Mode">
+          {([['auto', 'Auto', 'Online when there is internet'], ['online', 'Online', 'Always use the online model'], ['offline', 'Offline', 'Only this PC, no internet']] as const).map(([m, l, d]) => (
+            <button key={m} role="radio" aria-checked={s.mode === m} onClick={() => up({ mode: m })}
+              className={`rounded-xl p-2.5 text-left ring-1 transition ${s.mode === m ? 'ring-[#2f8cff] bg-[#2f8cff]/12' : 'ring-white/10 hover:ring-white/20'}`}>
+              <div className={`text-sm font-semibold ${s.mode === m ? 'text-white' : 'text-slate-300'}`}>{l}</div>
+              <div className="text-[11px] text-slate-500 leading-snug mt-0.5">{d}</div>
+            </button>
+          ))}
+        </div>
+        <div className="rounded-xl ring-1 ring-white/10 p-3 space-y-3">
+          <Row label="Online model" hint={s.choices.api_models.length ? 'Answers when the mode is Auto (with internet) or Online. An API model gives the best, most accurate answers.' : undefined}>
+            <select className="field" value={s.online.llm || ''} onChange={(e) => up({ online: { ...s.online, llm: e.target.value } })}>
+              <option value="">Same as the offline model</option>
+              {groups.map((g) => <optgroup key={g} label={g}>
+                {s.choices.api_models.filter((m) => m.group === g).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </optgroup>)}
+              <optgroup label="On this PC (Ollama)">{s.choices.models.filter((m) => !m.includes('embed')).map((m) => <option key={m} value={m}>{m}</option>)}</optgroup>
+            </select>
+          </Row>
+          {!s.choices.api_models.length && (
+            <div className="flex items-center gap-3 rounded-lg bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/30 p-3">
+              <KeyRound size={18} className="text-sky-300 shrink-0" />
+              <span className="text-[13px] text-slate-200 flex-1">No API key yet. Add a free Google Gemini key for better answers.</span>
+              <button className="btn btn-primary !h-9 !px-3 text-sm shrink-0" onClick={goKeys}>Add API key</button>
+            </div>
+          )}
+          {!!s.choices.api_models.length && <button className="text-[12px] text-sky-300 hover:underline inline-flex items-center gap-1" onClick={goKeys}><KeyRound size={12} />Manage API keys</button>}
+          <Row label="Offline model" hint="Runs on this PC and always works, even without internet.">
+            <select className="field" value={s.llm} onChange={(e) => up({ llm: e.target.value })}>
+              {[s.llm, ...s.choices.models.filter((m) => m !== s.llm && !m.includes('embed'))].map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </Row>
+        </div>
+      </Section>}
+      {<Section title="Voice">
+        <Row label="Offline English voice">
+          <select className="field" value={s.en_voice} onChange={(e) => up({ en_voice: e.target.value })}>
+            {s.choices.en_voices.map((v) => <option key={v} value={v}>{voiceName(v)}</option>)}
+          </select>
+        </Row>
+        <div className="flex items-start gap-3 text-sm"><Toggle on={!!s.online.voices} set={(v) => up({ online: { ...s.online, voices: v } })} label="Online voices" />
+          <span><b className="text-slate-200">Natural online voices</b><span className="block text-[12px] text-slate-500">Used when there is internet. Languages without an offline voice always use them.</span></span></div>
+        <div className="flex items-start gap-3 text-sm"><Toggle on={!!s.premium_voice} set={(v) => up({ premium_voice: v })} label="Premium voice" />
+          <span><b className="text-slate-200">Premium expressive voice</b><span className="block text-[12px] text-slate-500">Gemini voice when online. Needs a Gemini API key.</span></span></div>
+        <Row label={`Speaking speed: ${(s.voice_rate ?? 8) > 0 ? '+' : ''}${s.voice_rate ?? 8}%`}>
+          <input type="range" min={-20} max={40} step={2} className="w-full accent-[#2f8cff]" value={s.voice_rate ?? 8} onChange={(e) => up({ voice_rate: +e.target.value })} />
+        </Row>
+        <Row label={`Loudness: ${s.voice_gain ?? 100}%`}>
+          <input type="range" min={50} max={200} step={5} className="w-full accent-[#2f8cff]" value={s.voice_gain ?? 100} onChange={(e) => up({ voice_gain: +e.target.value })} />
+        </Row>
+      </Section>}
+      {<Section title="Assistant">
+        <div className="flex items-center gap-3 rounded-xl bg-white/[0.03] ring-1 ring-white/5 px-3.5 py-3">
+          <span className="w-9 h-9 rounded-lg grid place-items-center bg-[#2f8cff]/15 text-[#6cb6ff] font-bold text-sm shrink-0">{(s.name || '?')[0].toUpperCase()}</span>
+          <span className="min-w-0"><span className="block text-[14px] font-semibold text-white">Wake name: “{s.name.charAt(0) + s.name.slice(1).toLowerCase()}”</span>
+            <span className="block text-[12px] text-slate-500">Say it to start talking. It understands and speaks every language.</span></span></div>
+        {isAdmin && <Row label="Extra wake names" hint="Other names it answers to, separated by commas. For example: Jarvis, Buddy"><input className="field" value={names} onChange={(e) => setNames(e.target.value)} placeholder="Jarvis, Buddy" /></Row>}
+        {isAdmin && <Row label="Call me" hint="How the assistant addresses you. For example: Sir, Boss or your first name"><input className="field" value={s.user_title} onChange={(e) => up({ user_title: e.target.value })} /></Row>}
+        <MicToggle />
+      </Section>}
+      <MemoryList />
+      {isAdmin && <><Section title="Computer access">
+        {s.pc_access_locked ? (
+          <div className="flex items-start gap-3 text-sm"><Lock size={16} className="text-emerald-300 mt-0.5 shrink-0" />
+            <span><b className="text-emerald-200">Granted permanently.</b> It can open any app, switch windows, press keys, type and control media, even when the window is closed. It stays on until the app is uninstalled.</span></div>
+        ) : (
+          <div className="flex items-start gap-3 text-sm"><Toggle on={s.pc_access} set={(v) => v && confirm('Give full PC access permanently? It stays on until the app is uninstalled.') && up({ pc_access: true })} label="Computer access" />
+            <span>Give full PC access: open any app, switch windows, press keys, type, media and volume. Once saved it stays on until the app is uninstalled.</span></div>
+        )}
+        <div className="flex items-start gap-3 text-sm"><Toggle on={s.allow_commands} set={(v) => up({ allow_commands: v })} label="Run programs" />
+          <span>Let skills run programs and write files (needed for video editing and other skills). Dangerous commands are always blocked.</span></div>
+      </Section>
+      <Section title="Companion">
+        <div className="flex items-start gap-3 text-sm"><Toggle on={s.companion} set={(v) => up({ companion: v })} label="Companion" />
+          <span>Talk to me on its own: greetings by time of day, check-ins, short stories and jokes. Quiet at night (11 PM–7 AM) and while you are talking.</span></div>
+        {s.companion && <Row label="How often it checks in">
+          <select className="field" value={s.companion_minutes} onChange={(e) => up({ companion_minutes: +e.target.value })}>
+            {[20, 30, 45, 60, 90, 120, 180].map((m) => <option key={m} value={m}>About every {m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}</option>)}
+          </select>
+        </Row>}
+        <div className="flex items-start gap-3 text-sm"><Toggle on={s.screen_helper} set={(v) => up({ screen_helper: v })} label="Screen helper" />
+          <span>Screen helper: while you work, it looks at your screen every few minutes (on this PC only, nothing is sent) and warns you if something looks wrong or could be done better.</span></div>
+      </Section>
+      </>}
+      {!isAdmin && <p className="text-xs text-slate-500">Computer access and phone pairing are managed by the admin.</p>}
+      {local && isAdmin && (
+        <Section title="Phone">
+          <div className="flex items-center gap-3 text-sm"><Toggle on={s.lan} set={(v) => up({ lan: v })} label="LAN" />Allow phones on my Wi-Fi to connect</div>
+          {s.lan && pair && (
+            <div className="flex flex-col min-[400px]:flex-row gap-4 items-center">
+              {qr && <img src={qr} className="rounded-lg w-32 h-32 bg-white p-1" />}
+              <div className="space-y-1 text-sm">
+                <div className="text-slate-400">Pair code</div>
+                <div className="hud-title text-2xl text-cyan-200">{pair.code}</div>
+                <div className="text-slate-400 pt-1">Address</div>
+                {pair.addresses.map((a) => <div key={a} className="font-mono text-cyan-100 select-text">{a}</div>)}
+                <button className="btn !py-1 !px-2 text-xs mt-1" onClick={() => loadPair(true)}><RefreshCw size={12} />New code</button>
+              </div>
+            </div>
+          )}
+          {s.lan && !pair?.lan && <p className="text-xs text-amber-300">Press Save to turn LAN access on.</p>}
+        </Section>
+      )}
+      {isNative && <PhoneWake />}
+      {isNative && <button className="btn w-full" onClick={() => { Wake.stop().catch(() => {}); localStorage.removeItem('conn'); location.reload() }}>Disconnect from PC</button>}
+      <button onClick={() => useStore.getState().set({ about: 'about' })}
+        className="w-full flex items-center gap-3 p-3 rounded-xl bg-white/5 hover:bg-white/10 text-left">
+        <Info size={18} className="text-[#4aa8ff]" />
+        <span className="flex-1 text-sm text-white">About {useStore.getState().site.brand}</span>
+        <span className="text-xs text-slate-500">fulato.com</span>
+      </button>
+      {<div className="sticky bottom-0 z-20 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-[#040a12]/95 backdrop-blur border-t border-[var(--color-line)]">
+        {dirty || busy || (result && !result.ok) ? (
+          <div className="flex items-center gap-2" role="status" aria-live="polite">
+            <span className={`w-2 h-2 rounded-full shrink-0 ${busy ? 'bg-[#5b9dff] motion-safe:animate-pulse' : result && !result.ok ? 'bg-rose-400' : 'bg-amber-300'}`} />
+            <span className={`text-sm flex-1 min-w-0 truncate ${result && !result.ok && !busy ? 'text-rose-200' : 'text-slate-200'}`} title={result?.text}>
+              {busy ? 'Saving…' : result && !result.ok ? `Couldn't save: ${result.text}` : 'Unsaved changes'}</span>
+            <button className="btn !h-10 !px-3 text-sm" onClick={() => { discard(); setResult(null) }} disabled={busy}><RotateCcw size={14} />Discard</button>
+            <button className="btn btn-primary !h-10 !px-5 text-sm" onClick={save} disabled={busy} title="Save (Ctrl+S)">
+              {busy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}{result && !result.ok ? 'Retry' : 'Save'}</button>
+          </div>
+        ) : result?.ok ? <div role="status" className="text-[12.5px] text-emerald-300 text-center flex items-center justify-center gap-1.5"><Check size={14} />Saved</div>
+          : <div className="text-[12px] text-slate-500 text-center">No unsaved changes</div>}
+      </div>}
+    </div>
+  )
+}
+
+// ── Skills ───────────────────────────────────────────────────────────────────
+function Skills({ say }: { say: (t: string) => void }) {
+  const isAdmin = useStore((st) => st.user?.role === 'admin')
+  const [d, setD] = useState<{ skills: Skill[] } | null>(null)
+  const [src, setSrc] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [teach, setTeach] = useState(false)
+  const [f, setF] = useState({ name: '', description: '', body: '' })
+  const load = () => api('/api/skills').then(setD).catch((e) => say(String(e)))
+  useEffect(() => { load() }, [])
+  const running = d?.skills.some((s) => s.job?.running)
+  useEffect(() => { if (!running) return; const t = setInterval(load, 1500); return () => clearInterval(t) }, [running])
+  const act = async (fn: () => Promise<any>, ok: string) => {
+    try { const r = await fn(); if (r?.skills) setD(r); say(ok) } catch (e: any) { say(String(e.message || e)) }
+  }
+  const install = async () => {
+    if (!src.trim()) return
+    setBusy(true)
+    await act(async () => { const r = await post('/api/skills/install', { source: src.trim() }); setSrc(''); return r }, 'Skill added ✓')
+    setBusy(false)
+  }
+  const create = () => act(async () => { const r = await post('/api/skills/create', f); setTeach(false); setF({ name: '', description: '', body: '' }); return r }, 'Skill learned ✓')
+  if (!d) return <p className="text-slate-400">Loading…</p>
+  return (
+    <div className="space-y-6">
+      {isAdmin ? <>
+      <Section title="Add a skill">
+        <div className="flex gap-2">
+          <input className="field min-w-0" placeholder="GitHub link (github.com/owner/repo) or a folder path" value={src}
+            onChange={(e) => setSrc(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && install()} />
+          <button className="btn shrink-0" onClick={install} disabled={busy}>{busy ? <Loader2 size={16} className="animate-spin" /> : <GitBranch size={16} />}Add</button>
+        </div>
+        <p className="text-[11px] text-slate-500">Any repo with SKILL.md files works. Its agents are added too. Repos without skills are learned from their README.</p>
+        {!teach ? <button className="btn w-full" onClick={() => setTeach(true)}><Plus size={16} />Teach a new skill</button> : (
+          <div className="space-y-2">
+            <input className="field" placeholder="Skill name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+            <input className="field" placeholder="When to use it (one line)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+            <textarea className="field min-h-32" placeholder="Step-by-step instructions…" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
+            <div className="flex gap-2"><button className="btn flex-1" onClick={create}><Save size={16} />Save skill</button>
+              <button className="btn" onClick={() => setTeach(false)}>Cancel</button></div>
+          </div>
+        )}
+      </Section>
+      </> : <p className="text-[13px] text-slate-400">Skills are installed and managed by the owner. Ask in chat and the assistant uses the right one.</p>}
+      <Section title={`Skills (${d.skills.length})`} right={<button className="p-1 text-slate-400 hover:text-cyan-200" onClick={load}><RefreshCw size={13} /></button>}>
+        {d.skills.map((s) => {
+          const need = s.requirements.filter((r) => !r.installed)
+          const mb = need.reduce((a, r) => a + (r.size_mb || 0), 0)
+          const j = s.job
+          return (
+            <div key={s.id} className="rounded-xl p-3.5 space-y-2.5 bg-white/[0.025] ring-1 ring-white/[0.07]">
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-white text-[14px] break-words">{s.title}</div>
+                  <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                    <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300">{s.source === 'built-in' ? 'Built-in' : s.source.startsWith('catalog') || s.id.startsWith('cct-') ? 'Library' : 'Added'}</span>
+                    {s.category && <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-400 capitalize">{s.category}</span>}
+                    <span className={`px-1.5 py-0.5 rounded ${s.enabled ? 'bg-emerald-400/10 text-emerald-300' : 'bg-white/[0.06] text-slate-400'}`}>{s.enabled ? 'On' : 'Off'}</span>
+                    {!s.trusted && s.source !== 'built-in' && <span className="px-1.5 py-0.5 rounded bg-amber-400/10 text-amber-200">Not trusted</span>}
+                  </div>
+                </div>
+                {s.installed
+                  ? <span className="text-[11px] text-emerald-300 flex items-center gap-1 shrink-0"><Check size={12} />Installed</span>
+                  : j?.running ? <span className="text-[11px] text-cyan-200 flex items-center gap-1 shrink-0"><Loader2 size={12} className="animate-spin" />Downloading</span>
+                    : <button className="btn !py-1 !px-2 text-xs shrink-0" onClick={() => act(() => post(`/api/skills/${s.id}/download`, {}), 'Download started')}>
+                      <Download size={12} />Download{mb ? ` ${mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB'}` : ''}</button>}
+              </div>
+              <Desc text={s.description} />
+              {s.requirements.length > 0 && <div className="flex flex-wrap gap-1">
+                {s.requirements.map((r) => <span key={r.label} className={`text-[10px] px-1.5 py-0.5 rounded border ${r.installed ? 'border-emerald-400/30 text-emerald-300' : 'border-amber-400/30 text-amber-300'}`}>{r.installed ? '✓' : '↓'} {r.label}</span>)}
+              </div>}
+              {j && (j.running || j.error) && <div className="space-y-1">
+                {j.running && <div className="h-1 bg-white/10 rounded overflow-hidden"><div className="h-full bg-cyan-400 transition-all" style={{ width: `${j.total_mb ? Math.min(100, (j.done_mb / j.total_mb) * 100) : 30}%` }} /></div>}
+                <div className={`text-[11px] ${j.error ? 'text-rose-300' : 'text-slate-400'}`}>{j.error || j.step}</div>
+              </div>}
+              {isAdmin && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-300">
+                <span className="flex items-center gap-2"><Toggle on={s.enabled} set={(v) => act(() => post(`/api/skills/${s.id}`, { enabled: v }), v ? 'Enabled' : 'Disabled')} label="Enabled" />Enabled</span>
+                <span className="flex items-center gap-2" title="Trusted skills may run their own scripts"><Toggle on={s.trusted} set={(v) => act(() => post(`/api/skills/${s.id}`, { trusted: v }), v ? 'Trusted' : 'Not trusted')} label="Trusted" />Trusted</span>
+                <SkillCheck id={s.id} />
+                <div className="flex-1" />
+                {s.source !== 'built-in' && <button className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-slate-400 hover:text-rose-200 hover:bg-rose-500/10" title="Remove" aria-label={`Remove ${s.title}`}
+                  onClick={() => confirm(`Remove ${s.title}?`) && act(() => api(`/api/skills/${s.id}`, { method: 'DELETE' }), 'Removed')}><Trash2 size={14} /></button>}
+              </div>}
+            </div>
+          )
+        })}
+      </Section>
+    </div>
+  )
+}
+
+/** Imported text sometimes carries the two characters "\n" instead of a line break. */
+const clean = (t?: string) => (t || '').replace(/\\r\\n|\\n/g, '\n').replace(/\\t/g, '  ')
+
+/** A description that shows two lines and opens fully on request. */
+/** "Test" for an agent: a small real task with its own model. */
+function AgentTest({ id }: { id: string }) {
+  const [r, setR] = useState<{ ok: boolean; verdict: string; reply: string; model: string; ms: number } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const run = async () => { setBusy(true); setR(null); try { setR(await post(`/api/agents/${id}/test`, {})) } catch (e: any) { setR({ ok: false, verdict: String(e.message || e), reply: '', model: '', ms: 0 }) } finally { setBusy(false) } }
+  return <>
+    <button className="btn !h-8 !px-3 text-xs !bg-transparent" disabled={busy} onClick={run} title="Give the agent a small real task">{busy ? <Loader2 size={13} className="animate-spin" /> : null}Test</button>
+    {r && <div className="basis-full order-last mt-1 rounded-lg bg-black/25 ring-1 ring-white/5 p-2.5 text-[12.5px] space-y-1">
+      <div className={r.ok ? 'text-emerald-300' : 'text-rose-300'}>{r.ok ? '✓' : '✗'} {r.verdict}{r.model ? <span className="text-slate-500"> · {r.model} · {(r.ms / 1000).toFixed(1)} s</span> : null}</div>
+      {r.reply && <div className="text-slate-300 whitespace-pre-wrap break-words" dir="auto">{r.reply}</div>}
+    </div>}
+  </>
+}
+
+/** "Check" for a skill: looks at its folder without running anything. */
+function SkillCheck({ id }: { id: string }) {
+  const [r, setR] = useState<{ ok: boolean; checks: { check: string; ok: boolean; note: string }[]; available_to_ai: boolean; note: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const run = async () => { setBusy(true); try { setR(await post(`/api/skills/${id}/check`, {})) } catch (e: any) { toast(String(e.message || e), false) } finally { setBusy(false) } }
+  return <>
+    <button className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-slate-300 hover:bg-white/5" disabled={busy} onClick={run} title="Check that this skill is complete and ready">{busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}Check</button>
+    {r && <div className="basis-full order-last rounded-lg bg-black/25 ring-1 ring-white/5 p-2.5 text-[12px] space-y-0.5">
+      <div className={r.ok ? 'text-emerald-300' : 'text-amber-300'}>{r.ok ? 'Ready' : 'Needs attention'}{r.available_to_ai ? ' · the AI can use it' : ' · the AI cannot use it now'}</div>
+      {r.checks.map((c, i) => <div key={i} className="flex gap-1.5"><span className={c.ok ? 'text-emerald-400' : 'text-rose-400'}>{c.ok ? '✓' : '✗'}</span><span className="text-slate-300">{c.check}</span>{c.note && <span className="text-slate-500 truncate">· {c.note}</span>}</div>)}
+      <div className="text-slate-500 pt-0.5">{r.note}</div>
+    </div>}
+  </>
+}
+
+type Mcp = { id: string; name: string; transport: 'stdio' | 'http'; command?: string; args?: string[]; url?: string; enabled: boolean; ask_first: boolean; headers: Record<string, string>; env: Record<string, string>
+  status: { connected: boolean; error: string; server?: string; tools: { name: string; description: string }[] } }
+
+/** Outside tool servers (Model Context Protocol). Owner only. */
+function McpServers() {
+  const [list, setList] = useState<Mcp[] | null>(null)
+  const [f, setF] = useState<{ id?: string; name: string; transport: 'stdio' | 'http'; command: string; args: string; url: string; secret: string; secretKey: string } | null>(null)
+  const [busy, setBusy] = useState('')
+  const [res, setRes] = useState<Record<string, { ok: boolean; error?: string; tools: { name: string; description: string }[]; ms: number }>>({})
+  const load = () => api<{ servers: Mcp[] }>('/api/mcp').then((r) => setList(r.servers)).catch(() => setList([]))
+  useEffect(() => { load() }, [])
+  const save = async () => {
+    if (!f) return
+    setBusy('save')
+    try {
+      const body: any = { id: f.id, name: f.name, transport: f.transport }
+      if (f.transport === 'stdio') { body.command = f.command; body.args = f.args.match(/"[^"]*"|\S+/g)?.map((a) => a.replace(/^"|"$/g, '')) || [] } else body.url = f.url
+      if (f.secretKey.trim() && f.secret) body[f.transport === 'stdio' ? 'env' : 'headers'] = { [f.secretKey.trim()]: f.secret }
+      const s = await post('/api/mcp', body); setF(null); await load(); test(s.id)
+    } catch (e: any) { toast(String(e.message || e), false) } finally { setBusy('') }
+  }
+  const test = async (id: string) => { setBusy(id); try { const r = await post(`/api/mcp/${id}/test`, {}); setRes((x) => ({ ...x, [id]: r })); load() } finally { setBusy('') } }
+  const upd = async (m: Mcp, ch: Partial<Mcp>) => { try { await post('/api/mcp', { id: m.id, ...ch }); load() } catch (e: any) { toast(String(e.message || e), false) } }
+  return (
+    <Section title={`MCP servers${list ? ` (${list.length})` : ''}`} right={<button className="btn !h-8 !px-3 text-xs" onClick={() => setF({ name: '', transport: 'stdio', command: '', args: '', url: '', secret: '', secretKey: '' })}><Plus size={13} />Add</button>}>
+      <p className="text-[12.5px] text-slate-500">Give the assistant extra tools from Model Context Protocol servers. Only you can add or use them; customer accounts never see them. With “Ask first” on, every use waits for your OK on this PC. Add only servers you trust: a server program runs on this PC.</p>
+      {f && <div className="rounded-xl bg-white/[0.03] ring-1 ring-white/10 p-3 space-y-2">
+        <div className="flex gap-2"><input className="field flex-1" placeholder="Name, for example: files" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+          <select className="field !w-auto" value={f.transport} onChange={(e) => setF({ ...f, transport: e.target.value as any })}><option value="stdio">Program on this PC (stdio)</option><option value="http">Web address (HTTP)</option></select></div>
+        {f.transport === 'stdio' ? <div className="flex gap-2"><input className="field !w-40" placeholder="Command: python, npx, uvx" value={f.command} onChange={(e) => setF({ ...f, command: e.target.value })} />
+          <input className="field flex-1" placeholder="Arguments, for example: server.py" value={f.args} onChange={(e) => setF({ ...f, args: e.target.value })} /></div>
+          : <input className="field" placeholder="https://example.com/mcp" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} />}
+        <div className="flex gap-2"><input className="field !w-48" placeholder={f.transport === 'stdio' ? 'Secret setting name (optional)' : 'Header name, e.g. Authorization'} value={f.secretKey} onChange={(e) => setF({ ...f, secretKey: e.target.value })} />
+          <input className="field flex-1" type="password" placeholder="Secret value (stored encrypted)" value={f.secret} onChange={(e) => setF({ ...f, secret: e.target.value })} /></div>
+        <div className="flex justify-end gap-2"><button className="btn !h-8 !px-3 text-xs !bg-transparent" onClick={() => setF(null)}>Cancel</button>
+          <button className="btn btn-primary !h-8 !px-3 text-xs" disabled={busy === 'save'} onClick={save}>{busy === 'save' ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}Save and connect</button></div>
+      </div>}
+      {list === null ? <Loader2 size={15} className="animate-spin text-slate-500" /> : !list.length && !f ? <p className="text-[13px] text-slate-500">No MCP servers yet.</p> : list.map((m) => {
+        const r = res[m.id], tools = r?.tools?.length ? r.tools : m.status.tools
+        return <div key={m.id} className="rounded-xl p-3.5 space-y-2 bg-white/[0.025] ring-1 ring-white/[0.07]">
+          <div className="flex items-start gap-2.5"><Plug size={16} className={`mt-0.5 ${m.status.connected ? 'text-emerald-300' : 'text-slate-500'}`} />
+            <div className="flex-1 min-w-0"><div className="font-semibold text-[14px] text-white">{m.name}</div>
+              <div className="text-[11.5px] text-slate-500 truncate">{m.transport === 'stdio' ? `${m.command} ${(m.args || []).join(' ')}` : m.url}{Object.keys({ ...m.env, ...m.headers }).length ? ' · secret saved' : ''}</div></div></div>
+          {r && !r.ok && <div className="text-[12px] text-rose-300 break-words">✗ {r.error}</div>}
+          {(r?.ok || m.status.connected) && <div className="text-[12px] text-emerald-300">✓ Connected · {tools.length} tool{tools.length === 1 ? '' : 's'}{r ? ` · ${r.ms} ms` : ''}</div>}
+          {!!tools.length && <div className="flex flex-wrap gap-1">{tools.map((t) => <span key={t.name} title={t.description} className="text-[11px] px-1.5 py-0.5 rounded bg-white/5 text-slate-300">{t.name}</span>)}</div>}
+          <div className="flex items-center gap-4 text-xs text-slate-300 flex-wrap">
+            <span className="flex items-center gap-2"><Toggle on={m.enabled} set={(v) => upd(m, { enabled: v })} label="Enabled" />Enabled</span>
+            <span className="flex items-center gap-2" title="Every use waits for your OK on this PC"><Toggle on={m.ask_first} set={(v) => (v || confirm(`Let the assistant use ${m.name}'s tools without asking you each time? Uses from your phone or from Autopilot still ask.`)) && upd(m, { ask_first: v })} label="Ask first" />Ask first</span>
+            <div className="flex-1" />
+            <button className="btn !h-8 !px-3 text-xs !bg-transparent" disabled={busy === m.id} onClick={() => test(m.id)}>{busy === m.id ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}Test</button>
+            <button aria-label={`Delete ${m.name}`} title="Delete" className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-slate-400 hover:text-rose-200 hover:bg-rose-500/10"
+              onClick={async () => { if (confirm(`Remove the MCP server "${m.name}"?`)) { await api(`/api/mcp/${m.id}`, { method: 'DELETE' }); load() } }}><Trash2 size={14} /></button>
+          </div>
+        </div>
+      })}
+    </Section>
+  )
+}
+
+function Desc({ text }: { text?: string }) {
+  const [open, setOpen] = useState(false)
+  const t = clean(text).trim()
+  if (!t) return null
+  const long = t.length > 140 || t.includes('\n')
+  return (
+    <div>
+      <p dir="auto" className={`bn text-[12.5px] text-slate-400 leading-relaxed whitespace-pre-line break-words ${open ? '' : 'line-clamp-2'}`}>{t}</p>
+      {long && <button className="mt-1 text-[12px] text-[#8ab8ff] hover:text-white" onClick={() => setOpen(!open)}>{open ? 'Show less' : 'View details'}</button>}
+    </div>
+  )
+}
+
+// ── Agents ───────────────────────────────────────────────────────────────────
+function Agents({ say }: { say: (t: string) => void }) {
+  const isAdmin = useStore((st) => st.user?.role === 'admin')
+  const [agents, setAgents] = useState<Agent[] | null>(null)
+  const [models, setModels] = useState<{ value: string; label: string }[]>([])
+  const [f, setF] = useState<Partial<Agent> | null>(null)
+  const load = () => api('/api/skills').then((r) => setAgents(r.agents)).catch((e) => say(String(e)))
+  useEffect(() => {
+    load()
+    api<S>('/api/settings').then((s) => setModels([...s.choices.models.filter((m) => !m.includes('embed')).map((m) => ({ value: m, label: m })),
+      ...s.choices.api_models.map((m) => ({ value: m.value, label: `${m.group}: ${m.label}` }))])).catch(() => {})
+  }, [])
+  const act = async (fn: () => Promise<any>, ok: string) => {
+    try { const r = await fn(); if (r?.agents) setAgents(r.agents); say(ok) } catch (e: any) { say(String(e.message || e)) }
+  }
+  if (!agents) return <p className="text-slate-400">Loading…</p>
+  return (
+    <div className="space-y-6">
+      <Section title="AI agents">
+        <p className="text-[11px] text-slate-500">An agent is a specialist with its own instructions and model. Make one active to change how the assistant behaves, or let the assistant hand tasks to it.</p>
+        {!isAdmin ? <p className="text-[13px] text-slate-400">Agents are added by the owner. Ask in chat, for example "ask the business analyst to…".</p>
+          : !f ? <button className="btn w-full" onClick={() => setF({ name: '', description: '', instructions: '', model: '' })}><Plus size={16} />Add AI agent</button> : (
+          <div className="space-y-2">
+            <input className="field" placeholder="Name, e.g. Video Editor" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+            <input className="field" placeholder="What it is good at (one line)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+            <textarea className="field min-h-32" placeholder="Instructions: role, style, rules, steps…" value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} />
+            <select className="field" value={f.model || ''} onChange={(e) => setF({ ...f, model: e.target.value })}>
+              <option value="">Model: same as the assistant</option>
+              {models.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </select>
+            <div className="flex gap-2">
+              <button className="btn flex-1" onClick={() => f.name?.trim() && act(async () => { const r = await post('/api/agents', f); setF(null); return r }, 'Agent saved ✓')}><Save size={16} />Save agent</button>
+              <button className="btn" onClick={() => setF(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+      </Section>
+      <Section title={`Agents (${agents.length})`}>
+        {agents.length === 0 && <p className="text-sm text-slate-500">No agents yet. Add one, or add a GitHub repo with agents in the Skills tab.</p>}
+        {agents.map((a) => (
+          <div key={a.id} className={`rounded-xl p-3.5 space-y-2 ring-1 ${a.active ? 'bg-[#3b82f6]/[0.08] ring-[#5b9dff]/40' : 'bg-white/[0.025] ring-white/[0.07]'}`}>
+            <div className="flex items-start gap-2.5">
+              <span className={`w-8 h-8 rounded-lg grid place-items-center shrink-0 ring-1 ${a.active ? 'bg-[#3b82f6]/15 ring-[#5b9dff]/40 text-[#8ab8ff]' : 'bg-white/[0.05] ring-white/10 text-slate-400'}`}><Bot size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="font-semibold text-[14px] text-white break-words">{a.name}</div>
+                <div className="text-[11.5px] text-slate-500 mt-0.5">{a.active ? 'Active now' : 'Specialist'}{a.model ? ` · ${a.model}` : ''}</div>
+              </div>
+            </div>
+            {a.description && <Desc text={a.description} />}
+            {isAdmin && <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <button className={`btn !h-8 !px-3 text-xs ${a.active ? 'btn-primary' : ''}`}
+                onClick={() => act(() => post('/api/agents/active', { id: a.active ? '' : a.id }), a.active ? 'Back to normal' : `${a.name} is active`)}>{a.active ? 'Active' : 'Use'}</button>
+              <button className="btn !h-8 !px-3 text-xs !bg-transparent" onClick={() => setF({ ...a, description: clean(a.description), instructions: clean(a.instructions) })}>Edit</button>
+              <AgentTest id={a.id} />
+              <div className="flex-1" />
+              <button aria-label={`Delete ${a.name}`} title="Delete" className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-slate-400 hover:text-rose-200 hover:bg-rose-500/10"
+                onClick={() => confirm(`Delete the agent "${a.name}"? This cannot be undone.`) && act(() => api(`/api/agents/${a.id}`, { method: 'DELETE' }), 'Deleted')}><Trash2 size={14} /></button>
+            </div>}
+          </div>
+        ))}
+      </Section>
+    </div>
+  )
+}
+
+// ── APIs ─────────────────────────────────────────────────────────────────────
+function Apis({ say }: { say: (t: string) => void }) {
+  const [d, setD] = useState<Provs | null>(null)
+  const [f, setF] = useState<{ id?: string; kind: string; name: string; base_url: string; api_key: string } | null>(null)
+  const [busy, setBusy] = useState('')
+  const [open, setOpen] = useState('')
+  const [chat, setChat] = useState<Record<string, string>>({})
+  const [t, setT] = useState<{ name: string; base_url: string; description: string; header: string; value: string } | null>(null)
+  const [tres, setTres] = useState<Record<string, string>>({})
+  const load = () => api<Provs>('/api/providers').then(setD).catch((e) => say(String(e)))
+  useEffect(() => { load() }, [])
+  if (!d) return <p className="text-slate-400">Loading…</p>
+  const pick = (kind: string) => setF({ kind, name: d.presets[kind].name, base_url: d.presets[kind].base_url, api_key: '' })
+  const saveProv = async () => {
+    if (!f) return
+    setBusy('save')
+    try {
+      const r = await post('/api/providers', f)
+      setD(r)
+      if (r.test?.ok) { say(`Connected ✓ ${r.test.models.length} models`); setF(null); setOpen(r.id) } else say(`Saved, but the test failed: ${r.test?.error}`)
+    } catch (e: any) { say(String(e.message || e)) }
+    setBusy('')
+  }
+  const test = async (id: string) => {
+    setBusy(id)
+    try { const r = await post(`/api/providers/${id}/test`, {}); setD(r); say(r.test.ok ? `Working ✓ ${r.test.models.length} models (${r.test.ms} ms)` : `Failed: ${r.test.error}`) } catch (e: any) { say(String(e)) }
+    setBusy('')
+  }
+  const tryModel = async (id: string, model: string) => {
+    setChat((c) => ({ ...c, [id + model]: '…' }))
+    const r = await post(`/api/providers/${id}/chat`, { model })
+    setChat((c) => ({ ...c, [id + model]: r.ok ? `✓ ${r.reply} (${r.ms} ms)` : `✗ ${r.error}` }))
+  }
+  const preset = f ? d.presets[f.kind] : null
+  return (
+    <div className="space-y-6">
+      {!d.member && <McpServers />}
+      <Section title="AI providers (optional)">
+        <p className="text-[11px] text-slate-500">The assistant always works on its own, offline. An online model gives better, more accurate answers.
+          Press <b>Get key</b> to open the provider's key page, create a key there, then press <b>Add key</b> and paste it. Your keys are private to your account: nobody else can see or use them.</p>
+        {!f ? (<>
+          <div className="grid gap-3">
+            {([['free', 'Free API', 'Free tier, no card needed for most'], ['paid', 'Paid API', 'Pay for what you use']] as const).map(([tier, title, sub]) => (
+              <div key={tier} className={`rounded-xl p-3 ring-1 ${tier === 'free' ? 'ring-emerald-400/30 bg-emerald-400/[0.04]' : 'ring-amber-300/30 bg-amber-300/[0.04]'}`}>
+                <div className="flex items-baseline gap-2"><span className={`text-sm font-semibold ${tier === 'free' ? 'text-emerald-200' : 'text-amber-200'}`}>{title}</span>
+                  <span className="text-[11px] text-slate-500">{sub}</span></div>
+                <div className="mt-2 grid gap-1.5">
+                  {Object.entries(d.presets).filter(([, p]) => p.tier === tier).map(([k, p]) => {
+                    const added = d.providers.some((x) => x.kind === k)
+                    return (
+                      <div key={k} className="flex items-center gap-2 rounded-lg bg-black/20 px-3 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13.5px] font-medium text-slate-100 truncate flex items-center gap-1.5">{p.name}{added && <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-300 font-normal"><Check size={12} />Added</span>}</div>
+                          {p.note && <div className="text-[12px] text-slate-500 truncate">{p.note}</div>}
+                        </div>
+                        {p.key_url && <a className="btn !h-8 !px-2.5 text-xs" href={p.key_url} target="_blank" rel="noreferrer" title={`Open ${p.name} key page`}><ExternalLink size={12} />Get key</a>}
+                        <button className="btn btn-primary !h-8 !px-2.5 text-xs" onClick={() => pick(k)}><KeyRound size={12} />Add key</button>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-slate-500">Other:</span>
+            {Object.entries(d.presets).filter(([, p]) => p.tier === 'local' || !p.tier).map(([k, p]) => <button key={k} className="btn !h-8 !py-1 text-xs" onClick={() => pick(k)}><Plus size={12} />{p.name}</button>)}
+          </div>
+        </>) : (
+          <div className="space-y-2 hud-panel rounded-lg p-3">
+            <div className="text-sm font-semibold text-cyan-100">{f.name}</div>
+            <Row label={preset?.no_key ? 'API key (optional)' : 'Paste your API key'}>
+              <input className="field font-mono text-xs" type="password" autoComplete="off" autoFocus spellCheck={false}
+                placeholder={f.id ? 'Leave empty to keep the saved key' : 'Paste the key here'} value={f.api_key} onChange={(e) => setF({ ...f, api_key: e.target.value.trim() })} />
+            </Row>
+            {(preset?.tier === 'local' || !preset?.tier) && <>
+              <Row label="Name"><input className="field" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Row>
+              <Row label="Base URL" hint="OpenAI-compatible endpoint (…/v1)"><input className="field font-mono text-xs" value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} /></Row>
+            </>}
+            {preset?.key_url && <a className="inline-flex items-center gap-1 text-[12px] text-cyan-300 underline" href={preset.key_url} target="_blank" rel="noreferrer"><ExternalLink size={12} />No key yet? Get one from {preset.name}</a>}
+            <div className="flex gap-2"><button className="btn btn-primary flex-1" onClick={saveProv} disabled={!!busy || (!preset?.no_key && !f.id && !f.api_key)}>{busy === 'save' ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />}Save & test</button>
+              <button className="btn" onClick={() => setF(null)}>Cancel</button></div>
+          </div>
+        )}
+        {d.providers.map((p) => (
+          <div key={p.id} className="hud-panel rounded-lg p-3 space-y-2 bg-white/[0.02]">
+            <div className="flex items-center gap-2">
+              <Plug size={15} className={p.models.length ? 'text-emerald-300' : 'text-slate-500'} />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-cyan-100 truncate">{p.name}</div>
+                <div className="text-[11px] text-slate-500 truncate font-mono">{p.base_url}{p.key ? ` · key ${p.key}` : ''}</div>
+              </div>
+              <button className="btn !py-1 !px-2 text-xs" onClick={() => test(p.id)} disabled={busy === p.id}>{busy === p.id ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}Test</button>
+              <button className="p-1 text-slate-400 hover:text-cyan-200 text-xs" onClick={() => setF({ id: p.id, kind: p.kind, name: p.name, base_url: p.base_url, api_key: '' })}>Edit</button>
+              <button className="p-1 text-slate-500 hover:text-rose-300" onClick={() => confirm(`Remove ${p.name}?`) && api(`/api/providers/${p.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={14} /></button>
+            </div>
+            <button className="text-xs text-cyan-300" onClick={() => setOpen(open === p.id ? '' : p.id)}>{p.models.length} models {open === p.id ? '▲' : '▼'}</button>
+            {open === p.id && <div className="max-h-56 overflow-y-auto scroll-thin space-y-1">
+              {p.models.map((m) => (
+                <div key={m} className="flex items-center gap-2 text-xs">
+                  <span className="font-mono text-slate-300 truncate flex-1">{m}</span>
+                  {chat[p.id + m] && <span className="text-[10px] text-slate-400 truncate max-w-[45%]">{chat[p.id + m]}</span>}
+                  <button className="text-cyan-300 shrink-0" onClick={() => tryModel(p.id, m)}>Try</button>
+                </div>
+              ))}
+            </div>}
+          </div>
+        ))}
+        <p className="text-[11px] text-slate-500">Pick an API model in General → Online model, or give one to an agent.</p>
+      </Section>
+      {!d.member && <Section title="API tools">
+        <p className="text-[11px] text-slate-500">Any REST API the assistant may call by itself (weather, your server, a CRM…).</p>
+        {!t ? <button className="btn w-full" onClick={() => setT({ name: '', base_url: '', description: '', header: 'Authorization', value: '' })}><Plus size={16} />Add API tool</button> : (
+          <div className="space-y-2 hud-panel rounded-lg p-3">
+            <input className="field" placeholder="Name, e.g. weather" value={t.name} onChange={(e) => setT({ ...t, name: e.target.value })} />
+            <input className="field font-mono text-xs" placeholder="Base URL, e.g. https://api.example.com/v1" value={t.base_url} onChange={(e) => setT({ ...t, base_url: e.target.value })} />
+            <textarea className="field min-h-20" placeholder="What it does and its main endpoints, so the assistant knows how to use it" value={t.description} onChange={(e) => setT({ ...t, description: e.target.value })} />
+            <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
+              <input className="field text-xs" placeholder="Header name" value={t.header} onChange={(e) => setT({ ...t, header: e.target.value })} />
+              <input className="field text-xs font-mono" type="password" autoComplete="off" placeholder="Header value (e.g. Bearer …)" value={t.value} onChange={(e) => setT({ ...t, value: e.target.value })} />
+            </div>
+            <div className="flex gap-2">
+              <button className="btn flex-1" onClick={async () => {
+                if (!t.name.trim() || !t.base_url.trim()) return say('Name and URL are needed')
+                setD(await post('/api/apis', { name: t.name, base_url: t.base_url, description: t.description, headers: t.header && t.value ? { [t.header]: t.value } : {} }))
+                setT(null); say('API tool saved ✓')
+              }}><Save size={16} />Save</button>
+              <button className="btn" onClick={() => setT(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+        {d.apis.map((a) => (
+          <div key={a.id} className="hud-panel rounded-lg p-3 space-y-1 bg-white/[0.02]">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold text-cyan-100 flex-1 truncate">{a.name}</span>
+              <button className="btn !py-1 !px-2 text-xs" onClick={async () => { const r = await post(`/api/apis/${a.id}/test`, {}); setTres((x) => ({ ...x, [a.id]: r.result })) }}>Test</button>
+              <button className="p-1 text-slate-500 hover:text-rose-300" onClick={() => confirm(`Remove ${a.name}?`) && api(`/api/apis/${a.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={14} /></button>
+            </div>
+            <div className="text-[11px] text-slate-500 font-mono truncate">{a.base_url}</div>
+            {tres[a.id] && <pre className="text-[10px] text-slate-400 whitespace-pre-wrap max-h-32 overflow-y-auto scroll-thin">{tres[a.id]}</pre>}
+          </div>
+        ))}
+      </Section>}
+    </div>
+  )
+}
+
+/** The PC microphone: on = hears its name and everything after; off = hears nothing at all. Applies at once. */
+function MicToggle() {
+  const { micOn, mic, set } = useStore()
+  if (!mic) return null
+  const flip = async (on: boolean) => {
+    set({ micOn: on })
+    try { set({ micOn: (await post('/api/mic', { on })).on }) } catch { set({ micOn: !on }) }
+  }
+  return (
+    <div className="flex items-start gap-3 text-sm"><Toggle on={micOn} set={flip} label="Listen for its name" />
+      <span><b className={micOn ? 'text-emerald-300' : 'text-rose-300'}>{micOn ? 'Listening for its name.' : 'Microphone off: it hears nothing.'}</b> Turn off while you talk to other people or work; turn on and it hears you again. (Also the Mic button at the top.)</span></div>
+  )
+}
+
+/** Reminders, alarms, scheduled jobs, notes and Telegram. */
+type Item = { id: string; kind: string; text: string; at: number; repeat: string; status: string; cancelled?: number }
+type Note = { id: string; text: string; t: number }
+type Tg = { ready: boolean; bot?: string; chats: string[]; default: string }
+function TasksTab({ say }: { say: (t: string) => void }) {
+  const tick = useStore((s) => s.scheduleTick)
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const [d, setD] = useState<{ items: Item[]; notes: Note[]; telegram: Tg; tz_offset?: number; tz_name?: string } | null>(null)
+  const [hist, setHist] = useState<'done' | 'cancelled'>('done')
+  const [f, setF] = useState({ kind: 'remind', when: '', text: '', repeat: 'none' })
+  const [note, setNote] = useState('')
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState('')
+  const load = () => api('/api/schedule').then(setD).catch((e) => say(String(e.message || e)))
+  useEffect(() => { load() }, [tick])
+  const act = async (k: string, fn: () => Promise<any>) => {
+    setBusy(k)
+    try { const r = await fn(); if (r?.result) say(r.result); await load(); return r } catch (e: any) { say(String(e.message || e)) } finally { setBusy('') }
+  }
+  if (!d) return <p className="text-slate-400">Loading…</p>
+  // Times are the assistant PC's clock (that is when reminders ring), even if this browser is in another time zone.
+  const off = d.tz_offset ?? -new Date().getTimezoneOffset()
+  const otherZone = off !== -new Date().getTimezoneOffset()
+  const fmt = (t: number) => {
+    const shown = new Date(t * 1000 + (off + new Date(t * 1000).getTimezoneOffset()) * 60000)
+    return shown.toLocaleString('en-US', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+  }
+  const KIND: Record<string, string> = { remind: 'Reminder', alarm: 'Alarm', task: 'Task' }
+  const upcoming = d.items.filter((i) => i.status === 'waiting')
+  const past = d.items.filter((i) => i.status === hist).slice(0, 30)
+  const row = (i: Item) => (
+    <div key={i.id} className={`flex items-center gap-3 text-sm py-1.5 ${i.status !== 'waiting' ? 'opacity-60' : ''}`}>
+      <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/5 text-slate-300 w-16 text-center shrink-0">{KIND[i.kind] || i.kind}</span>
+      <div className="min-w-0 flex-1"><div dir="auto" className={`bn text-slate-100 truncate ${i.status === 'cancelled' ? 'line-through' : ''}`}>{i.text || 'Alarm'}</div>
+        <div className="text-[11px] text-slate-500">{fmt(i.at)}{i.repeat !== 'none' ? ` · ${i.repeat}` : ''}{i.status === 'cancelled' && i.cancelled ? ` · cancelled ${fmt(i.cancelled)}` : ''}</div></div>
+      {i.status === 'waiting' && <button className="p-1.5 text-slate-400 hover:text-rose-300" title="Cancel" aria-label="Cancel" onClick={() => act(i.id, () => api(`/api/schedule/${i.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>}
+    </div>
+  )
+  const tg = d.telegram
+  return (
+    <div className="space-y-6">
+      <Section title="Add a reminder, alarm or task">
+        <p className="text-xs text-slate-500">Or just say it in chat, in any language: “Set an alarm for 7 am tomorrow” · “Remind me to call Mom in 30 minutes”.</p>
+        {otherZone && <p className="text-[11px] text-amber-300/90">Times are shown in the assistant's time zone (UTC{off >= 0 ? '+' : '−'}{Math.floor(Math.abs(off) / 60)}{Math.abs(off) % 60 ? ':' + String(Math.abs(off) % 60).padStart(2, '0') : ''}), which is different from this device's.</p>}
+        <div className="grid grid-cols-3 gap-1.5">
+          {Object.entries(KIND).filter(([k]) => isAdmin || k === 'remind').map(([k, l]) => (
+            <button key={k} onClick={() => setF({ ...f, kind: k })} className={`hud-btn !h-9 text-xs justify-center ${f.kind === k ? 'ok' : ''}`}>{l}</button>
+          ))}
+        </div>
+        <Row label="When" hint='e.g. "18:30", "in 20 minutes", "tomorrow 7:00"'><input className="field" type="text" name="reminder-when" autoComplete="off" spellCheck={false} value={f.when} onChange={(e) => setF({ ...f, when: e.target.value })} /></Row>
+        <Row label={f.kind === 'task' ? 'What to do' : f.kind === 'alarm' ? 'Label (optional)' : 'What to remind'} hint={f.kind === 'task' ? 'Done by the assistant at that time, e.g. "send C:\\report.pdf to Telegram"' : undefined}>
+          <input className="field" type="text" name="reminder-text" autoComplete="off" data-lpignore="true" data-1p-ignore value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} />
+        </Row>
+        <Row label="Repeat">
+          <select className="field" value={f.repeat} onChange={(e) => setF({ ...f, repeat: e.target.value })}>
+            <option value="none">Once</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option>
+          </select>
+        </Row>
+        <button className="btn btn-primary w-full" disabled={!!busy || !f.when.trim()} onClick={() => act('add', () => post('/api/schedule', f)).then((r) => r && setF({ ...f, when: '', text: '' }))}>
+          {busy === 'add' ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}Add</button>
+      </Section>
+      <Section title={`Upcoming (${upcoming.length})`}>
+        {!upcoming.length && <p className="text-sm text-slate-500">Nothing scheduled.</p>}
+        {upcoming.map(row)}
+      </Section>
+      <Section title="History">
+        <div className="grid grid-cols-2 gap-1.5">
+          {([['done', 'Completed'], ['cancelled', 'Cancelled']] as const).map(([k, l]) => (
+            <button key={k} onClick={() => setHist(k)} className={`hud-btn !h-8 text-xs justify-center ${hist === k ? 'ok' : ''}`}>
+              {l} ({d.items.filter((i) => i.status === k).length})</button>
+          ))}
+        </div>
+        {!past.length && <p className="text-sm text-slate-500">{hist === 'done' ? 'Nothing completed yet.' : 'Nothing cancelled.'}</p>}
+        {past.map(row)}
+      </Section>
+      {<><Section title={`Notes (${d.notes.length})`}>
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); note.trim() && act('note', () => post('/api/notes', { text: note })).then(() => setNote('')) }}>
+          <input className="field flex-1" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Write a note… (or say “note this: …”)" />
+          <button className="btn" disabled={!note.trim() || !!busy}><Plus size={15} /></button>
+        </form>
+        {d.notes.map((n) => (
+          <div key={n.id} className="flex items-start gap-2 text-sm py-1">
+            <div dir="auto" className="bn flex-1 text-slate-200 whitespace-pre-wrap break-words">{n.text}<div className="text-[10px] text-slate-500">{fmt(n.t)}</div></div>
+            <button className="p-1.5 text-slate-400 hover:text-rose-300" onClick={() => act(n.id, () => api(`/api/notes/${n.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>
+          </div>
+        ))}
+      </Section>
+      {isAdmin && <Section title="Telegram">
+        {!tg.ready ? (<>
+          <p className="text-sm text-slate-400">Connect your own Telegram bot so the assistant can send messages and files (also at a set time). Free:</p>
+          <ol className="text-xs text-slate-400 list-decimal pl-5 space-y-1">
+            <li>In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, pick a name. It gives you a token.</li>
+            <li>Paste the token below and press Connect.</li>
+            <li>Open your new bot in Telegram and press <b>Start</b> (or add it to a group), then press <b>Find chats</b>.</li>
+          </ol>
+          <div className="flex gap-2">
+            <input className="field flex-1 font-mono text-xs masked" type="text" name="telegram-bot-token" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Bot token" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore aria-label="Telegram bot token" />
+            <button className="btn btn-primary" disabled={!token.trim() || !!busy} onClick={() => act('tg', () => post('/api/telegram', { token: token.trim() })).then((r) => r && setToken(''))}>
+              {busy === 'tg' ? <Loader2 size={15} className="animate-spin" /> : <Plug size={15} />}Connect</button>
+          </div>
+        </>) : (<>
+          <div className="text-sm text-emerald-300 flex items-center gap-2"><Check size={15} />Connected as @{tg.bot}</div>
+          <Row label="Send to" hint="Chats that pressed Start on your bot. Press Find chats after a new one does.">
+            <div className="flex gap-2">
+              <select className="field flex-1" value={tg.default} onChange={(e) => act('def', () => post('/api/telegram', { default: e.target.value }))}>
+                {!tg.chats.length && <option value="">No chats yet</option>}
+                {tg.chats.map((c) => <option key={c}>{c}</option>)}
+              </select>
+              <button className="btn" disabled={!!busy} onClick={() => act('find', () => post('/api/telegram', { find: true }))}>{busy === 'find' ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}Find chats</button>
+            </div>
+          </Row>
+          <div className="flex gap-2">
+            <button className="btn flex-1" disabled={!!busy || !tg.default} onClick={() => act('test', () => post('/api/telegram', { test: true }))}>Send a test</button>
+            <button className="btn" disabled={!!busy} onClick={() => confirm('Disconnect Telegram?') && act('rm', () => post('/api/telegram', { remove: true }))}><Trash2 size={15} />Disconnect</button>
+          </div>
+        </>)}
+      </Section>}</>}
+    </div>
+  )
+}
+
+/** Phone only: say the wake name even when the app is closed. */
+function PhoneWake() {
+  const [on, setOn] = useState(wakeWanted())
+  const [running, setRunning] = useState(false)
+  useEffect(() => { Wake.status().then((r) => setRunning(r.running)).catch(() => {}) }, [on])
+  const set = async (v: boolean) => {
+    localStorage.setItem('wake', v ? 'on' : 'off'); setOn(v)
+    if (v) await startWake(); else await Wake.stop().catch(() => {})
+    setTimeout(() => Wake.status().then((r) => setRunning(r.running)).catch(() => {}), 800)
+  }
+  return (
+    <Section title="Hands-free on this phone">
+      <div className="flex items-start gap-3 text-sm"><Toggle on={on} set={set} label="Hands-free" />
+        <span>Say the wake name any time, even with the app closed or the screen off. The phone sends speech only to your PC, which answers. A small notification shows while it listens. {running ? <b className="text-emerald-300">Listening now.</b> : on ? <b className="text-amber-300">Not running: allow the microphone.</b> : null}</span></div>
+      <p className="text-[11px] text-slate-500">After the phone restarts, tap the FULATO notification once (Android rule). Works on the same Wi-Fi as the PC.</p>
+    </Section>
+  )
+}

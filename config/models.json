@@ -1,0 +1,12 @@
+{
+  "_about": "Local AI brain models the app can pick from, smallest to largest. Sizes are the real download sizes from the official Ollama registry (checked 2026-12-04). Ollama verifies every layer by its sha256 digest while pulling. Read the license on the source page before using a model commercially.",
+  "reserve_vram_gb": 4.5,
+  "overhead": 1.2,
+  "llm": [
+    {"id": "qwen3.5:0.8b", "label": "Qwen3.5 0.8B (very small PCs)", "source": "https://ollama.com/library/qwen3.5", "size_gb": 1.32, "min_ram_gb": 4, "quant": "Q4_K_M (Ollama default)", "license": "see source page", "platforms": ["windows", "linux", "mac"]},
+    {"id": "qwen3.5:2b", "label": "Qwen3.5 2B", "source": "https://ollama.com/library/qwen3.5", "size_gb": 2.68, "min_ram_gb": 6, "quant": "Q4_K_M (Ollama default)", "license": "see source page", "platforms": ["windows", "linux", "mac"]},
+    {"id": "qwen3.5:4b", "label": "Qwen3.5 4B (laptops, CPU)", "source": "https://ollama.com/library/qwen3.5", "size_gb": 3.32, "min_ram_gb": 8, "quant": "Q4_K_M (Ollama default)", "license": "see source page", "platforms": ["windows", "linux", "mac"]},
+    {"id": "qwen3.5:9b", "label": "Qwen3.5 9B (recommended with an 8 GB+ GPU)", "source": "https://ollama.com/library/qwen3.5", "size_gb": 6.55, "min_ram_gb": 16, "quant": "Q4_K_M (Ollama default)", "license": "see source page", "platforms": ["windows", "linux", "mac"]},
+    {"id": "qwen3.5:27b", "label": "Qwen3.5 27B (max quality, 24 GB GPU, slower)", "source": "https://ollama.com/library/qwen3.5", "size_gb": 17.48, "min_ram_gb": 32, "quant": "Q4_K_M (Ollama default)", "license": "see source page", "platforms": ["windows", "linux", "mac"], "opt_in": true}
+  ]
+}

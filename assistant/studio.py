@@ -1,0 +1,730 @@
+"""Video Studio editor: projects edited by hand on a timeline, exported with HyperFrames.
+
+A project is JSON in data/studio/projects: one main video track (clips play one after another), text items and
+audio items placed on the timeline. Export writes a HyperFrames composition (HTML: <video>, <audio>, text with GSAP
+animations) and renders it locally with `hyperframes render` (Chrome + ffmpeg on this PC, GPU encoding).
+Source files are never changed: they are linked (or copied) into the render folder, and every export is a new file
+in Videos\\Edited.
+"""
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from .config import ROOT
+
+DATA = ROOT / "data" / "studio"
+KEYED = DATA / "keyed"  # green-screen versions of overlay videos, made once
+PROJECTS = DATA / "projects"
+RENDERS = DATA / "render"
+THUMBS = DATA / "thumbs"
+MEDIA = DATA / "media.json"
+OUT_DIR = Path.home() / "Videos" / "Edited"
+HF_DIR = ROOT / "tools" / "hyperframes"
+HF_BIN = HF_DIR / "node_modules" / ".bin" / ("hyperframes.cmd" if os.name == "nt" else "hyperframes")
+GSAP = HF_DIR / "node_modules" / "gsap" / "dist" / "gsap.min.js"
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
+AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac", ".opus"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "4:5": (1080, 1350)}
+FONTS = {"sans": "'Segoe UI', 'Nirmala UI', Arial, sans-serif", "bold": "'Arial Black', 'Segoe UI', 'Nirmala UI', sans-serif",
+         "serif": "Georgia, 'Times New Roman', 'Nirmala UI', serif", "mono": "Consolas, 'Courier New', monospace",
+         "bangla": "'Nirmala UI', 'Vrinda', 'Segoe UI', sans-serif"}
+ANIMS = ("none", "fade", "pop", "slide", "zoom", "bounce", "blur", "words")
+PRESETS = ("neutral", "warm-daylight", "clean-studio", "skin-soft", "food-pop", "night-lift", "muted-editorial",
+           "vintage-wash", "mono-clean", "mono-fade", "soft-boost", "bright-pop", "deep-contrast", "creator-camcorder",
+           "vhs-playback", "home-movie-8mm", "editorial-halftone", "two-ink-print")  # HyperFrames' tested looks
+ADJUST = {"exposure": (-2, 2), "contrast": (-1, 1), "highlights": (-1, 1), "shadows": (-1, 1), "temperature": (-1, 1),
+          "tint": (-1, 1), "vibrance": (-1, 1), "saturation": (-1, 1)}
+DETAILS = {"vignette": (0, 1), "grain": (0, 1)}
+EFFECTS = {"blur": (0, 1), "pixelate": (0, 1), "bloom": (0, 3)}
+MOTIONS = ("none", "zoom-in", "zoom-out", "pan-left", "pan-right")
+TRANS = ("none", "fade", "black", "white", "slide-left", "slide-up", "zoom", "wipe")
+OVERLAP = ("fade", "slide-left", "slide-up", "zoom", "wipe")  # these play both clips at once
+
+_lock = threading.RLock()
+_hub = None
+_renders: dict[str, subprocess.Popen] = {}
+
+
+class Problem(Exception):
+    pass
+
+
+def start(hub) -> None:
+    global _hub
+    _hub = hub
+    for p in PROJECTS.glob("*.json"):  # an export that was running when the app closed
+        pr = _read(p)
+        if pr and pr.get("export", {}).get("status") == "running":
+            pr["export"].update(status="error", error="Stopped when the app closed. Export again.")
+            _write(p, pr)
+
+
+def _read(p: Path, default=None):
+    for i in range(20):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except PermissionError:  # being swapped by a save this instant
+            time.sleep(0.05)
+        except Exception:
+            return default
+    return default
+
+
+def _write(p: Path, data) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(f".{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    for i in range(40):  # Windows refuses the swap while someone is reading the file; wait a moment
+        try:
+            os.replace(tmp, p)
+            return
+        except PermissionError:
+            time.sleep(0.05 * (i + 1) ** 0.5)
+    tmp.unlink(missing_ok=True)
+    raise Problem("Could not save; the file is busy.")
+
+
+def _emit(**kw) -> None:
+    if _hub:
+        try:
+            _hub.emit("studio", **kw)
+        except Exception:
+            pass
+
+
+# ── media ────────────────────────────────────────────────────────────────────
+def probe(path: Path) -> dict:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height",
+                          "-of", "json", str(path)], capture_output=True, text=True, timeout=30,
+                         creationflags=NO_WINDOW).stdout
+    j = json.loads(out or "{}")
+    st = j.get("streams", [])
+    v = next((s for s in st if s.get("codec_type") == "video"), {})
+    return {"duration": round(float(j.get("format", {}).get("duration") or 0), 3), "w": v.get("width", 0),
+            "h": v.get("height", 0), "has_audio": any(s.get("codec_type") == "audio" for s in st)}
+
+
+def media() -> dict:
+    return _read(MEDIA, {}) or {}
+
+
+def add_media(path: str | Path, uid: str = "") -> dict:
+    p = Path(path)
+    if not p.is_file():
+        raise Problem(f"File not found: {p.name}")
+    ext = p.suffix.lower()
+    kind = "video" if ext in VIDEO_EXT else "audio" if ext in AUDIO_EXT else "image" if ext in IMAGE_EXT else ""
+    if not kind:
+        raise Problem("Only video, audio and picture files can be added.")
+    with _lock:
+        m = media()
+        for mid, it in m.items():
+            if it["path"] == str(p) and it.get("owner", "") in ("", uid):
+                return {"id": mid, **it}
+        info = probe(p) if kind != "image" else {"duration": 0, "has_audio": False, **_image_size(p)}
+        if kind == "video" and not info["duration"]:
+            raise Problem("That video could not be read.")
+        mid = secrets.token_hex(5)
+        m[mid] = {"path": str(p), "name": p.name, "kind": kind, **info, "added": time.time(), "owner": uid}
+        _write(MEDIA, m)
+    return {"id": mid, **m[mid]}
+
+
+def _image_size(p: Path) -> dict:
+    from PIL import Image
+    with Image.open(p) as im:
+        return {"w": im.width, "h": im.height}
+
+
+def media_for(uid: str, admin: bool, pr: dict | None = None) -> dict:
+    """The files a person may see: the ones they added, plus the ones the open project uses. Paths stay on the PC."""
+    used = {c["media"] for c in (pr or {}).get("clips", []) + (pr or {}).get("audio", []) + (pr or {}).get("overlays", [])}
+    return {k: {x: v for x, v in it.items() if x != "path"} for k, it in media().items()
+            if admin or it.get("owner") == uid or k in used}
+
+
+def media_path(mid: str) -> Path:
+    it = media().get(mid)
+    if not it or not Path(it["path"]).is_file():
+        raise Problem("Media not found.")
+    return Path(it["path"])
+
+
+def thumb(mid: str) -> Path:
+    src, it = media_path(mid), media()[mid]
+    t = THUMBS / f"{mid}.jpg"
+    if not t.exists() and it["kind"] != "audio":
+        THUMBS.mkdir(parents=True, exist_ok=True)
+        at = min(1.0, it.get("duration", 0) / 3) if it["kind"] == "video" else 0
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(at), "-i", str(src), "-frames:v", "1",
+                        "-vf", "scale=320:-2", str(t)], timeout=60, creationflags=NO_WINDOW)
+    if not t.exists():
+        raise Problem("No picture for this file.")
+    return t
+
+
+# ── projects ─────────────────────────────────────────────────────────────────
+def _pp(pid: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{10}", pid or ""):
+        raise Problem("Project not found.")
+    return PROJECTS / f"{pid}.json"
+
+
+def projects(uid: str, admin: bool) -> list[dict]:
+    out = []
+    for p in PROJECTS.glob("*.json"):
+        pr = _read(p)
+        if pr and (admin or pr.get("owner") == uid):
+            first = next((c["media"] for c in pr.get("clips", [])), "")
+            out.append({k: pr.get(k) for k in ("id", "name", "w", "h", "updated", "export")}
+                       | {"duration": duration(pr), "thumb": first, "clips": len(pr.get("clips", []))})
+    return sorted(out, key=lambda x: -(x["updated"] or 0))
+
+
+def get(pid: str, uid: str, admin: bool) -> dict:
+    pr = _read(_pp(pid))
+    if not pr or not (admin or pr.get("owner") == uid):
+        raise Problem("Project not found.")
+    return pr
+
+
+def create(uid: str, name: str = "", aspect: str = "9:16", mids: list[str] | None = None, from_job: dict | None = None) -> dict:
+    w, h = SIZES.get(aspect, SIZES["9:16"])
+    pr = {"id": secrets.token_hex(5), "owner": uid, "name": (name or "Untitled video").strip()[:60], "w": w, "h": h,
+          "fps": 30, "bg": "#000000", "clips": [], "texts": [], "audio": [], "overlays": [], "created": time.time(),
+          "updated": time.time(), "export": {}}
+    if from_job:
+        _from_job(pr, from_job)
+    for mid in mids or []:
+        _append(pr, mid)
+    _write(_pp(pr["id"]), pr)
+    return pr
+
+
+def _append(pr: dict, mid: str) -> None:
+    it = media().get(mid)
+    if not it:
+        return
+    if it["kind"] == "audio":
+        pr["audio"].append({"id": secrets.token_hex(4), "media": mid, "start": 0, "in": 0, "out": it["duration"], "volume": 1})
+    else:
+        out = it["duration"] if it["kind"] == "video" else 3
+        pr["clips"].append({"id": secrets.token_hex(4), "media": mid, "in": 0, "out": out, "speed": 1, "volume": 1, "fit": "cover"})
+
+
+def _from_job(pr: dict, job: dict) -> None:
+    """Open an automatic edit by hand: its cuts become clips of the original, its captions become text items."""
+    meta = _read(Path(job["output"]).with_suffix(".json"), {}) or {}
+    src = add_media(job["input"], pr["owner"])
+    pr["name"] = f"{Path(job['input']).stem} ({job.get('style', 'edit')})"
+    aspect = (job.get("opts") or {}).get("aspect")
+    if aspect in SIZES:
+        pr["w"], pr["h"] = SIZES[aspect]
+    elif src.get("w") and src.get("h"):
+        pr["w"], pr["h"] = SIZES["9:16"] if src["h"] > src["w"] else SIZES["16:9"]
+    speed = float((meta.get("options") or {}).get("speed") or 1)
+    ranges = meta.get("cuts") or [[0, src["duration"]]]
+    for a, b in ranges:
+        pr["clips"].append({"id": secrets.token_hex(4), "media": src["id"], "in": round(a, 3), "out": round(b, 3),
+                            "speed": speed, "volume": 1, "fit": "cover"})
+    # captions: 3-word groups on the new (cut) timeline
+    starts, acc = [], 0.0
+    for a, b in ranges:
+        starts.append((a, b, acc))
+        acc += (b - a) / speed
+    words = []
+    for w in meta.get("words") or []:
+        for a, b, at in starts:
+            if a <= w["s"] < b:
+                words.append((at + (w["s"] - a) / speed, at + (min(w["e"], b) - a) / speed, w["w"]))
+                break
+    groups: list[list] = []
+    for w in words:  # up to 3 words, and a new caption after a pause
+        if not groups or len(groups[-1]) >= 3 or w[0] - groups[-1][-1][1] > 0.7:
+            groups.append([])
+        groups[-1].append(w)
+    for g in groups:
+        pr["texts"].append({"id": secrets.token_hex(4), "text": " ".join(x[2] for x in g).strip(), "start": round(g[0][0], 2),
+                            "dur": round(max(0.4, min(g[-1][1] - g[0][0], 1.2 * len(g) + 0.6)), 2), "x": 0.5, "y": 0.78, "size": 64,
+                            "color": "#ffffff", "bg": "", "font": "bold", "anim": "pop", "stroke": True, "cap": True})
+
+
+def overlap(clips: list[dict], i: int) -> float:
+    """How long clip i overlaps the one before it (cross transitions)."""
+    if i == 0:
+        return 0.0
+    tr = clips[i].get("trans") or {}
+    return float(tr.get("dur", 0)) if tr.get("kind") in OVERLAP else 0.0
+
+
+def clip_starts(clips: list[dict]) -> list[float]:
+    out, t = [], 0.0
+    for i, c in enumerate(clips):
+        t -= overlap(clips, i)
+        out.append(t)
+        t += (c["out"] - c["in"]) / c["speed"]
+    return out
+
+
+def duration(pr: dict) -> float:
+    cl = pr.get("clips", [])
+    st = clip_starts(cl)
+    main = (st[-1] + (cl[-1]["out"] - cl[-1]["in"]) / cl[-1]["speed"]) if cl else 0
+    ends = [main] + [t["start"] + t["dur"] for t in pr.get("texts", [])] +            [a["start"] + (a["out"] - a["in"]) for a in pr.get("audio", [])] +            [o["start"] + o["dur"] for o in pr.get("overlays", [])]
+    return round(max(ends), 3)
+
+
+def _look(v) -> dict:
+    """Keep only HyperFrames grading keys with legal values."""
+    v = v if isinstance(v, dict) else {}
+    out: dict = {}
+    if v.get("preset") in PRESETS:
+        out["preset"] = v["preset"]
+        out["intensity"] = _num(v.get("intensity"), 0, 1, 1)
+    for group, keys in (("adjust", ADJUST), ("details", DETAILS), ("effects", EFFECTS)):
+        g = {k: round(_num((v.get(group) or {}).get(k), lo, hi, 0), 3) for k, (lo, hi) in keys.items()
+             if _num((v.get(group) or {}).get(k), lo, hi, 0)}
+        if g:
+            out[group] = g
+    return out
+
+
+def _num(v, lo, hi, d):
+    try:
+        return max(lo, min(hi, float(v)))
+    except Exception:
+        return d
+
+
+def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
+    """Store an edited project after checking every value."""
+    with _lock:
+        pr = get(pid, uid, admin)
+        m = media()
+        pr["name"] = str(body.get("name") or pr["name"]).strip()[:60] or "Untitled video"
+        if body.get("aspect") in SIZES:
+            pr["w"], pr["h"] = SIZES[body["aspect"]]
+        pr["bg"] = body.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(body.get("bg", ""))) else pr.get("bg", "#000000")
+        clips = []
+        for c in (body.get("clips") or [])[:400]:
+            it = m.get(str(c.get("media")))
+            if not it or it["kind"] == "audio":
+                continue
+            top = it["duration"] if it["kind"] == "video" else 3600
+            a = _num(c.get("in"), 0, top, 0)
+            b = _num(c.get("out"), a + 0.05, top if it["kind"] == "video" else 3600, top)
+            clips.append({"id": str(c.get("id") or secrets.token_hex(4))[:12], "media": c["media"], "in": round(a, 3),
+                          "out": round(b, 3), "speed": _num(c.get("speed"), 0.25, 4, 1), "volume": _num(c.get("volume"), 0, 2, 1),
+                          "fit": "contain" if c.get("fit") == "contain" else "cover", "look": _look(c.get("look")),
+                          "motion": c.get("motion") if c.get("motion") in MOTIONS else "none", "bgblur": bool(c.get("bgblur")),
+                          "trans": _trans(c.get("trans")), "fx": _num(c.get("fx"), 0, 1, 0.5), "fy": _num(c.get("fy"), 0, 1, 0.5),
+                          "denoise": bool(c.get("denoise")) and it["kind"] == "video" and bool(it.get("has_audio"))})
+        for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
+            tr = clips[i]["trans"]
+            room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
+                       (clips[i]["out"] - clips[i]["in"]) / clips[i]["speed"]) - 0.05
+            tr["dur"] = round(max(0.1, min(tr["dur"], room)), 3)
+        if clips:
+            clips[0]["trans"] = {"kind": "none", "dur": 0.5}
+        texts = []
+        for t in (body.get("texts") or [])[:500]:
+            txt = str(t.get("text") or "").strip()[:300]
+            if not txt:
+                continue
+            texts.append({"id": str(t.get("id") or secrets.token_hex(4))[:12], "text": txt,
+                          "start": round(_num(t.get("start"), 0, 36000, 0), 3), "dur": round(_num(t.get("dur"), 0.2, 36000, 2), 3),
+                          "x": _num(t.get("x"), 0, 1, 0.5), "y": _num(t.get("y"), 0, 1, 0.5), "size": _num(t.get("size"), 12, 400, 72),
+                          "color": t.get("color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("color", ""))) else "#ffffff",
+                          "bg": t.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("bg", ""))) else "",
+                          "font": t.get("font") if t.get("font") in FONTS else "sans",
+                          "anim": t.get("anim") if t.get("anim") in ANIMS else "fade", "stroke": bool(t.get("stroke")),
+                          "cap": bool(t.get("cap"))})
+        audio = []
+        for a in (body.get("audio") or [])[:100]:
+            it = m.get(str(a.get("media")))
+            if not it or it["kind"] == "image":
+                continue
+            i = _num(a.get("in"), 0, it["duration"], 0)
+            audio.append({"id": str(a.get("id") or secrets.token_hex(4))[:12], "media": a["media"],
+                          "start": round(_num(a.get("start"), 0, 36000, 0), 3), "in": round(i, 3),
+                          "out": round(_num(a.get("out"), i + 0.05, it["duration"], it["duration"]), 3),
+                          "volume": _num(a.get("volume"), 0, 2, 1), "denoise": bool(a.get("denoise"))})
+        overlays = []
+        for o in (body.get("overlays") or [])[:100]:
+            it = m.get(str(o.get("media")))
+            if not it or it["kind"] == "audio":
+                continue
+            top = it["duration"] if it["kind"] == "video" else 36000
+            overlays.append({"id": str(o.get("id") or secrets.token_hex(4))[:12], "media": o["media"],
+                             "start": round(_num(o.get("start"), 0, 36000, 0), 3),
+                             "dur": round(_num(o.get("dur"), 0.2, top if it["kind"] == "video" else 36000, min(top, 4)), 3),
+                             "in": round(_num(o.get("in"), 0, max(0, top - 0.1), 0), 3),
+                             "x": _num(o.get("x"), 0, 1, 0.5), "y": _num(o.get("y"), 0, 1, 0.5), "w": _num(o.get("w"), 0.05, 1.5, 0.4),
+                             "opacity": _num(o.get("opacity"), 0, 1, 1), "round": bool(o.get("round")),
+                             "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", "volume": _num(o.get("volume"), 0, 2, 0),
+                             "key": o.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("key", ""))) else "",
+                             "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look"))})
+        pr.update(clips=clips, texts=texts, audio=audio, overlays=overlays, updated=time.time())
+        _write(_pp(pid), pr)
+        return pr
+
+
+def _trans(v) -> dict:
+    v = v if isinstance(v, dict) else {}
+    return {"kind": v.get("kind") if v.get("kind") in TRANS else "none", "dur": round(_num(v.get("dur"), 0.1, 2, 0.5), 3)}
+
+
+def delete(pid: str, uid: str, admin: bool) -> None:
+    get(pid, uid, admin)
+    if pid in _renders:
+        raise Problem("Wait for the export to finish first.")
+    _pp(pid).unlink(missing_ok=True)
+    shutil.rmtree(RENDERS / pid, ignore_errors=True)
+
+
+# ── HyperFrames composition ──────────────────────────────────────────────────
+def _link(src: Path, dst: Path) -> None:
+    if dst.exists():
+        return
+    try:
+        os.link(src, dst)  # same drive: no copy, no extra space
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def _keyed(src: Path, mid: str, color: str, strength: float, kind: str) -> Path:
+    """A copy of an overlay with its green (or any colour) background made see-through. Made once and kept."""
+    KEYED.mkdir(parents=True, exist_ok=True)
+    tag = f"{mid}-{color[1:]}-{int(strength * 100)}"
+    if kind == "image":
+        out = KEYED / f"{tag}.png"
+        if not out.exists():
+            from PIL import Image
+            im = Image.open(src).convert("RGBA")
+            kr, kg, kb = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+            lim = 442 * strength * 1.6
+            px = [(r, g, b, 0 if ((r - kr) ** 2 + (g - kg) ** 2 + (b - kb) ** 2) ** 0.5 < lim else a)
+                  for r, g, b, a in im.getdata()]
+            im.putdata(px)
+            im.save(out)
+        return out
+    out = KEYED / f"{tag}.webm"
+    if not out.exists():
+        tmp = out.with_suffix(".part.webm")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf",
+                            f"scale='min(1280,iw)':-2,chromakey=0x{color[1:]}:{strength}:0.08,format=yuva420p",
+                            "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", "-b:v", "5M",
+                            "-deadline", "realtime", "-cpu-used", "8", "-an", str(tmp)],
+                           capture_output=True, text=True, creationflags=NO_WINDOW)
+        if r.returncode or not tmp.exists():
+            raise Problem("Could not remove the background colour: " + r.stderr.strip()[-200:])
+        os.replace(tmp, out)
+    return out
+
+
+def _clean(mid: str) -> Path:
+    from . import studio_ai
+    return studio_ai.clean(mid)
+
+
+def _anim_in(sel: str, k: str, at: float, words: int = 0) -> list[str]:
+    if k == "fade":
+        return [f'tl.fromTo({sel},{{opacity:0}},{{opacity:1,duration:0.35,ease:"power2.out"}},{at});']
+    if k == "pop":
+        return [f'tl.fromTo({sel},{{opacity:0,scale:0.55}},{{opacity:1,scale:1,duration:0.35,ease:"back.out(2.2)"}},{at});']
+    if k == "slide":
+        return [f'tl.fromTo({sel},{{opacity:0,y:60}},{{opacity:1,y:0,duration:0.4,ease:"power3.out"}},{at});']
+    if k == "zoom":
+        return [f'tl.fromTo({sel},{{opacity:0,scale:1.6}},{{opacity:1,scale:1,duration:0.4,ease:"power3.out"}},{at});']
+    if k == "bounce":
+        return [f'tl.fromTo({sel},{{opacity:0,y:-120}},{{opacity:1,y:0,duration:0.7,ease:"bounce.out"}},{at});']
+    if k == "blur":
+        return [f'tl.fromTo({sel},{{opacity:0,filter:"blur(14px)"}},{{opacity:1,filter:"blur(0px)",duration:0.45,ease:"power2.out"}},{at});']
+    return []
+
+
+def composition(pr: dict, folder: Path) -> Path:
+    """Write the project as a HyperFrames project in `folder`; returns index.html."""
+    (folder / "assets").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(GSAP, folder / "assets" / "gsap.min.js")
+    m = media()
+    w, h = pr["w"], pr["h"]
+    total = max(duration(pr), 0.5)
+
+    def asset(mid: str, path: Path | None = None) -> str:
+        src = path or Path(m[mid]["path"])
+        name = f"{mid}{src.suffix.lower()}" if not path else src.name
+        _link(src, folder / "assets" / name)
+        return f"assets/{name}"
+
+    def grade(look: dict) -> str:
+        lk = _look(look)
+        return f" data-color-grading='{html.escape(json.dumps(lk), quote=False)}'" if lk else ""
+
+    els, tl = [], []
+    clips = [c for c in pr["clips"] if c["media"] in m]
+    st = clip_starts(clips)
+    for i, c in enumerate(clips):
+        it, t0 = m[c["media"]], round(st[i], 4)
+        d = round((c["out"] - c["in"]) / c["speed"], 4)
+        fit = c.get("fit", "cover")
+        pos = f'object-position:{round(c.get("fx", 0.5) * 100, 1)}% {round(c.get("fy", 0.5) * 100, 1)}%'
+        timing = f'data-start="{t0}" data-duration="{d}" data-track-index="0"'
+        inner = []
+        if it["kind"] == "image":
+            if c.get("bgblur") and fit == "contain":
+                inner.append(f'<img id="v{i}b" class="clip media" src="{asset(c["media"])}" {timing} alt="" style="object-fit:cover"'
+                             f' data-color-grading=\'{{"effects":{{"blur":0.85}}}}\'>')
+            inner.append(f'<img id="v{i}" class="clip media" src="{asset(c["media"])}" {timing} alt="" style="object-fit:{fit};{pos}"{grade(c.get("look"))}>')
+        else:
+            src = asset(c["media"], _clean(c["media"])) if c.get("denoise") else asset(c["media"])
+            media_t = f'data-media-start="{c["in"]}" data-playback-rate="{c["speed"]}"'
+            if c.get("bgblur") and fit == "contain":
+                inner.append(f'<video id="v{i}b" class="clip media" src="{src}" {timing} {media_t} muted playsinline style="object-fit:cover"'
+                             f' data-color-grading=\'{{"effects":{{"blur":0.85}}}}\'></video>')
+            sound = 'data-has-audio="true"' if it["has_audio"] and c["volume"] > 0 else "muted"
+            inner.append(f'<video id="v{i}" class="clip media" src="{src}" {timing} {media_t} data-volume="{c["volume"]}" {sound} '
+                         f'playsinline style="object-fit:{fit};{pos}"{grade(c.get("look"))}></video>')
+        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}"><div class="mo" id="m{i}">{"".join(inner)}</div></div>')
+        # slow camera move over the whole clip
+        mo = c.get("motion", "none")
+        if mo == "zoom-in":
+            tl.append(f'tl.fromTo("#m{i}",{{scale:1}},{{scale:1.18,duration:{d},ease:"none"}},{t0});')
+        elif mo == "zoom-out":
+            tl.append(f'tl.fromTo("#m{i}",{{scale:1.18}},{{scale:1,duration:{d},ease:"none"}},{t0});')
+        elif mo in ("pan-left", "pan-right"):
+            a, b = ("4%", "-4%") if mo == "pan-left" else ("-4%", "4%")
+            tl.append(f'tl.fromTo("#m{i}",{{scale:1.15,xPercent:{a[:-1]}}},{{scale:1.15,xPercent:{b[:-1]},duration:{d},ease:"none"}},{t0});')
+        # transition from the clip before
+        tr = c.get("trans") or {}
+        k, td = tr.get("kind", "none"), float(tr.get("dur", 0.5))
+        if i and k != "none":
+            if k == "fade":
+                tl.append(f'tl.fromTo("#w{i}",{{opacity:0}},{{opacity:1,duration:{td},ease:"none"}},{t0});')
+            elif k == "slide-left":
+                tl.append(f'tl.fromTo("#w{i}",{{xPercent:100}},{{xPercent:0,duration:{td},ease:"power3.inOut"}},{t0});')
+            elif k == "slide-up":
+                tl.append(f'tl.fromTo("#w{i}",{{yPercent:100}},{{yPercent:0,duration:{td},ease:"power3.inOut"}},{t0});')
+            elif k == "zoom":
+                tl.append(f'tl.fromTo("#w{i}",{{opacity:0,scale:1.35}},{{opacity:1,scale:1,duration:{td},ease:"power2.out"}},{t0});')
+            elif k == "wipe":
+                tl.append(f'tl.fromTo("#w{i}",{{clipPath:"inset(0% 100% 0% 0%)"}},{{clipPath:"inset(0% 0% 0% 0%)",duration:{td},ease:"power2.inOut"}},{t0});')
+            elif k in ("black", "white"):
+                half = round(td / 2, 3)
+                if k == "black":
+                    tl.append(f'tl.fromTo("#w{i - 1}",{{opacity:1}},{{opacity:0,duration:{half},ease:"power1.in"}},{round(t0 - half, 3)});')
+                    tl.append(f'tl.fromTo("#w{i}",{{opacity:0}},{{opacity:1,duration:{half},ease:"power1.out"}},{t0});')
+                else:
+                    els.append(f'<div id="f{i}" class="clip flash" data-start="{round(max(0, t0 - half), 3)}" data-duration="{td}" '
+                               f'data-track-index="5" style="z-index:{len(clips) + 5}"><div id="f{i}i" class="flashi"></div></div>')
+                    tl.append(f'tl.fromTo("#f{i}i",{{opacity:0}},{{opacity:1,duration:{half},ease:"power2.in"}},{round(max(0, t0 - half), 3)});')
+                    tl.append(f'tl.to("#f{i}i",{{opacity:0,duration:{half},ease:"power2.out"}},{t0});')
+                    tl.append(f'tl.to("#f{i}i",{{opacity:0,duration:{half},ease:"power2.out"}},{t0});')
+    for i, a in enumerate(pr["audio"]):
+        if a["media"] in m:
+            els.append(f'<audio id="a{i}" class="clip" src="{asset(a["media"], _clean(a["media"]) if a.get("denoise") else None)}" data-start="{a["start"]}" '
+                       f'data-duration="{round(a["out"] - a["in"], 4)}" data-media-start="{a["in"]}" '
+                       f'data-volume="{a["volume"]}" data-track-index="{20 + i}"></audio>')
+    for i, o in enumerate(pr.get("overlays", [])):
+        it = m.get(o["media"])
+        if not it:
+            continue
+        src = asset(o["media"]) if not o.get("key") else asset(o["media"], _keyed(Path(it["path"]), o["media"], o["key"], o["keyStrength"], it["kind"]))
+        timing = f'data-start="{o["start"]}" data-duration="{o["dur"]}" data-track-index="{40 + i}"'
+        rnd = "border-radius:24px;" if o.get("round") else ""
+        if it["kind"] == "image":
+            el = f'<img id="o{i}" class="clip" src="{src}" {timing} alt="" style="{rnd}"{grade(o.get("look"))}>'
+        else:
+            sound = 'data-has-audio="true"' if it["has_audio"] and o.get("volume", 0) > 0 and not o.get("key") else "muted"
+            el = (f'<video id="o{i}" class="clip" src="{src}" {timing} data-media-start="{o["in"]}" data-volume="{o.get("volume", 0)}" '
+                  f'{sound} playsinline style="{rnd}"{grade(o.get("look"))}></video>')
+        els.append(f'<div class="ov" style="left:{round(o["x"] * w)}px;top:{round(o["y"] * h)}px;width:{round(o["w"] * w)}px;'
+                   f'z-index:{100 + i};opacity:{o["opacity"]}"><div id="o{i}i" class="ovi">{el}</div></div>')
+        tl += _anim_in(f'"#o{i}i"', o["anim"] if o["anim"] != "words" else "pop", o["start"])
+        if o["anim"] != "none" and o["dur"] > 0.8:
+            tl.append(f'tl.to("#o{i}i",{{opacity:0,duration:0.2,ease:"power1.in"}},{round(o["start"] + o["dur"] - 0.22, 3)});')
+    for i, x in enumerate(pr["texts"]):
+        sty = (f"font-family:{FONTS[x['font']]};font-size:{x['size']}px;color:{x['color']};"
+               + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:0.25em;" if x["bg"] else "")
+               + ("text-shadow:0 0 6px #000,0 3px 12px #000c;-webkit-text-stroke:2px #000;paint-order:stroke fill;" if x.get("stroke") else ""))
+        k = x["anim"]
+        if k == "words":  # each word appears in turn
+            parts = []
+            for li, line in enumerate(x["text"].split("\n")):
+                if li:
+                    parts.append("<br>")
+                for word in line.split(" "):
+                    if word:
+                        parts.append(f'<span class="wd" id="t{i}w{sum(p.startswith("<span") for p in parts)}">{html.escape(word)}</span> ')
+            body = "".join(parts)
+        else:
+            body = "<br>".join(html.escape(line) for line in x["text"].split("\n"))
+        els.append(f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" '
+                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{200 + i}">'
+                   f'<div id="t{i}i" class="ti" style="{sty}">{body}</div></div>')
+        s0, e = x["start"], x["start"] + x["dur"]
+        if k == "words":
+            n = sum(1 for line in x["text"].split("\n") for wd in line.split(" ") if wd)
+            gap = min(0.35, max(0.08, (x["dur"] - 0.3) / max(n, 1)))
+            for j in range(n):
+                tl.append(f'tl.fromTo("#t{i}w{j}",{{opacity:0,scale:0.6}},{{opacity:1,scale:1,duration:0.2,ease:"back.out(2)"}},{round(s0 + j * gap, 3)});')
+        else:
+            tl += _anim_in(f'"#t{i}i"', k, s0)
+        if k != "none" and x["dur"] > 0.8:
+            tl.append(f'tl.to("#t{i}i",{{opacity:0,duration:0.2,ease:"power1.in"}},{round(e - 0.22, 3)});')
+
+    page = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width={w}, height={h}">
+<title>{html.escape(pr["name"])}</title>
+<script src="assets/gsap.min.js"></script>
+<style>
+* {{ margin: 0; padding: 0; box-sizing: border-box; }}
+html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg"]}; }}
+#root {{ position: relative; width: 100%; height: 100%; overflow: hidden; background: {pr["bg"]}; }}
+.wr, .mo {{ position: absolute; inset: 0; }}
+.mo {{ transform-origin: 50% 40%; }}
+.media {{ position: absolute; inset: 0; width: 100%; height: 100%; }}
+.ov {{ position: absolute; transform: translate(-50%, -50%); }}
+.ov img, .ov video {{ display: block; width: 100%; height: auto; }}
+.flash {{ position: absolute; inset: 0; }}
+.flashi {{ position: absolute; inset: 0; background: #fff; opacity: 0; }}
+.txt {{ position: absolute; transform: translate(-50%, -50%); width: max-content; max-width: {round(w * 0.9)}px; text-align: center; }}
+.ti {{ display: inline-block; font-weight: 800; line-height: 1.15; white-space: pre-wrap; }}
+.wd {{ display: inline-block; }}
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="{total}" data-width="{w}" data-height="{h}" data-fps="{pr.get("fps", 30)}" data-layout-allow-overflow data-layout-allow-overlap>
+{chr(10).join(els)}
+</div>
+<script>
+const tl = gsap.timeline({{ paused: true }});
+{chr(10).join(tl)}
+window.__timelines["main"] = tl;
+tl.seek(0);
+</script>
+</body>
+</html>
+"""
+    (folder / "index.html").write_text(page, encoding="utf-8")
+    (folder / "hyperframes.json").write_text(json.dumps({"paths": {"assets": "assets"}, "media": {"autoProxy": True}}), encoding="utf-8")
+    return folder / "index.html"
+
+
+def _hf_env() -> dict:
+    return {**os.environ, "HYPERFRAMES_NO_TELEMETRY": "1", "HYPERFRAMES_SKIP_SKILLS": "1", "NO_COLOR": "1"}
+
+
+def export(pid: str, uid: str, admin: bool, quality: str = "looks") -> dict:
+    if not HF_BIN.exists():
+        raise Problem("The HyperFrames renderer is not installed (tools\\hyperframes).")
+    with _lock:
+        pr = get(pid, uid, admin)
+        if pid in _renders:
+            raise Problem("This video is already exporting.")
+        if not pr["clips"] and not pr["texts"]:
+            raise Problem("Add a clip or some text first.")
+        folder = RENDERS / pid
+        shutil.rmtree(folder, ignore_errors=True)
+        composition(pr, folder)
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        base = re.sub(r'[<>:"/\\|?*]+', "", pr["name"]).strip() or "video"
+        n, out = 1, OUT_DIR / f"{base}-studio.mp4"
+        while out.exists():
+            n += 1
+            out = OUT_DIR / f"{base}-studio-v{n}.mp4"
+        q = quality if quality in ("draft", "looks", "delivery") else "looks"
+        log = (folder / "render.log").open("w", encoding="utf-8", errors="ignore")
+        proc = subprocess.Popen([str(HF_BIN), "render", "--quality", q, "--gpu", "-o", str(out)], cwd=folder,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                errors="ignore", env=_hf_env(), creationflags=NO_WINDOW)
+        _renders[pid] = proc
+        pr["export"] = {"status": "running", "pct": 0, "step": "Starting", "output": str(out), "started": time.time()}
+        _write(_pp(pid), pr)
+    threading.Thread(target=_watch, args=(pid, proc, log, out), daemon=True).start()
+    _emit(project=pid, export=pr["export"])
+    return pr["export"]
+
+
+def _watch(pid: str, proc: subprocess.Popen, log, out: Path) -> None:
+    last, step = 0.0, "Starting"
+    names = {"compile": "Preparing", "extract_video": "Reading clips", "process_audio": "Mixing sound",
+             "start_browsers": "Starting", "capture": "Drawing frames", "encode": "Encoding", "assemble": "Finishing"}
+    for line in proc.stdout:
+        log.write(line)
+        if line.startswith("@hf-progress"):
+            try:
+                j = json.loads(line.split(" ", 1)[1])
+            except Exception:
+                continue
+            step = names.get(j.get("code", ""), step)
+            if time.time() - last > 0.7:
+                last = time.time()
+                try:
+                    _update(pid, pct=j.get("pct", 0), step=step)
+                except Exception:
+                    pass  # a missed progress tick is harmless; keep reading so the render never stalls
+    code = proc.wait()
+    log.close()
+    _renders.pop(pid, None)
+    time.sleep(0.2)
+    if code == 0 and out.exists() and out.stat().st_size > 0:
+        _update(pid, status="done", pct=100, step="Done", finished=time.time())
+    else:
+        tail = (RENDERS / pid / "render.log").read_text(encoding="utf-8", errors="ignore").strip().splitlines()[-4:]
+        _update(pid, status="error" if code != -9 else "cancelled", step="Stopped",
+                error=" ".join(tail)[-300:] or "The export failed.")
+
+
+def _update(pid: str, **kw) -> None:
+    with _lock:
+        pr = _read(_pp(pid))
+        if not pr:
+            return
+        pr.setdefault("export", {}).update(kw)
+        _write(_pp(pid), pr)
+    _emit(project=pid, export=pr["export"])
+
+
+def reveal(pid: str, uid: str, admin: bool) -> None:
+    out = Path(get(pid, uid, admin).get("export", {}).get("output", ""))
+    if not out.is_file():
+        raise Problem("Export the video first.")
+    subprocess.Popen(["explorer", "/select,", str(out)])
+
+
+def cancel(pid: str, uid: str, admin: bool) -> None:
+    get(pid, uid, admin)
+    p = _renders.get(pid)
+    if p:
+        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+
+
+def preview(pid: str, uid: str, admin: bool) -> str:
+    """Open the project in the HyperFrames preview on localhost (frame-exact, the same engine as the export)."""
+    pr = get(pid, uid, admin)
+    folder = RENDERS / pid
+    composition(pr, folder)
+    port = 3002 + int(pid[:4], 16) % 200
+    r = subprocess.run([str(HF_BIN), "preview", "--background", "--no-open", "--port", str(port)], cwd=folder,
+                       capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=90,
+                       env=_hf_env(), creationflags=NO_WINDOW)
+    m = re.search(r"https?://(?:localhost|127\.0\.0\.1):\d+\S*", r.stdout + r.stderr)
+    if not m:
+        raise Problem("The HyperFrames preview did not start. " + (r.stdout + r.stderr).strip()[-200:])
+    return m.group(0).rstrip(".,)")

@@ -1,0 +1,29 @@
+{
+  "repo": "davila7/claude-code-templates",
+  "license": "MIT",
+  "commit": "b3f7377ed6802ba4c944b577562b3a8beb4cb8b0",
+  "index": {
+    "path": "docs/components.json",
+    "sha256": "de51908480d206d25ba33dfc913630b9f0f0e78ea557776cd4e98ddf535f6b80",
+    "size": 5057477
+  },
+  "core": [
+    "skill:development/git-commit-helper",
+    "skill:business-marketing/copywriting",
+    "skill:business-marketing/content-research-writer",
+    "skill:enterprise-communication/email-composer",
+    "skill:productivity/humanizer",
+    "skill:business-marketing/seo-audit",
+    "skill:business-marketing/social-content",
+    "skill:development/changelog-generator",
+    "skill:ai-research/prompt-engineering",
+    "agent:development-tools/code-reviewer.md",
+    "agent:development-tools/debugger.md",
+    "agent:documentation/technical-writer.md",
+    "agent:business-marketing/business-analyst.md",
+    "agent:deep-research-team/data-analyst.md",
+    "agent:security/security-auditor.md",
+    "agent:ai-specialists/task-decomposition-expert.md"
+  ],
+  "core_rules": "Core items must be: type skill or agent, upstream SkillSpector SAFE and LOW, no scripts, permissive license, no API key, not a duplicate of a FULATO skill."
+}

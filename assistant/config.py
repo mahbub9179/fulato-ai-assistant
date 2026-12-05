@@ -1,0 +1,52 @@
+"""Settings from config/assistant.json. Every path in the config is relative to the project folder."""
+import json
+import logging
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"
+LOGS = ROOT / "logs"
+
+DEFAULTS = {
+    "name": "Jarvis",
+    "wake_words": [],
+    "user_title": "",
+    "languages": ["bn", "en"],
+    "server": {"host": "127.0.0.1", "port": 8765},
+    "listen": {"vad_threshold": 0.5, "silence_ms": 1100, "max_seconds": 25, "follow_up_seconds": 12},
+    "mode": "auto", "pc_access": False, "pc_access_locked": False, "call_names": [], "allow_commands": False, "name_bn": "", "name_say_en": "",   # auto: online extras when there is internet; offline: never use the internet; online
+    "lan": False,     # let phones on the same Wi-Fi connect (needs the pair code)
+    "online": {"llm": "", "voices": True, "bn_voice": "bn-BD-PradeepNeural", "en_voice": "en-GB-RyanNeural"},
+}
+CONFIG_FILE = ROOT / "config" / "assistant.json"
+
+
+def save(cfg: dict) -> None:
+    tmp = CONFIG_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(CONFIG_FILE)
+
+
+def load() -> dict:
+    cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    for k, v in DEFAULTS.items():
+        if isinstance(v, dict):
+            cfg[k] = {**v, **cfg.get(k, {})}
+        else:
+            cfg.setdefault(k, v)
+    return cfg
+
+
+def path(p: str) -> Path:
+    q = Path(p)
+    return q if q.is_absolute() else ROOT / q
+
+
+def setup_logging() -> logging.Logger:
+    LOGS.mkdir(exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[logging.FileHandler(LOGS / "assistant.log", encoding="utf-8")],
+    )
+    return logging.getLogger("assistant")
