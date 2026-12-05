@@ -64,7 +64,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [android, windows]
     runs-on: ubuntu-latest
-    permissions: { contents: write }
+    # contents: publish the release. id-token + attestations: sign a build provenance with Sigstore (no stored keys).
+    permissions: { contents: write, id-token: write, attestations: write }
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { path: dist }
@@ -73,6 +74,13 @@ jobs:
           cp dist/FULATO-windows/FULATO.exe out/FULATO.exe
           cp "$(ls dist/FULATO-android/*.apk | head -n 1)" out/FULATO.apk
           ls -l out
+      - id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-path: "out/FULATO.exe, out/FULATO.apk" }
+      - run: |
+          # The signed provenance travels with the release, so anyone can check where the files came from
+          jq -c . "${{ steps.attest.outputs.bundle-path }}" > out/FULATO.intoto.jsonl
+          (cd out && sha256sum FULATO.exe FULATO.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: FULATO ${{ github.ref_name }}
@@ -80,9 +88,15 @@ jobs:
           files: |
             out/FULATO.exe
             out/FULATO.apk
+            out/FULATO.intoto.jsonl
+            out/SHA256SUMS.txt
           body: |
             ## Downloads
             - **FULATO.exe**: Windows 10/11 desktop app. Put it inside the FULATO folder after running `Install-Assistant.bat`.
             - **FULATO.apk**: Android 8+ phone app. Pair it with your PC in Settings, Phone.
+
+            ## Check the files
+            - `SHA256SUMS.txt`: checksums of both files.
+            - `FULATO.intoto.jsonl`: signed build provenance (Sigstore). With the GitHub CLI: `gh attestation verify FULATO.exe -R mahbub9179/fulato-ai-assistant`
 
             Step-by-step install guides: see the [README](https://github.com/mahbub9179/fulato-ai-assistant#readme).

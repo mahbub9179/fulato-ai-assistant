@@ -16,6 +16,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   One moderate advisory is left in `glob` 7, used only by the Squirrel installer step, which FULATO does not build.
 
 ### Added
+- Every release now ships `SHA256SUMS.txt` and a signed build provenance (`FULATO.intoto.jsonl`, Sigstore).
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md` and this changelog.
 - Phase 0 audit report: `docs/AUDIT-2026-12-05.md`.
 
