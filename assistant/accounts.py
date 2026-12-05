@@ -79,7 +79,7 @@ DEFAULT_SITE = {
     "owner_name": "Mahbub",
     "owner_role": "Admin",
     "announcement": "",
-    "signup_open": True,
+    "signup_open": False,  # closed until the owner opens it in Admin; customers are invited or created by an admin
     "tasks": [
         {"label": "Write anything", "short": "Write", "prompt": "Help me write "},
         {"label": "PDF & Documents", "short": "PDF & Docs", "prompt": "Fix this PDF: "},
@@ -228,7 +228,7 @@ def signup(first, last, email, password) -> dict:
     first, last = _clean_name(first, "first name"), _clean_name(last, "last name")
     email, password = _clean_email(email), _check_password(password)
     with _lock:
-        if not site().get("signup_open", True):
+        if not site().get("signup_open", False):
             raise Problem("New accounts are closed right now. Please contact the admin.")
         us = users()
         if _find(us, email=email):
@@ -639,7 +639,7 @@ def oauth_finish(state: str, code: str, error: str = "", agent: str = "") -> tup
             us = users()
             u = _find(us, email=email)
             if u is None:
-                if not site().get("signup_open", True):
+                if not site().get("signup_open", False):
                     raise Problem("New accounts are closed right now.")
                 u = _new_user(_clean_name(first or email.split("@")[0], "first name"),
                               _clean_name(last or "-", "last name"), email, None, "user", provider)

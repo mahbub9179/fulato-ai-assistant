@@ -176,10 +176,19 @@ class Accounts(unittest.TestCase):
             setattr(accounts, k, d / Path(self.saved[k]).name)
         accounts._fails.clear() if hasattr(accounts, "_fails") else None
 
+    def open_signup(self):
+        self.a.save_site({"signup_open": True})
+
     def tearDown(self):
         for k, v in self.saved.items():
             setattr(self.a, k, v)
         self.tmp.cleanup()
+
+    def test_public_signup_is_closed_on_a_fresh_install(self):
+        self.assertFalse(self.a.site()["signup_open"])
+        with self.assertRaises(self.a.Problem):
+            self.a.signup("New", "Person", "new@example.test", "Strong-pass-123")
+        self.assertEqual(self.a.users(), [])
 
     def test_hash_roundtrip(self):
         salt, h = self.a._hash("Correct-horse-9")
@@ -187,6 +196,7 @@ class Accounts(unittest.TestCase):
         self.assertFalse(self.a._check("wrong", salt, h))
 
     def test_signup_login_session(self):
+        self.open_signup()
         self.a.signup("Test", "User", "t1@example.test", "Strong-pass-123")
         u = self.a.login("t1@example.test", "Strong-pass-123")
         tok = self.a.new_session(u)
@@ -196,12 +206,14 @@ class Accounts(unittest.TestCase):
         self.assertIsNone(self.a.session_user(tok))
 
     def test_weak_password_and_bad_email_rejected(self):
+        self.open_signup()
         with self.assertRaises(self.a.Problem):
             self.a.signup("A", "B", "t2@example.test", "123")
         with self.assertRaises(self.a.Problem):
             self.a.signup("A", "B", "not-an-email", "Strong-pass-123")
 
     def test_wrong_password_is_throttled(self):
+        self.open_signup()
         self.a.signup("A", "B", "t3@example.test", "Strong-pass-123")
         for _ in range(8):
             try:
