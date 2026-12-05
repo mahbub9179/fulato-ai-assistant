@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-05
+
 ### Security
 - New installs have public sign-up **closed**. Customers are invited or created by an admin, and the owner can open sign-up in Admin.
 - Cross-origin requests are accepted only from the phone app (no more `*`).
@@ -19,6 +21,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Every release now ships `SHA256SUMS.txt` and a signed build provenance (`FULATO.intoto.jsonl`, Sigstore).
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md` and this changelog.
 - Phase 0 audit report: `docs/AUDIT-2026-12-05.md`.
+
+### Changed
+- `main` is protected: changes land through pull requests that pass the tests; no force pushes or deletion.
+- Dependency updates: GitHub Actions group, and minor updates of Electron, Vite, React plugin, lucide-react, concurrently.
 
 ### Fixed
 - An MCP server could not start on a fresh install that had no data folder yet.
