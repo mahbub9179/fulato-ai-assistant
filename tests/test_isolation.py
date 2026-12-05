@@ -369,7 +369,7 @@ class StudioMedia(unittest.TestCase):
     def test_server_guards_paths_and_media_routes(self):
         src = Path(__file__).resolve().parent.parent.joinpath("assistant", "server.py").read_text(encoding="utf-8")
         self.assertIn('raise studio.Problem("Upload the file to add it.")', src)
-        self.assertIn("not own_upload(request, str(body.get(\"path\", \"\")))", src)
+        self.assertIn("path = own_upload(request, path)", src)
         self.assertEqual(src.count("own_media(request, mid)"), 4)  # file, keyed, clean, thumb
         self.assertEqual(src.count("dest = upload_dir(request) /"), 2)
 

@@ -714,23 +714,28 @@ def create_app(hub: Hub, asst) -> FastAPI:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    def own_upload(request: Request, path: str) -> bool:
-        """A customer may only point at files it uploaded itself, never at other files on the owner's PC."""
+    def own_upload(request: Request, path: str) -> str:
+        """A customer may only point at files it uploaded itself, never at other files on the owner's PC.
+        Returns the checked full path, or raises."""
         base = os.path.realpath(upload_dir(request))
-        return os.path.realpath(path).startswith(base + os.sep)
+        full = os.path.realpath(path)
+        if not full.startswith(base + os.sep):
+            raise Problem("Upload the video first.")
+        return full
 
     @app.post("/api/video/edit")
     def video_edit(body: dict, request: Request):
         try:
             req = str(body.get("request", ""))
-            if not body.get("job") and request.state.user.get("role") != "admin" and not own_upload(request, str(body.get("path", ""))):
-                return fail(Problem("Upload the video first."))
+            path = str(body.get("path", ""))
+            if not body.get("job") and request.state.user.get("role") != "admin":
+                path = own_upload(request, path)
             if body.get("job"):
                 j = video.change(str(body["job"]), req, str(body.get("style", "")), body.get("opts") or None)
             else:
                 # the person says what they want; the style is read from their words (nothing picked in the UI)
                 style = video.style_from(str(body.get("style", ""))) or video.style_from(req) or ("clean" if req.strip() else "vlog")
-                j = video.submit(str(body.get("path", "")), style,
+                j = video.submit(path, style,
                                  video.opts_from_request(req) | (body.get("opts") or {}), request=req)
             return {"job": video.public(j)}
         except Exception as e:
