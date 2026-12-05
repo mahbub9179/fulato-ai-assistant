@@ -128,6 +128,7 @@ class Client:
     def _start_stdio(self) -> None:
         cmd = shutil.which(self.s["command"]) or self.s["command"]
         env = {**os.environ, **{k: _unseal(v) for k, v in (self.s.get("env") or {}).items()}}
+        DATA.mkdir(parents=True, exist_ok=True)  # a fresh install has no data folder yet
         self.proc = subprocess.Popen([cmd, *self.s.get("args", [])], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, env=env, cwd=str(DATA),
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
