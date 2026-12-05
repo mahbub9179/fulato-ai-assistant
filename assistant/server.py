@@ -181,7 +181,11 @@ class Action(BaseModel):
 
 def create_app(hub: Hub, asst) -> FastAPI:
     app = FastAPI(title="Assistant local API")
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    # Only the phone app (Capacitor serves it from http://localhost) is a cross-origin caller. The desktop app
+    # and the browser page are served by this engine itself, so they are same-origin and need no CORS entry.
+    APP_ORIGINS = ["http://localhost", "https://localhost", "capacitor://localhost"]
+    app.add_middleware(CORSMiddleware, allow_origins=APP_ORIGINS, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                       allow_headers=["Content-Type", "X-Session", "X-Token", "X-Filename", "Authorization"])
 
     PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "forwarded", "cf-connecting-ip", "cf-ray", "x-real-ip")
 
