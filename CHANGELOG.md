@@ -10,6 +10,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Video export progress is sent only to the account that owns the project.
 - Members can check their API keys at most 10 times a minute.
 - CI: actions pinned by commit, least-privilege tokens, CodeQL, OpenSSF Scorecard and Dependabot.
+- Video Studio: each customer's uploads go to a folder of their own. Customers can no longer add or edit a file by its
+  path on the PC, open another account's media by its id, or put another account's media into their own project.
+- Build tools: `tar`, `minimatch`, `@electron/asar` and `@electron/universal` raised to fixed versions (npm overrides).
+  One moderate advisory is left in `glob` 7, used only by the Squirrel installer step, which FULATO does not build.
 
 ### Added
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md` and this changelog.
