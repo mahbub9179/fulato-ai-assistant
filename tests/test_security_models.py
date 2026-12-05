@@ -73,6 +73,10 @@ class ServerRules(unittest.TestCase):
         self.assertIn('path.startswith(("/api/admin/", "/api/mcp"))', self.src)
         self.assertIn('"/api/apis"', self.src)  # custom API tools stay the owner's
 
+    def test_cors_allows_only_the_phone_app(self):
+        self.assertNotIn('allow_origins=["*"]', self.src)
+        self.assertIn('APP_ORIGINS = ["http://localhost", "https://localhost", "capacitor://localhost"]', self.src)
+
     def test_settings_hide_owner_fields_from_customers(self):
         self.assertIn('for k in ("lan", "wake_words", "call_names", "user_title", "allow_commands")', self.src)
 

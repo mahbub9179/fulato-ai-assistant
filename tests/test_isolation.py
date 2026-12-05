@@ -141,6 +141,28 @@ class Routing(unittest.TestCase):
         self.assertEqual(self.s["adm2"].closed, 4000)
         self.assertNotIn(self.s["adm2"], self.hub.admins)
 
+    def test_video_export_progress_reaches_only_the_project_owner(self):
+        from assistant import studio
+        old, studio._hub = studio._hub, self.hub
+        try:
+            def render():  # the export runs on a background thread, where no account is "talking"
+                with as_user(None):
+                    studio._emit({"owner": "memA"}, project="p1", export={"pct": 50})
+            t = threading.Thread(target=render)
+            t.start()
+            t.join()
+            self.flush()
+        finally:
+            studio._hub = old
+        self.assertEqual([e.get("project") for e in self.s["memA"].got], ["p1"])
+        for other in ("own1", "adm2", "memB"):
+            self.assertEqual(self.s[other].got, [], other)
+
+    def test_api_key_checks_are_rate_limited_for_members(self):
+        src = Path(__file__).resolve().parent.parent.joinpath("assistant", "server.py").read_text(encoding="utf-8")
+        self.assertIn("too_many(key_tests, u[\"id\"], 10, 60)", src)
+        self.assertEqual(src.count("key_check_limited(request)"), 3)  # save+test, test, chat
+
     def test_public_events_still_reach_everyone(self):
         self.hub.emit("site", site={"name": "x"})
         self.flush()

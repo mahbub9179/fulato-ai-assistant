@@ -96,10 +96,12 @@ def _write(p: Path, data) -> None:
     raise Problem("Could not save; the file is busy.")
 
 
-def _emit(**kw) -> None:
+def _emit(pr: dict, **kw) -> None:
+    """Studio events go only to the account that owns the project (export runs on a background thread,
+    where "the account that is talking" would be the owner of the PC, not the member who exported)."""
     if _hub:
         try:
-            _hub.emit("studio", **kw)
+            _hub.emit("studio", to=pr.get("owner") or "admin", **kw)
         except Exception:
             pass
 
@@ -657,7 +659,7 @@ def export(pid: str, uid: str, admin: bool, quality: str = "looks") -> dict:
         pr["export"] = {"status": "running", "pct": 0, "step": "Starting", "output": str(out), "started": time.time()}
         _write(_pp(pid), pr)
     threading.Thread(target=_watch, args=(pid, proc, log, out), daemon=True).start()
-    _emit(project=pid, export=pr["export"])
+    _emit(pr, project=pid, export=pr["export"])
     return pr["export"]
 
 
@@ -698,7 +700,7 @@ def _update(pid: str, **kw) -> None:
             return
         pr.setdefault("export", {}).update(kw)
         _write(_pp(pid), pr)
-    _emit(project=pid, export=pr["export"])
+    _emit(pr, project=pid, export=pr["export"])
 
 
 def reveal(pid: str, uid: str, admin: bool) -> None:

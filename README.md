@@ -224,7 +224,9 @@ FULATO can control a real computer, so it is locked down by default:
 - **Encrypted secrets.** API keys, bot tokens and OAuth secrets are sealed with Windows DPAPI. The data folder is readable only by your Windows user.
 - **Audit log.** Every tool call is written to `logs/audit.jsonl`.
 
-Found a security problem? Please open a [private security advisory](https://github.com/mahbub9179/fulato-ai-assistant/security/advisories/new) instead of a public issue.
+- **Closed sign-up.** New installs do not allow public sign-up. The owner creates or invites customer accounts, or opens sign-up in **Admin**.
+
+Found a security problem? See [SECURITY.md](SECURITY.md) and report it privately, never in a public issue.
 
 ## Project layout
 
@@ -256,7 +258,7 @@ Found a security problem? Please open a [private security advisory](https://gith
 
 ## Contributing
 
-Pull requests are welcome. Please run the tests before you send one:
+Pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md), and run the tests before you send one:
 ```powershell
 .venv\Scripts\python -m unittest discover -s tests -p "test_*.py"
 ```
