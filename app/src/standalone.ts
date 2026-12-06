@@ -152,13 +152,17 @@ const VISION_HINTS = [
 ]
 
 const PROVS_VAULT_KEY = 'fulato.standalone.vault'
-const HIST_KEY = 'fulato.standalone.history'
-const MODEL_KEY = 'fulato.standalone.default_model'
 const IDB_NAME = 'fulato-vault'
 const IDB_STORE = 'keys'
 const IDB_KEY_ID = 'master'
 
-let _memProviders: StandaloneProvider[] | null = null
+type VaultData = {
+  providers: StandaloneProvider[]
+  history: Msg[]
+  defaultModel: string
+}
+
+let _vault: VaultData | null = null
 let _vaultReady: Promise<void> | null = null
 
 function secureId(): string {
@@ -213,11 +217,11 @@ async function getVaultKey(): Promise<CryptoKey> {
 }
 
 export async function initStandaloneVault(): Promise<void> {
-  if (_memProviders !== null) return
+  if (_vault !== null) return
   _vaultReady ??= (async () => {
     try {
       const raw = localStorage.getItem(PROVS_VAULT_KEY)
-      if (!raw) { _memProviders = []; return }
+      if (!raw) { _vault = { providers: [], history: [], defaultModel: '' }; return }
       const { iv, ct } = JSON.parse(raw) as { iv: string; ct: string }
       const key = await getVaultKey()
       const plainBuf = await crypto.subtle.decrypt(
@@ -225,10 +229,18 @@ export async function initStandaloneVault(): Promise<void> {
         key,
         fromB64(ct) as BufferSource,
       )
-      const arr = JSON.parse(new TextDecoder().decode(plainBuf))
-      _memProviders = Array.isArray(arr) ? arr : []
+      const parsed = JSON.parse(new TextDecoder().decode(plainBuf))
+      if (Array.isArray(parsed)) {
+        _vault = { providers: parsed, history: [], defaultModel: '' }
+      } else {
+        _vault = {
+          providers: Array.isArray(parsed?.providers) ? parsed.providers : [],
+          history: Array.isArray(parsed?.history) ? parsed.history : [],
+          defaultModel: typeof parsed?.defaultModel === 'string' ? parsed.defaultModel : '',
+        }
+      }
     } catch {
-      _memProviders = []
+      _vault = { providers: [], history: [], defaultModel: '' }
     }
   })()
   await _vaultReady
@@ -239,15 +251,15 @@ function maskKey(k: string): string {
 }
 
 export function loadStandaloneProviders(): StandaloneProvider[] {
-  return _memProviders ? [..._memProviders] : []
+  return _vault ? [..._vault.providers] : []
 }
 
-async function saveStandaloneProviders(list: StandaloneProvider[]): Promise<void> {
-  _memProviders = [...list]
+async function persistVault(): Promise<void> {
+  if (!_vault) return
   try {
     const key = await getVaultKey()
     const iv = crypto.getRandomValues(new Uint8Array(12))
-    const encoded = new TextEncoder().encode(JSON.stringify(list))
+    const encoded = new TextEncoder().encode(JSON.stringify(_vault))
     const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded)
     localStorage.setItem(PROVS_VAULT_KEY, JSON.stringify({ iv: toB64(iv), ct: toB64(new Uint8Array(ctBuf)) }))
   } catch {
@@ -255,23 +267,35 @@ async function saveStandaloneProviders(list: StandaloneProvider[]): Promise<void
   }
 }
 
-export function loadStandaloneHistory(): Msg[] {
-  try {
-    const arr = JSON.parse(localStorage.getItem(HIST_KEY) || '[]')
-    return Array.isArray(arr) ? arr : []
-  } catch {
-    return []
-  }
+async function saveStandaloneProviders(list: StandaloneProvider[]): Promise<void> {
+  _vault ??= { providers: [], history: [], defaultModel: '' }
+  _vault.providers = [...list]
+  await persistVault()
 }
 
-function saveStandaloneHistory(msgs: Msg[]) {
-  const clean = msgs.slice(-80).map((m) => ({
+export function loadStandaloneHistory(): Msg[] {
+  return _vault ? [..._vault.history] : []
+}
+
+async function saveStandaloneHistory(msgs: Msg[]): Promise<void> {
+  _vault ??= { providers: [], history: [], defaultModel: '' }
+  _vault.history = msgs.slice(-80).map((m) => ({
     type: m.type === 'user' ? 'user' : 'reply',
     text: String(m.text || ''),
     t: Number(m.t || 0),
     ...(m.model ? { model: String(m.model) } : {}),
   }))
-  localStorage.setItem(HIST_KEY, JSON.stringify(clean))
+  await persistVault()
+}
+
+function getDefaultModel(): string {
+  return _vault?.defaultModel || ''
+}
+
+async function setDefaultModel(model: string): Promise<void> {
+  _vault ??= { providers: [], history: [], defaultModel: '' }
+  _vault.defaultModel = model
+  await persistVault()
 }
 
 function isFreeModel(kind: string, modelId: string): boolean {
@@ -352,9 +376,9 @@ export async function addStandaloneProvider(kind: string, apiKey: string): Promi
   const next = [...list.filter((x) => x.id !== p.id), p]
   await saveStandaloneProviders(next)
   const test = await testStandaloneProvider(p)
-  if (test.ok && test.models.length && !localStorage.getItem(MODEL_KEY)) {
+  if (test.ok && test.models.length && !getDefaultModel()) {
     const preferred = test.models.find((m) => isFreeModel(kind, m)) || test.models[0]
-    localStorage.setItem(MODEL_KEY, `api:${p.id}/${preferred}`)
+    await setDefaultModel(`api:${p.id}/${preferred}`)
   }
   return { ok: test.ok, id: p.id, models: test.models, error: test.error }
 }
@@ -383,7 +407,7 @@ function allStandaloneModels() {
 function resolveModel(requested?: string): { provider: StandaloneProvider; model: string; full: string } {
   const provs = loadStandaloneProviders().filter((p) => p.enabled && p.models.length)
   if (!provs.length) throw new Error('No API key configured. Open Settings -> API Keys to add one.')
-  const chosen = requested && requested !== 'auto' ? requested : (localStorage.getItem(MODEL_KEY) || `api:${provs[0].id}/${provs[0].models[0]}`)
+  const chosen = requested && requested !== 'auto' ? requested : (getDefaultModel() || `api:${provs[0].id}/${provs[0].models[0]}`)
   if (chosen.startsWith('api:')) {
     const rest = chosen.slice(4)
     const slash = rest.indexOf('/')
@@ -503,7 +527,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       name: 'FULATO', pc_access: false, pc_access_locked: false, call_names: [], allow_commands: false,
       companion: false, companion_minutes: 0, screen_helper: false, screen_minutes: 0, user_title: '',
       mode: 'online', lan: false, llm: '', en_voice: '', voice_rate: 1, voice_gain: 1,
-      premium_voice: false, mic_on: false, online: { llm: localStorage.getItem(MODEL_KEY) || '' },
+      premium_voice: false, mic_on: false, online: { llm: getDefaultModel() },
       choices: { en_voices: [], online_voices: { bn: [], en: [] }, models: [], api_models: allStandaloneModels() },
     } as T
   }
@@ -557,13 +581,13 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     st.add(userMsg)
     st.set({ state: 'thinking', status: 'Thinking…' })
     const afterUser = [...hist, userMsg]
-    saveStandaloneHistory(afterUser)
+    await saveStandaloneHistory(afterUser)
     try {
       const { provider, model } = resolveModel(body.model)
       const replyText = await callProviderChat(provider, model, hist, text, images)
       const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model }
       st.add(replyMsg)
-      saveStandaloneHistory([...afterUser, replyMsg])
+      await saveStandaloneHistory([...afterUser, replyMsg])
       st.set({ state: 'idle', status: 'Ready (API Mode)' })
       return { ok: true, reply: replyText } as T
     } catch (e: any) {
@@ -574,7 +598,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
   }
   if (path === '/api/clear' && method === 'POST') {
-    saveStandaloneHistory([])
+    await saveStandaloneHistory([])
     st.set({ msgs: [] })
     return { ok: true } as T
   }
