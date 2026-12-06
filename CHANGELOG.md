@@ -7,6 +7,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 - Fuzz test (atheris) for the parsers that read any account's text: video requests, document exports and id checks.
   Runs on every pull request and weekly (`.github/workflows/fuzz.yml`).
+- Python dependency audit (pip-audit) of every installed package (`setup/requirements-lock.txt`) on every pull
+  request and weekly (`.github/workflows/deps-audit.yml`).
+
+### Security
+- Error messages shown in the app no longer include API keys, tokens or file paths on the PC that a
+  provider or library error may contain; the full error stays in the log, with keys hidden there too.
 
 ### Fixed
 - Word export: text with control characters produced a file Word could not open (found by the fuzz test).

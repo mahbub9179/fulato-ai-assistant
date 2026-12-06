@@ -130,6 +130,24 @@ def readable(e: Exception) -> str:
     return (raw.split(":", 1)[0] + ": " + said.group(1) if said else raw)[:220]
 
 
+_SECRET = re.compile(r"(?:sk|pk|rk|ghp|gho|github_pat|xox[abp]|AIza|hf|gsk|key)[-_][A-Za-z0-9_\-]{8,}"
+                     r"|(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{32,}")
+_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|/(?:home|Users|root|tmp|var|opt|mnt|usr|etc)/)[^\s'\"<>|]*")
+
+
+def safe_error(e: Exception) -> str:
+    """An error to show on screen: plain words, with keys, tokens and file paths hidden.
+
+    Errors from providers and libraries can echo part of an API key or a path on the PC; those stay in the
+    log (logs/assistant.log) and never reach the page."""
+    raw = str(e)[:4000]  # long enough for any message, short enough that the checks stay fast
+    text = _PATH.sub("[path]", _SECRET.sub("[hidden]", raw))  # before cutting to 220, so no key is cut in half
+    if text != raw:  # keys never go to the log either
+        logging.getLogger("assistant.workspace").warning("error shown with parts hidden: %s: %s", type(e).__name__,
+                                                          _SECRET.sub("[hidden]", raw)[:500])
+    return readable(RuntimeError(text)) or "Something went wrong."
+
+
 def check_model(asst, model: str) -> dict:
     """Send the model one tiny real request; remember and return whether it answered."""
     from . import providers

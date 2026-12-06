@@ -1,0 +1,45 @@
+name: Python dependency audit
+
+# Checks every Python package FULATO installs (setup/requirements-lock.txt) against the PyPI vulnerability
+# database. Runs on each pull request, on main, and weekly so new advisories show up even without code changes.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pypa/gh-action-pip-audit@1220774d901786e6f652ae159f7b6bc8fea6d266 # v1.1.0
+        with:
+          inputs: setup/requirements-lock.txt
+          no-deps: true
+          # Only look the pinned versions up; do not install them (several are Windows-only).
+          internal-be-careful-extra-flags: --disable-pip
+          # Known advisories, each written up in AGENTS.md section 7 with why it cannot be fixed yet. Only these exact
+          # ids are skipped: any new advisory, or any other package, still fails this job. Remove an id when it is fixed.
+          #   torch 2.6.0, transformers 4.46.3, diffusers 0.29.0: pinned exactly by chatterbox-tts 0.1.2 (voice cloning).
+          #   soupsieve 2.10: fix needs Python >= 3.11.5 (.venv is 3.11.0); FULATO never uses CSS selectors.
+          ignore-vulns: >-
+            PYSEC-2026-2446 PYSEC-2026-40 PYSEC-2026-41
+            CVE-2026-126190 CVE-2026-126191 CVE-2026-126193
+            PYSEC-2025-189 PYSEC-2025-190 PYSEC-2025-191 PYSEC-2025-192 PYSEC-2025-193 PYSEC-2025-194 PYSEC-2025-195
+            PYSEC-2025-198 PYSEC-2025-199 PYSEC-2025-200 PYSEC-2025-201 PYSEC-2025-202 PYSEC-2025-203 PYSEC-2025-204
+            PYSEC-2025-205 PYSEC-2025-206 PYSEC-2025-207 PYSEC-2025-208 PYSEC-2025-209
+            PYSEC-2026-139 PYSEC-2026-1856 PYSEC-2026-1970 PYSEC-2026-2286
+            PYSEC-2024-227 PYSEC-2024-228 PYSEC-2024-229
+            PYSEC-2025-40 PYSEC-2025-211 PYSEC-2025-212 PYSEC-2025-213 PYSEC-2025-214 PYSEC-2025-215 PYSEC-2025-216
+            PYSEC-2025-217 PYSEC-2025-218
+            PYSEC-2026-1977 PYSEC-2026-1980 PYSEC-2026-1981 PYSEC-2026-1982 PYSEC-2026-1983 PYSEC-2026-1984
+            PYSEC-2026-1985 PYSEC-2026-1986 PYSEC-2026-1987 PYSEC-2026-1988 PYSEC-2026-2288 PYSEC-2026-2289
+            PYSEC-2026-2290 PYSEC-2026-3929

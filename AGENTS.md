@@ -45,7 +45,7 @@ https://github.com/mahbub9179/fulato-ai-assistant (MIT).
 ## 3. How to run and test
 
 ```powershell
-# unit tests (124 tests, about 10 s); must pass before any PR
+# unit tests (126 tests, about 10 s); must pass before any PR
 $env:PYTHONPATH="."; .venv\Scripts\python -m unittest discover -s tests -p "test_*.py"
 # UI build and type check
 cd app; npm ci; npm run build
@@ -84,10 +84,12 @@ npm audit
 | 2026-12-05 | Claude | Branch protection on `main` (now a ruleset); Dependabot PRs #2 and #3 merged; v1.1.0 released (PR #8) | release assets checked: checksums match, provenance names both files |
 | 2026-12-05 | Claude | Fuzz test (atheris); it found and we fixed: Word export broken by control characters, slow export of broken HTML (now linear via html.parser), ids with trailing newline (PR #9) | `tests/test_exporters.py`; CI fuzz 133 s, no crash |
 | 2026-12-05 | Claude | OpenSSF Scorecard 5.2 → **7.0** (real runs). Vulnerabilities 10, Fuzzing 10, Signed-Releases 5, Branch-Protection 3 | api.scorecard.dev, commit f463746 |
+| 2026-12-06 | Claude | This file, `CLAUDE.md`, `GEMINI.md` (PR #10) | merged after green CI |
+| 2026-12-06 | Claude | Error messages on screen no longer show API keys, tokens or PC paths (`workspace.safe_error`, used for every unexpected error in `server.py`); pip-audit CI job over all 172 installed packages (`setup/requirements-lock.txt`, `setup/lock.py`, `.github/workflows/deps-audit.yml`) (PR #11) | 126 tests; first audit run found real advisories, see section 7 |
 
 ## 6. Verified state (2026-12-06)
 
-- `main` = `f463746`. Tags v1.0.0, v1.0.1, v1.0.2, v1.1.0. 124 unit tests pass.
+- `main` = after PR #11 (see `git log`). Tags v1.0.0, v1.0.1, v1.0.2, v1.1.0. 126 unit tests pass.
 - **Account isolation (P0):** chat, streaming, history, memory, API keys, model lists, video jobs and Studio
   media are per account; customers get no PC tools (`tools.CUSTOMER` allowlist). Tested in `tests/test_isolation.py`
   and `tests/test_security_models.py`, plus live checks above.
@@ -110,12 +112,23 @@ npm audit
 - Windows code signing certificate (EXE is unsigned; never tell users to bypass SmartScreen).
 - GitHub token for the Criticality Score tool; owner login for the CII badge.
 
+**Known Python vulnerabilities (found by `deps-audit.yml`).** Their exact ids are listed in the workflow's
+`ignore-vulns` so the job fails only on new advisories. This is a documented exception, not a fix: when one is
+fixed, remove its ids from the list. Never add an id without writing it up here first.
+- `torch 2.6.0`, `transformers 4.46.3`, `diffusers 0.29.0`: many advisories (mostly loading untrusted model files).
+  All three are pinned exactly by `chatterbox-tts 0.1.2` (voice cloning). Fix = a newer chatterbox (or replacement)
+  that allows torch >= 2.10 and transformers >= 5.10, then a full voice test on the GPU PC. Needs the owner.
+- `soupsieve 2.10`: fixed in 3.0.2/4.0, which need Python >= 3.11.5; `.venv` is Python 3.11.0. FULATO never uses
+  CSS selectors (bs4 is installed but not imported), so not reachable now. Fix = rebuild `.venv` on Python 3.11.latest.
+- After any package change run `.venv\Scripts\python setup\lock.py` and commit `setup/requirements-lock.txt`.
+
 **Engineering, not started:**
 1. TLS for the Wi-Fi link between phone and PC (audit F2).
 2. Per-workspace audit of all six workspaces + responsive check at 320, 360, 390, 430, 768, 1024, 1280, 1366,
    1440, 1768, 1920 px.
-3. CodeQL triage: generic error messages instead of `str(e)` for unexpected exceptions; `Workspace.tsx` sanitising.
-4. `pip-audit` (Python dependency scan) in CI; SBOM and automated license scan.
+3. CodeQL triage: server error text done (PR #11, `safe_error`); still open: `Workspace.tsx` sanitising and
+   re-checking which CodeQL alerts remain after PR #11.
+4. Done: pip-audit in CI (PR #11). Still open: SBOM and automated license scan.
 5. Update `tests/live_security.py` for closed sign-up.
 6. Cross-platform key storage (keyring) beside DPAPI, with safe migration.
 7. Upgrades still missing or partial (see audit section 4): code sandbox (code runs as the Windows user with approval),
