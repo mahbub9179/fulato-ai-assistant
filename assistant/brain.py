@@ -15,6 +15,7 @@ from . import audit, safety
 
 log = logging.getLogger("assistant.brain")
 OLLAMA = "http://127.0.0.1:11434"
+CHAT_CTX = 8192
 _SEARCHY = re.compile(r"(?i)news|headline|search|look up|google|latest|breaking|খবর|সংবাদ|শিরোনাম|খোঁজ|সার্চ")
 
 
@@ -119,7 +120,7 @@ class Brain:
                 content, calls = "", []
                 for part in self.client.chat(model=model, messages=msgs, tools=self._tools(online), think=False,
                                              keep_alive="30m", stream=True,
-                                             options={"temperature": 0.4, "num_ctx": 16384}):
+                                             options={"temperature": 0.4, "num_ctx": CHAT_CTX}):
                     pm = part.message
                     if pm.tool_calls:
                         calls.extend(pm.tool_calls)
@@ -131,7 +132,7 @@ class Brain:
                 msgs.append(m)
             else:
                 r = self.client.chat(model=model, messages=msgs, tools=self._tools(online), think=False,
-                                     keep_alive="30m", options={"temperature": 0.4, "num_ctx": 16384})
+                                     keep_alive="30m", options={"temperature": 0.4, "num_ctx": CHAT_CTX})
                 m = r.message
                 msgs.append(m)
             if not m.tool_calls:
@@ -188,7 +189,7 @@ class Brain:
 
     def warm_up(self) -> None:
         self.client.chat(model=self.model, messages=[{"role": "user", "content": "hi"}], think=False,
-                         keep_alive="30m", options={"num_predict": 1})
+                         keep_alive="30m", options={"num_ctx": CHAT_CTX, "num_predict": 1})
 
     def system_prompt(self, online: bool = False) -> str:
         member = tools.is_member()  # a customer: same powers, but never the owner's name or memories
@@ -199,7 +200,6 @@ class Brain:
             f"You are {name}" + (f" (written in Bangla as {self.cfg['name_bn']}; in any other language write your name "
                                   f"in that language's own script, never mixing scripts)" if self.cfg.get("name_bn") else "")
             + ", a fast voice assistant like JARVIS on the user's Windows PC.\n"
-            f"Now: {dt.datetime.now():%A %d %B %Y, %I:%M %p}.\n"
             + (f"The user's name is {tools.who().get('name')}.\n" if member and tools.who().get("name") else "")
             + (f"The user (your owner) is {self.cfg['owner_name']}.\n" if self.cfg.get("owner_name") and not member else "")
             + (f"Address the user as \"{title}\".\n" if title else "")
@@ -266,13 +266,14 @@ class Brain:
 
     def spontaneous(self, instruction: str) -> str:
         """Something the assistant says on its own (greeting, check-in, story). No tools."""
+        now = f"Now: {dt.datetime.now():%A %d %B %Y, %I:%M %p}."
         msgs = [{"role": "system", "content": self.system_prompt(False)}, *self.history[-6:],
-                {"role": "system", "content": f"You are starting the conversation yourself now. {instruction} "
+                {"role": "system", "content": f"{now} You are starting the conversation yourself now. {instruction} "
                  f"{self._user_lang_hint()} Keep it natural and short for speaking aloud (story: max 4 sentences)."},
                 {"role": "user", "content": "(say it now)"}]
         try:
             r = self.client.chat(model=self.model, messages=msgs, think=False, keep_alive="30m",
-                                 options={"temperature": 0.9, "num_ctx": 8192, "num_predict": 220})
+                                 options={"temperature": 0.9, "num_ctx": CHAT_CTX, "num_predict": 220})
         except Exception:
             log.exception("spontaneous line failed")
             return ""
@@ -290,7 +291,8 @@ class Brain:
                   "spoken sentence: what to fix and why. Otherwise reply exactly: NOTHING. "
                   + self._user_lang_hint())
         try:
-            r = self.client.chat(model=self.model, think=False, keep_alive="30m", options={"num_predict": 120},
+            r = self.client.chat(model=self.model, think=False, keep_alive="30m",
+                                 options={"num_ctx": CHAT_CTX, "num_predict": 120},
                                  messages=[{"role": "user", "content": prompt, "images": [jpeg]}])
         except Exception:
             log.exception("screen tip failed")
@@ -351,8 +353,9 @@ class Brain:
         if (online and self.cfg.get("mode") == "online" and chosen and providers.account() == ""
                 and (not images or providers.is_api_model(chosen))):
             model = chosen  # an Ollama cloud model or an API model (api:<id>/<model>) chosen in Settings
+        now = f"Now: {dt.datetime.now():%A %d %B %Y, %I:%M %p}."
         msgs = [{"role": "system", "content": self.system_prompt(online)}, *self.history[-12:],
-                {"role": "system", "content": (f"The user is speaking {LANG_NAMES.get(lang, lang)}. Reply ONLY in "
+                {"role": "system", "content": f"{now} " + (f"The user is speaking {LANG_NAMES.get(lang, lang)}. Reply ONLY in "
                  f"{LANG_NAMES.get(lang, lang)}, in its own script." if lang and lang != "en" or (lang == "en" and text.isascii())
                  else "Reply in exactly the same language as the user's next message, in its own script "
                  "(English stays English, Bangla in Bangla script, Hindi in Devanagari, Urdu/Arabic in Arabic script).")},

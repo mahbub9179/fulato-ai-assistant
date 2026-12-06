@@ -147,27 +147,33 @@ class Listener:
     def quick_listen(self, audio) -> tuple[str, str]:
         """Rough transcript plus the spoken language.
 
-        Whisper's own language guess is poor for short Bangla phrases, so the phrase is transcribed once
-        per configured language and the most confident result wins."""
+        Runs auto-detection first for a 1-pass fast path on confident non-Bangla speech, and compares
+        configured languages (using the Bangla model when available) for Bangla or uncertain speech."""
+        auto_text, auto_lp, auto_nsp = self._run(self.main, audio, None)
+        auto, sure = getattr(self, "_last_lang", "en"), getattr(self, "_last_prob", 0.0)
+        if auto != "bn" and sure >= 0.75 and auto_lp > -0.7 and auto_text:
+            log.info("heard lang=%s (whisper guess %s %.2f) %r", auto, auto, sure, auto_text[:60])
+            return ("" if auto_nsp > 0.7 else auto_text), auto
+
         best = None
         tried = {}
         for lang in self.langs:
-            model = self.bangla if (lang == "bn" and self.bangla) else self.main
-            text, lp, nsp = self._run(model, audio, lang)
+            if lang == auto and not (lang == "bn" and self.bangla):
+                text, lp, nsp = auto_text, auto_lp, auto_nsp
+            else:
+                model = self.bangla if (lang == "bn" and self.bangla) else self.main
+                text, lp, nsp = self._run(model, audio, lang)
             if lang == "bn" and not BN_CHARS.search(text):
                 lp -= 0.3  # the Bangla model wrote Latin letters: it was English
             tried[lang] = (lang, text, lp, nsp)
             if best is None or lp > best[2]:
                 best = (lang, text, lp, nsp)
-        # any other language in the world: let Whisper detect it and compare
-        text, lp, nsp = self._run(self.main, audio, None)
-        auto, sure = getattr(self, "_last_lang", "en"), getattr(self, "_last_prob", 0.0)
-        if auto not in self.langs and (best is None or lp > best[2] + 0.15):
-            best = (auto, text, lp, nsp)
-        elif best and best[0] == "bn" and auto != "bn" and sure >= 0.8:
+        if best is None or (auto not in self.langs and auto_lp > best[2] + 0.15):
+            best = (auto, auto_text, auto_lp, auto_nsp)
+        elif best[0] == "bn" and auto != "bn" and sure >= 0.8:
             # The Bangla model also writes English (or Hindi...) speech in Bangla letters, quite confidently.
             # When Whisper itself is sure it heard another language, trust that.
-            alt = tried.get(auto) or (auto, text, lp, nsp)
+            alt = tried.get(auto) or (auto, auto_text, auto_lp, auto_nsp)
             if alt[1] and alt[2] > best[2] - 0.7:
                 best = alt
         log.info("heard lang=%s (whisper guess %s %.2f) %r", best[0], auto, sure, best[1][:60])
@@ -176,7 +182,7 @@ class Listener:
 
     def transcribe(self, audio, lang: str) -> str:
         model = self.bangla if (lang == "bn" and self.bangla) else self.main
-        segs, _ = model.transcribe(audio, language=lang, beam_size=5, condition_on_previous_text=False)
+        segs, _ = model.transcribe(audio, language=lang, beam_size=2, condition_on_previous_text=False)
         text = " ".join(s.text for s in segs).strip()
         return "" if text.lower() in HALLUCINATIONS else text
 
