@@ -42,10 +42,11 @@ jobs:
       # The ubuntu runner already ships the Android SDK (ANDROID_HOME), so no setup action is needed.
       - run: npm ci
       - run: npm run build
+      - run: (cd dist && zip -r ../web-bundle.zip .)
       - run: npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: FULATO-android, path: app/android/app/build/outputs/apk/debug/*.apk }
+        with: { name: FULATO-android, path: "app/android/app/build/outputs/apk/debug/*.apk\napp/web-bundle.zip" }
 
   windows:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
@@ -80,15 +81,16 @@ jobs:
       - run: |
           mkdir out
           cp dist/FULATO-windows/FULATO.exe out/FULATO.exe
-          cp "$(ls dist/FULATO-android/*.apk | head -n 1)" out/FULATO.apk
+          cp "$(find dist/FULATO-android -name '*.apk' | head -n 1)" out/FULATO.apk
+          cp "$(find dist/FULATO-android -name 'web-bundle.zip' | head -n 1)" out/web-bundle.zip
           ls -l out
       - id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with: { subject-path: "out/FULATO.exe, out/FULATO.apk" }
+        with: { subject-path: "out/FULATO.exe, out/FULATO.apk, out/web-bundle.zip" }
       - run: |
           # The signed provenance travels with the release, so anyone can check where the files came from
           jq -c . "${{ steps.attest.outputs.bundle-path }}" > out/FULATO.intoto.jsonl
-          (cd out && sha256sum FULATO.exe FULATO.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd out && sha256sum FULATO.exe FULATO.apk web-bundle.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           name: FULATO ${{ github.ref_name }}
@@ -96,6 +98,7 @@ jobs:
           files: |
             out/FULATO.exe
             out/FULATO.apk
+            out/web-bundle.zip
             out/FULATO.intoto.jsonl
             out/SHA256SUMS.txt
           body: |

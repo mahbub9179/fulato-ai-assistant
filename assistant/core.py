@@ -87,6 +87,13 @@ class Assistant:
             video.start(self)
             from . import studio
             studio.start(self.hub)
+            if self.cfg.get("auto_update", True):
+                def _bg_update():
+                    time.sleep(15)
+                    if self.internet():
+                        from . import updater
+                        updater.auto_update_if_available()
+                threading.Thread(target=_bg_update, daemon=True, name="auto-updater").start()
             if not self.cfg.get("companion", False):  # the companion greets by itself when it is on
                 self.say_pc(f"{self.cfg['name']} online.")
         except Exception as e:

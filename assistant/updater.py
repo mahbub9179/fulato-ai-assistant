@@ -24,7 +24,7 @@ from .config import ROOT
 
 log = logging.getLogger(__name__)
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 REPO = "mahbub9179/fulato-ai-assistant"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ALLOWED_HOSTS = {"github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
@@ -203,3 +203,14 @@ def start_update() -> dict:
         _apply_state.update({"running": True, "step": "Starting update…", "done": False, "error": ""})
         threading.Thread(target=_apply_worker, args=(info,), daemon=True, name="fulato-updater").start()
     return {**info, "apply": dict(_apply_state)}
+
+
+def auto_update_if_available() -> None:
+    """Silently check GitHub Releases on startup and apply updates in the background when online."""
+    try:
+        info = check_update(force=False)
+        if info.get("update_available"):
+            log.info("Auto-updating FULATO from v%s to v%s", APP_VERSION, info.get("latest_version"))
+            start_update()
+    except Exception as e:
+        log.debug("background auto-update skipped: %s", e)

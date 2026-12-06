@@ -256,7 +256,17 @@ export async function api<T = any>(path: string, opts: RequestInit = {}, conn?: 
   if (isStandaloneConn(c)) return standaloneApi<T>(path, opts)
   const headers: Record<string, string> = { 'X-Token': await deviceToken(c), 'X-Session': getSession() }
   if (opts.body && !(opts.body instanceof FormData)) headers['Content-Type'] = 'application/json'
-  const r = await fetch(c.base + path, { ...opts, headers: { ...headers, ...(opts.headers as any) } })
+  let r: Response
+  try {
+    r = await fetch(c.base + path, { ...opts, headers: { ...headers, ...(opts.headers as any) } })
+  } catch {
+    await new Promise((res) => setTimeout(res, 1500))
+    try {
+      r = await fetch(c.base + path, { ...opts, headers: { ...headers, ...(opts.headers as any) } })
+    } catch {
+      throw new Error('Local engine is starting — please try again in a second.')
+    }
+  }
   if (!r.ok) {
     let j: any = {}
     try { j = await r.json() } catch {}

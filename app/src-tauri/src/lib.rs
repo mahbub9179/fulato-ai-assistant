@@ -556,10 +556,11 @@ pub fn run() {
             let boot_handle = handle.clone();
             let boot_state = Arc::clone(&state_for_setup);
             thread::spawn(move || {
+                let root = find_root();
                 if !ping_engine() {
-                    if let Some(root) = find_root() {
+                    if let Some(ref r) = root {
                         register_start_at_login();
-                        start_backend_supervisor(root, Arc::clone(&boot_state));
+                        start_backend_supervisor(r.clone(), Arc::clone(&boot_state));
                     } else {
                         bootstrap_install(&boot_handle, &boot_state);
                         return;
@@ -581,6 +582,24 @@ pub fn run() {
                 if let Some(main_win) = boot_handle.get_webview_window("main") {
                     if let Ok(target) = url::Url::parse(ENGINE_URL) {
                         let _ = main_win.navigate(target);
+                    }
+                }
+
+                // Always-on watchdog: if the engine was started externally and later stops,
+                // automatically start our managed supervisor so the UI never hits "Failed to fetch".
+                if let Some(r) = root {
+                    loop {
+                        for _ in 0..5 {
+                            if boot_state.quitting.load(Ordering::SeqCst) {
+                                return;
+                            }
+                            thread::sleep(Duration::from_secs(1));
+                        }
+                        let has_child = boot_state.backend_pid.lock().map(|g| g.is_some()).unwrap_or(false);
+                        if !has_child && !ping_engine() {
+                            start_backend_supervisor(r.clone(), Arc::clone(&boot_state));
+                            return;
+                        }
                     }
                 }
             });
