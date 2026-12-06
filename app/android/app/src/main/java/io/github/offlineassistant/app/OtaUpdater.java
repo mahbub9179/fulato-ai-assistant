@@ -52,6 +52,15 @@ public final class OtaUpdater {
 
     private OtaUpdater() {}
 
+    private static String appVersion(Context ctx) {
+        try {
+            String v = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+            return v != null && !v.isEmpty() ? v : "1.2.2";
+        } catch (Exception e) {
+            return "1.2.2";
+        }
+    }
+
     public static void applySavedIfNewer(Activity activity, Bridge bridge) {
         if (bridge == null) return;
         SharedPreferences prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -60,7 +69,7 @@ public final class OtaUpdater {
         if (savedVer.isEmpty() || savedPath.isEmpty()) return;
         File dir = new File(savedPath);
         File idx = new File(dir, "index.html");
-        if (idx.isFile() && compareVersions(savedVer, BuildConfig.VERSION_NAME) > 0) {
+        if (idx.isFile() && compareVersions(savedVer, appVersion(activity)) > 0) {
             Log.i(TAG, "Loading saved OTA bundle v" + savedVer);
             bridge.setServerBasePath(dir.getAbsolutePath());
         }
@@ -78,7 +87,8 @@ public final class OtaUpdater {
     }
 
     private static void runCheck(Activity activity, Bridge bridge) throws Exception {
-        String jsonStr = fetchText(LATEST_API);
+        String installedVer = appVersion(activity);
+        String jsonStr = fetchText(LATEST_API, installedVer);
         if (jsonStr == null || jsonStr.isEmpty()) return;
         JSONObject rel = new JSONObject(jsonStr);
         String tag = rel.optString("tag_name", "").replaceFirst("^[vV]", "").trim();
@@ -86,8 +96,8 @@ public final class OtaUpdater {
 
         SharedPreferences prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String savedVer = prefs.getString(KEY_VER, "");
-        String activeVer = compareVersions(savedVer, BuildConfig.VERSION_NAME) > 0
-            ? savedVer : BuildConfig.VERSION_NAME;
+        String activeVer = compareVersions(savedVer, installedVer) > 0
+            ? savedVer : installedVer;
         if (compareVersions(tag, activeVer) <= 0) {
             return;
         }
@@ -108,13 +118,13 @@ public final class OtaUpdater {
 
         String expectedSha = "";
         if (isAllowedUrl(sumsUrl)) {
-            String sumsText = fetchText(sumsUrl);
+            String sumsText = fetchText(sumsUrl, installedVer);
             expectedSha = parseShaFor(sumsText, "web-bundle.zip");
         }
 
         File zipFile = new File(activity.getCacheDir(), "ota-" + sanitizeVer(tag) + ".zip");
         try {
-            downloadToFile(bundleUrl, zipFile);
+            downloadToFile(bundleUrl, zipFile, installedVer);
             if (!expectedSha.isEmpty()) {
                 String actualSha = sha256File(zipFile);
                 if (!expectedSha.equalsIgnoreCase(actualSha)) {
@@ -158,7 +168,7 @@ public final class OtaUpdater {
         return host != null && ALLOWED_HOSTS.contains(host.toLowerCase(Locale.US));
     }
 
-    private static HttpURLConnection openFollowingAllowedRedirects(String rawUrl) throws Exception {
+    private static HttpURLConnection openFollowingAllowedRedirects(String rawUrl, String ver) throws Exception {
         String current = rawUrl;
         for (int i = 0; i < 5; i++) {
             if (!isAllowedUrl(current)) throw new SecurityException("Blocked OTA host");
@@ -166,7 +176,7 @@ public final class OtaUpdater {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(30000);
-            conn.setRequestProperty("User-Agent", "FULATO-Android/" + BuildConfig.VERSION_NAME);
+            conn.setRequestProperty("User-Agent", "FULATO-Android/" + ver);
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {
                 String loc = conn.getHeaderField("Location");
@@ -184,8 +194,8 @@ public final class OtaUpdater {
         throw new IllegalStateException("Too many redirects");
     }
 
-    private static String fetchText(String rawUrl) throws Exception {
-        HttpURLConnection conn = openFollowingAllowedRedirects(rawUrl);
+    private static String fetchText(String rawUrl, String ver) throws Exception {
+        HttpURLConnection conn = openFollowingAllowedRedirects(rawUrl, ver);
         try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
             StringBuilder sb = new StringBuilder();
             String line;
@@ -198,8 +208,8 @@ public final class OtaUpdater {
         }
     }
 
-    private static void downloadToFile(String rawUrl, File dest) throws Exception {
-        HttpURLConnection conn = openFollowingAllowedRedirects(rawUrl);
+    private static void downloadToFile(String rawUrl, File dest, String ver) throws Exception {
+        HttpURLConnection conn = openFollowingAllowedRedirects(rawUrl, ver);
         try (InputStream in = new BufferedInputStream(conn.getInputStream());
              FileOutputStream out = new FileOutputStream(dest)) {
             byte[] buf = new byte[32768];
