@@ -669,10 +669,18 @@ def ollama_pull(t: Task, model: str) -> None:
     raise RuntimeError(f"could not download {model}")
 
 
+def _desktop_exe(root: Path = ROOT) -> Path | None:
+    """Preferred desktop executable: native Tauri v2 build first, then root release/FULATO.exe."""
+    for cand in (root / "release" / "tauri" / "FULATO.exe", root / "release" / "FULATO.exe"):
+        if cand.exists():
+            return cand
+    return None
+
+
 def create_shortcuts(root: Path = ROOT) -> list[Path]:
     """Create Desktop and Start Menu shortcuts for FULATO."""
-    exe = root / "release" / "FULATO.exe"
-    target = exe if exe.exists() else (root / "Start-App.bat")
+    exe = _desktop_exe(root)
+    target = exe if exe else (root / "Start-App.bat")
     icon = root / "app" / "build" / "icon.ico"
     t_esc = str(target).replace("'", "''")
     w_esc = str(root).replace("'", "''")
@@ -697,10 +705,10 @@ def create_shortcuts(root: Path = ROOT) -> list[Path]:
 
 def launch_app(root: Path = ROOT) -> bool:
     """Launch the installed desktop app in the background."""
-    exe = root / "release" / "FULATO.exe"
+    exe = _desktop_exe(root)
     bat = root / "Start-App.bat"
     try:
-        if exe.exists():
+        if exe:
             subprocess.Popen([str(exe)], cwd=str(root), stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              creationflags=DETACHED, close_fds=True)

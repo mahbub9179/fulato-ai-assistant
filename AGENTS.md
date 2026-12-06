@@ -90,11 +90,12 @@ npm audit
 | 2026-12-06 | Antigravity | Voice & LLM latency fixes: 3 s timeout + 5 min cooldown for failing online TTS + Kokoro preload + faster `say_stream` splitting (`voice_out.py`), consistent `num_ctx=8192` + static system prompt KV-cache pre-warm & prefix (`brain.py`, `core.py`), STT fast paths for confident non-Bangla and Bangla speech + `beam_size=2` (`voice_in.py`) (PR #17) | 138 Python tests (`test_latency.py` PASSED) |
 | 2026-12-06 | Antigravity | Zero-prerequisite 1-click Windows auto-installer: `setup/bootstrap.ps1` (winget auto-install of `uv`, `Git`, `Node.js LTS`, `Ollama` + PATH refresh), `Install-Assistant.bat`, `setup/install.py` (`cryptography`, shortcuts, auto-launch), self-bootstrapping `app/electron/main.js`, `README.md`, and `tests/test_installer.py` (PR #18) | 141 Python tests (`test_installer.py` PASSED), `node --check`, `tsc`, PS parser PASSED |
 | 2026-12-06 | Antigravity | Desktop window controls (Minimize, Maximize, Close + top drag bar) added to Sign-in, Connect, and Loading screens (`app/src/App.tsx`) (PR #19) | `tsc` & `vite build` PASSED, 141 Python tests PASSED |
-| 2026-12-06 | Antigravity | Fixed desktop Minimize/Maximize/Close click handling (`() => desktop.*()` to avoid passing React `SyntheticEvent` across Electron `contextBridge`, plus sibling drag/no-drag layout in `app/src/App.tsx`) (branch `fix-window-controls`, PR pending) | `tsc` & `vite build` PASSED, 141 Python tests PASSED |
+| 2026-12-06 | Antigravity | Fixed desktop Minimize/Maximize/Close click handling (`() => desktop.*()` to avoid passing React `SyntheticEvent` across Electron `contextBridge`, plus sibling drag/no-drag layout in `app/src/App.tsx`) (PR #20) | `tsc` & `vite build` PASSED, 141 Python tests PASSED, CI green |
+| 2026-12-06 | Antigravity | Added native Tauri v2 Windows desktop shell (`app/src-tauri/`): 4.69 MB native WebView2 binary with system tray, `Ctrl+Alt+J` global hotkey, single-instance lock, frameless window controls & drag bridge, Windows login autostart, Python engine supervisor, and CI `cargo test` + Windows release build (branch `tauri-desktop-v2`, PR pending) | 3 Rust tests PASSED, 4.69 MB release `fulato.exe` built & runtime smoke-tested PASSED, 142 Python tests + `tsc` & `vite build` PASSED |
 
 ## 6. Verified state (2026-12-06)
 
-- `main` = after PR #19 (see `git log`); branch `fix-window-controls` fixes desktop window control clicks (PR pending). Tags v1.0.0, v1.0.1, v1.0.2, v1.1.0. 141 unit tests pass.
+- `main` = after PR #20 (see `git log`); branch `tauri-desktop-v2` adds the native Tauri v2 desktop shell (PR pending). Tags v1.0.0, v1.0.1, v1.0.2, v1.1.0. 142 unit tests + 3 Rust tests pass.
 - **Account isolation (P0):** chat, streaming, history, memory, API keys, model lists, video jobs and Studio
   media are per account; customers get no PC tools (`tools.CUSTOMER` allowlist). Tested in `tests/test_isolation.py`
   and `tests/test_security_models.py`, plus live checks above.

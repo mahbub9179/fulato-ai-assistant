@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FULATO</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse at center, #0b1a2e, #05070d 70%);
+      color: #a5f3fc;
+      font: 600 15px "Segoe UI", system-ui, sans-serif;
+      overflow: hidden;
+    }
+    .drag-bar {
+      position: fixed;
+      inset: 0 0 auto 0;
+      height: 44px;
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      padding-right: 8px;
+    }
+    .win-btns {
+      display: flex;
+      gap: 2px;
+      background: rgba(7, 12, 22, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 2px;
+    }
+    .win-btn {
+      width: 32px;
+      height: 28px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: #cbd5e1;
+      font-size: 14px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+    .win-btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+    .win-btn.close:hover { background: rgba(244, 63, 94, 0.85); color: #fff; }
+    .wrap { text-align: center; }
+    .orb {
+      width: 90px;
+      height: 90px;
+      margin: 0 auto 22px;
+      border-radius: 50%;
+      background: #67e8f9;
+      box-shadow: 0 0 60px #22d3ee, 0 0 120px #0891b2;
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    #title { letter-spacing: 0.3em; }
+    #sub { opacity: 0.65; font-size: 12px; margin-top: 6px; font-weight: 500; }
+    @keyframes pulse {
+      50% { transform: scale(0.85); opacity: 0.7; }
+    }
+  </style>
+</head>
+<body class="drag">
+  <div class="drag-bar drag">
+    <div class="win-btns no-drag">
+      <button type="button" class="win-btn no-drag" title="Minimize" onclick="window.desktop && window.desktop.minimize()">&#8211;</button>
+      <button type="button" class="win-btn no-drag" title="Maximize" onclick="window.desktop && window.desktop.maximize()">&#9633;</button>
+      <button type="button" class="win-btn close no-drag" title="Close to tray" onclick="window.desktop && window.desktop.close()">&#10005;</button>
+    </div>
+  </div>
+  <div class="wrap">
+    <div class="orb"></div>
+    <div id="title">STARTING</div>
+    <div id="sub">Loading voice and AI models…</div>
+  </div>
+  <script>
+    window.__setSplash = function (title, sub) {
+      var t = document.getElementById('title');
+      var s = document.getElementById('sub');
+      if (t && title) t.textContent = title;
+      if (s && sub) s.textContent = sub;
+    };
+  </script>
+</body>
+</html>
