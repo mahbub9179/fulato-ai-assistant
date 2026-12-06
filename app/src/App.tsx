@@ -73,6 +73,25 @@ const STATE_LABEL: Record<string, string> = {
   listening: 'Listening', idle: 'Ready', thinking: 'Thinking', speaking: 'Speaking', starting: 'Starting', error: 'Error', offline: 'Offline',
 }
 
+function DesktopWindowControls() {
+  if (!desktop) return null
+  return (
+    <div className="fixed top-0 inset-x-0 z-50 h-10 drag flex items-center justify-end px-2.5 select-none">
+      <div className="no-drag flex items-center gap-0.5 rounded-lg bg-[#070c16]/80 backdrop-blur-md ring-1 ring-white/[0.08] p-0.5 text-slate-300 shadow-lg">
+        <button type="button" aria-label="Minimize" title="Minimize"
+          className="w-8 h-7 grid place-items-center rounded-md hover:bg-white/10 hover:text-white transition"
+          onClick={desktop.minimize}><Minus size={15} /></button>
+        <button type="button" aria-label="Maximize" title="Maximize"
+          className="w-8 h-7 grid place-items-center rounded-md hover:bg-white/10 hover:text-white transition"
+          onClick={desktop.maximize}><Maximize2 size={13} /></button>
+        <button type="button" aria-label="Close" title="Close to tray"
+          className="w-8 h-7 grid place-items-center rounded-md hover:bg-rose-500/85 hover:text-white transition"
+          onClick={desktop.close}><X size={15} /></button>
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
   const { conn, needPair, connected, needSignin, user, studio, set } = useStore()
   const canVideo = useStore((s) => videoOn(s.site, s.user))
@@ -91,9 +110,9 @@ export default function App() {
   useStatsPolling()
   useAudioState()
 
-  if (!conn || (needPair && !connected)) return <ConnectScreen />
-  if (needSignin) return <AuthScreen />
-  if (!user) return <div className="h-full grid place-items-center"><Loader2 className="animate-spin text-[#4aa8ff]" /></div>
+  if (!conn || (needPair && !connected)) return <><DesktopWindowControls /><ConnectScreen /></>
+  if (needSignin) return <><DesktopWindowControls /><AuthScreen /></>
+  if (!user) return <><DesktopWindowControls /><div className="h-full grid place-items-center"><Loader2 className="animate-spin text-[#4aa8ff]" /></div></>
 
   return (
     <div className="h-full flex flex-col pt-safe pb-safe">
@@ -292,9 +311,9 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
       <button className="no-drag p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onSettings} title="Settings"><Settings size={18} /></button>
       {desktop && (
         <div className="no-drag flex ml-1 text-slate-400">
-          <button className="p-2 hover:bg-white/5 rounded" onClick={desktop.minimize}><Minus size={16} /></button>
-          <button className="p-2 hover:bg-white/5 rounded" onClick={desktop.maximize}><Maximize2 size={14} /></button>
-          <button className="p-2 hover:bg-rose-500/70 hover:text-white rounded" onClick={desktop.close}><X size={16} /></button>
+          <button type="button" aria-label="Minimize" title="Minimize" className="p-2 hover:bg-white/5 rounded" onClick={desktop.minimize}><Minus size={16} /></button>
+          <button type="button" aria-label="Maximize" title="Maximize" className="p-2 hover:bg-white/5 rounded" onClick={desktop.maximize}><Maximize2 size={14} /></button>
+          <button type="button" aria-label="Close" title="Close to tray" className="p-2 hover:bg-rose-500/70 hover:text-white rounded" onClick={desktop.close}><X size={16} /></button>
         </div>
       )}
     </header>

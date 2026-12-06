@@ -17,6 +17,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   provider or library error may contain; the full error stays in the log, with keys hidden there too.
 
 ### Fixed
+- Desktop window controls (Minimize, Maximize, Close to tray, and draggable top strip) now appear on the Sign-in, Connect, and loading screens as well as the main window (`app/src/App.tsx`).
 - Latency: added a 3 s timeout and 5-minute cooldown to online TTS (`edge-tts`) so offline GPU voices speak immediately instead of stalling 14–16 s per sentence when online TTS disconnects; preloaded Kokoro and flushed streaming speech immediately on `।` / punctuation and shorter first clauses; pre-warmed and stabilized Ollama's `num_ctx` (8192) and static system-prompt prefix for KV-cache reuse; added fast paths for confident speech in STT (`tests/test_latency.py`).
 - Word export: text with control characters produced a file Word could not open (found by the fuzz test).
 - Document export (Word, Markdown, text) of broken HTML could take minutes; it now takes under a second.
