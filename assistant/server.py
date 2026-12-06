@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import ssl
 import subprocess
 import threading
 import time
@@ -28,7 +29,7 @@ from pydantic import BaseModel
 from . import accounts, tools
 from .accounts import Problem
 from .config import DATA, ROOT
-from . import checks, devices, mcp_client, safety, secure
+from . import checks, devices, mcp_client, safety, secure, tls
 
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 UI_DIST = ROOT / "app" / "dist"
@@ -180,6 +181,11 @@ class Action(BaseModel):
     args: dict = {}
 
 
+def tls_port_for(cfg: dict) -> int:
+    srv = cfg.get("server") or {}
+    return int(srv.get("tls_port") or (int(srv.get("port", 8765)) + 1))
+
+
 def create_app(hub: Hub, asst) -> FastAPI:
     app = FastAPI(title="Assistant local API")
     # Only the phone app (Capacitor serves it from http://localhost) is a cross-origin caller. The desktop app
@@ -228,7 +234,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     OWNER_WRITES = ("/api/skills", "/api/agents")  # /api/providers: every account manages its own keys
 
     def admin_only(path: str, method: str) -> bool:
-        if path.startswith(("/api/admin/", "/api/mcp")) or path == "/api/pair":  # admin pages and tool servers
+        if path.startswith(("/api/admin/", "/api/mcp")) or path.startswith("/api/tls/") or path == "/api/pair":
             return True
         if any(path == p or path.startswith(p + "/") for p in OWNER_PATHS):
             return method != "GET" or path in ("/api/apps", "/api/apis")
@@ -581,9 +587,28 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def pair(request: Request, renew: bool = False):
         if not is_local(request.client.host if request.client else None, request.headers):
             return JSONResponse({"error": "only from this PC"}, status_code=403)
-        port = asst.cfg["server"]["port"]
-        return {"code": pair_code(renew), "lan": asst.cfg.get("lan", False),
-                "addresses": [f"{ip}:{port}" for ip in lan_ips()]}
+        ips = lan_ips()
+        tport = tls_port_for(asst.cfg)
+        info = tls.ensure_cert(ips=ips)
+        return {"code": pair_code(renew), "lan": asst.cfg.get("lan", False), "tls": True, "port": tport,
+                "addresses": [f"{ip}:{tport}" for ip in ips], "fingerprint": info.fingerprint,
+                "fingerprint_hex": info.fingerprint_hex, "cert_expires": info.expires}
+
+    @app.get("/api/tls/cert")
+    def tls_cert(request: Request):
+        if not is_local(request.client.host if request.client else None, request.headers):
+            return JSONResponse({"error": "only from this PC"}, status_code=403)
+        info = tls.ensure_cert(ips=lan_ips())
+        return FileResponse(info.cert_path, media_type="application/x-x509-ca-cert", filename="fulato-local.crt")
+
+    @app.post("/api/tls/rotate")
+    def tls_rotate(request: Request):
+        if not is_local(request.client.host if request.client else None, request.headers):
+            return JSONResponse({"error": "only from this PC"}, status_code=403)
+        info = tls.ensure_cert(ips=lan_ips(), force=True)
+        if asst.cfg.get("lan", False) and asst.on_lan_change:
+            threading.Thread(target=asst.on_lan_change, daemon=True).start()
+        return {"fingerprint": info.fingerprint, "fingerprint_hex": info.fingerprint_hex, "cert_expires": info.expires}
 
     @app.post("/api/command")
     def command(c: Text, request: Request):
@@ -1602,22 +1627,69 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
 
 class ServerControl:
-    def __init__(self, hub: Hub, asst, port: int):
+    """Manage the local HTTP listener and optional LAN TLS listener on one asyncio event loop."""
+
+    def __init__(self, hub: Hub, asst, port: int, tls_port: int | None = None):
         self.hub, self.asst, self.port = hub, asst, port
+        self.tls_port = int(tls_port) if tls_port is not None else port + 1
         self.server = None
+        self.tls_server = None
+        self.servers: list = []
+        self.tls_info = None
         self.thread = None
 
     def start(self, lan: bool) -> None:
         import uvicorn
-        host = "0.0.0.0" if lan else "127.0.0.1"
-        self.server = uvicorn.Server(uvicorn.Config(create_app(self.hub, self.asst), host=host, port=self.port,
-                                                    log_level="warning"))
-        self.thread = threading.Thread(target=self.server.run, daemon=True, name="server")
+
+        class _BgServer(uvicorn.Server):
+            def install_signal_handlers(self) -> None:
+                pass
+
+        app = create_app(self.hub, self.asst)
+        http_cfg = uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning")
+        self.server = _BgServer(http_cfg)
+
+        if lan:
+            self.tls_info = tls.ensure_cert(ips=lan_ips())
+            tls_cfg = uvicorn.Config(
+                app,
+                host="0.0.0.0",
+                port=self.tls_port,
+                log_level="warning",
+                lifespan="off",
+                ssl_certfile=str(self.tls_info.cert_path),
+                ssl_keyfile=str(self.tls_info.key_path),
+                ssl_version=ssl.PROTOCOL_TLS_SERVER,
+                ssl_ciphers="HIGH:!aNULL:!eNULL:!MD5:!RC4",
+            )
+            tls_cfg.load()
+            if tls_cfg.ssl is not None:
+                tls_cfg.ssl.minimum_version = ssl.TLSVersion.TLSv1_2
+            self.tls_server = _BgServer(tls_cfg)
+        else:
+            self.tls_server = None
+            self.tls_info = None
+
+        servers = [s for s in (self.server, self.tls_server) if s is not None]
+        self.servers = servers
+
+        async def _serve_all() -> None:
+            await asyncio.gather(*(s.serve() for s in servers))
+
+        self.thread = threading.Thread(target=lambda: asyncio.run(_serve_all()), daemon=True, name="server")
         self.thread.start()
 
-    def restart(self) -> None:
-        if self.server:
-            self.server.should_exit = True
+    def stop(self) -> None:
+        for s in self.servers:
+            s.should_exit = True
+        if self.thread:
             self.thread.join(timeout=10)
+        self.server = None
+        self.tls_server = None
+        self.servers = []
+        self.thread = None
+
+    def restart(self) -> None:
+        self.stop()
         time.sleep(0.5)
         self.start(self.asst.cfg.get("lan", False))

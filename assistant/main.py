@@ -50,10 +50,12 @@ def main() -> None:
     from .server import Hub, ServerControl
     hub = Hub(name)
     asst = Assistant(cfg, hub, use_mic=not (a.text or a.no_voice), use_voice=not a.no_voice)
-    srv = ServerControl(hub, asst, cfg["server"]["port"])
+    srv = ServerControl(hub, asst, cfg["server"]["port"], cfg["server"].get("tls_port"))
     asst.on_lan_change = srv.restart
     srv.start(cfg.get("lan", False))
     print(f"[{name}] open http://localhost:{cfg['server']['port']}", flush=True)
+    if cfg.get("lan", False):
+        print(f"[{name}] Wi-Fi TLS active on port {srv.tls_port}", flush=True)
     threading.Thread(target=asst.load, daemon=True, name="load").start()
 
     try:

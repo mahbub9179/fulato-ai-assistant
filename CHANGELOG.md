@@ -11,6 +11,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   request and weekly (`.github/workflows/deps-audit.yml`).
 
 ### Security
+- Wi-Fi TLS encryption (`HTTPS`/`WSS` on port `8766` when LAN access is enabled) with an auto-generated local ECDSA P-256 certificate (`data/tls/`), SHA-256 fingerprint pinning in the Android app (`MainActivity` WebView and `WakeService`), and Android cleartext traffic blocked outside `localhost`/`127.0.0.1` (audit F2).
 - Error messages shown in the app no longer include API keys, tokens or file paths on the PC that a
   provider or library error may contain; the full error stays in the log, with keys hidden there too.
 

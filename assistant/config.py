@@ -12,7 +12,7 @@ DEFAULTS = {
     "wake_words": [],
     "user_title": "",
     "languages": ["bn", "en"],
-    "server": {"host": "127.0.0.1", "port": 8765},
+    "server": {"host": "127.0.0.1", "port": 8765, "tls_port": 8766},
     "listen": {"vad_threshold": 0.5, "silence_ms": 1100, "max_seconds": 25, "follow_up_seconds": 12},
     "mode": "auto", "pc_access": False, "pc_access_locked": False, "call_names": [], "allow_commands": False, "name_bn": "", "name_say_en": "",   # auto: online extras when there is internet; offline: never use the internet; online
     "lan": False,     # let phones on the same Wi-Fi connect (needs the pair code)
