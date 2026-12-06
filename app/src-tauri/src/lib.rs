@@ -28,19 +28,19 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// shared React frontend and enables frameless window dragging on `.drag` regions.
 const DESKTOP_BRIDGE_SCRIPT: &str = r#"
 (function () {
-  function invokeCmd(cmd) {
+  function invokeWindow(cmd) {
     try {
       if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
-        return window.__TAURI_INTERNALS__.invoke(cmd);
+        return window.__TAURI_INTERNALS__.invoke('plugin:window|' + cmd, { label: 'main' }).catch(function () {});
       }
     } catch (_) {}
   }
 
   if (!window.desktop) {
     window.desktop = Object.freeze({
-      minimize: function () { invokeCmd('win_minimize'); },
-      maximize: function () { invokeCmd('win_maximize'); },
-      close: function () { invokeCmd('win_close'); },
+      minimize: function () { invokeWindow('minimize'); },
+      maximize: function () { invokeWindow('toggle_maximize'); },
+      close: function () { invokeWindow('hide'); },
     });
   }
 
@@ -56,14 +56,14 @@ const DESKTOP_BRIDGE_SCRIPT: &str = r#"
   window.addEventListener('mousedown', function (e) {
     if (e.button !== 0) return;
     if (isDraggableTarget(e.target)) {
-      invokeCmd('win_drag');
+      invokeWindow('start_dragging');
     }
   });
 
   window.addEventListener('dblclick', function (e) {
     if (e.button !== 0) return;
     if (isDraggableTarget(e.target)) {
-      invokeCmd('win_maximize');
+      invokeWindow('toggle_maximize');
     }
   });
 })();
@@ -526,8 +526,10 @@ pub fn run() {
             .title(APP_NAME)
             .inner_size(1320.0, 840.0)
             .min_inner_size(900.0, 600.0)
+            .center()
             .decorations(false)
             .visible(!hidden)
+            .focused(!hidden)
             .initialization_script(DESKTOP_BRIDGE_SCRIPT)
             .on_new_window(|url, _features| {
                 open_external_url(url.as_str());

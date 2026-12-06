@@ -73,21 +73,54 @@ const STATE_LABEL: Record<string, string> = {
   listening: 'Listening', idle: 'Ready', thinking: 'Thinking', speaking: 'Speaking', starting: 'Starting', error: 'Error', offline: 'Offline',
 }
 
+function TrafficLights() {
+  if (!desktop) return null
+  return (
+    <div className="no-drag group flex items-center gap-2 select-none" role="group" aria-label="Window controls">
+      <button
+        type="button"
+        aria-label="Minimize"
+        title="Minimize"
+        onClick={() => desktop?.minimize()}
+        className="no-drag w-3 h-3 rounded-full bg-[#FEBC2E] ring-1 ring-inset ring-black/20 grid place-items-center transition-transform active:scale-90 hover:brightness-105 cursor-pointer"
+      >
+        <svg viewBox="0 0 8 8" className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true">
+          <path d="M1.2 4h5.6" stroke="#7A4F00" strokeWidth="1.35" strokeLinecap="round" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        aria-label="Maximize"
+        title="Maximize"
+        onClick={() => desktop?.maximize()}
+        className="no-drag w-3 h-3 rounded-full bg-[#28C840] ring-1 ring-inset ring-black/20 grid place-items-center transition-transform active:scale-90 hover:brightness-105 cursor-pointer"
+      >
+        <svg viewBox="0 0 8 8" className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true">
+          <path d="M1.5 4.8V6.5h1.7M6.5 3.2V1.5H4.8" stroke="#005712" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        aria-label="Close"
+        title="Close to tray"
+        onClick={() => desktop?.close()}
+        className="no-drag w-3 h-3 rounded-full bg-[#FF5F57] ring-1 ring-inset ring-black/20 grid place-items-center transition-transform active:scale-90 hover:brightness-105 cursor-pointer"
+      >
+        <svg viewBox="0 0 8 8" className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true">
+          <path d="M1.8 1.8l4.4 4.4M6.2 1.8l-4.4 4.4" stroke="#6F0C08" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      </button>
+    </div>
+  )
+}
+
 function DesktopWindowControls() {
   if (!desktop) return null
   return (
     <div className="fixed top-0 inset-x-0 z-50 h-11 flex items-center select-none pointer-events-none">
       <div className="flex-1 h-full drag pointer-events-auto" />
-      <div className="no-drag pointer-events-auto shrink-0 mr-2 flex items-center gap-0.5 rounded-lg bg-[#070c16]/90 ring-1 ring-white/[0.1] p-0.5 text-slate-300 shadow-lg">
-        <button type="button" aria-label="Minimize" title="Minimize"
-          className="no-drag w-8 h-7 grid place-items-center rounded-md hover:bg-white/10 hover:text-white transition"
-          onClick={() => desktop?.minimize()}><Minus size={15} /></button>
-        <button type="button" aria-label="Maximize" title="Maximize"
-          className="no-drag w-8 h-7 grid place-items-center rounded-md hover:bg-white/10 hover:text-white transition"
-          onClick={() => desktop?.maximize()}><Maximize2 size={13} /></button>
-        <button type="button" aria-label="Close" title="Close to tray"
-          className="no-drag w-8 h-7 grid place-items-center rounded-md hover:bg-rose-500/85 hover:text-white transition"
-          onClick={() => desktop?.close()}><X size={15} /></button>
+      <div className="no-drag pointer-events-auto shrink-0 mr-3.5 px-2.5 py-1.5 rounded-full bg-[#070c16]/80 ring-1 ring-white/[0.08] shadow-md">
+        <TrafficLights />
       </div>
     </div>
   )
@@ -311,10 +344,8 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
       </span>}
       <button className="no-drag p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onSettings} title="Settings"><Settings size={18} /></button>
       {desktop && (
-        <div className="no-drag flex ml-1 text-slate-400">
-          <button type="button" aria-label="Minimize" title="Minimize" className="no-drag p-2 hover:bg-white/5 rounded" onClick={() => desktop?.minimize()}><Minus size={16} /></button>
-          <button type="button" aria-label="Maximize" title="Maximize" className="no-drag p-2 hover:bg-white/5 rounded" onClick={() => desktop?.maximize()}><Maximize2 size={14} /></button>
-          <button type="button" aria-label="Close" title="Close to tray" className="no-drag p-2 hover:bg-rose-500/70 hover:text-white rounded" onClick={() => desktop?.close()}><X size={16} /></button>
+        <div className="no-drag ml-2 pl-2.5 border-l border-white/[0.08] flex items-center">
+          <TrafficLights />
         </div>
       )}
     </header>

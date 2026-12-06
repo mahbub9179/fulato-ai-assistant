@@ -27,26 +27,29 @@
     }
     .win-btns {
       display: flex;
-      gap: 2px;
-      background: rgba(7, 12, 22, 0.85);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-      padding: 2px;
+      align-items: center;
+      gap: 8px;
+      background: rgba(7, 12, 22, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 999px;
+      padding: 6px 10px;
+      margin-right: 6px;
     }
-    .win-btn {
-      width: 32px;
-      height: 28px;
+    .dot {
+      width: 12px;
+      height: 12px;
       border: 0;
-      border-radius: 6px;
-      background: transparent;
-      color: #cbd5e1;
-      font-size: 14px;
+      border-radius: 50%;
       cursor: pointer;
-      display: grid;
-      place-items: center;
+      padding: 0;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.22);
+      transition: transform 0.12s ease, filter 0.12s ease;
     }
-    .win-btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
-    .win-btn.close:hover { background: rgba(244, 63, 94, 0.85); color: #fff; }
+    .dot:hover { filter: brightness(1.08); }
+    .dot:active { transform: scale(0.9); }
+    .dot.min { background: #FEBC2E; }
+    .dot.max { background: #28C840; }
+    .dot.close { background: #FF5F57; }
     .wrap { text-align: center; }
     .orb {
       width: 90px;
@@ -67,9 +70,9 @@
 <body class="drag">
   <div class="drag-bar drag">
     <div class="win-btns no-drag">
-      <button type="button" class="win-btn no-drag" title="Minimize" onclick="window.desktop && window.desktop.minimize()">&#8211;</button>
-      <button type="button" class="win-btn no-drag" title="Maximize" onclick="window.desktop && window.desktop.maximize()">&#9633;</button>
-      <button type="button" class="win-btn close no-drag" title="Close to tray" onclick="window.desktop && window.desktop.close()">&#10005;</button>
+      <button type="button" class="dot min no-drag" title="Minimize" aria-label="Minimize" onclick="window.desktop && window.desktop.minimize()"></button>
+      <button type="button" class="dot max no-drag" title="Maximize" aria-label="Maximize" onclick="window.desktop && window.desktop.maximize()"></button>
+      <button type="button" class="dot close no-drag" title="Close to tray" aria-label="Close" onclick="window.desktop && window.desktop.close()"></button>
     </div>
   </div>
   <div class="wrap">
