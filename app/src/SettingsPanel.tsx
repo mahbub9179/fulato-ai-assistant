@@ -2,7 +2,8 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { AlarmClock, Bot, Check, Copy, Download, ExternalLink, Info, Lock, LogOut, Shield, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useState } from 'react'
-import { api, clearTlsPin, isNative, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
+import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
+import { APP_VERSION, applyPcUpdate, checkAppUpdate, UpdateInfo } from './updater'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -320,6 +321,85 @@ function OfflineModelsCard({ goKeys, say }: { goKeys: () => void; say: (t: strin
   )
 }
 
+function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const conn = useStore((s) => s.conn)
+  const [info, setInfo] = useState<UpdateInfo | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const check = async (force = false) => {
+    setBusy(true)
+    try {
+      const r = await checkAppUpdate(force)
+      setInfo(r)
+      if (force) say(r.update_available ? `Update v${r.latest_version} available` : `Up to date (v${r.current_version})`)
+    } catch {
+      if (force) say('Could not check for updates right now')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => { check(false) }, [])
+  useEffect(() => {
+    if (!info?.apply?.running) return
+    const id = setInterval(() => { checkAppUpdate(false).then(setInfo).catch(() => {}) }, 2000)
+    return () => clearInterval(id)
+  }, [info?.apply?.running])
+
+  const installNow = async () => {
+    setBusy(true)
+    try {
+      const r = await applyPcUpdate()
+      setInfo(r)
+      say('Downloading update…')
+    } catch (e: any) {
+      say(String(e?.message || e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const standalone = isStandaloneConn(conn)
+  const apply = info?.apply
+  return (
+    <Section title="Software Update" right={
+      <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] text-slate-300">v{info?.current_version || APP_VERSION}</span>
+    }>
+      <p className="text-[12.5px] text-slate-400 leading-relaxed">
+        Checks GitHub Releases automatically so you always get the latest features, AI providers, and security fixes.
+      </p>
+      {apply?.running && (
+        <div className="flex items-center gap-2 rounded-lg bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/35 px-3 py-2 text-xs text-sky-200">
+          <Loader2 size={14} className="animate-spin shrink-0" /><span>{apply.step || 'Updating…'}</span>
+        </div>
+      )}
+      {apply?.done && <p className="text-xs text-emerald-300">{apply.step || 'Update installed. Restart FULATO to finish.'}</p>}
+      {apply?.error && <p className="text-xs text-rose-300">{apply.error}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn !h-9 !px-3 text-xs" disabled={busy || !!apply?.running} onClick={() => check(true)}>
+          {busy ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}Check for updates
+        </button>
+        {info?.update_available && !standalone && isAdmin && (
+          <button type="button" className="btn btn-primary !h-9 !px-3.5 text-xs" disabled={busy || !!apply?.running} onClick={installNow}>
+            <Download size={13} />Update to v{info.latest_version}
+          </button>
+        )}
+        {info?.update_available && (isNative || standalone) && info.android_url && (
+          <a className="btn btn-primary !h-9 !px-3.5 text-xs" href={info.android_url} target="_blank" rel="noreferrer">
+            <Download size={13} />Download APK v{info.latest_version}
+          </a>
+        )}
+        {info?.update_available && !info.android_url && (isNative || standalone) && (
+          <a className="btn btn-primary !h-9 !px-3.5 text-xs" href={info.release_url} target="_blank" rel="noreferrer">
+            <ExternalLink size={13} />Open v{info.latest_version} release
+          </a>
+        )}
+      </div>
+    </Section>
+  )
+}
+
 function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void }) {
   const local = useStore((s) => s.local)
   const isAdmin = useStore((s) => s.user?.role === 'admin')
@@ -384,8 +464,12 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
     <div className="space-y-6">
       <MyPhoto />
       <MyName />
+      <SoftwareUpdateCard say={say} />
       <p className="text-[13px] text-slate-400 leading-relaxed rounded-xl bg-white/[0.03] ring-1 ring-white/[0.07] p-3.5">
-        The assistant's AI brain, voice and computer settings are managed by the owner of this assistant.</p>
+        {isStandaloneConn(useStore.getState().conn)
+          ? 'You are using FULATO in Standalone API Mode. Manage your Free & Paid API keys in the API Keys tab.'
+          : "The assistant's AI brain, voice and computer settings are managed by the owner of this assistant."}
+      </p>
     </div>
   )
   const groups = [...new Set(s.choices.api_models.map((m) => m.group))]
@@ -429,6 +513,7 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
         </div>
       </Section>}
       <OfflineModelsCard goKeys={goKeys} say={say} />
+      <SoftwareUpdateCard say={say} />
       {<Section title="Voice">
         <Row label="Offline English voice">
           <select className="field" value={s.en_voice} onChange={(e) => up({ en_voice: e.target.value })}>

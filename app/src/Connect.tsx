@@ -206,6 +206,12 @@ export default function ConnectScreen() {
         <button className="btn w-full h-11" onClick={go} disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button>
           </>
         )}
+        {isNative && (
+          <button type="button" className="w-full text-center text-xs text-slate-400 hover:text-white pt-1"
+            onClick={() => { saveConn({ base: STANDALONE_BASE, token: 'standalone' }); useStore.getState().set({ needPair: false }) }}>
+            ← Back to Sign in / Create account (No PC needed)
+          </button>
+        )}
       </div>
     </div>
   )

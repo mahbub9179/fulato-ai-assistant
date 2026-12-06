@@ -113,7 +113,7 @@ function initialConn(): Conn | null {
     return { base, token: localStorage.getItem('token') || '', fingerprint: localStorage.getItem('tls_fp') || undefined }
   }
   const s = localStorage.getItem('conn')
-  if (!s) return null
+  if (!s) return { base: STANDALONE_BASE, token: 'standalone' }
   try {
     const c = JSON.parse(s) as Conn
     if (c?.fingerprint) syncTlsPin(c).catch(() => {})
@@ -287,23 +287,27 @@ export function connectLive(): () => void {
     const activeConn = useStore.getState().conn
     if (!activeConn || stop) return
     if (isStandaloneConn(activeConn)) {
-      const me = await standaloneApi('/api/auth/me')
-      st.set({
-        user: me.user,
-        needSignin: false,
-        connected: true,
-        name: 'FULATO',
-        state: 'idle',
-        status: 'Ready (API Mode)',
-        online: true,
-        mode: 'online',
-        local: false,
-        mic: false,
-        micOn: false,
-        pcAccess: false,
-        pcLocked: false,
-        msgs: loadStandaloneHistory(),
-      })
+      try {
+        const me = await standaloneApi('/api/auth/me')
+        st.set({
+          user: me.user,
+          needSignin: false,
+          connected: true,
+          name: 'FULATO',
+          state: 'idle',
+          status: 'Ready (API Mode)',
+          online: true,
+          mode: 'online',
+          local: false,
+          mic: false,
+          micOn: false,
+          pcAccess: false,
+          pcLocked: false,
+          msgs: loadStandaloneHistory(),
+        })
+      } catch {
+        st.set({ user: null, needSignin: true, connected: false })
+      }
       return
     }
     try {
@@ -368,7 +372,7 @@ export async function loadSite(conn?: Conn) {
   try {
     const c = conn || useStore.getState().conn
     if (isStandaloneConn(c)) {
-      useStore.getState().set({ site: DEFAULT_SITE })
+      useStore.getState().set({ site: { ...DEFAULT_SITE, signup_open: true } })
       return
     }
     const s = await api<Site>('/api/site', {}, conn)
