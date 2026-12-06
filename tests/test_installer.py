@@ -61,9 +61,12 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(urls, "Tauri remote capability must allow loopback 127.0.0.1:8765")
         for u in urls:
             self.assertTrue(u.startswith("http://127.0.0.1:8765"), f"Non-loopback Tauri capability URL: {u}")
+        perms = set(cap.get("permissions", []))
+        for req in ("core:window:allow-minimize", "core:window:allow-toggle-maximize", "core:window:allow-hide", "core:window:allow-start-dragging"):
+            self.assertIn(req, perms)
 
         rs = (ROOT / "app" / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
-        for sym in ("win_minimize", "win_maximize", "win_close", "win_drag", "DESKTOP_BRIDGE_SCRIPT", "start_backend_supervisor"):
+        for sym in ("plugin:window|", "DESKTOP_BRIDGE_SCRIPT", "start_backend_supervisor"):
             self.assertIn(sym, rs)
 
 
