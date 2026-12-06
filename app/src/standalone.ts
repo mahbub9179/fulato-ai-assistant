@@ -156,14 +156,40 @@ const IDB_NAME = 'fulato-vault'
 const IDB_STORE = 'keys'
 const IDB_KEY_ID = 'master'
 
+type StandaloneAccount = {
+  id: string
+  first: string
+  last: string
+  email: string
+  salt: string
+  hash: string
+}
+
 type VaultData = {
   providers: StandaloneProvider[]
   history: Msg[]
   defaultModel: string
+  accounts: StandaloneAccount[]
+  activeSession: string
+  activeUserId: string
 }
 
 let _vault: VaultData | null = null
 let _vaultReady: Promise<void> | null = null
+
+async function hashPassword(password: string, saltB64: string): Promise<string> {
+  const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: fromB64(saltB64) as BufferSource, iterations: 120000, hash: 'SHA-256' },
+    keyMat,
+    256,
+  )
+  return toB64(new Uint8Array(bits))
+}
+
+function emptyVault(): VaultData {
+  return { providers: [], history: [], defaultModel: '', accounts: [], activeSession: '', activeUserId: '' }
+}
 
 function secureId(): string {
   const bytes = new Uint8Array(6)
@@ -221,7 +247,7 @@ export async function initStandaloneVault(): Promise<void> {
   _vaultReady ??= (async () => {
     try {
       const raw = localStorage.getItem(PROVS_VAULT_KEY)
-      if (!raw) { _vault = { providers: [], history: [], defaultModel: '' }; return }
+      if (!raw) { _vault = emptyVault(); return }
       const { iv, ct } = JSON.parse(raw) as { iv: string; ct: string }
       const key = await getVaultKey()
       const plainBuf = await crypto.subtle.decrypt(
@@ -231,16 +257,19 @@ export async function initStandaloneVault(): Promise<void> {
       )
       const parsed = JSON.parse(new TextDecoder().decode(plainBuf))
       if (Array.isArray(parsed)) {
-        _vault = { providers: parsed, history: [], defaultModel: '' }
+        _vault = { ...emptyVault(), providers: parsed }
       } else {
         _vault = {
           providers: Array.isArray(parsed?.providers) ? parsed.providers : [],
           history: Array.isArray(parsed?.history) ? parsed.history : [],
           defaultModel: typeof parsed?.defaultModel === 'string' ? parsed.defaultModel : '',
+          accounts: Array.isArray(parsed?.accounts) ? parsed.accounts : [],
+          activeSession: typeof parsed?.activeSession === 'string' ? parsed.activeSession : '',
+          activeUserId: typeof parsed?.activeUserId === 'string' ? parsed.activeUserId : '',
         }
       }
     } catch {
-      _vault = { providers: [], history: [], defaultModel: '' }
+      _vault = emptyVault()
     }
   })()
   await _vaultReady
@@ -268,7 +297,7 @@ async function persistVault(): Promise<void> {
 }
 
 async function saveStandaloneProviders(list: StandaloneProvider[]): Promise<void> {
-  _vault ??= { providers: [], history: [], defaultModel: '' }
+  _vault ??= emptyVault()
   _vault.providers = [...list]
   await persistVault()
 }
@@ -278,7 +307,7 @@ export function loadStandaloneHistory(): Msg[] {
 }
 
 async function saveStandaloneHistory(msgs: Msg[]): Promise<void> {
-  _vault ??= { providers: [], history: [], defaultModel: '' }
+  _vault ??= emptyVault()
   _vault.history = msgs.slice(-80).map((m) => ({
     type: m.type === 'user' ? 'user' : 'reply',
     text: String(m.text || ''),
@@ -293,7 +322,7 @@ function getDefaultModel(): string {
 }
 
 async function setDefaultModel(model: string): Promise<void> {
-  _vault ??= { providers: [], history: [], defaultModel: '' }
+  _vault ??= emptyVault()
   _vault.defaultModel = model
   await persistVault()
 }
@@ -501,11 +530,65 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   const st = useStore.getState()
 
   if (path === '/api/ping') return { ok: true } as T
-  if (path === '/api/site') return DEFAULT_SITE as T
+  if (path === '/api/site') return { ...DEFAULT_SITE, signup_open: true } as T
   if (path === '/api/auth/me') {
-    return { user: { id: 'standalone', first: 'Mobile', last: 'User', email: 'API Mode (Standalone)', role: 'user' } } as T
+    _vault ??= emptyVault()
+    const cur = _vault.accounts.find((a) => a.id === _vault!.activeUserId)
+    if (!cur || !_vault.activeSession) {
+      useStore.getState().set({ user: null, needSignin: true })
+      throw new Error('Please sign in')
+    }
+    return { user: { id: cur.id, first: cur.first, last: cur.last, email: cur.email, role: 'user' as const } } as T
   }
-  if (path === '/api/auth/logout') return { ok: true } as T
+  if (path === '/api/auth/signup' && method === 'POST') {
+    _vault ??= emptyVault()
+    const first = String(body.first || '').trim()
+    const last = String(body.last || '').trim()
+    const email = String(body.email || '').trim().toLowerCase()
+    const password = String(body.password || '')
+    if (!first || !email || password.length < 8) throw new Error('Fill in your name, email, and an 8+ character password.')
+    if (_vault.accounts.some((a) => a.email === email)) throw new Error('An account with this email already exists on this device.')
+    const salt = toB64(crypto.getRandomValues(new Uint8Array(16)))
+    const hash = await hashPassword(password, salt)
+    const acc: StandaloneAccount = { id: secureId(), first, last, email, salt, hash }
+    const session = secureId() + secureId()
+    _vault.accounts = [..._vault.accounts, acc]
+    _vault.activeSession = session
+    _vault.activeUserId = acc.id
+    await persistVault()
+    return { session, user: { id: acc.id, first: acc.first, last: acc.last, email: acc.email, role: 'user' as const } } as T
+  }
+  if (path === '/api/auth/login' && method === 'POST') {
+    _vault ??= emptyVault()
+    const email = String(body.email || '').trim().toLowerCase()
+    const password = String(body.password || '')
+    const acc = _vault.accounts.find((a) => a.email === email)
+    if (!acc) throw new Error('No account found for this email. Tap "Create an account" below.')
+    const hash = await hashPassword(password, acc.salt)
+    if (hash !== acc.hash) throw new Error('Incorrect email or password.')
+    const session = secureId() + secureId()
+    _vault.activeSession = session
+    _vault.activeUserId = acc.id
+    await persistVault()
+    return { session, user: { id: acc.id, first: acc.first, last: acc.last, email: acc.email, role: 'user' as const } } as T
+  }
+  if (path === '/api/auth/profile' && method === 'POST') {
+    _vault ??= emptyVault()
+    const acc = _vault.accounts.find((a) => a.id === _vault!.activeUserId)
+    if (!acc) throw new Error('Not signed in')
+    acc.first = String(body.first || acc.first).trim()
+    acc.last = String(body.last || acc.last).trim()
+    await persistVault()
+    return { user: { id: acc.id, first: acc.first, last: acc.last, email: acc.email, role: 'user' as const } } as T
+  }
+  if (path === '/api/auth/logout') {
+    if (_vault) {
+      _vault.activeSession = ''
+      _vault.activeUserId = ''
+      await persistVault()
+    }
+    return { ok: true } as T
+  }
   if (path === '/api/status') {
     return {
       name: 'FULATO',

@@ -1,7 +1,7 @@
 import { motion } from 'framer-motion'
 import { Eye, EyeOff, Loader2, Mail } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, isNative, loadSite, photoUrl, post, setSession, useStore } from './api'
+import { api, isNative, isStandaloneConn, loadSite, photoUrl, post, setSession, useStore } from './api'
 import { Logo } from './brand'
 
 /** Sign in, or create an account (first name, last name, email, password). */
@@ -134,7 +134,17 @@ export default function AuthScreen() {
                 </button>
               </p>
             )}
-            {mode === 'in' && <p className="mt-3 text-[12px] text-slate-500 text-center">Forgot your password? Ask the admin to set a new one.</p>}
+            {mode === 'in' && !isStandaloneConn(conn) && (
+              <p className="mt-3 text-[12px] text-slate-500 text-center">Forgot your password? Ask the admin to set a new one.</p>
+            )}
+            {isStandaloneConn(conn) && (
+              <p className="mt-4 text-[12px] text-slate-400 text-center">
+                Have FULATO on your Windows PC?{' '}
+                <button type="button" className="text-[#4aa8ff] hover:underline" onClick={() => useStore.getState().set({ needPair: true })}>
+                  Connect to PC
+                </button>
+              </p>
+            )}
           </motion.div>
         </main>
       </div>

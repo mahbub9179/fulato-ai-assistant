@@ -1597,6 +1597,18 @@ def create_app(hub: Hub, asst) -> FastAPI:
         from . import offline_models
         return await asyncio.to_thread(offline_models.cancel_download)
 
+    @app.get("/api/update/check")
+    async def update_check(force: int = 0):
+        from . import updater
+        return await asyncio.to_thread(updater.check_update, bool(force))
+
+    @app.post("/api/update/apply")
+    async def update_apply(request: Request):
+        if not is_admin(request):
+            return JSONResponse({"error": "Only the admin can install updates."}, status_code=403)
+        from . import updater
+        return await asyncio.to_thread(updater.start_update)
+
     @app.get("/api/apps")
     async def apps_list():
         from . import tools
