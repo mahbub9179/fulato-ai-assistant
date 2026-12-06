@@ -59,6 +59,8 @@ def TestOneInput(data: bytes) -> None:
         check_id(text)
     else:
         assert len(workspace.readable(RuntimeError(text))) <= 220
+        shown = workspace.safe_error(RuntimeError(text))
+        assert len(shown) <= 220 and "sk-proj-" + "x" * 20 not in shown
 
 
 def main() -> None:

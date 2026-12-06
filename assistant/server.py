@@ -640,7 +640,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             return tools.audio_state()
         except Exception as e:
-            return JSONResponse({"error": str(e)}, status_code=500)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=500)
 
     # ── reminders, alarms, tasks, notes, Telegram ───────────────────────────
     from . import planner
@@ -697,7 +697,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 planner._write(planner.TELEGRAM, {"token": "", "chats": {}, "default": ""})
                 return planner.tg_public()
         except Exception as e:
-            return fail(Problem(str(e)))
+            return fail(Problem(wsp.safe_error(e)))
         return planner.tg_public()
 
     # ── video edits ─────────────────────────────────────────────────────────
@@ -739,7 +739,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
                                  video.opts_from_request(req) | (body.get("opts") or {}), request=req)
             return {"job": video.public(j)}
         except Exception as e:
-            return fail(Problem(str(e)))
+            return fail(Problem(wsp.safe_error(e)))
 
     # ── Video Studio editor (edit by hand; export with HyperFrames) ──────────
     from . import studio
@@ -759,7 +759,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             return fn()
         except (studio.Problem, ValueError, FileNotFoundError) as e:
-            return fail(Problem(str(e)))
+            return fail(Problem(wsp.safe_error(e)))
 
     @app.get("/api/video/studio/projects")
     def studio_list(request: Request):
@@ -916,7 +916,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             return {"ok": video.delete(jid)}
         except Exception as e:
-            return fail(Problem(str(e)))
+            return fail(Problem(wsp.safe_error(e)))
 
     @app.post("/api/video/{jid}/cancel")
     def video_cancel(jid: str):
@@ -964,7 +964,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
             try:
                 return await asyncio.to_thread(fn, *a, **k)
             except Exception as e:
-                return JSONResponse({"error": str(e)}, status_code=400)
+                return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
         return run()
 
     @app.get("/api/admin/catalog")
@@ -1011,7 +1011,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             r = await asyncio.to_thread(asst.skills.install, str(body.get("source", "")))
         except Exception as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
         return {"added": r, **skills_payload()}
 
     @app.post("/api/skills/create")
@@ -1031,7 +1031,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             asst.skills.download(sid)
         except Exception as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
         return skills_payload()
 
     @app.delete("/api/skills/{sid}")
@@ -1055,14 +1055,14 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             return checks.test_agent(asst, aid, str(body.get("task") or ""))
         except Exception as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
 
     @app.post("/api/skills/{sid}/check")
     def skills_check(sid: str):
         try:
             return checks.check_skill(asst, sid)
         except Exception as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
 
     # ── MCP servers (owner only; see mcp_client) ──────────────────────────
     @app.get("/api/mcp")
@@ -1074,7 +1074,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             return mcp_client.save_server(body)
         except Exception as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
 
     @app.post("/api/mcp/{sid}/test")
     def mcp_test(sid: str):
@@ -1110,7 +1110,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
             try:
                 out["test"] = providers.test_provider(p["id"])
             except Exception as e:
-                out["test"] = {"ok": False, "error": str(e)[:300]}
+                out["test"] = {"ok": False, "error": wsp.safe_error(e)}
         return {**providers.listing(), **out}
 
     @app.post("/api/providers/{pid}/test")
@@ -1120,7 +1120,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             t = providers.test_provider(pid)
         except Exception as e:
-            t = {"ok": False, "error": str(e)[:300]}
+            t = {"ok": False, "error": wsp.safe_error(e)}
         return {**providers.listing(), "test": t}
 
     @app.post("/api/providers/{pid}/chat")
@@ -1133,7 +1133,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
             r = providers.chat(f"api:{pid}/{body.get('model', '')}", [{"role": "user", "content": "Say hi in 3 words."}], [])
             return {"ok": True, "reply": r.message.content[:300] or "(it answered — thinking only)", "ms": int((time.time() - t) * 1000)}
         except Exception as e:
-            return {"ok": False, "error": str(e)[:300]}
+            return {"ok": False, "error": wsp.safe_error(e)}
 
     @app.delete("/api/providers/{pid}")
     def prov_delete(pid: str):
@@ -1190,7 +1190,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         if isinstance(e, ValueError):
             return JSONResponse({"error": str(e)}, status_code=400)
         logging.getLogger("assistant.server").exception("workspace error")
-        return JSONResponse({"error": f"Something went wrong: {e}"}, status_code=500)
+        return JSONResponse({"error": f"Something went wrong: {wsp.safe_error(e)}"}, status_code=500)
 
     @app.get("/api/ws/info")
     async def ws_info(request: Request):
@@ -1558,7 +1558,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
             except Exception:
                 return {"result": result}
         except Exception as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
 
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
