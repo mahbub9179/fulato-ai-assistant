@@ -195,7 +195,8 @@ def models(main: str) -> list[dict]:
         log.warning("model list failed: %s", e)
     try:
         for m in providers.all_models():  # this account's own API connections only
-            out.append({**m, "vision": False, "online": True, "label": m["label"], "provider": m["group"]})
+            out.append({**m, "vision": bool(m.get("vision", False)), "online": True, "label": m["label"],
+                        "provider": m.get("provider") or m["group"], "free": bool(m.get("free", False))})
     except Exception:
         pass
     for m in out[1:]:

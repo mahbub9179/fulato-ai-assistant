@@ -229,6 +229,97 @@ function MyName() {
   )
 }
 
+type OfflinePack = { id: string; title: string; description: string; size_gb: number; installed: boolean }
+type OfflineStatus = {
+  installed: boolean; any_installed: boolean; installed_gb: number; total_gb: number
+  packs: OfflinePack[]
+  job: { running: boolean; pack: string; step: string; percent: number; done_gb: number; total_gb: number; error: string }
+}
+
+function OfflineModelsCard({ goKeys, say }: { goKeys: () => void; say: (t: string) => void }) {
+  const [st, setSt] = useState<OfflineStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const refresh = () => api<OfflineStatus>('/api/offline-models/status').then(setSt).catch(() => {})
+  useEffect(() => { refresh() }, [])
+  useEffect(() => {
+    if (!st?.job?.running) return
+    const id = setInterval(refresh, 2500)
+    return () => clearInterval(id)
+  }, [st?.job?.running])
+
+  const start = async (pack: string) => {
+    setBusy(true)
+    try {
+      const r = await post('/api/offline-models/download', { pack })
+      setSt(r)
+      say('Offline model download started')
+    } catch (e: any) { say(String(e.message || e)) }
+    setBusy(false)
+  }
+  const cancel = async () => {
+    try { setSt(await post('/api/offline-models/cancel', {})); say('Download stopped') } catch (e: any) { say(String(e.message || e)) }
+  }
+
+  if (!st) return null
+  const job = st.job
+  return (
+    <Section title="Offline AI Models (Optional)" right={
+      <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${st.installed ? 'bg-emerald-400/15 text-emerald-300' : 'bg-white/[0.06] text-slate-400'}`}>
+        {st.installed ? 'All installed' : `${st.installed_gb} / ${st.total_gb} GB`}
+      </span>
+    }>
+      <p className="text-[12.5px] text-slate-400 leading-relaxed">
+        Not required if you use a Free or Paid API key (NVIDIA NIM, Gemini, Groq, OpenRouter, Claude, OpenAI).
+        Download these packs anytime if you want 100% internet-free AI on this PC.
+      </p>
+      {job.running && (
+        <div className="rounded-xl bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/35 p-3 space-y-2">
+          <div className="flex items-center gap-2 text-xs text-sky-200">
+            <Loader2 size={14} className="animate-spin shrink-0" />
+            <span className="flex-1 truncate">{job.step || 'Downloading offline models…'}</span>
+            <span className="font-mono shrink-0">{job.total_gb ? `${job.done_gb} / ${job.total_gb} GB (${job.percent}%)` : `${job.percent}%`}</span>
+          </div>
+          <div className="h-1.5 rounded-full bg-black/40 overflow-hidden">
+            <div className="h-full bg-[#3b82f6] transition-all duration-300" style={{ width: `${Math.max(4, job.percent)}%` }} />
+          </div>
+          <button type="button" className="btn !h-7 !px-2.5 text-xs" onClick={cancel}>Cancel download</button>
+        </div>
+      )}
+      {job.error && !job.running && <p className="text-xs text-rose-300">{job.error}</p>}
+      <div className="grid gap-1.5">
+        {st.packs.map((p) => (
+          <div key={p.id} className="flex items-center gap-2.5 rounded-xl bg-white/[0.025] ring-1 ring-white/[0.07] px-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-medium text-slate-100 flex items-center gap-1.5">
+                <span className="truncate">{p.title}</span>
+                <span className="text-[11px] text-slate-500 font-normal shrink-0">~{p.size_gb} GB</span>
+              </div>
+              <div className="text-[11.5px] text-slate-500 truncate">{p.description}</div>
+            </div>
+            {p.installed ? (
+              <span className="inline-flex items-center gap-1 text-xs text-emerald-300 shrink-0"><Check size={13} />Ready</span>
+            ) : (
+              <button type="button" className="btn !h-8 !px-2.5 text-xs shrink-0" disabled={busy || job.running} onClick={() => start(p.id)}>
+                <Download size={12} />Download
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {!st.installed && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="btn btn-primary !h-9 !px-3.5 text-xs" disabled={busy || job.running} onClick={() => start('all')}>
+            <Download size={14} />Download all offline models (~{st.total_gb} GB)
+          </button>
+          <button type="button" className="btn !h-9 !px-3 text-xs" onClick={goKeys}>
+            <KeyRound size={13} />Use Free API Key instead
+          </button>
+        </div>
+      )}
+    </Section>
+  )
+}
+
 function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void }) {
   const local = useStore((s) => s.local)
   const isAdmin = useStore((s) => s.user?.role === 'admin')
@@ -325,7 +416,7 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
           {!s.choices.api_models.length && (
             <div className="flex items-center gap-3 rounded-lg bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/30 p-3">
               <KeyRound size={18} className="text-sky-300 shrink-0" />
-              <span className="text-[13px] text-slate-200 flex-1">No API key yet. Add a free Google Gemini key for better answers.</span>
+              <span className="text-[13px] text-slate-200 flex-1">No API key yet. Add a free NVIDIA NIM, Gemini, Groq, or OpenRouter key — no 25 GB download needed.</span>
               <button className="btn btn-primary !h-9 !px-3 text-sm shrink-0" onClick={goKeys}>Add API key</button>
             </div>
           )}
@@ -337,6 +428,7 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
           </Row>
         </div>
       </Section>}
+      <OfflineModelsCard goKeys={goKeys} say={say} />
       {<Section title="Voice">
         <Row label="Offline English voice">
           <select className="field" value={s.en_voice} onChange={(e) => up({ en_voice: e.target.value })}>

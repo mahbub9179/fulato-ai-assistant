@@ -52,13 +52,22 @@ class Assistant:
             self.status("Starting the AI brain...")
             self.brain = Brain(self.cfg, self.skills)
             if self.use_voice:
-                from .voice_out import Speaker
-                self.status("Loading voices...")
-                self.speaker = Speaker(self.cfg)
-                from .voice_in import Listener
-                self.status("Loading speech recognition...")
-                self.listener = Listener(self.cfg)
-                self.speaker.listener = self.listener if self.use_mic else None
+                try:
+                    from .voice_out import Speaker
+                    self.status("Loading voices...")
+                    self.speaker = Speaker(self.cfg)
+                except Exception as e:
+                    log.info("Offline voice output not installed (API-only mode): %s", e)
+                    self.speaker = None
+                try:
+                    from .voice_in import Listener
+                    self.status("Loading speech recognition...")
+                    self.listener = Listener(self.cfg)
+                except Exception as e:
+                    log.info("Offline speech models not installed (API-only mode): %s", e)
+                    self.listener = None
+                if self.speaker:
+                    self.speaker.listener = self.listener if self.use_mic else None
             self.status("Warming up the brain...")
             threading.Thread(target=tools._store_apps, daemon=True).start()  # app list ready before the first 'open X'
             self.brain.warm_up(online=self.online())

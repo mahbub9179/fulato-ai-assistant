@@ -31,26 +31,54 @@ FILE = DATA / "providers.json"
 
 # tier: "free" = has a free tier (a key is still needed), "paid" = pay as you go, "local" = no key, your own machine.
 PRESETS = {
+    "nvidia": {"name": "NVIDIA NIM", "base_url": "https://integrate.api.nvidia.com/v1",
+               "key_url": "https://build.nvidia.com/settings/api-keys", "tier": "free",
+               "note": "Free credits: DeepSeek, Llama, Qwen, Nemotron & Mistral models"},
     "gemini": {"name": "Google Gemini (AI Studio)", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-               "key_url": "https://aistudio.google.com/apikey", "tier": "free", "note": "Free tier: Gemini Flash models"},
-    "groq": {"name": "Groq", "base_url": "https://api.groq.com/openai/v1", "key_url": "https://console.groq.com/keys",
-             "tier": "free", "note": "Free tier: very fast Llama and Qwen models"},
-    "openrouter": {"name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "key_url": "https://openrouter.ai/keys",
-                   "tier": "free", "note": "Free models marked :free, plus paid ones"},
-    "mistral": {"name": "Mistral", "base_url": "https://api.mistral.ai/v1", "key_url": "https://console.mistral.ai/api-keys",
-                "tier": "free", "note": "Free experiment plan"},
-    "cerebras": {"name": "Cerebras", "base_url": "https://api.cerebras.ai/v1", "key_url": "https://cloud.cerebras.ai/platform",
-                 "tier": "free", "note": "Free tier: fast Llama models"},
-    "openai": {"name": "OpenAI", "base_url": "https://api.openai.com/v1", "key_url": "https://platform.openai.com/api-keys",
-               "tier": "paid", "note": "GPT models"},
+               "key_url": "https://aistudio.google.com/apikey", "tier": "free",
+               "note": "Free tier: Gemini Flash & Pro models (with vision)"},
+    "groq": {"name": "Groq", "base_url": "https://api.groq.com/openai/v1",
+             "key_url": "https://console.groq.com/keys", "tier": "free",
+             "note": "Free tier: ultra-fast Llama, Qwen & Gemma models"},
+    "openrouter": {"name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1",
+                   "key_url": "https://openrouter.ai/keys", "tier": "free",
+                   "note": "Many free models (:free) plus Claude, GPT & Gemini"},
+    "github": {"name": "GitHub Models", "base_url": "https://models.inference.ai.azure.com",
+               "key_url": "https://github.com/settings/tokens", "tier": "free",
+               "note": "Free with GitHub account: GPT-4o, Llama, DeepSeek & Phi"},
+    "sambanova": {"name": "SambaNova Cloud", "base_url": "https://api.sambanova.ai/v1",
+                  "key_url": "https://cloud.sambanova.ai/apis", "tier": "free",
+                  "note": "Free tier: fast DeepSeek & Llama models"},
+    "cerebras": {"name": "Cerebras", "base_url": "https://api.cerebras.ai/v1",
+                 "key_url": "https://cloud.cerebras.ai/platform", "tier": "free",
+                 "note": "Free tier: ultra-fast Llama & Qwen models"},
+    "mistral": {"name": "Mistral", "base_url": "https://api.mistral.ai/v1",
+                "key_url": "https://console.mistral.ai/api-keys", "tier": "free",
+                "note": "Free experiment plan: Mistral & Codestral models"},
+    "huggingface": {"name": "Hugging Face", "base_url": "https://router.huggingface.co/v1",
+                    "key_url": "https://huggingface.co/settings/tokens", "tier": "free",
+                    "note": "Free tier: open-source Llama, Qwen & Gemma models"},
     "anthropic": {"name": "Anthropic Claude", "base_url": "https://api.anthropic.com/v1",
-                  "key_url": "https://console.anthropic.com/settings/keys", "tier": "paid", "note": "Claude models"},
-    "deepseek": {"name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "key_url": "https://platform.deepseek.com/api_keys",
-                 "tier": "paid", "note": "Low-cost reasoning models"},
-    "xai": {"name": "xAI Grok", "base_url": "https://api.x.ai/v1", "key_url": "https://console.x.ai", "tier": "paid",
-            "note": "Grok models"},
+                  "key_url": "https://console.anthropic.com/settings/keys", "tier": "paid",
+                  "note": "Claude Sonnet, Opus & Haiku (native Messages API)"},
+    "openai": {"name": "OpenAI", "base_url": "https://api.openai.com/v1",
+               "key_url": "https://platform.openai.com/api-keys", "tier": "paid",
+               "note": "GPT-4o, GPT-4.1 & o-series reasoning models"},
+    "deepseek": {"name": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
+                 "key_url": "https://platform.deepseek.com/api_keys", "tier": "paid",
+                 "note": "Low-cost DeepSeek Chat & Reasoner (R1) models"},
+    "xai": {"name": "xAI Grok", "base_url": "https://api.x.ai/v1",
+            "key_url": "https://console.x.ai", "tier": "paid",
+            "note": "Grok reasoning & vision models"},
+    "perplexity": {"name": "Perplexity", "base_url": "https://api.perplexity.ai",
+                   "key_url": "https://www.perplexity.ai/settings/api", "tier": "paid",
+                   "note": "Sonar models with live web search built in"},
     "together": {"name": "Together AI", "base_url": "https://api.together.xyz/v1",
-                 "key_url": "https://api.together.ai/settings/api-keys", "tier": "paid", "note": "Open models, pay as you go"},
+                 "key_url": "https://api.together.ai/settings/api-keys", "tier": "paid",
+                 "note": "Open-source models, pay as you go"},
+    "fireworks": {"name": "Fireworks AI", "base_url": "https://api.fireworks.ai/inference/v1",
+                  "key_url": "https://fireworks.ai/account/api-keys", "tier": "paid",
+                  "note": "Fast serverless Llama, Qwen & DeepSeek"},
     "lmstudio": {"name": "LM Studio (this PC)", "base_url": "http://127.0.0.1:1234/v1", "no_key": True, "tier": "local"},
     "ollama-remote": {"name": "Ollama on another PC", "base_url": "http://192.168.0.2:11434/v1", "no_key": True,
                       "tier": "local"},
@@ -60,8 +88,8 @@ PRESETS = {
 
 # Customers may only connect these hosted providers (fixed addresses): never this PC, the local network or a custom
 # server, which would let a customer make the PC reach places it should not.
-MEMBER_KINDS = {"gemini", "groq", "openrouter", "deepseek", "mistral", "cerebras", "openai", "anthropic", "xai",
-                "together"}
+MEMBER_KINDS = {"nvidia", "gemini", "groq", "openrouter", "github", "sambanova", "cerebras", "mistral", "huggingface",
+                "anthropic", "openai", "deepseek", "xai", "perplexity", "together", "fireworks"}
 MAX_PER_ACCOUNT = 12
 
 
@@ -184,6 +212,11 @@ def _get(pid: str) -> dict:
     return p
 
 
+FALLBACK_MODELS = {
+    "perplexity": ["sonar", "sonar-pro", "sonar-reasoning-pro", "sonar-deep-research"],
+}
+
+
 def test_provider(pid: str) -> dict:
     """Check the key and fetch the model list (costs nothing)."""
     p = _get(pid)
@@ -192,10 +225,14 @@ def test_provider(pid: str) -> dict:
     if r.status_code in (401, 403):
         return {"ok": False, "error": "The API key was rejected (401/403)."}
     if not r.ok:
-        return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:200]}"}
-    data = r.json()
-    items = data.get("data") if isinstance(data, dict) else data
-    models = sorted({str(m.get("id") or m.get("name", "")).removeprefix("models/") for m in (items or []) if isinstance(m, dict)} - {""})
+        if p.get("kind") in FALLBACK_MODELS and r.status_code in (404, 405):
+            models = list(FALLBACK_MODELS[p["kind"]])
+        else:
+            return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:200]}"}
+    else:
+        data = r.json()
+        items = data.get("data") if isinstance(data, dict) else data
+        models = sorted({str(m.get("id") or m.get("name", "")).removeprefix("models/") for m in (items or []) if isinstance(m, dict)} - {""})
     d = _load()
     for x in d["providers"]:
         if x["id"] == pid:
@@ -205,12 +242,38 @@ def test_provider(pid: str) -> dict:
     return {"ok": True, "models": models[:400], "ms": int((time.time() - t) * 1000)}
 
 
+VISION_HINTS = ("claude-3", "claude-sonnet", "claude-opus", "claude-haiku", "gpt-4o", "gpt-4.1", "gpt-5",
+                "gemini-", "llama-4", "qwen2.5-vl", "qwen3-vl", "grok-2-vision", "grok-4", "pixtral")
+
+
+def _is_free_model(kind: str, model_id: str) -> bool:
+    preset = PRESETS.get(kind, {})
+    if kind == "openrouter":
+        return ":free" in model_id.lower()
+    return preset.get("tier") == "free"
+
+
+def _is_vision_model(model_id: str) -> bool:
+    low = model_id.lower()
+    return any(h in low for h in VISION_HINTS)
+
+
 def all_models() -> list[dict]:
     """Models from every API connection, as choices for the brain: value 'api:<id>/<model>'."""
     out = []
     for p in _load()["providers"]:
         if p.get("enabled", True):
-            out += [{"value": f"api:{p['id']}/{m}", "label": m, "group": p["name"]} for m in p.get("models", [])]
+            kind = p.get("kind", "")
+            for m in p.get("models", []):
+                free = _is_free_model(kind, m)
+                out.append({
+                    "value": f"api:{p['id']}/{m}",
+                    "label": m,
+                    "group": "Free Models" if free else p["name"],
+                    "provider": p["name"],
+                    "free": free,
+                    "vision": _is_vision_model(m),
+                })
     return out
 
 
@@ -237,10 +300,104 @@ def _to_openai(msgs: list) -> list[dict]:
     return out
 
 
+def _to_anthropic(msgs: list) -> tuple[str, list[dict]]:
+    """Convert internal chat history into Anthropic Messages API (system prompt + messages)."""
+    sys_parts: list[str] = []
+    out: list[dict] = []
+    for m in msgs:
+        m = m if isinstance(m, dict) else {"role": m.role, "content": m.content or "",
+                                           **({"tool_calls": m.tool_calls} if getattr(m, "tool_calls", None) else {})}
+        role = m.get("role", "user")
+        if role == "system":
+            if m.get("content"):
+                sys_parts.append(str(m["content"]))
+            continue
+        if role == "tool":
+            block = {"type": "tool_result", "tool_use_id": m.get("tool_call_id") or "tool",
+                     "content": str(m.get("content") or "")}
+            if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list):
+                out[-1]["content"].append(block)
+            else:
+                out.append({"role": "user", "content": [block]})
+            continue
+        if role == "assistant":
+            blocks: list[dict] = []
+            if m.get("content"):
+                blocks.append({"type": "text", "text": str(m["content"])})
+            for tc in m.get("tool_calls") or []:
+                fn = tc.get("function", {}) if isinstance(tc, dict) else getattr(tc, "function", None)
+                name = fn.get("name", "") if isinstance(fn, dict) else getattr(fn, "name", "")
+                args = fn.get("arguments", {}) if isinstance(fn, dict) else getattr(fn, "arguments", {})
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except json.JSONDecodeError:
+                        args = {}
+                tid = tc.get("id", "") if isinstance(tc, dict) else getattr(tc, "id", "")
+                blocks.append({"type": "tool_use", "id": tid or uuid.uuid4().hex[:12], "name": name, "input": args or {}})
+            out.append({"role": "assistant", "content": blocks or [{"type": "text", "text": ""}]})
+            continue
+        # user
+        if m.get("images"):
+            blocks = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": i}}
+                      for i in m["images"]]
+            blocks.append({"type": "text", "text": str(m.get("content") or "What is in this picture?")})
+            out.append({"role": "user", "content": blocks})
+        else:
+            out.append({"role": "user", "content": str(m.get("content") or "")})
+    return "\n\n".join(sys_parts), out
+
+
+def _anthropic_tools(tools: list) -> list[dict]:
+    out = []
+    for t in tools:
+        schema = _tool_schema(t)
+        fn = schema.get("function", schema)
+        out.append({
+            "name": fn["name"],
+            "description": fn.get("description") or fn["name"],
+            "input_schema": fn.get("parameters") or {"type": "object", "properties": {}},
+        })
+    return out
+
+
+def _chat_anthropic(p: dict, name: str, msgs: list, tools: list, temperature: float) -> SimpleNamespace:
+    system_prompt, anth_msgs = _to_anthropic(msgs)
+    body: dict = {"model": name, "messages": anth_msgs or [{"role": "user", "content": "Hello"}],
+                  "max_tokens": 2048, "temperature": temperature}
+    if system_prompt:
+        body["system"] = system_prompt
+    if tools:
+        body["tools"] = _anthropic_tools(tools)
+    headers = {"Content-Type": "application/json", "x-api-key": p.get("api_key", ""), "anthropic-version": "2023-06-01"}
+    r = requests.post(p["base_url"] + "/messages", headers=headers, json=body, timeout=180)
+    if not r.ok:
+        raise RuntimeError(f"{p['name']} error {r.status_code}: {r.text[:300]}")
+    data = r.json()
+    text_parts: list[str] = []
+    calls = []
+    for blk in data.get("content") or []:
+        if blk.get("type") == "text":
+            text_parts.append(blk.get("text", ""))
+        elif blk.get("type") == "tool_use":
+            calls.append(SimpleNamespace(
+                id=blk.get("id") or uuid.uuid4().hex[:12],
+                function=SimpleNamespace(name=blk.get("name", ""), arguments=blk.get("input") or {}),
+            ))
+    content = "".join(text_parts)
+    raw = {"role": "assistant", "content": content,
+           **({"tool_calls": [{"id": c.id, "type": "function",
+                               "function": {"name": c.function.name, "arguments": json.dumps(c.function.arguments)}}
+                              for c in calls]} if calls else {})}
+    return SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=calls, raw=raw))
+
+
 def chat(model: str, msgs: list, tools: list, temperature: float = 0.4) -> SimpleNamespace:
     """One step of a tool-using chat with an API model. Returns an object shaped like Ollama's reply."""
     pid, _, name = model[4:].partition("/")
     p = _get(pid)
+    if p.get("kind") == "anthropic":
+        return _chat_anthropic(p, name, msgs, tools, temperature)
     body = {"model": name, "messages": _to_openai(msgs), "temperature": temperature, "max_tokens": 2000}
     if tools:
         body["tools"] = [_tool_schema(t) for t in tools]

@@ -1,4 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
+import { loadStandaloneHistory, STANDALONE_BASE, standaloneApi } from './standalone'
+
+export const isStandaloneConn = (c: Conn | null | undefined) => c?.base === STANDALONE_BASE
 
 /** Native hands-free listening on Android (WakeService). */
 export const Wake = registerPlugin<{
@@ -250,6 +253,7 @@ async function deviceToken(c: Conn): Promise<string> {
 export async function api<T = any>(path: string, opts: RequestInit = {}, conn?: Conn): Promise<T> {
   const c = conn || useStore.getState().conn
   if (!c) throw new Error('not connected')
+  if (isStandaloneConn(c)) return standaloneApi<T>(path, opts)
   const headers: Record<string, string> = { 'X-Token': await deviceToken(c), 'X-Session': getSession() }
   if (opts.body && !(opts.body instanceof FormData)) headers['Content-Type'] = 'application/json'
   const r = await fetch(c.base + path, { ...opts, headers: { ...headers, ...(opts.headers as any) } })
@@ -280,7 +284,28 @@ export function connectLive(): () => void {
   let timer: number | undefined
   const st = useStore.getState()
   const open = async () => {
-    if (!useStore.getState().conn || stop) return
+    const activeConn = useStore.getState().conn
+    if (!activeConn || stop) return
+    if (isStandaloneConn(activeConn)) {
+      const me = await standaloneApi('/api/auth/me')
+      st.set({
+        user: me.user,
+        needSignin: false,
+        connected: true,
+        name: 'FULATO',
+        state: 'idle',
+        status: 'Ready (API Mode)',
+        online: true,
+        mode: 'online',
+        local: false,
+        mic: false,
+        micOn: false,
+        pcAccess: false,
+        pcLocked: false,
+        msgs: loadStandaloneHistory(),
+      })
+      return
+    }
     try {
       if (isNative) await syncTlsPin(useStore.getState().conn).catch(() => {})
       const me = await api('/api/auth/me')
@@ -341,13 +366,18 @@ export function connectLive(): () => void {
 /** Public site content (brand, headline, photo...), changed live by the admin. */
 export async function loadSite(conn?: Conn) {
   try {
+    const c = conn || useStore.getState().conn
+    if (isStandaloneConn(c)) {
+      useStore.getState().set({ site: DEFAULT_SITE })
+      return
+    }
     const s = await api<Site>('/api/site', {}, conn)
     localStorage.setItem('site', JSON.stringify(s))
     useStore.getState().set({ site: s })
   } catch {}
 }
 export const photoUrl = (s: Site, c: Conn | null) =>
-  c ? `${c.base}/api/site/photo?v=${s.photo_v}` : './owner.webp'
+  c && !isStandaloneConn(c) ? `${c.base}/api/site/photo?v=${s.photo_v}` : './owner.webp'
 
 /** The signed-in person's own picture (an <img> can't send headers either). */
 export function myPhotoUrl(v = 0) {
