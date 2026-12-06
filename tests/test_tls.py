@@ -212,9 +212,8 @@ class ServerTlsIntegrationTests(unittest.TestCase):
             c_http.close()
 
         # TLS handshake completes with TLS 1.2+ and presents the pinned certificate
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+        ctx = ssl.create_default_context(cafile=str(srv.tls_info.cert_path))
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         with socket.create_connection(("127.0.0.1", tls_port), timeout=5) as raw:
             with ctx.wrap_socket(raw, server_hostname="localhost") as ssock:
                 self.assertIn(ssock.version(), ("TLSv1.2", "TLSv1.3"))
