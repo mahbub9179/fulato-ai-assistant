@@ -26,7 +26,7 @@ It runs on your PC, understands **all languages and voices**, talks back and con
 |---|---|
 | 🎙️ **Wake word and voice** | Say its name and talk. Understands all languages: speech-to-text runs offline with Whisper large-v3 (99+ languages). |
 | 🗣️ **Natural voices** | All voices supported: offline voices on your PC (Kokoro, chatterbox) or any online voice in any language when you want. |
-| 🧠 **Local AI brain** | Thinks on your PC with Ollama models (Qwen, Gemma). Add Gemini, Groq, OpenRouter and more if you like: every API is optional. |
+| 🧠 **Flexible AI brain** | Start immediately with Free APIs (NVIDIA NIM, Gemini, Groq, OpenRouter, GitHub Models, SambaNova, Cerebras, Mistral, Hugging Face) or Paid APIs (Anthropic Claude, OpenAI, DeepSeek, Grok, Perplexity, Together, Fireworks), or download the optional local Ollama models for 100% offline use. |
 | 🖥️ **PC control** | Opens apps, files and websites, plays music, controls volume and media, types text, takes screenshots, locks the PC. |
 | 👀 **Screen helper** | Looks at your screen and answers questions about it. |
 | ⏰ **Reminders, alarms, notes** | "Remind me at 6 PM to call Sam." Alerts arrive on the PC and the phone, and can go to Telegram. |
@@ -38,7 +38,7 @@ It runs on your PC, understands **all languages and voices**, talks back and con
 | 🔌 **MCP tool servers** | The owner can connect Model Context Protocol servers (local or HTTP). Calls ask first, and customers never see them. |
 | 💻 **Code and voice in the workspace** | Coloured code in the editor and in answers, speak-to-type, and Listen to hear an answer read aloud. |
 | 🧩 **Skills and agents** | Install skills from GitHub, teach new ones, or pick a specialist agent (code reviewer, data analyst and more). |
-| 📱 **Phone app** | Android app that talks to your PC over Wi-Fi or a secure tunnel. |
+| 📱 **Phone app** | Android app works standalone with any Free or Paid API key (no PC required), or pairs securely over HTTPS with your PC for PC control and offline models. |
 | 👥 **Accounts** | Owner, admins and customer accounts. Each account's chats, memory and keys are private. Customers can never control your PC. |
 | 🛡️ **Safety first** | Emergency stop, per-device pairing, owner approval for risky actions, encrypted secrets and an audit log. |
 
@@ -91,34 +91,34 @@ The **engine** does all the work on your PC. The **desktop app**, the **browser 
 
 ## Requirements
 
-| | Minimum | Recommended |
+| | API Mode (Fast Setup — Default) | Full Offline Mode (Optional ~25 GB) |
 |---|---|---|
-| **System** | Windows 10 or 11, 64-bit | Windows 11 |
-| **Graphics** | Any (smaller models, slower) | NVIDIA GPU with 8 GB+ VRAM (tested on an RTX 3090 Ti) |
-| **Memory** | 16 GB RAM | 32 GB RAM |
-| **Disk** | About **25 GB** free for the offline models | An SSD |
-| **Phone** | Android 8 or newer | On the same Wi-Fi as the PC |
+| **System** | Windows 10 or 11, 64-bit | Windows 10 or 11, 64-bit |
+| **Graphics** | Any | NVIDIA GPU with 8 GB+ VRAM recommended (tested on RTX 3090 Ti) |
+| **Memory** | 4 GB RAM | 16–32 GB RAM |
+| **Disk** | ~500 MB free | About **25 GB** free for offline LLM & voice models (SSD recommended) |
+| **Phone** | Android 8 or newer (works standalone with any API key, no PC needed) | Android 8+ on the same Wi-Fi to pair with your PC |
 
-Free software it needs (**installed automatically** by the installer if missing): Python 3.11 (via [uv](https://docs.astral.sh/uv/)), [Ollama](https://ollama.com), [Node.js LTS](https://nodejs.org) and [Git](https://git-scm.com).
+Free tools needed on Windows (**installed automatically** by the installer if missing): Python 3.11 (via [uv](https://docs.astral.sh/uv/)), [Node.js LTS](https://nodejs.org), [Git](https://git-scm.com), and [Ollama](https://ollama.com) (only needed if you download offline models).
 
 ---
 
 ## 🖥️ Install on Windows (step by step)
 
-> One-click setup: no manual prerequisites needed. Model download is about 25 GB depending on your internet.
+> **Fast ~2-minute setup (~300 MB):** The ~25 GB offline AI & voice models are **optional** and skipped by default. You can start chatting right away with any **Free API key** (NVIDIA NIM, Google Gemini, Groq, OpenRouter, GitHub Models, SambaNova, Cerebras, Mistral, Hugging Face) or **Paid API key** (Anthropic Claude, OpenAI, DeepSeek, xAI Grok, Perplexity, Together, Fireworks) — and download the offline models anytime from inside the app.
 
 **Option A — Single-file install (recommended)**
-1. Download **`FULATO.exe`** from the [latest release](https://github.com/mahbub9179/fulato-ai-assistant/releases/latest) and double-click it.
-2. Click **Install automatically** when asked. FULATO automatically downloads the setup files to `%LOCALAPPDATA%\FULATO`, installs any missing tools (`uv`, `Git`, `Node.js`, `Ollama`, `Python 3.11`) via Windows `winget`, downloads the models, creates Desktop and Start Menu shortcuts, and launches FULATO automatically.
+1. Download **`FULATO.exe`** (~5 MB native Tauri v2 desktop app) from the [latest release](https://github.com/mahbub9179/fulato-ai-assistant/releases/latest) and open it.
+2. Confirm automatic setup when asked. FULATO downloads the setup files to `%LOCALAPPDATA%\FULATO`, installs any missing tools (`uv`, `Git`, `Node.js`, `Ollama`, `Python 3.11`) via Windows `winget`, sets up the core engine, creates Desktop and Start Menu shortcuts, and launches FULATO automatically.
 
 **Option B — From source ZIP or Git**
 1. Download and extract the [source ZIP](https://github.com/mahbub9179/fulato-ai-assistant/archive/refs/heads/main.zip) (or run `git clone https://github.com/mahbub9179/fulato-ai-assistant.git C:\FULATO`).
-2. Double-click **`Install-Assistant.bat`** inside the folder.
-   - Missing tools (`uv`, `Git`, `Node.js`, `Ollama`, `Python 3.11`) are installed automatically before the progress window starts.
+2. Double-click **`Install-Assistant.bat`** inside the folder (fast core install, ~300 MB).
+   - Want the full ~25 GB offline models installed up front? Run `Install-Assistant.bat --offline` instead.
    - Safe to close and run again: it resumes where it stopped and skips finished steps.
    - When finished, it creates Desktop and Start Menu shortcuts and launches **`FULATO.exe`**, which starts the local engine (`http://127.0.0.1:8765`) automatically in the background whenever opened.
 
-> Windows may show **"Windows protected your PC"** because the app is not code-signed yet. Click **More info → Run anyway**.
+> Note: `FULATO.exe` is currently unsigned. You can verify every release file with `SHA256SUMS.txt` and the signed Sigstore provenance (`FULATO.intoto.jsonl`) attached to each release.
 
 **First sign-in**
 On the first start FULATO creates the owner (admin) account. To see its sign-in once, open PowerShell in the FULATO folder and run:
@@ -127,34 +127,36 @@ On the first start FULATO creates the owner (admin) account. To see its sign-in 
 ```
 Sign in, then change the password in **Admin → My account**.
 
+**Add a Free or Paid API key (recommended for instant start)**
+1. Open **Settings → API Keys**.
+2. Under **Free API** (NVIDIA NIM, Google Gemini, Groq, OpenRouter, GitHub Models, SambaNova, Cerebras, Mistral, Hugging Face) or **Paid API** (Anthropic Claude, OpenAI, DeepSeek, xAI Grok, Perplexity, Together, Fireworks), click **Get key** to open the provider's key page, then click **Add key** and paste it.
+3. Free models appear in a dedicated **Free Models** section inside the chat model picker.
+
+**Download Offline AI Models later (optional, ~25 GB)**
+Want 100% internet-free AI on your PC? Open **Settings → General → Offline AI Models (Optional)** and download individual packs (*Offline AI Brain*, *Offline Speech Recognition*, *Offline Neural Voices*) or all packs at once with live progress.
+
 **Say hello**
-Say the assistant's name, or press **Ctrl+Alt+J** anywhere, and talk. Opening the desktop app starts the background local server automatically; closing the window hides it to the tray. Right-click the tray icon to quit or manage startup.
+Press **Ctrl+Alt+J** anywhere (or say the wake name when offline speech is installed) and talk. Opening `FULATO.exe` starts the background local server automatically; closing the window hides it to the system tray. Right-click the tray icon to quit or manage startup.
 
 ---
 
 ## 📱 Install on Android (step by step)
 
-> The phone app needs FULATO running on your PC first (see the Windows steps above).
+> **Works with or without a PC:** Use FULATO standalone on your phone with any Free or Paid API key, **or** pair it securely with your Windows PC over Wi-Fi.
 
-**Step 1. Turn on phone access on the PC**
-In FULATO on the PC open **Settings → Phone** and turn on **Allow phones on my Wi-Fi**. You will see the **PC address**, a **6-digit pair code** and a QR code.
+**Step 1. Download and install the APK**
+1. On your phone, open the [latest release](https://github.com/mahbub9179/fulato-ai-assistant/releases/latest) and tap **`FULATO.apk`** to download it.
+2. Open the downloaded file. If Android asks to allow installs from this source, tap **Settings → Allow from this source**, then go back and tap **Install** → **Open**.
 
-**Step 2. Download the app on your phone**
-On the phone, open the [latest release](https://github.com/mahbub9179/fulato-ai-assistant/releases/latest) and tap **`FULATO.apk`** to download it.
+**Step 2A. Use standalone with an API Key (no PC required)**
+1. On the welcome screen, stay on the **API Key (No PC)** tab.
+2. Pick any **Free API** (NVIDIA NIM, Google Gemini, Groq, OpenRouter, GitHub Models, SambaNova, Cerebras, Mistral, Hugging Face) or **Paid API** (Anthropic Claude, OpenAI, DeepSeek, xAI Grok, Perplexity, Together, Fireworks).
+3. Tap **Get key**, copy your key, tap **Add key**, paste it, and tap **Save & Start**. Your API keys and chat history are encrypted on-device with Web Crypto AES-GCM.
 
-**Step 3. Allow the install**
-Open the downloaded file. Android asks to allow apps from this source: tap **Settings → Allow from this source**, then go back.
-<sub>On some phones this is under **Settings → Security → Install unknown apps**.</sub>
-
-**Step 4. Install and open**
-Tap **Install**, then **Open**. If Play Protect warns about an unknown developer, tap **More details → Install anyway**.
-
-**Step 5. Pair with your PC**
-Enter the **PC address** and the **pair code** shown on the PC (or scan the QR code), then sign in with your account.
-The phone gets its own key. You can remove it any time in **Admin → Devices** on the PC.
-
-**Step 6. Talk**
-Tap the microphone and speak, or type. The phone and the PC must be on the same Wi-Fi, or use a secure tunnel to reach the PC from anywhere.
+**Step 2B. Or pair with your Windows PC (encrypted Wi-Fi)**
+1. On your PC, open **Settings → Phone** and turn on **Allow phones on my Wi-Fi**. You will see the **HTTPS address (`:8766`)**, a **6-digit pair code**, a **SHA-256 certificate fingerprint**, and a QR code.
+2. On your phone, switch to the **Connect to PC** tab, enter the PC address, pair code, and certificate fingerprint (or paste/scan the pairing link), then sign in with your account.
+3. Pairing gives your phone access to PC control, local offline models, and Video Studio. You can revoke any device anytime in **Admin → Devices** on the PC.
 
 ---
 

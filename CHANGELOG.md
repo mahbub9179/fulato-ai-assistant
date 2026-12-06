@@ -5,7 +5,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ## [Unreleased]
 
 ### Added
-- Zero-prerequisite 1-click Windows installer: `setup/bootstrap.ps1` and `Install-Assistant.bat` automatically install missing tools (`uv`, `Git`, `Node.js LTS`, `Ollama`, and Python 3.11 via `uv`), `setup/install.py` adds `cryptography`, Desktop/Start Menu shortcuts, and auto-launch on completion, and `FULATO.exe` (`app/electron/main.js`) self-bootstraps into `%LOCALAPPDATA%\FULATO` on fresh PCs.
+- Native Tauri v2 Windows desktop shell (`app/src-tauri/`): ~4.7 MB native WebView2 executable replacing the ~128 MB Electron portable wrapper, with system tray, `Ctrl+Alt+J` global hotkey, single-instance lock, Windows login autostart, Python engine supervisor, and compact macOS-style traffic-light window controls.
+- Optional ~25 GB offline AI models: `setup/install.py` now performs a fast ~2-minute core install by default (`--offline` installs all offline models), `assistant/core.py` boots cleanly in API-only mode, and **Settings → General → Offline AI Models** lets admins download individual or full offline packs with live progress.
+- Expanded Free & Paid AI provider catalog (`assistant/providers.py`, `app/src/ModelPicker.tsx`): Free APIs (NVIDIA NIM, Google Gemini, Groq, OpenRouter `:free`, GitHub Models, SambaNova Cloud, Cerebras, Mistral, Hugging Face) with a dedicated **Free Models** picker section, plus Paid APIs including native Anthropic Claude (`/v1/messages` with tool calling and vision), OpenAI, DeepSeek, xAI Grok, Perplexity, Together AI, and Fireworks AI.
+- Android standalone API-key mode (`app/src/standalone.ts`, `app/src/Connect.tsx`): phone users can chat directly with any Free or Paid API key without a PC (keys and history encrypted on-device with Web Crypto AES-GCM), or pair with their PC over encrypted Wi-Fi.
+- Zero-prerequisite 1-click Windows installer: `setup/bootstrap.ps1` and `Install-Assistant.bat` automatically install missing tools (`uv`, `Git`, `Node.js LTS`, `Ollama`, and Python 3.11 via `uv`), `setup/install.py` adds `cryptography`, Desktop/Start Menu shortcuts, and auto-launch on completion.
 - Fuzz test (atheris) for the parsers that read any account's text: video requests, document exports and id checks.
   Runs on every pull request and weekly (`.github/workflows/fuzz.yml`).
 - Python dependency audit (pip-audit) of every installed package (`setup/requirements-lock.txt`) on every pull
