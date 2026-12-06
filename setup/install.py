@@ -111,9 +111,10 @@ PIP_GROUPS = {
     "pip-agent": (
         "Agent brain link: Ollama client, MCP, local server", 40,
         ["ollama", "mcp", "fastapi", "uvicorn[standard]", "websockets", "httpx", "pydantic",
-         "apscheduler", "dateparser", "python-dotenv", "pyyaml", "rich", "psutil", "requests", "cryptography"],
+         "apscheduler", "dateparser", "python-dotenv", "pyyaml", "rich", "psutil", "requests", "cryptography",
+         "edge-tts"],
         "import ollama, mcp, fastapi, uvicorn, websockets, httpx, pydantic, apscheduler, "
-        "dateparser, dotenv, yaml, rich, psutil, requests, cryptography",
+        "dateparser, dotenv, yaml, rich, psutil, requests, cryptography, edge_tts",
     ),
     "pip-pc": (
         "PC control: apps, windows, mouse, keyboard, volume", 30,
@@ -946,10 +947,17 @@ def take_lock() -> bool:
     return True
 
 
+OFFLINE_MODEL_IDS = {
+    "kit", "stt-wake", "stt-main", "tts-bn", "torch", "pip-voice",
+    "tts-en", "llm-embed", "llm-main", "stt-bn", "stt-bn-fast", "llm-alt",
+}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan", action="store_true", help="only show what would be downloaded")
     ap.add_argument("--only", default="", help="comma-separated step ids to run")
+    ap.add_argument("--offline", action="store_true", help="also download ~25 GB of offline AI & voice models")
     ap.add_argument("--no-pause", action="store_true", help="exit without waiting for Enter")
     ap.add_argument("--no-launch", action="store_true", help="do not auto-launch FULATO when finished")
     args = ap.parse_args()
@@ -971,6 +979,8 @@ def main() -> int:
     if args.only:
         keep = {s.strip() for s in args.only.split(",") if s.strip()}
         tasks = [t for t in tasks if t.id in keep]
+    elif not args.offline:
+        tasks = [t for t in tasks if t.id not in OFFLINE_MODEL_IDS]
     by_id = {t.id: t for t in tasks}
     phase = {"v": "planning"}
     started = time.time()

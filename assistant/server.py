@@ -1568,6 +1568,35 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return JSONResponse({"error": "no icon"}, status_code=404)
         return FileResponse(p, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
+    @app.get("/api/offline-models/status")
+    async def offline_models_status():
+        from . import offline_models
+        return await asyncio.to_thread(offline_models.status)
+
+    @app.post("/api/offline-models/download")
+    async def offline_models_download(request: Request):
+        if not is_admin(request):
+            return JSONResponse({"error": "Only the admin can download offline models."}, status_code=403)
+        from . import offline_models
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        pack = str((body or {}).get("pack") or "all").strip()
+        try:
+            return await asyncio.to_thread(offline_models.start_download, pack)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except Exception as e:
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=500)
+
+    @app.post("/api/offline-models/cancel")
+    async def offline_models_cancel(request: Request):
+        if not is_admin(request):
+            return JSONResponse({"error": "Only the admin can cancel offline model downloads."}, status_code=403)
+        from . import offline_models
+        return await asyncio.to_thread(offline_models.cancel_download)
+
     @app.get("/api/apps")
     async def apps_list():
         from . import tools
