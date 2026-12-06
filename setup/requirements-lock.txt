@@ -155,7 +155,7 @@ tokenizers==0.20.3
 torch==2.6.0
 torchaudio==2.6.0
 tqdm==4.70.1
-transformers==4.46.3
+transformers==5.10.1
 truststore==0.10.5
 typing-inspection==0.4.5
 typing_extensions==4.16.0
