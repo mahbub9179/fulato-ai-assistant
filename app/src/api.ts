@@ -2,10 +2,37 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 
 /** Native hands-free listening on Android (WakeService). */
 export const Wake = registerPlugin<{
-  start(o: { base: string; token: string; session: string }): Promise<{ running: boolean }>
+  start(o: { base: string; token: string; session: string; fingerprint?: string }): Promise<{ running: boolean }>
   stop(): Promise<void>
   status(): Promise<{ running: boolean }>
 }>('Wake')
+
+/** Native SHA-256 TLS certificate pinning on Android. */
+export const TlsPin = registerPlugin<{
+  setPin(o: { host: string; fingerprint: string }): Promise<{ ok: boolean; host: string; fingerprint: string }>
+  clearPin(): Promise<void>
+  getPin(): Promise<{ host: string; fingerprint: string }>
+}>('TlsPin')
+
+export function normalizeFingerprint(fp: string): string {
+  const s = (fp || '').trim().replace(/^sha256:/i, '').replace(/[\s:-]+/g, '').toLowerCase()
+  return /^[0-9a-f]{64}$/.test(s) ? s : ''
+}
+
+export async function syncTlsPin(c: Conn | null): Promise<void> {
+  if (!isNative || !c) return
+  const fp = normalizeFingerprint(c.fingerprint || '')
+  if (!fp) return
+  let host = ''
+  try { host = new URL(c.base).hostname } catch {}
+  if (host) await TlsPin.setPin({ host, fingerprint: fp })
+}
+
+export async function clearTlsPin(): Promise<void> {
+  if (!isNative) return
+  await TlsPin.clearPin()
+}
+
 export const wakeWanted = () => localStorage.getItem('wake') !== 'off'
 
 /** Start phone hands-free listening once paired (on by default). */
@@ -14,7 +41,7 @@ export async function startWake() {
   if (!isNative || !c || !wakeWanted()) return
   const session = getSession()
   if (!session) return
-  try { await Wake.start({ base: c.base, token: c.token, session }) } catch (e: any) { toast(String(e.message || e), false) }
+  try { await Wake.start({ base: c.base, token: c.token, session, fingerprint: c.fingerprint || '' }) } catch (e: any) { toast(String(e.message || e), false) }
 }
 import { create } from 'zustand'
 
@@ -24,7 +51,7 @@ export const desktop = (window as any).desktop as
   | undefined
 
 export type Msg = { type: 'user' | 'reply'; text: string; source?: string; t: number; images?: number; thumbs?: string[]; model?: string }
-export type Conn = { base: string; token: string }
+export type Conn = { base: string; token: string; fingerprint?: string }
 export type User = { id: string; first: string; last: string; email: string; role: 'admin' | 'user'; provider?: string; photo_v?: number }
 export type Alert = { kind: string; text: string; id: string; t: number }
 export type VideoJob = {
@@ -62,17 +89,35 @@ export async function signOut() {
 
 function initialConn(): Conn | null {
   const q = new URLSearchParams(location.search)
-  if (q.get('token')) {  // a share link (…/?token=CODE) pairs this browser, then the code leaves the address bar
+  let changed = false
+  if (q.get('token')) {  // a share link (…/?token=CODE&fp=...) pairs this browser, then the code leaves the address bar
     localStorage.setItem('token', q.get('token')!)
     q.delete('token')
+    changed = true
+  }
+  const fp = q.get('fp')
+  if (fp !== null) {
+    const norm = normalizeFingerprint(fp)
+    if (norm) localStorage.setItem('tls_fp', norm)
+    q.delete('fp')
+    changed = true
+  }
+  if (changed) {
     history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash)
   }
   if (!isNative) {
     const base = import.meta.env.DEV ? 'http://127.0.0.1:8765' : location.origin
-    return { base, token: localStorage.getItem('token') || '' }
+    return { base, token: localStorage.getItem('token') || '', fingerprint: localStorage.getItem('tls_fp') || undefined }
   }
   const s = localStorage.getItem('conn')
-  return s ? JSON.parse(s) : null
+  if (!s) return null
+  try {
+    const c = JSON.parse(s) as Conn
+    if (c?.fingerprint) syncTlsPin(c).catch(() => {})
+    return c
+  } catch {
+    return null
+  }
 }
 
 type Store = {
@@ -154,6 +199,8 @@ export const useStore = create<Store>((set) => ({
 export function saveConn(c: Conn) {
   localStorage.setItem('conn', JSON.stringify(c))
   localStorage.setItem('token', c.token)
+  if (c.fingerprint) localStorage.setItem('tls_fp', c.fingerprint)
+  syncTlsPin(c).catch(() => {})
   useStore.getState().set({ conn: c, needPair: false })
 }
 
@@ -235,6 +282,7 @@ export function connectLive(): () => void {
   const open = async () => {
     if (!useStore.getState().conn || stop) return
     try {
+      if (isNative) await syncTlsPin(useStore.getState().conn).catch(() => {})
       const me = await api('/api/auth/me')
       st.set({ user: me.user, needSignin: false })
       const s = await api('/api/status')

@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, Bot, Check, Download, ExternalLink, Info, Lock, LogOut, Shield, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { AlarmClock, Bot, Check, Copy, Download, ExternalLink, Info, Lock, LogOut, Shield, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useState } from 'react'
-import { api, isNative, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
+import { api, clearTlsPin, isNative, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -234,13 +234,28 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const [s, setS] = useState<S | null>(null)
   const [names, setNames] = useState('')
-  const [pair, setPair] = useState<{ code: string; lan: boolean; addresses: string[] } | null>(null)
+  const [pair, setPair] = useState<{
+    code: string; lan: boolean; tls?: boolean; port?: number; addresses: string[]
+    fingerprint?: string; fingerprint_hex?: string; cert_expires?: string
+  } | null>(null)
   const [qr, setQr] = useState('')
+  const [copiedFp, setCopiedFp] = useState(false)
   const loadPair = async (renew = false) => {
     if (!local) return
     const p = await api('/api/pair' + (renew ? '?renew=1' : ''))
     setPair(p)
-    if (p.addresses[0]) setQr(await QRCode.toDataURL(`http://${p.addresses[0]}/?token=${p.code}`, { margin: 1, width: 180 }))
+    if (p.addresses[0]) {
+      const fpQuery = p.fingerprint_hex ? `&fp=${encodeURIComponent(p.fingerprint_hex)}` : ''
+      setQr(await QRCode.toDataURL(`https://${p.addresses[0]}/?token=${p.code}${fpQuery}`, { margin: 1, width: 180 }))
+    }
+  }
+  const copyFingerprint = async () => {
+    if (!pair?.fingerprint) return
+    try {
+      await navigator.clipboard.writeText(pair.fingerprint)
+      setCopiedFp(true)
+      setTimeout(() => setCopiedFp(false), 2000)
+    } catch {}
   }
   useEffect(() => { api<S>('/api/settings').then((v) => { setS(v); setNames((v.call_names || []).join(', ')) }).catch((e) => say(String(e))); loadPair().catch(() => {}) }, [])
   const up = (p: Partial<S>) => setS((o) => (o ? { ...o, ...p } : o))
@@ -374,25 +389,39 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
       </>}
       {!isAdmin && <p className="text-xs text-slate-500">Computer access and phone pairing are managed by the admin.</p>}
       {local && isAdmin && (
-        <Section title="Phone">
-          <div className="flex items-center gap-3 text-sm"><Toggle on={s.lan} set={(v) => up({ lan: v })} label="LAN" />Allow phones on my Wi-Fi to connect</div>
+        <Section title="Phone" right={pair?.tls ? <span className="inline-flex items-center gap-1 text-xs text-emerald-300"><Lock size={12} />TLS encrypted</span> : null}>
+          <div className="flex items-center gap-3 text-sm"><Toggle on={s.lan} set={(v) => up({ lan: v })} label="LAN" />Allow phones on my Wi-Fi to connect (HTTPS/WSS)</div>
           {s.lan && pair && (
-            <div className="flex flex-col min-[400px]:flex-row gap-4 items-center">
-              {qr && <img src={qr} className="rounded-lg w-32 h-32 bg-white p-1" />}
-              <div className="space-y-1 text-sm">
-                <div className="text-slate-400">Pair code</div>
-                <div className="hud-title text-2xl text-cyan-200">{pair.code}</div>
-                <div className="text-slate-400 pt-1">Address</div>
-                {pair.addresses.map((a) => <div key={a} className="font-mono text-cyan-100 select-text">{a}</div>)}
-                <button className="btn !py-1 !px-2 text-xs mt-1" onClick={() => loadPair(true)}><RefreshCw size={12} />New code</button>
+            <div className="space-y-3">
+              <div className="flex flex-col min-[400px]:flex-row gap-4 items-center">
+                {qr && <img src={qr} className="rounded-lg w-32 h-32 bg-white p-1" />}
+                <div className="space-y-1 text-sm min-w-0">
+                  <div className="text-slate-400">Pair code</div>
+                  <div className="hud-title text-2xl text-cyan-200">{pair.code}</div>
+                  <div className="text-slate-400 pt-1">Encrypted address</div>
+                  {pair.addresses.map((a) => <div key={a} className="font-mono text-cyan-100 select-text break-all">https://{a}</div>)}
+                  <button className="btn !py-1 !px-2 text-xs mt-1" onClick={() => loadPair(true)}><RefreshCw size={12} />New code</button>
+                </div>
               </div>
+              {pair.fingerprint && (
+                <div className="rounded-xl bg-white/[0.03] ring-1 ring-white/[0.06] p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-slate-400">SHA-256 certificate fingerprint</span>
+                    <button type="button" className="btn !py-1 !px-2 text-xs" onClick={copyFingerprint}>
+                      {copiedFp ? <><Check size={12} />Copied</> : <><Copy size={12} />Copy</>}
+                    </button>
+                  </div>
+                  <div className="font-mono text-[11px] leading-relaxed text-cyan-100 break-all select-text">{pair.fingerprint}</div>
+                  <p className="text-[11.5px] text-slate-500">Verify this SHA-256 fingerprint on your phone or browser the first time you connect so Wi-Fi traffic stays pinned to this PC.</p>
+                </div>
+              )}
             </div>
           )}
           {s.lan && !pair?.lan && <p className="text-xs text-amber-300">Press Save to turn LAN access on.</p>}
         </Section>
       )}
       {isNative && <PhoneWake />}
-      {isNative && <button className="btn w-full" onClick={() => { Wake.stop().catch(() => {}); localStorage.removeItem('conn'); location.reload() }}>Disconnect from PC</button>}
+      {isNative && <button className="btn w-full" onClick={() => { Wake.stop().catch(() => {}); clearTlsPin().catch(() => {}); localStorage.removeItem('conn'); location.reload() }}>Disconnect from PC</button>}
       <button onClick={() => useStore.getState().set({ about: 'about' })}
         className="w-full flex items-center gap-3 p-3 rounded-xl bg-white/5 hover:bg-white/10 text-left">
         <Info size={18} className="text-[#4aa8ff]" />

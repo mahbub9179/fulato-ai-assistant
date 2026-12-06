@@ -31,6 +31,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+
+import javax.net.ssl.HttpsURLConnection;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayDeque;
@@ -76,10 +78,16 @@ public class WakeService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         SharedPreferences p = prefs(this);
         if (intent != null && intent.hasExtra("base")) {
-            p.edit().putString("base", intent.getStringExtra("base"))
+            String extraBase = intent.getStringExtra("base");
+            String extraFp = intent.getStringExtra("fingerprint");
+            p.edit().putString("base", extraBase)
                     .putString("token", intent.getStringExtra("token"))
                     .putString("session", intent.getStringExtra("session"))
+                    .putString("fingerprint", extraFp == null ? "" : extraFp)
                     .putBoolean("enabled", true).apply();
+            if (extraFp != null && !extraFp.isEmpty()) {
+                TlsPinStore.save(this, TlsPinStore.extractHost(extraBase), extraFp);
+            }
         }
         base = p.getString("base", "");
         token = p.getString("token", "");
@@ -217,6 +225,9 @@ public class WakeService extends Service {
         try {
             String boundary = "----mahbub" + System.nanoTime();
             HttpURLConnection c = (HttpURLConnection) new URL(base + "/api/voice").openConnection();
+            if (c instanceof HttpsURLConnection) {
+                TlsPinStore.applyToConnection(this, (HttpsURLConnection) c);
+            }
             c.setConnectTimeout(4000);
             c.setReadTimeout(120000);
             c.setDoOutput(true);

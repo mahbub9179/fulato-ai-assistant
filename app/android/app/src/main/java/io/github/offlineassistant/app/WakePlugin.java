@@ -43,10 +43,18 @@ public class WakePlugin extends Plugin {
     }
 
     private void begin(PluginCall call) {
+        String base = call.getString("base", "");
+        String fp = call.getString("fingerprint", "");
+        String host = TlsPinStore.extractHost(base);
+        String normFp = TlsPinStore.normalize(fp);
+        if (!host.isEmpty() && !normFp.isEmpty()) {
+            TlsPinStore.save(getContext(), host, normFp);
+        }
         Intent i = new Intent(getContext(), WakeService.class)
-                .putExtra("base", call.getString("base", ""))
+                .putExtra("base", base)
                 .putExtra("token", call.getString("token", ""))
-                .putExtra("session", call.getString("session", ""));
+                .putExtra("session", call.getString("session", ""))
+                .putExtra("fingerprint", normFp);
         try {
             ContextCompat.startForegroundService(getContext(), i);
         } catch (Exception e) {
