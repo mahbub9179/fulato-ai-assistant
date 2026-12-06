@@ -61,7 +61,7 @@ class Assistant:
                 self.speaker.listener = self.listener if self.use_mic else None
             self.status("Warming up the brain...")
             threading.Thread(target=tools._store_apps, daemon=True).start()  # app list ready before the first 'open X'
-            self.brain.warm_up()
+            self.brain.warm_up(online=self.online())
             self.ready.set()
             self.hub.emit("state", state="listening" if self.mic_live() else "idle")
             self.status("Ready")

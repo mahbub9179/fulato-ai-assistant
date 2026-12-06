@@ -17,6 +17,8 @@ from .bn_text import normalize
 from .config import ROOT, path
 
 log = logging.getLogger("assistant.mouth")
+ONLINE_TTS_TIMEOUT = 3.0
+ONLINE_COOLDOWN = 300.0
 BN_CHARS = re.compile(r"[ঀ-৿]")
 LATIN = re.compile(r"[A-Za-z]")
 
@@ -72,7 +74,9 @@ class Speaker:
         self.bn_ready = threading.Event()
         self._stop = threading.Event()
         self._gpu = threading.Lock()
+        self._online_down_until: float = 0.0
         threading.Thread(target=self._load_bn, daemon=True, name="load-bangla-voice").start()
+        threading.Thread(target=self._preload_kokoro, daemon=True, name="load-kokoro-voice").start()
 
     # ── loading ─────────────────────────────────────────────────────────────
     def _load_bn(self):
@@ -109,6 +113,12 @@ class Speaker:
             log.exception("Bangla voice failed to load")
         finally:
             self.bn_ready.set()
+
+    def _preload_kokoro(self) -> None:
+        try:
+            self._load_kokoro()
+        except Exception as e:
+            log.warning("Kokoro voice preload skipped: %s", e)
 
     def _load_kokoro(self):
         if self.kokoro is None:
@@ -191,13 +201,20 @@ class Speaker:
                 return self._synth_gemini(text, key)
             except Exception as e:
                 log.warning("premium voice failed, using the normal voice: %s", e)
-        if online and (o.get("voices") or not offline_ok):
+        online_ready = online and (not offline_ok or time.monotonic() >= self._online_down_until)
+        if online_ready and (o.get("voices") or not offline_ok):
             try:
                 voice = {"bn": o.get("bn_voice"), "en": o.get("en_voice")}.get(lang) or self._edge_voice(lang)
                 if voice:
-                    return self._synth_online(text, voice)
+                    wav, sr = self._synth_online(text, voice)
+                    self._online_down_until = 0.0
+                    return wav, sr
             except Exception as e:
-                log.warning("online voice failed, using offline voice: %s", e)
+                if offline_ok:
+                    self._online_down_until = time.monotonic() + ONLINE_COOLDOWN
+                    log.warning("online voice failed (cooling down %ds), using offline voice: %s", int(ONLINE_COOLDOWN), e)
+                else:
+                    log.warning("online voice failed, using offline voice: %s", e)
         if lang in KOKORO_LANG:
             try:
                 voice, code = KOKORO_LANG[lang]
@@ -259,7 +276,10 @@ class Speaker:
                     data += chunk["data"]
             return data
 
-        wav, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
+        raw = asyncio.run(asyncio.wait_for(grab(), timeout=ONLINE_TTS_TIMEOUT))
+        if not raw:
+            raise RuntimeError("empty online audio")
+        wav, sr = sf.read(io.BytesIO(raw), dtype="float32")
         return (wav.mean(axis=1) if wav.ndim > 1 else wav), sr
 
     def render(self, text: str, online: bool = False) -> bytes:
@@ -299,11 +319,11 @@ class Speaker:
                     break
                 buf += c
                 while True:
-                    m = re.search(r"[।!?.]+[\s\"')\]]+|\n+", buf)
+                    m = re.search(r"[।。！？]+|[!?.]+[\s\"')\]]+|\n+", buf)
                     cut = m.end() if m else 0
-                    if not cut and first and len(buf) > 90:  # start talking sooner: break a long first sentence
-                        c2 = re.search(r"[,;:—]\s", buf[40:])
-                        cut = c2.end() + 40 if c2 else 0
+                    if not cut and first and len(buf) > 55:  # start talking sooner: break a long first sentence
+                        c2 = re.search(r"[,;:—]\s", buf[25:])
+                        cut = c2.end() + 25 if c2 else 0
                     if not cut:
                         break
                     part, buf = buf[:cut].strip(), buf[cut:]
