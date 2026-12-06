@@ -5,6 +5,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ## [Unreleased]
 
 ### Added
+- Zero-prerequisite 1-click Windows installer: `setup/bootstrap.ps1` and `Install-Assistant.bat` automatically install missing tools (`uv`, `Git`, `Node.js LTS`, `Ollama`, and Python 3.11 via `uv`), `setup/install.py` adds `cryptography`, Desktop/Start Menu shortcuts, and auto-launch on completion, and `FULATO.exe` (`app/electron/main.js`) self-bootstraps into `%LOCALAPPDATA%\FULATO` on fresh PCs.
 - Fuzz test (atheris) for the parsers that read any account's text: video requests, document exports and id checks.
   Runs on every pull request and weekly (`.github/workflows/fuzz.yml`).
 - Python dependency audit (pip-audit) of every installed package (`setup/requirements-lock.txt`) on every pull

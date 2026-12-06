@@ -45,7 +45,7 @@ https://github.com/mahbub9179/fulato-ai-assistant (MIT).
 ## 3. How to run and test
 
 ```powershell
-# unit tests (138 tests, about 12 s); must pass before any PR
+# unit tests (141 tests, about 12 s); must pass before any PR
 $env:PYTHONPATH="."; .venv\Scripts\python -m unittest discover -s tests -p "test_*.py"
 # UI build and type check
 cd app; npm ci; npm run build
@@ -87,11 +87,12 @@ npm audit
 | 2026-12-06 | Claude | This file, `CLAUDE.md`, `GEMINI.md` (PR #10) | merged after green CI |
 | 2026-12-06 | Claude | Error messages on screen no longer show API keys, tokens or PC paths (`workspace.safe_error`, used for every unexpected error in `server.py`); pip-audit CI job over all 172 installed packages (`setup/requirements-lock.txt`, `setup/lock.py`, `.github/workflows/deps-audit.yml`) (PR #11) | 126 tests; first audit run found real advisories, see section 7 |
 | 2026-12-06 | Antigravity | Wi-Fi TLS encryption on port 8766 (`assistant/tls.py`, dual-listener `ServerControl` in `server.py`), pairing fingerprint UI/QR (`SettingsPanel.tsx`, `Connect.tsx`, `api.ts`), and Android SHA-256 pinning + cleartext block (`TlsPinStore.java`, `TlsPinPlugin.java`, `MainActivity.java`, `WakeService.java`, `network_security_config.xml`) (PR #16) | 131 Python tests (`test_tls.py` PASSED), `tsc` & `vite build` PASSED; Android APK Gradle build & physical phone test NOT RUN locally |
-| 2026-12-06 | Antigravity | Voice & LLM latency fixes: 3 s timeout + 5 min cooldown for failing online TTS + Kokoro preload + faster `say_stream` splitting (`voice_out.py`), consistent `num_ctx=8192` + static system prompt KV-cache pre-warm & prefix (`brain.py`, `core.py`), STT fast paths for confident non-Bangla and Bangla speech + `beam_size=2` (`voice_in.py`) (branch `fast-voice-latency`, PR pending) | 138 Python tests (`test_latency.py` PASSED) |
+| 2026-12-06 | Antigravity | Voice & LLM latency fixes: 3 s timeout + 5 min cooldown for failing online TTS + Kokoro preload + faster `say_stream` splitting (`voice_out.py`), consistent `num_ctx=8192` + static system prompt KV-cache pre-warm & prefix (`brain.py`, `core.py`), STT fast paths for confident non-Bangla and Bangla speech + `beam_size=2` (`voice_in.py`) (PR #17) | 138 Python tests (`test_latency.py` PASSED) |
+| 2026-12-06 | Antigravity | Zero-prerequisite 1-click Windows auto-installer: `setup/bootstrap.ps1` (winget auto-install of `uv`, `Git`, `Node.js LTS`, `Ollama` + PATH refresh), `Install-Assistant.bat`, `setup/install.py` (`cryptography`, shortcuts, auto-launch), self-bootstrapping `app/electron/main.js`, `README.md`, and `tests/test_installer.py` (branch `auto-installer`, PR pending) | 141 Python tests (`test_installer.py` PASSED), `node --check`, `tsc`, PS parser PASSED |
 
 ## 6. Verified state (2026-12-06)
 
-- `main` = after PR #16 (see `git log`); branch `fast-voice-latency` adds voice & LLM latency fixes (PR pending). Tags v1.0.0, v1.0.1, v1.0.2, v1.1.0. 138 unit tests pass.
+- `main` = after PR #17 (see `git log`); branch `auto-installer` adds 1-click auto-installer (PR pending). Tags v1.0.0, v1.0.1, v1.0.2, v1.1.0. 141 unit tests pass.
 - **Account isolation (P0):** chat, streaming, history, memory, API keys, model lists, video jobs and Studio
   media are per account; customers get no PC tools (`tools.CUSTOMER` allowlist). Tested in `tests/test_isolation.py`
   and `tests/test_security_models.py`, plus live checks above.

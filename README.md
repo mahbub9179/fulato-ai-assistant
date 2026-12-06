@@ -99,45 +99,36 @@ The **engine** does all the work on your PC. The **desktop app**, the **browser 
 | **Disk** | About **25 GB** free for the offline models | An SSD |
 | **Phone** | Android 8 or newer | On the same Wi-Fi as the PC |
 
-Free software it needs (the installer tells you if one is missing): [Python 3.11](https://www.python.org/downloads/), [uv](https://docs.astral.sh/uv/), [Ollama](https://ollama.com), [Node.js 20+](https://nodejs.org) and [Git](https://git-scm.com).
+Free software it needs (**installed automatically** by the installer if missing): Python 3.11 (via [uv](https://docs.astral.sh/uv/)), [Ollama](https://ollama.com), [Node.js LTS](https://nodejs.org) and [Git](https://git-scm.com).
 
 ---
 
 ## 🖥️ Install on Windows (step by step)
 
-> Takes about 10 minutes of your time, plus the model download (about 25 GB, depending on your internet).
+> One-click setup: no manual prerequisites needed. Model download is about 25 GB depending on your internet.
 
-**Step 1. Install the free tools**
-Install Python 3.11, uv, Ollama, Node.js and Git from the links above. Use the default options. When the Python installer opens, tick **"Add python.exe to PATH"**.
+**Option A — Single-file install (recommended)**
+1. Download **`FULATO.exe`** from the [latest release](https://github.com/mahbub9179/fulato-ai-assistant/releases/latest) and double-click it.
+2. Click **Install automatically** when asked. FULATO automatically downloads the setup files to `%LOCALAPPDATA%\FULATO`, installs any missing tools (`uv`, `Git`, `Node.js`, `Ollama`, `Python 3.11`) via Windows `winget`, downloads the models, creates Desktop and Start Menu shortcuts, and launches FULATO automatically.
 
-**Step 2. Get FULATO**
-Pick one:
-- **Easy way:** download the [source ZIP](https://github.com/mahbub9179/fulato-ai-assistant/archive/refs/heads/main.zip), right-click it → **Extract All**, and put the folder somewhere simple, such as `C:\FULATO`.
-- **With Git:** open PowerShell and run:
-  ```powershell
-  git clone https://github.com/mahbub9179/fulato-ai-assistant.git C:\FULATO
-  ```
-
-**Step 3. Run the installer**
-Open the folder and double-click **`Install-Assistant.bat`**.
-- A progress window shows each part, the GB downloaded and the time left.
-- It is safe to close it and run it again: it continues where it stopped and skips what is already there.
-
-**Step 4. Add the desktop app**
-Download **`FULATO.exe`** from the [latest release](https://github.com/mahbub9179/fulato-ai-assistant/releases/latest) and put it **inside the FULATO folder** (next to `Install-Assistant.bat`). It finds the engine there by itself.
-You can also skip this step and double-click **`Start-App.bat`**, which opens the same app.
+**Option B — From source ZIP or Git**
+1. Download and extract the [source ZIP](https://github.com/mahbub9179/fulato-ai-assistant/archive/refs/heads/main.zip) (or run `git clone https://github.com/mahbub9179/fulato-ai-assistant.git C:\FULATO`).
+2. Double-click **`Install-Assistant.bat`** inside the folder.
+   - Missing tools (`uv`, `Git`, `Node.js`, `Ollama`, `Python 3.11`) are installed automatically before the progress window starts.
+   - Safe to close and run again: it resumes where it stopped and skips finished steps.
+   - When finished, it creates Desktop and Start Menu shortcuts and launches **`FULATO.exe`**, which starts the local engine (`http://127.0.0.1:8765`) automatically in the background whenever opened.
 
 > Windows may show **"Windows protected your PC"** because the app is not code-signed yet. Click **More info → Run anyway**.
 
-**Step 5. Sign in for the first time**
+**First sign-in**
 On the first start FULATO creates the owner (admin) account. To see its sign-in once, open PowerShell in the FULATO folder and run:
 ```powershell
 .venv\Scripts\python -m assistant.accounts show-admin
 ```
 Sign in, then change the password in **Admin → My account**.
 
-**Step 6. Say hello**
-Say the assistant's name, or press **Ctrl+Alt+J** anywhere, and talk. Closing the window hides it to the tray. Right-click the tray icon to quit or to turn on **Start with Windows**.
+**Say hello**
+Say the assistant's name, or press **Ctrl+Alt+J** anywhere, and talk. Opening the desktop app starts the background local server automatically; closing the window hides it to the tray. Right-click the tray icon to quit or manage startup.
 
 ---
 
