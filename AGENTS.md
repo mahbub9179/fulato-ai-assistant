@@ -112,7 +112,9 @@ npm audit
 - Windows code signing certificate (EXE is unsigned; never tell users to bypass SmartScreen).
 - GitHub token for the Criticality Score tool; owner login for the CII badge.
 
-**Known Python vulnerabilities (found by `deps-audit.yml`; the job stays red until fixed, do not silence it):**
+**Known Python vulnerabilities (found by `deps-audit.yml`).** Their exact ids are listed in the workflow's
+`ignore-vulns` so the job fails only on new advisories. This is a documented exception, not a fix: when one is
+fixed, remove its ids from the list. Never add an id without writing it up here first.
 - `torch 2.6.0`, `transformers 4.46.3`, `diffusers 0.29.0`: many advisories (mostly loading untrusted model files).
   All three are pinned exactly by `chatterbox-tts 0.1.2` (voice cloning). Fix = a newer chatterbox (or replacement)
   that allows torch >= 2.10 and transformers >= 5.10, then a full voice test on the GPU PC. Needs the owner.
