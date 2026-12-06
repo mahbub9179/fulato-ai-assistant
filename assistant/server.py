@@ -1586,7 +1586,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             return await asyncio.to_thread(offline_models.start_download, pack)
         except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
         except Exception as e:
             return JSONResponse({"error": wsp.safe_error(e)}, status_code=500)
 

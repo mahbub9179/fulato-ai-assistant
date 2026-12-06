@@ -151,25 +151,108 @@ const VISION_HINTS = [
   'gpt-4o', 'gpt-4.1', 'gpt-5', 'gemini-', 'llama-4', 'qwen2.5-vl', 'qwen3-vl', 'grok-2-vision', 'grok-4', 'pixtral',
 ]
 
-const PROVS_KEY = 'fulato.standalone.providers'
+const PROVS_VAULT_KEY = 'fulato.standalone.vault'
 const HIST_KEY = 'fulato.standalone.history'
 const MODEL_KEY = 'fulato.standalone.default_model'
+const IDB_NAME = 'fulato-vault'
+const IDB_STORE = 'keys'
+const IDB_KEY_ID = 'master'
+
+let _memProviders: StandaloneProvider[] | null = null
+let _vaultReady: Promise<void> | null = null
+
+function secureId(): string {
+  const bytes = new Uint8Array(6)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+function toB64(bytes: Uint8Array): string {
+  let s = ''
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i])
+  return btoa(s)
+}
+
+function fromB64(b64: string): Uint8Array {
+  const s = atob(b64)
+  const out = new Uint8Array(s.length)
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i)
+  return out
+}
+
+function openKeyDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1)
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+        req.result.createObjectStore(IDB_STORE)
+      }
+    }
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+}
+
+async function getVaultKey(): Promise<CryptoKey> {
+  const db = await openKeyDb()
+  const existing = await new Promise<CryptoKey | undefined>((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readonly')
+    const req = tx.objectStore(IDB_STORE).get(IDB_KEY_ID)
+    req.onsuccess = () => resolve(req.result as CryptoKey | undefined)
+    req.onerror = () => reject(req.error)
+  })
+  if (existing) return existing
+  const fresh = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite')
+    tx.objectStore(IDB_STORE).put(fresh, IDB_KEY_ID)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+  return fresh
+}
+
+export async function initStandaloneVault(): Promise<void> {
+  if (_memProviders !== null) return
+  _vaultReady ??= (async () => {
+    try {
+      const raw = localStorage.getItem(PROVS_VAULT_KEY)
+      if (!raw) { _memProviders = []; return }
+      const { iv, ct } = JSON.parse(raw) as { iv: string; ct: string }
+      const key = await getVaultKey()
+      const plainBuf = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: fromB64(iv) as BufferSource },
+        key,
+        fromB64(ct) as BufferSource,
+      )
+      const arr = JSON.parse(new TextDecoder().decode(plainBuf))
+      _memProviders = Array.isArray(arr) ? arr : []
+    } catch {
+      _memProviders = []
+    }
+  })()
+  await _vaultReady
+}
 
 function maskKey(k: string): string {
   return k && k.length > 10 ? `${k.slice(0, 4)}…${k.slice(-4)}` : k ? 'set' : ''
 }
 
 export function loadStandaloneProviders(): StandaloneProvider[] {
-  try {
-    const arr = JSON.parse(localStorage.getItem(PROVS_KEY) || '[]')
-    return Array.isArray(arr) ? arr : []
-  } catch {
-    return []
-  }
+  return _memProviders ? [..._memProviders] : []
 }
 
-function saveStandaloneProviders(list: StandaloneProvider[]) {
-  localStorage.setItem(PROVS_KEY, JSON.stringify(list))
+async function saveStandaloneProviders(list: StandaloneProvider[]): Promise<void> {
+  _memProviders = [...list]
+  try {
+    const key = await getVaultKey()
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const encoded = new TextEncoder().encode(JSON.stringify(list))
+    const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded)
+    localStorage.setItem(PROVS_VAULT_KEY, JSON.stringify({ iv: toB64(iv), ct: toB64(new Uint8Array(ctBuf)) }))
+  } catch {
+    // Keep in memory for this session if Web Crypto / IndexedDB is unavailable
+  }
 }
 
 export function loadStandaloneHistory(): Msg[] {
@@ -182,7 +265,13 @@ export function loadStandaloneHistory(): Msg[] {
 }
 
 function saveStandaloneHistory(msgs: Msg[]) {
-  localStorage.setItem(HIST_KEY, JSON.stringify(msgs.slice(-80)))
+  const clean = msgs.slice(-80).map((m) => ({
+    type: m.type === 'user' ? 'user' : 'reply',
+    text: String(m.text || ''),
+    t: Number(m.t || 0),
+    ...(m.model ? { model: String(m.model) } : {}),
+  }))
+  localStorage.setItem(HIST_KEY, JSON.stringify(clean))
 }
 
 function isFreeModel(kind: string, modelId: string): boolean {
@@ -237,7 +326,7 @@ export async function testStandaloneProvider(p: StandaloneProvider): Promise<{ o
     const idx = list.findIndex((x) => x.id === p.id)
     if (idx >= 0) {
       list[idx] = { ...list[idx], models, tested: Math.floor(Date.now() / 1000) }
-      saveStandaloneProviders(list)
+      await saveStandaloneProviders(list)
     }
     return { ok: true, models, ms: Math.round(performance.now() - t0) }
   } catch (e: any) {
@@ -246,12 +335,13 @@ export async function testStandaloneProvider(p: StandaloneProvider): Promise<{ o
 }
 
 export async function addStandaloneProvider(kind: string, apiKey: string): Promise<{ ok: boolean; id: string; models: string[]; error?: string }> {
+  await initStandaloneVault()
   const preset = STANDALONE_PRESETS[kind]
   if (!preset) throw new Error('Unknown provider')
   const list = loadStandaloneProviders()
   const existing = list.find((x) => x.kind === kind)
   const p: StandaloneProvider = {
-    id: existing?.id || Math.random().toString(16).slice(2, 10),
+    id: existing?.id || secureId(),
     kind,
     name: preset.name,
     base_url: preset.base_url.replace(/\/+$/, ''),
@@ -260,7 +350,7 @@ export async function addStandaloneProvider(kind: string, apiKey: string): Promi
     enabled: true,
   }
   const next = [...list.filter((x) => x.id !== p.id), p]
-  saveStandaloneProviders(next)
+  await saveStandaloneProviders(next)
   const test = await testStandaloneProvider(p)
   if (test.ok && test.models.length && !localStorage.getItem(MODEL_KEY)) {
     const preferred = test.models.find((m) => isFreeModel(kind, m)) || test.models[0]
@@ -381,6 +471,7 @@ function providersPayload() {
 }
 
 export async function standaloneApi<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
+  await initStandaloneVault()
   const method = (opts.method || 'GET').toUpperCase()
   const body = typeof opts.body === 'string' && opts.body ? JSON.parse(opts.body) : {}
   const st = useStore.getState()
@@ -429,7 +520,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   if (path === '/api/providers' && method === 'GET') return providersPayload() as T
   if (path === '/api/providers' && method === 'POST') {
     const list = loadStandaloneProviders()
-    const pid = body.id || Math.random().toString(16).slice(2, 10)
+    const pid = body.id || secureId()
     const old = list.find((x) => x.id === pid)
     const kind = body.kind || old?.kind || 'openai'
     const preset = STANDALONE_PRESETS[kind]
@@ -442,13 +533,13 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       models: old?.models || [],
       enabled: true,
     }
-    saveStandaloneProviders([...list.filter((x) => x.id !== pid), p])
+    await saveStandaloneProviders([...list.filter((x) => x.id !== pid), p])
     const test = await testStandaloneProvider(p)
     return { ...providersPayload(), id: pid, test } as T
   }
   if (path.startsWith('/api/providers/') && method === 'DELETE') {
     const pid = path.split('/')[3]
-    saveStandaloneProviders(loadStandaloneProviders().filter((x) => x.id !== pid))
+    await saveStandaloneProviders(loadStandaloneProviders().filter((x) => x.id !== pid))
     return providersPayload() as T
   }
   if (path.startsWith('/api/providers/') && path.endsWith('/test')) {

@@ -366,6 +366,11 @@ export function connectLive(): () => void {
 /** Public site content (brand, headline, photo...), changed live by the admin. */
 export async function loadSite(conn?: Conn) {
   try {
+    const c = conn || useStore.getState().conn
+    if (isStandaloneConn(c)) {
+      useStore.getState().set({ site: DEFAULT_SITE })
+      return
+    }
     const s = await api<Site>('/api/site', {}, conn)
     localStorage.setItem('site', JSON.stringify(s))
     useStore.getState().set({ site: s })
