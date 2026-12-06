@@ -17,7 +17,7 @@ from .bn_text import normalize
 from .config import ROOT, path
 
 log = logging.getLogger("assistant.mouth")
-ONLINE_TTS_TIMEOUT = 4.0
+ONLINE_TTS_TIMEOUT = 3.0
 ONLINE_COOLDOWN = 300.0
 BN_CHARS = re.compile(r"[ঀ-৿]")
 LATIN = re.compile(r"[A-Za-z]")

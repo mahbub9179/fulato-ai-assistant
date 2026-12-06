@@ -160,6 +160,8 @@ class BrainLatencyTests(unittest.TestCase):
             b.warm_up()
             warm_kw = b.client.chat.call_args.kwargs
             self.assertEqual(warm_kw["options"]["num_ctx"], brain.CHAT_CTX)
+            self.assertEqual(warm_kw["messages"][0]["content"], sys_prompt)
+            self.assertEqual(warm_kw["tools"], b._tools(False))
 
             b.client.chat.reset_mock()
             b.client.chat.return_value = SimpleNamespace(
@@ -224,6 +226,23 @@ class ListenerLatencyTests(unittest.TestCase):
         self.assertEqual((text, lang), ("হ্যালো কেমন আছো", "bn"))
         # Auto pass + Bangla model pass + English pass (3 total; skips redundant main/bn)
         self.assertEqual(calls, [("MAIN", None), ("BN", "bn"), ("MAIN", "en")])
+
+    def test_quick_listen_skips_english_pass_for_confident_bangla(self):
+        ln = self._make_listener()
+        calls: list[tuple] = []
+
+        def fake_run(model, audio, lang):
+            calls.append((model, lang))
+            if lang is None:
+                ln._last_lang = "bn"
+                ln._last_prob = 0.95
+                return "হ্যালো", -0.4, 0.05
+            return "হ্যালো বন্ধু", -0.2, 0.05
+
+        with mock.patch.object(ln, "_run", side_effect=fake_run):
+            text, lang = ln.quick_listen(b"audio")
+        self.assertEqual((text, lang), ("হ্যালো বন্ধু", "bn"))
+        self.assertEqual(calls, [("MAIN", None), ("BN", "bn")])
 
 
 if __name__ == "__main__":

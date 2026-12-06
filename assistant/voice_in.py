@@ -154,6 +154,14 @@ class Listener:
         if auto != "bn" and sure >= 0.75 and auto_lp > -0.7 and auto_text:
             log.info("heard lang=%s (whisper guess %s %.2f) %r", auto, auto, sure, auto_text[:60])
             return ("" if auto_nsp > 0.7 else auto_text), auto
+        if auto == "bn" and sure >= 0.75:
+            if self.bangla:
+                bn_text, bn_lp, bn_nsp = self._run(self.bangla, audio, "bn")
+                if bn_text and BN_CHARS.search(bn_text) and bn_lp >= auto_lp - 0.35:
+                    log.info("heard lang=bn (whisper guess %s %.2f) %r", auto, sure, bn_text[:60])
+                    return ("" if bn_nsp > 0.7 else bn_text), "bn"
+            log.info("heard lang=bn (whisper guess %s %.2f) %r", auto, sure, auto_text[:60])
+            return ("" if auto_nsp > 0.7 else auto_text), "bn"
 
         best = None
         tried = {}

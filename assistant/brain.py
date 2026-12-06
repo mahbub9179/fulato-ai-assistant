@@ -187,8 +187,9 @@ class Brain:
                 {"role": "user", "content": task}]
         return self._loop(msgs, self._agent_model(a), online=True, rounds=12)
 
-    def warm_up(self) -> None:
-        self.client.chat(model=self.model, messages=[{"role": "user", "content": "hi"}], think=False,
+    def warm_up(self, online: bool = False) -> None:
+        msgs = [{"role": "system", "content": self.system_prompt(online)}, {"role": "user", "content": "hi"}]
+        self.client.chat(model=self.model, messages=msgs, tools=self._tools(online), think=False,
                          keep_alive="30m", options={"num_ctx": CHAT_CTX, "num_predict": 1})
 
     def system_prompt(self, online: bool = False) -> str:
