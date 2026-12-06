@@ -1,0 +1,133 @@
+# AGENTS.md: how to work on FULATO
+
+This file is for every AI coding agent working on this repository (Claude Code, Google Antigravity, others).
+Two agents work on FULATO in turns. **Read this whole file before you change anything**, and update the
+"Work log" and "Open work" sections before you finish your session. That is how the next agent knows what is
+done, so nothing is built twice and nothing is lost.
+
+## 1. What FULATO is
+
+FULATO, "Your Private AI Workspace. One Assistant. Every Workflow." Public repo:
+https://github.com/mahbub9179/fulato-ai-assistant (MIT).
+
+- **Engine:** Python, FastAPI, `assistant/` (about 32 modules). It serves the API and the web UI on port **8765**.
+  Main files: `server.py` (routes, auth middleware, WebSocket `Hub`), `accounts.py` (users, sessions, roles,
+  sign-up), `tools.py` (assistant tools, per-account tool lists), `providers.py` (AI providers and keys, sealed with
+  DPAPI), `workspace.py` (six workspaces and exporters), `knowledge.py` (RAG), `tasks.py` (Autopilot agent),
+  `planner.py` (reminders and schedules), `mcp_client.py`, `studio.py` and `video.py` (Video Studio),
+  `voice_in.py` and `voice_out.py` (speech, all languages and voices), `devices.py` (phone pairing).
+- **UI:** React + TypeScript + Vite in `app/src/`. Desktop app: Electron (`app/electron/`). Android app:
+  Capacitor (`app/android/`, origin `http://localhost`).
+- **Website:** `website/` (static).
+- **Docs:** `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `SUPPORT.md`,
+  `THIRD_PARTY_NOTICES.md`, audits in `docs/`.
+- **Not in git** (local only, never commit): `data/` (user data, accounts, keys, tester credentials),
+  `logs/`, `models/`, `vendor/`, `tools/`, `release/`, `.venv/`.
+
+## 2. Rules (from the owner; do not break them)
+
+1. **Check before you build.** Search the code and read the work log first. Do not redo finished work.
+2. Never rebuild FULATO from scratch, never remove a working feature, never redesign the UI without a reason.
+3. **Branch and pull request for every change.** `main` is protected by a ruleset: a PR and a passing
+   `tests` check are required. No force pushes, no deleting branches, no history rewrites.
+4. Only report what you tested. Use PASSED / FAILED / PARTIALLY PASSED / NOT RUN / BLOCKED. No fake results,
+   no fake scores, stars, contributors or commits.
+5. Never print, commit or send API keys, passwords, tokens, or the owner's private details. Test credentials are in
+   `data/tester_brief.md` and `data/tester_prompt.txt`: read them only if a test needs them, never repeat them.
+6. Never delete or reset user data in `data/`. Back up before any migration.
+7. **Language:** all UI text, docs, commits and PRs are in **English**. FULATO supports **all languages and voices**:
+   never write "Bangla" or "Bangla + English" in public docs or the UI, never limit languages in code.
+8. No AI credit or attribution lines in commits or PRs (the owner's rule).
+9. Commit identity: `mahbub9179 <mahbub9179@users.noreply.github.com>`.
+10. Use the project's virtual environment `.venv`, never the global Python. Ask the owner before installing new tools.
+11. Public sign-up stays **closed** until the owner opens it in Admin.
+
+## 3. How to run and test
+
+```powershell
+# unit tests (124 tests, about 10 s); must pass before any PR
+$env:PYTHONPATH="."; .venv\Scripts\python -m unittest discover -s tests -p "test_*.py"
+# UI build and type check
+cd app; npm ci; npm run build
+# npm advisories (one known moderate: glob 7 inside electron-winstaller, unused)
+npm audit
+```
+
+- **Restart the engine** after changing Python code: stop the process `.venv\Scripts\python.exe -m assistant --app`
+  (kill its tree), the desktop app starts it again; wait for `assistant.core: Ready` in `logs/assistant.log`.
+- Live tests that need a running engine: `tests/live_security.py`, `tests/live_features.py`
+  (`live_security.py` still expects open sign-up, which is now closed: known, not yet updated).
+- Fuzz test: `fuzz/fuzz_parsers.py` (atheris, Linux only). It runs in CI (`.github/workflows/fuzz.yml`).
+- Git pushes from this PC can hang on the Git Credential Manager "Select an account" window: ask the owner
+  to pick the account. The `gh` CLI is not installed; PRs are opened in the browser.
+
+## 4. CI on GitHub
+
+- `build-apps.yml`: tests (Windows), Android APK, Windows EXE; on a `v*` tag it publishes a release with
+  `FULATO.exe`, `FULATO.apk`, `SHA256SUMS.txt` and a signed SLSA provenance `FULATO.intoto.jsonl` (Sigstore).
+- `codeql.yml` (Python, JavaScript/TypeScript), `scorecard.yml` (OpenSSF Scorecard), `fuzz.yml` (atheris).
+- `.github/dependabot.yml`: npm in `/app` and GitHub Actions, weekly.
+- All actions are pinned by commit SHA; tokens are least privilege. Keep it that way.
+- Repo settings already on: Dependabot alerts and security updates, secret scanning with push protection,
+  private vulnerability reporting, branch ruleset on `main`.
+
+## 5. Work log (newest last; add your own entry at the end)
+
+| Date | Agent | What was done (PR) | Evidence |
+|---|---|---|---|
+| 2026-12-05 | Claude | FULATO 1.0 published: voice assistant for Windows and Android, README (English, all languages) | releases v1.0.0 to v1.0.2 (v1.0.0/1 builds failed, kept; v1.0.2 good) |
+| 2026-12-05 | Claude | Phase 0 audit `docs/AUDIT-2026-12-05.md` (findings F1 to F11, upgrade status) | report |
+| 2026-12-05 | Claude | Studio export events only to the project owner; members limited to 10 API-key checks a minute (PR #1) | tests in `test_isolation.py` |
+| 2026-12-05 | Claude | Sign-up closed by default; CORS only for the phone app; CodeQL, Scorecard, Dependabot; actions pinned; SECURITY, CONTRIBUTING, CODE_OF_CONDUCT, CHANGELOG, SUPPORT (PR #1) | CI green; live CORS and sign-up checks |
+| 2026-12-05 | Claude | Live check: 3 accounts at once over WebSocket, 24/24; same-browser sign-out and sign-in shows no earlier chat | live test |
+| 2026-12-05 | Claude | Video Studio media private per account (own upload folder, no PC paths for members, media ids checked, projects accept only own media); npm advisories fixed with overrides; signed releases (PR #7) | `StudioMedia` tests; real routes run as admin + 2 members |
+| 2026-12-05 | Claude | Branch protection on `main` (now a ruleset); Dependabot PRs #2 and #3 merged; v1.1.0 released (PR #8) | release assets checked: checksums match, provenance names both files |
+| 2026-12-05 | Claude | Fuzz test (atheris); it found and we fixed: Word export broken by control characters, slow export of broken HTML (now linear via html.parser), ids with trailing newline (PR #9) | `tests/test_exporters.py`; CI fuzz 133 s, no crash |
+| 2026-12-05 | Claude | OpenSSF Scorecard 5.2 → **7.0** (real runs). Vulnerabilities 10, Fuzzing 10, Signed-Releases 5, Branch-Protection 3 | api.scorecard.dev, commit f463746 |
+
+## 6. Verified state (2026-12-06)
+
+- `main` = `f463746`. Tags v1.0.0, v1.0.1, v1.0.2, v1.1.0. 124 unit tests pass.
+- **Account isolation (P0):** chat, streaming, history, memory, API keys, model lists, video jobs and Studio
+  media are per account; customers get no PC tools (`tools.CUSTOMER` allowlist). Tested in `tests/test_isolation.py`
+  and `tests/test_security_models.py`, plus live checks above.
+- **API keys:** sealed with Windows DPAPI per account, never returned raw. Windows only (no Keychain,
+  Secret Service or Android Keystore yet).
+- **Scorecard 7.0/10.** Remaining zeros need real people or time: Code-Review (a second reviewer approving PRs),
+  Contributors (people from other organisations), Maintained (repo older than 90 days), CII badge (owner must
+  register on bestpractices.dev with his own login). Packaging is -1 (not applicable).
+- **Criticality Score:** not calculated yet (needs the official Go tool and a GitHub token). Expected well under 0.40
+  for a new single-maintainer repo; only real adoption can raise it.
+- **Code scanning:** about 69 open CodeQL alerts, mostly "information exposure through an exception"
+  (`fail(str(e))` in `server.py`), admin-only path handling (by design), and a few in `Workspace.tsx`. Two admin-path
+  alerts (#49, #50) were dismissed as mitigated with a written reason.
+
+## 7. Open work (pick from the top; mark what you take in the work log)
+
+**Needs the owner** (do not try to bypass):
+- Real Android phone test (APK never installed on a physical device yet).
+- Android release keystore (APK is still a debug build) and its password as a GitHub secret.
+- Windows code signing certificate (EXE is unsigned; never tell users to bypass SmartScreen).
+- GitHub token for the Criticality Score tool; owner login for the CII badge.
+
+**Engineering, not started:**
+1. TLS for the Wi-Fi link between phone and PC (audit F2).
+2. Per-workspace audit of all six workspaces + responsive check at 320, 360, 390, 430, 768, 1024, 1280, 1366,
+   1440, 1768, 1920 px.
+3. CodeQL triage: generic error messages instead of `str(e)` for unexpected exceptions; `Workspace.tsx` sanitising.
+4. `pip-audit` (Python dependency scan) in CI; SBOM and automated license scan.
+5. Update `tests/live_security.py` for closed sign-up.
+6. Cross-platform key storage (keyring) beside DPAPI, with safe migration.
+7. Upgrades still missing or partial (see audit section 4): code sandbox (code runs as the Windows user with approval),
+   desktop overlay, multi-model comparison, voice barge-in, Autopilot retry and per-step timeouts, automation run
+   history, privacy centre data export and backup, auto-update.
+8. Capacitor 9 Dependabot PRs #4, #5, #6 are open: a major upgrade that needs an Android project migration and a
+   phone test. Do not merge blindly.
+9. `config/assistant.json` still has the old name "MAHBUB"; the product name is FULATO (change carefully, it is
+   used as the wake name).
+
+## 8. Before you end a session
+
+1. Tests pass; your branch is pushed and has a PR (or is merged after green CI).
+2. Add one row to the work log (date, agent, what, PR, evidence) and update "Verified state" and "Open work".
+3. If you stopped half-way, write exactly what is left and on which branch.
