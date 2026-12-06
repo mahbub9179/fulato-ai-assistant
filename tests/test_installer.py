@@ -49,6 +49,23 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("parsed.protocol !== 'https:'", js)
         self.assertIn('"Install-Assistant.bat" --no-pause', js)
 
+    def test_tauri_v2_shell_config_and_loopback_capability(self):
+        import json
+
+        conf = json.loads((ROOT / "app" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+        self.assertEqual(conf["productName"], "FULATO")
+        self.assertEqual(conf["identifier"], "io.github.offlineassistant")
+
+        cap = json.loads((ROOT / "app" / "src-tauri" / "capabilities" / "default.json").read_text(encoding="utf-8"))
+        urls = cap.get("remote", {}).get("urls", [])
+        self.assertTrue(urls, "Tauri remote capability must allow loopback 127.0.0.1:8765")
+        for u in urls:
+            self.assertTrue(u.startswith("http://127.0.0.1:8765"), f"Non-loopback Tauri capability URL: {u}")
+
+        rs = (ROOT / "app" / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
+        for sym in ("win_minimize", "win_maximize", "win_close", "win_drag", "DESKTOP_BRIDGE_SCRIPT", "start_backend_supervisor"):
+            self.assertIn(sym, rs)
+
 
 if __name__ == "__main__":
     unittest.main()

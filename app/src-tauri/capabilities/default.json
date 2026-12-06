@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Allow local FULATO UI on loopback 127.0.0.1:8765 to invoke window controls",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:8765/*", "http://127.0.0.1:8765"]
+  },
+  "permissions": [
+    "core:default"
+  ]
+}
