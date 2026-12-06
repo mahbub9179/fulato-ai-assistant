@@ -24,3 +24,5 @@ jobs:
         with:
           inputs: setup/requirements-lock.txt
           no-deps: true
+          # Only look the pinned versions up; do not install them (several are Windows-only).
+          internal-be-careful-extra-flags: --disable-pip
