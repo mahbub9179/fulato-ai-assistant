@@ -34,6 +34,8 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
             });
+            OtaUpdater.applySavedIfNewer(this, this.bridge);
+            OtaUpdater.checkAndApplyInBackground(this, this.bridge);
         }
     }
 }

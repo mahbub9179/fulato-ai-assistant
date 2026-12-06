@@ -112,7 +112,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
               {tab === t.id && <span className="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-[#5b9dff]" />}</button>
           ))}
         </div>
-        <div className="flex-1 overflow-y-auto scroll-thin p-4 sm:p-5 pb-0 sm:pb-0">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-thin p-4 sm:p-5 pb-0 sm:pb-0">
           {tab === 'general' && <><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} /></>}
           {tab === 'skills' && <Skills say={say} />}
           {tab === 'agents' && <Agents say={say} />}
@@ -925,22 +925,24 @@ function Apis({ say }: { say: (t: string) => void }) {
         <p className="text-[11px] text-slate-500">The assistant always works on its own, offline. An online model gives better, more accurate answers.
           Press <b>Get key</b> to open the provider's key page, create a key there, then press <b>Add key</b> and paste it. Your keys are private to your account: nobody else can see or use them.</p>
         {!f ? (<>
-          <div className="grid gap-3">
+          <div className="grid gap-3 min-w-0">
             {([['free', 'Free API', 'Free tier, no card needed for most'], ['paid', 'Paid API', 'Pay for what you use']] as const).map(([tier, title, sub]) => (
-              <div key={tier} className={`rounded-xl p-3 ring-1 ${tier === 'free' ? 'ring-emerald-400/30 bg-emerald-400/[0.04]' : 'ring-amber-300/30 bg-amber-300/[0.04]'}`}>
-                <div className="flex items-baseline gap-2"><span className={`text-sm font-semibold ${tier === 'free' ? 'text-emerald-200' : 'text-amber-200'}`}>{title}</span>
+              <div key={tier} className={`min-w-0 overflow-hidden rounded-xl p-3 ring-1 ${tier === 'free' ? 'ring-emerald-400/30 bg-emerald-400/[0.04]' : 'ring-amber-300/30 bg-amber-300/[0.04]'}`}>
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5"><span className={`text-sm font-semibold ${tier === 'free' ? 'text-emerald-200' : 'text-amber-200'}`}>{title}</span>
                   <span className="text-[11px] text-slate-500">{sub}</span></div>
-                <div className="mt-2 grid gap-1.5">
+                <div className="mt-2 grid gap-1.5 min-w-0">
                   {Object.entries(d.presets).filter(([, p]) => p.tier === tier).map(([k, p]) => {
                     const added = d.providers.some((x) => x.kind === k)
                     return (
-                      <div key={k} className="flex items-center gap-2 rounded-lg bg-black/20 px-3 py-2.5">
+                      <div key={k} className="min-w-0 flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg bg-black/20 px-3 py-2.5">
                         <div className="min-w-0 flex-1">
-                          <div className="text-[13.5px] font-medium text-slate-100 truncate flex items-center gap-1.5">{p.name}{added && <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-300 font-normal"><Check size={12} />Added</span>}</div>
-                          {p.note && <div className="text-[12px] text-slate-500 truncate">{p.note}</div>}
+                          <div className="text-[13.5px] font-medium text-slate-100 flex items-center gap-1.5 min-w-0"><span className="truncate">{p.name}</span>{added && <span className="shrink-0 inline-flex items-center gap-0.5 text-[11px] text-emerald-300 font-normal"><Check size={12} />Added</span>}</div>
+                          {p.note && <div className="text-[12px] text-slate-500 line-clamp-2 sm:truncate">{p.note}</div>}
                         </div>
-                        {p.key_url && <a className="btn !h-8 !px-2.5 text-xs" href={p.key_url} target="_blank" rel="noreferrer" title={`Open ${p.name} key page`}><ExternalLink size={12} />Get key</a>}
-                        <button className="btn btn-primary !h-8 !px-2.5 text-xs" onClick={() => pick(k)}><KeyRound size={12} />Add key</button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {p.key_url && <a className="btn flex-1 sm:flex-none justify-center !h-8 !px-2.5 text-xs whitespace-nowrap" href={p.key_url} target="_blank" rel="noreferrer" title={`Open ${p.name} key page`}><ExternalLink size={12} />Get key</a>}
+                          <button className="btn btn-primary flex-1 sm:flex-none justify-center !h-8 !px-2.5 text-xs whitespace-nowrap" onClick={() => pick(k)}><KeyRound size={12} />Add key</button>
+                        </div>
                       </div>
                     )
                   })}
@@ -1073,8 +1075,10 @@ function TasksTab({ say }: { say: (t: string) => void }) {
     return shown.toLocaleString('en-US', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
   }
   const KIND: Record<string, string> = { remind: 'Reminder', alarm: 'Alarm', task: 'Task' }
-  const upcoming = d.items.filter((i) => i.status === 'waiting')
-  const past = d.items.filter((i) => i.status === hist).slice(0, 30)
+  const allItems = Array.isArray(d.items) ? d.items : []
+  const allNotes = Array.isArray(d.notes) ? d.notes : []
+  const upcoming = allItems.filter((i) => i.status === 'waiting')
+  const past = allItems.filter((i) => i.status === hist).slice(0, 30)
   const row = (i: Item) => (
     <div key={i.id} className={`flex items-center gap-3 text-sm py-1.5 ${i.status !== 'waiting' ? 'opacity-60' : ''}`}>
       <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/5 text-slate-300 w-16 text-center shrink-0">{KIND[i.kind] || i.kind}</span>
@@ -1083,7 +1087,7 @@ function TasksTab({ say }: { say: (t: string) => void }) {
       {i.status === 'waiting' && <button className="p-1.5 text-slate-400 hover:text-rose-300" title="Cancel" aria-label="Cancel" onClick={() => act(i.id, () => api(`/api/schedule/${i.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>}
     </div>
   )
-  const tg = d.telegram
+  const tg = d.telegram || { ready: false, chats: [], default: '' }
   return (
     <div className="space-y-6">
       <Section title="Add a reminder, alarm or task">
@@ -1114,18 +1118,18 @@ function TasksTab({ say }: { say: (t: string) => void }) {
         <div className="grid grid-cols-2 gap-1.5">
           {([['done', 'Completed'], ['cancelled', 'Cancelled']] as const).map(([k, l]) => (
             <button key={k} onClick={() => setHist(k)} className={`hud-btn !h-8 text-xs justify-center ${hist === k ? 'ok' : ''}`}>
-              {l} ({d.items.filter((i) => i.status === k).length})</button>
+              {l} ({allItems.filter((i) => i.status === k).length})</button>
           ))}
         </div>
         {!past.length && <p className="text-sm text-slate-500">{hist === 'done' ? 'Nothing completed yet.' : 'Nothing cancelled.'}</p>}
         {past.map(row)}
       </Section>
-      {<><Section title={`Notes (${d.notes.length})`}>
+      {<><Section title={`Notes (${allNotes.length})`}>
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); note.trim() && act('note', () => post('/api/notes', { text: note })).then(() => setNote('')) }}>
           <input className="field flex-1" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Write a note… (or say “note this: …”)" />
           <button className="btn" disabled={!note.trim() || !!busy}><Plus size={15} /></button>
         </form>
-        {d.notes.map((n) => (
+        {allNotes.map((n) => (
           <div key={n.id} className="flex items-start gap-2 text-sm py-1">
             <div dir="auto" className="bn flex-1 text-slate-200 whitespace-pre-wrap break-words">{n.text}<div className="text-[10px] text-slate-500">{fmt(n.t)}</div></div>
             <button className="p-1.5 text-slate-400 hover:text-rose-300" onClick={() => act(n.id, () => api(`/api/notes/${n.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>

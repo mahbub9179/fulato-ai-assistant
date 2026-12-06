@@ -147,13 +147,15 @@ export default function ConnectScreen() {
                   </div>
                   <div className="grid gap-1.5">
                     {Object.entries(STANDALONE_PRESETS).filter(([, p]) => p.tier === tier).map(([k, p]) => (
-                      <div key={k} className="flex items-center gap-2 rounded-lg bg-black/25 px-2.5 py-2">
+                      <div key={k} className="min-w-0 flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg bg-black/25 px-2.5 py-2">
                         <div className="min-w-0 flex-1">
                           <div className="text-[13px] font-medium text-slate-100 truncate">{p.name}</div>
-                          <div className="text-[11px] text-slate-400 truncate">{p.note}</div>
+                          <div className="text-[11px] text-slate-400 line-clamp-2 sm:truncate">{p.note}</div>
                         </div>
-                        <a className="btn !h-7 !px-2 text-[11px] shrink-0" href={p.key_url} target="_blank" rel="noreferrer"><ExternalLink size={11} />Get key</a>
-                        <button type="button" className="btn btn-primary !h-7 !px-2 text-[11px] shrink-0" onClick={() => { setPicked(k); setApiKey(''); setErr('') }}>Add key</button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <a className="btn flex-1 sm:flex-none justify-center !h-7 !px-2 text-[11px] whitespace-nowrap" href={p.key_url} target="_blank" rel="noreferrer"><ExternalLink size={11} />Get key</a>
+                          <button type="button" className="btn btn-primary flex-1 sm:flex-none justify-center !h-7 !px-2 text-[11px] whitespace-nowrap" onClick={() => { setPicked(k); setApiKey(''); setErr('') }}>Add key</button>
+                        </div>
                       </div>
                     ))}
                   </div>

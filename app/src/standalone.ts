@@ -685,8 +685,11 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     st.set({ msgs: [] })
     return { ok: true } as T
   }
-  if (path.startsWith('/api/schedules') || path.startsWith('/api/skills') || path.startsWith('/api/agents') || path.startsWith('/api/tasks')) {
-    return { items: [], skills: [], agents: [], tasks: [] } as T
+  if (path === '/api/schedule' && method === 'GET') {
+    return { items: [], notes: [], telegram: { ready: false, chats: [], default: '' } } as T
+  }
+  if (path.startsWith('/api/schedule') || path.startsWith('/api/notes') || path.startsWith('/api/skills') || path.startsWith('/api/agents') || path.startsWith('/api/tasks')) {
+    return { ok: true, items: [], notes: [], skills: [], agents: [], tasks: [], telegram: { ready: false, chats: [], default: '' } } as T
   }
   return { ok: true } as T
 }
