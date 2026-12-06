@@ -12,10 +12,10 @@ from unittest import mock
 
 try:
     import numpy  # noqa: F401
+    from assistant import brain, tools, voice_in, voice_out
 except ImportError:
-    sys.modules.setdefault("numpy", types.ModuleType("numpy"))
-
-from assistant import brain, tools, voice_in, voice_out
+    with mock.patch.dict(sys.modules, {"numpy": types.ModuleType("numpy")}):
+        from assistant import brain, tools, voice_in, voice_out
 
 
 def _speaker_cfg(online_voices: bool = True) -> dict:
