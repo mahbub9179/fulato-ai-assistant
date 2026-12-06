@@ -63,9 +63,22 @@ GB, MB = 1024 ** 3, 1024 ** 2
 NO_WINDOW = 0x08000000          # CREATE_NO_WINDOW
 DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 
-UV = shutil.which("uv") or "uv"
-NPM = shutil.which("npm.cmd") or shutil.which("npm") or "npm.cmd"
-GIT = shutil.which("git") or "git"
+def _find_tool(name: str, extra_dirs: list[Path]) -> str:
+    hit = shutil.which(name)
+    if hit:
+        return hit
+    exe = name if name.lower().endswith((".exe", ".cmd")) else f"{name}.exe"
+    for d in extra_dirs:
+        cand = d / exe
+        if cand.is_file():
+            return str(cand)
+    return name
+
+
+UV = _find_tool("uv", [Path.home() / ".local" / "bin", LOCALAPPDATA / "Programs" / "uv"])
+NPM = _find_tool("npm.cmd", [Path("C:/Program Files/nodejs")])
+GIT = _find_tool("git", [Path("C:/Program Files/Git/cmd"), Path("C:/Program Files (x86)/Git/cmd")])
+NODE = _find_tool("node", [Path("C:/Program Files/nodejs")])
 
 STOP = threading.Event()
 _log_lock = threading.Lock()
@@ -98,9 +111,9 @@ PIP_GROUPS = {
     "pip-agent": (
         "Agent brain link: Ollama client, MCP, local server", 40,
         ["ollama", "mcp", "fastapi", "uvicorn[standard]", "websockets", "httpx", "pydantic",
-         "apscheduler", "dateparser", "python-dotenv", "pyyaml", "rich", "psutil", "requests"],
+         "apscheduler", "dateparser", "python-dotenv", "pyyaml", "rich", "psutil", "requests", "cryptography"],
         "import ollama, mcp, fastapi, uvicorn, websockets, httpx, pydantic, apscheduler, "
-        "dateparser, dotenv, yaml, rich, psutil, requests",
+        "dateparser, dotenv, yaml, rich, psutil, requests, cryptography",
     ),
     "pip-pc": (
         "PC control: apps, windows, mouse, keyboard, volume", 30,
@@ -249,7 +262,7 @@ def build_tasks() -> list[Task]:
              args=[NPM, "install", "--save-dev", "--no-audit", "--no-fund", *NPM_DEV], cwd=ROOT / "app",
              marker=ROOT / "app" / "node_modules" / "electron" / "package.json", prep="package_json"),
         Task("ui-electron", "Electron runtime download", "cmd", 110,
-             args=[shutil.which("node") or "node", ROOT / "app" / "node_modules" / "electron" / "install.js"],
+             args=[NODE, ROOT / "app" / "node_modules" / "electron" / "install.js"],
              cwd=ROOT / "app", marker=ROOT / "app" / "node_modules" / "electron" / "dist" / "electron.exe",
              needs=["ui-dev"]),  # npm 11+ blocks install scripts, so run Electron's download ourselves
         Task("ui-libs", "App design: React, Three.js 3D HUD, animation, fonts, icons", "cmd", 60,
@@ -262,6 +275,7 @@ def build_tasks() -> list[Task]:
         Task("ui-exe", "Build the desktop app: release\FULATO.exe", "cmd", 1,
              args=[NPM, "exec", "--", "electron-builder", "--win", "portable"], cwd=ROOT / "app",
              marker=ROOT / "release" / "FULATO.exe", needs=["ui-build", "ui-electron"]),
+        Task("shortcuts", "Desktop and Start Menu shortcuts", "shortcuts", 0, needs=["ui-exe"]),
     ]
     if pick["model"] in ("qwen3.5:9b", "qwen3.5:27b"):  # only PCs with room for a second 7.5 GB model
         T.append(Task("llm-alt", "AI brain (Bangla test): gemma4 12B", "ollama", 7470, model="gemma4:12b"))
@@ -466,6 +480,11 @@ def plan(t: Task) -> None:
             return skip(t, "already installed")
         elif marker_exists(t.kw.get("marker")):
             return skip(t, "already installed")
+    elif k == "shortcuts":
+        sm = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "FULATO.lnk"
+        dk = Path.home() / "Desktop" / "FULATO.lnk"
+        if sm.exists() and dk.exists():
+            return skip(t, "already created")
     t.status, t.note = "ready", ""
     if t.planned == 0 and k in ("copytree", "hf"):
         t.note = "copy from your PC (no download)"
@@ -650,6 +669,52 @@ def ollama_pull(t: Task, model: str) -> None:
     raise RuntimeError(f"could not download {model}")
 
 
+def create_shortcuts(root: Path = ROOT) -> list[Path]:
+    """Create Desktop and Start Menu shortcuts for FULATO."""
+    exe = root / "release" / "FULATO.exe"
+    target = exe if exe.exists() else (root / "Start-App.bat")
+    icon = root / "app" / "build" / "icon.ico"
+    t_esc = str(target).replace("'", "''")
+    w_esc = str(root).replace("'", "''")
+    i_esc = str(icon).replace("'", "''")
+    ps = (
+        "$wsh = New-Object -ComObject WScript.Shell; "
+        "$paths = @((Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\FULATO.lnk'), "
+        "(Join-Path ([Environment]::GetFolderPath('Desktop')) 'FULATO.lnk')); "
+        "foreach ($p in $paths) { "
+        "$dir = Split-Path $p -Parent; if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }; "
+        "$s = $wsh.CreateShortcut($p); "
+        f"$s.TargetPath = '{t_esc}'; $s.WorkingDirectory = '{w_esc}'; "
+        + (f"$s.IconLocation = '{i_esc}'; " if icon.exists() else "")
+        + "$s.Description = 'FULATO - Your Private AI Workspace'; $s.Save(); Write-Output $p }"
+    )
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                       timeout=30, creationflags=NO_WINDOW)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or "could not create Windows shortcuts")
+    return [Path(line.strip()) for line in r.stdout.splitlines() if line.strip()]
+
+
+def launch_app(root: Path = ROOT) -> bool:
+    """Launch the installed desktop app in the background."""
+    exe = root / "release" / "FULATO.exe"
+    bat = root / "Start-App.bat"
+    try:
+        if exe.exists():
+            subprocess.Popen([str(exe)], cwd=str(root), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=DETACHED, close_fds=True)
+            return True
+        if bat.exists():
+            subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(root), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=DETACHED, close_fds=True)
+            return True
+    except Exception as e:
+        log(f"could not auto-launch app: {e}")
+    return False
+
+
 def write_package_json() -> None:
     app = ROOT / "app"
     app.mkdir(parents=True, exist_ok=True)
@@ -720,6 +785,8 @@ def run(t: Task, by_id: dict[str, Task]) -> None:
         if t.kw.get("prep") == "package_json":
             write_package_json()
         run_cmd(t, t.kw["args"], t.kw.get("cwd"))
+    elif k == "shortcuts":
+        create_shortcuts(ROOT)
     t.done = t.planned
     t.note = "done" if t.planned else (t.note if t.note.startswith("copy") else "done")
 
@@ -875,6 +942,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan", action="store_true", help="only show what would be downloaded")
     ap.add_argument("--only", default="", help="comma-separated step ids to run")
+    ap.add_argument("--no-pause", action="store_true", help="exit without waiting for Enter")
+    ap.add_argument("--no-launch", action="store_true", help="do not auto-launch FULATO when finished")
     args = ap.parse_args()
 
     for d in (LOGS, STEP_LOGS, CACHE, WHEELS, MODELS):
@@ -994,7 +1063,10 @@ def main() -> int:
                       "Details: logs\\install.log and logs\\steps\\")
         return 1
     set_title(f"100%  {name} setup complete")
-    console.print(f"[bold green]All done![/] {fmt_size(done)} downloaded. {name} is ready to be built.")
+    if not args.only and not args.no_launch and launch_app(ROOT):
+        console.print(f"[bold green]All done![/] {fmt_size(done)} downloaded. FULATO is starting...")
+    else:
+        console.print(f"[bold green]All done![/] {fmt_size(done)} downloaded. {name} is ready.")
     return 0
 
 
