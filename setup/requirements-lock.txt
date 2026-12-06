@@ -28,7 +28,7 @@ ctranslate2==4.9.1
 dateparser==1.5.1
 ddgs==9.16.1
 decorator==5.3.2
-diffusers==0.29.0
+diffusers==0.38.0
 distlib==0.4.4
 dlinfo==2.0.0
 edge-tts==7.4.1
