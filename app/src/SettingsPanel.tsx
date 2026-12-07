@@ -7,10 +7,58 @@ import { APP_VERSION, applyPcUpdate, checkAppUpdate, UpdateInfo } from './update
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
-  name: string; pc_access: boolean; pc_access_locked: boolean; call_names: string[]; allow_commands: boolean; companion: boolean; companion_minutes: number; screen_helper: boolean; screen_minutes: number; user_title: string; mode: string; lan: boolean
+  name: string; pc_access: boolean; pc_access_locked: boolean; call_names: string[]; allow_commands: boolean; companion: boolean; companion_minutes: number; screen_helper: boolean; screen_minutes: number; user_title: string; reply_language?: string; mode: string; lan: boolean
   llm: string; en_voice: string; voice_rate: number; voice_gain: number; premium_voice: boolean; mic_on: boolean
   online: { llm?: string; voices?: boolean; bn_voice?: string; en_voice?: string }
   choices: { en_voices: string[]; online_voices: { bn: string[]; en: string[] }; models: string[]; api_models: ApiModel[] }
+}
+
+const REPLY_LANGUAGES: [string, string][] = [
+  ['auto', 'Auto (match my language)'],
+  ['English', 'English'],
+  ['Bengali', 'Bengali (বাংলা)'],
+  ['Arabic', 'Arabic (العربية)'],
+  ['Hindi', 'Hindi (हिन्दी)'],
+  ['Urdu', 'Urdu (اردو)'],
+  ['Spanish', 'Spanish (Español)'],
+  ['French', 'French (Français)'],
+  ['German', 'German (Deutsch)'],
+  ['Portuguese', 'Portuguese (Português)'],
+  ['Chinese', 'Chinese (中文)'],
+  ['Japanese', 'Japanese (日本語)'],
+  ['Korean', 'Korean (한국어)'],
+  ['Turkish', 'Turkish (Türkçe)'],
+  ['Indonesian', 'Indonesian (Bahasa Indonesia)'],
+  ['Russian', 'Russian (Русский)'],
+  ['Italian', 'Italian (Italiano)'],
+  ['Vietnamese', 'Vietnamese (Tiếng Việt)'],
+  ['Thai', 'Thai (ไทย)'],
+  ['Malay', 'Malay (Bahasa Melayu)'],
+]
+
+function ReplyLanguageCard({ value, onChange, say }: { value: string; onChange: (v: string) => void; say: (t: string) => void }) {
+  const [busy, setBusy] = useState(false)
+  const pick = async (lang: string) => {
+    onChange(lang)
+    setBusy(true)
+    try {
+      await post('/api/settings', { reply_language: lang })
+      say(lang === 'auto' ? 'Reply language: Auto' : `Reply language: ${lang}`)
+    } catch (e: any) {
+      say(String(e?.message || e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Section title="Reply language">
+      <Row label="Always reply in" hint="Choose Auto to match whatever language you use, or lock a single language so FULATO always answers in that language no matter what language you speak or type.">
+        <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
+          {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+        </select>
+      </Row>
+    </Section>
+  )
 }
 type Job = { running: boolean; step: string; done_mb: number; total_mb: number; error: string }
 type Skill = {
@@ -464,6 +512,7 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
     <div className="space-y-6">
       <MyPhoto />
       <MyName />
+      <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} />
       <SoftwareUpdateCard say={say} />
       <p className="text-[13px] text-slate-400 leading-relaxed rounded-xl bg-white/[0.03] ring-1 ring-white/[0.07] p-3.5">
         {isStandaloneConn(useStore.getState().conn)
@@ -477,6 +526,7 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
     <div className="space-y-6">
       <MyPhoto />
       <MyName />
+      <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} />
       {<Section title="AI brain">
         <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Mode">
           {([['auto', 'Auto', 'Online when there is internet'], ['online', 'Online', 'Always use the online model'], ['offline', 'Offline', 'Only this PC, no internet']] as const).map(([m, l, d]) => (

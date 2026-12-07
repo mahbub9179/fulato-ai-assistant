@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, Rocket, Bot, Clapperboard, Copy, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
+  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
   Maximize2, Minus, MonitorCog, MonitorSmartphone, Paperclip, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
   Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, Wifi, WifiOff, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
@@ -370,8 +370,8 @@ function useNav({ onOpen, onApps, onAdmin }: NavProps) {
   const items: [any, string, () => void, boolean?][] = [
     [MessageSquare, 'Chat', () => {}, true],
     ...(isAdmin ? [[LayoutGrid, 'Apps', onApps]] as [any, string, () => void][] : []),  // the owner's PC apps
+    [KeyRound, 'API Keys', () => onOpen('apis')],
     [Sparkles, 'Skills', () => onOpen('skills')], [Bot, 'Agents', () => onOpen('agents')],
-    ...(isAdmin ? [[Layers, 'Models', () => onOpen('apis')]] as [any, string, () => void][] : []),  // API keys: admin only
     ...(canVideo ? [[Clapperboard, 'Video Studio', () => useStore.getState().set({ studio: true })]] as [any, string, () => void][] : []),
     [Rocket, 'Autopilot', openAutopilot],
     [AlarmClock, 'Tasks', () => onOpen('tasks')],
@@ -432,19 +432,24 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
           <Logo size={24} /><span className="font-semibold tracking-[0.14em] text-white flex-1">{useStore.getState().site.brand}</span>
           <button className="p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onClose} aria-label="Close menu"><X size={18} /></button>
         </div>
-        <div className="flex-1 overflow-y-auto scroll-thin p-2.5 flex flex-col gap-1">
+        <div className="flex-1 overflow-y-auto scroll-thin p-2.5 flex flex-col gap-0.5">
+          <div className="px-3 pt-0.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-slate-500">Workspace</div>
           {items.map(([Icon, label, fn, active]) => (
             <button key={label} onClick={() => { onClose(); fn() }}
-              className={`flex items-center gap-3 min-h-11 rounded-xl px-3.5 text-[14.5px] text-left transition ${
-                active ? 'bg-gradient-to-r from-[#2f8cff] to-[#1f6fe5] text-white' : 'text-slate-200 hover:bg-white/5'}`}>
-              <Icon size={18} />{label}
+              className={`flex items-center gap-3 h-10 rounded-xl px-3 text-[14px] font-medium text-left transition ${
+                active ? 'bg-gradient-to-r from-[#287df0] to-[#1e64cf] text-white shadow-[0_6px_18px_-8px_rgba(40,125,240,0.8)]'
+                  : label === 'API Keys' ? 'text-sky-200 hover:bg-sky-400/10'
+                  : 'text-slate-200 hover:bg-white/[0.06]'}`}>
+              <Icon size={17} className={active ? 'text-white' : label === 'API Keys' ? 'text-sky-400' : 'text-slate-400'} />
+              <span className="flex-1 truncate">{label}</span>
+              {label === 'API Keys' && <span className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-sky-400/15 text-sky-300">Setup</span>}
             </button>
           ))}
-          <div className="mt-3 mb-1 px-3.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Tools</div>
+          <div className="mt-3 mb-1 px-3 pt-2.5 border-t border-white/[.06] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-slate-500">Tools</div>
           {MOBILE_TOOLS.map((t) => (
             <button key={t.id} onClick={() => { onClose(); openWorkspace(t.id) }}
-              className="flex items-center gap-3 min-h-10 rounded-xl px-3.5 text-[14px] text-slate-200 hover:bg-white/5 text-left transition">
-              <t.icon size={17} className={t.color} />
+              className="flex items-center gap-3 h-9 rounded-xl px-3 text-[13.5px] text-slate-200 hover:bg-white/[0.06] text-left transition">
+              <t.icon size={16} className={t.color} />
               <span className="truncate">{t.label}</span>
             </button>
           ))}
@@ -862,6 +867,15 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
                   </div>
                 ) : (
                   <div className="w-full max-w-full">
+                    {m.thumbs && m.thumbs.length > 0 && (
+                      <div className="flex gap-2 mb-2 flex-wrap">
+                        {m.thumbs.map((t, j) => (
+                          <a key={j} href={t} download={`fulato-image-${j + 1}.png`} className="block rounded-xl overflow-hidden border border-white/10">
+                            <img src={t} alt="Generated result" className="max-h-64 max-w-full object-contain" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
                     <div dir="auto" className="bn text-[15px] leading-[1.62] text-slate-100 whitespace-pre-wrap break-words select-text">
                       <Linked text={m.text} />
                     </div>

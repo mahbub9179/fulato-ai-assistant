@@ -217,6 +217,39 @@ FALLBACK_MODELS = {
 }
 
 
+NON_CHAT_HINTS = (
+    "antigravity", "embedding", "embed-", "aqa", "imagen", "veo", "tts", "whisper",
+    "audio", "realtime", "transcribe", "moderation", "rerank", "lyria", "bison",
+    "gecko", "learnlm", "robotics", "computer-use", "dall-e", "text-moderation",
+)
+PREFERRED_CHAT_PREFIXES = (
+    "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro",
+    "gpt-4o-mini", "gpt-4o", "gpt-4.1", "claude-sonnet-4", "claude-3-7-sonnet", "claude-3-5-sonnet",
+    "llama-3.3-70b", "deepseek-chat", "mistral-large", "sonar",
+)
+
+
+def _is_chat_model(model_id: str) -> bool:
+    low = model_id.lower()
+    return not any(h in low for h in NON_CHAT_HINTS)
+
+
+def _rank_models(models: list[str]) -> list[str]:
+    chat = [m for m in models if _is_chat_model(m)]
+    base = chat or models
+
+    def score(m: str) -> tuple[int, str]:
+        low = m.lower()
+        for idx, pref in enumerate(PREFERRED_CHAT_PREFIXES):
+            if low == pref or low.startswith(pref + "-") or low.endswith("/" + pref):
+                return (idx, low)
+        if "flash" in low and "gemini" in low and "image" not in low:
+            return (50, low)
+        return (100, low)
+
+    return sorted(base, key=score)
+
+
 def test_provider(pid: str) -> dict:
     """Check the key and fetch the model list (costs nothing)."""
     p = _get(pid)
@@ -232,7 +265,8 @@ def test_provider(pid: str) -> dict:
     else:
         data = r.json()
         items = data.get("data") if isinstance(data, dict) else data
-        models = sorted({str(m.get("id") or m.get("name", "")).removeprefix("models/") for m in (items or []) if isinstance(m, dict)} - {""})
+        raw = sorted({str(m.get("id") or m.get("name", "")).removeprefix("models/") for m in (items or []) if isinstance(m, dict)} - {""})
+        models = _rank_models(raw)
     d = _load()
     for x in d["providers"]:
         if x["id"] == pid:

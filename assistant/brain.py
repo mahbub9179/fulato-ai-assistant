@@ -231,8 +231,13 @@ class Brain:
             "call search_my_documents and answer from what it returns, naming the file and page.\n"
             + "- Reminders, alarms, notes and timed jobs (e.g. send a file to Telegram at 10 PM) use set_reminder, "
             "set_alarm, add_note and schedule_task; times are local.\n"
-            "- You speak every language. Answer in the language the user used, in its own script.\n"
-            "- Your words are spoken aloud: answer first, in 1-3 short, clear sentences, the way a real person talks "
+            + (
+                f"- IMPORTANT: Always reply strictly in {self.cfg.get('reply_language')}, in its own script, "
+                f"regardless of what language the user speaks or writes in.\n"
+                if (self.cfg.get("reply_language") or "auto").lower() != "auto"
+                else "- You speak every language. Answer in the language the user used, in its own script.\n"
+            )
+            + "- Your words are spoken aloud: answer first, in 1-3 short, clear sentences, the way a real person talks "
             "(natural rhythm, a touch of feeling: excitement, warmth, sympathy or humour as fits). "
             "No markdown, lists, emojis or symbols. Give more detail only when asked.\n"
             "- Use the tools to act on the PC. Pass app names, song names and search words in English or the "
