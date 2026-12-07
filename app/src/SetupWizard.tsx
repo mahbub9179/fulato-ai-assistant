@@ -55,7 +55,7 @@ function StatusChip({ status }: { status: PermissionStatus }) {
 export default function SetupWizard({ onClose, onOpenKeys }: { onClose: () => void; onOpenKeys: () => void }) {
   const { user, conn, online } = useStore()
   const standalone = isStandaloneConn(conn)
-  const { platform, items, refresh, requestMic, requestNotifications } = usePermissions()
+  const { platform, items, refresh, requestMic, requestNotifications, openSettings } = usePermissions()
 
   const [step, setStep] = useState(0)
   const [assistantName, setAssistantName] = useState('Mahbub')
@@ -299,10 +299,13 @@ export default function SetupWizard({ onClose, onOpenKeys }: { onClose: () => vo
                       </div>
                     </div>
                     {micPerm && (micPerm.status === 'settings_required' || micPerm.status === 'denied') && (
-                      <div className="rounded-lg bg-rose-500/10 border border-rose-400/25 p-3 text-[12px] text-rose-200 space-y-1">
+                      <div className="rounded-lg bg-rose-500/10 border border-rose-400/25 p-3 text-[12px] text-rose-200 space-y-1.5">
                         <div className="font-semibold flex items-center gap-1.5"><AlertCircle size={14} />Manual permission needed</div>
                         <p>{micPerm.recoveryInstructions}</p>
                         <p className="text-rose-300/80 font-mono text-[11px]">{micPerm.settingsDestination}</p>
+                        {platform === 'android' && (
+                          <button type="button" onClick={openSettings} className="btn !h-8 !px-3 text-[11.5px] mt-1">Open App Settings</button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -403,11 +406,16 @@ export default function SetupWizard({ onClose, onOpenKeys }: { onClose: () => vo
                       </div>
                     ))}
                   </div>
-                  {notifPerm && notifPerm.status === 'not_requested' && (
-                    <button type="button" onClick={requestNotifications} className="btn !h-9 text-xs">
-                      <Bell size={14} />Enable Notifications
-                    </button>
-                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {notifPerm && notifPerm.status !== 'granted' && (
+                      <button type="button" onClick={requestNotifications} className="btn btn-primary !h-9 text-xs">
+                        <Bell size={14} />Allow Notifications
+                      </button>
+                    )}
+                    {platform === 'android' && (
+                      <button type="button" onClick={openSettings} className="btn !h-9 text-xs">Open Android App Settings</button>
+                    )}
+                  </div>
                 </div>
               )}
 

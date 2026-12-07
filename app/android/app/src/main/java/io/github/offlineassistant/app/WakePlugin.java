@@ -2,7 +2,9 @@ package io.github.offlineassistant.app;
 
 import android.Manifest;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 
 import androidx.core.content.ContextCompat;
 
@@ -78,5 +80,41 @@ public class WakePlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("running", WakeService.running);
         call.resolve(r);
+    }
+
+    @PluginMethod
+    public void checkVoicePermissions(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("microphone", getPermissionState("microphone").toString());
+        r.put("notifications", Build.VERSION.SDK_INT >= 33
+                ? getPermissionState("notifications").toString()
+                : "granted");
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void requestVoicePermissions(PluginCall call) {
+        String[] aliases = Build.VERSION.SDK_INT >= 33
+                ? new String[] { "microphone", "notifications" }
+                : new String[] { "microphone" };
+        requestPermissionForAliases(aliases, call, "afterVoicePermissions");
+    }
+
+    @PermissionCallback
+    private void afterVoicePermissions(PluginCall call) {
+        checkVoicePermissions(call);
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getContext().getPackageName(), null));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not open settings: " + e.getMessage());
+        }
     }
 }

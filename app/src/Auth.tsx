@@ -3,7 +3,7 @@ import { Eye, EyeOff, Loader2, Mail } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, isNative, isStandaloneConn, loadSite, photoUrl, post, setSession, useStore } from './api'
 import { Logo } from './brand'
-import { cloudGoogleAuthUrl } from './cloudAuth'
+import { cloudGoogleAuthUrl, cloudResetPassword, cloudSignUp } from './cloudAuth'
 
 /** Sign in, or create an account (first name, last name, email, password). */
 export default function AuthScreen() {
@@ -19,7 +19,6 @@ export default function AuthScreen() {
 
   useEffect(() => { loadSite() }, [])
   useEffect(() => () => clearInterval(stopPoll.current), [])
-  useEffect(() => { if (!site.signup_open && mode === 'up') setMode('in') }, [site.signup_open])
 
   const up = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
 
@@ -30,6 +29,17 @@ export default function AuthScreen() {
     if (mode === 'up' && f.password.length < 8) return setErr('Password must be at least 8 characters.')
     setBusy('form')
     try {
+      if (mode === 'up' && !isStandaloneConn(conn) && !site.signup_open) {
+        const res = await cloudSignUp(f.first.trim(), f.last.trim(), f.email.trim().toLowerCase(), f.password)
+        if (res.session) {
+          const r = await post('/api/auth/login', { email: f.email.trim().toLowerCase(), password: f.password })
+          setSession(r.session, r.user)
+        } else {
+          setInfo('Account created! Check your email inbox for the confirmation link from noreply@fulato.com, then sign in.')
+          setMode('in')
+        }
+        return
+      }
       const r = mode === 'in'
         ? await post('/api/auth/login', { email: f.email, password: f.password })
         : await post('/api/auth/signup', f)
@@ -52,8 +62,13 @@ export default function AuthScreen() {
     if (!f.email.trim()) return setErr('Enter your email address above first.')
     setBusy('forgot')
     try {
-      const r = await post('/api/auth/forgot', { email: f.email.trim() })
-      setInfo(r.message || 'Password reset link sent from noreply@fulato.com.')
+      if (isStandaloneConn(conn)) {
+        const r = await post('/api/auth/forgot', { email: f.email.trim() })
+        setInfo(r.message || 'Password reset link sent from noreply@fulato.com.')
+      } else {
+        await cloudResetPassword(f.email.trim())
+        setInfo('Password reset link sent from noreply@fulato.com. Check your inbox.')
+      }
     } catch (e: any) {
       setErr(String(e.message || e))
     } finally {
@@ -111,7 +126,7 @@ export default function AuthScreen() {
             <h2 className="text-2xl font-semibold text-white">{mode === 'in' ? 'Welcome back' : 'Create your account'}</h2>
             <p className="mt-1 text-sm text-slate-400">{mode === 'in' ? 'Sign in to continue.' : 'It takes less than a minute.'}</p>
 
-            {isStandaloneConn(conn) && (
+            {providers.length === 0 && (
               <div className="mt-6 grid gap-2.5">
                 <a className="btn h-11 w-full justify-center" href={cloudGoogleAuthUrl()} target="_blank" rel="noreferrer">
                   <GoogleMark />Continue with Google
@@ -131,7 +146,7 @@ export default function AuthScreen() {
               </div>
             )}
 
-            <form onSubmit={submit} className={`${providers.length || isStandaloneConn(conn) ? '' : 'mt-6'} grid gap-3`}>
+            <form onSubmit={submit} className="grid gap-3">
               {mode === 'up' && (
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="First name"><input className="field" autoComplete="given-name" required maxLength={40} value={f.first} onChange={up('first')} /></Field>
@@ -158,23 +173,17 @@ export default function AuthScreen() {
               </button>
             </form>
 
-            {site.signup_open && (
-              <p className="mt-5 text-sm text-slate-400 text-center">
-                {mode === 'in' ? 'New here? ' : 'Already have an account? '}
-                <button className="text-[#4aa8ff] hover:underline" onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setErr('') }}>
-                  {mode === 'in' ? 'Create an account' : 'Sign in'}
-                </button>
-              </p>
-            )}
+            <p className="mt-5 text-sm text-slate-400 text-center">
+              {mode === 'in' ? 'New here? ' : 'Already have an account? '}
+              <button className="text-[#4aa8ff] hover:underline" onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setErr(''); setInfo('') }}>
+                {mode === 'in' ? 'Create an account' : 'Sign in'}
+              </button>
+            </p>
             {mode === 'in' && (
               <p className="mt-3 text-[12px] text-slate-500 text-center">
-                {isStandaloneConn(conn) ? (
-                  <button type="button" className="text-[#4aa8ff] hover:underline" disabled={!!busy} onClick={forgotPassword}>
-                    {busy === 'forgot' ? 'Sending reset link…' : 'Forgot password? Send reset email'}
-                  </button>
-                ) : (
-                  'Forgot your password? Ask the admin to set a new one.'
-                )}
+                <button type="button" className="text-[#4aa8ff] hover:underline" disabled={!!busy} onClick={forgotPassword}>
+                  {busy === 'forgot' ? 'Sending reset link…' : 'Forgot password? Send reset email'}
+                </button>
               </p>
             )}
             {isStandaloneConn(conn) && (
