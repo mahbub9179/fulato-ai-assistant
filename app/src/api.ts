@@ -384,13 +384,27 @@ export function connectLive(): () => void {
 export async function loadSite(conn?: Conn) {
   try {
     const c = conn || useStore.getState().conn
-    if (isStandaloneConn(c)) {
+    if (!c || isStandaloneConn(c)) {
       useStore.getState().set({ site: { ...DEFAULT_SITE, signup_open: true } })
       return
     }
-    const s = await api<Site>('/api/site', {}, conn)
-    localStorage.setItem('site', JSON.stringify(s))
-    useStore.getState().set({ site: s })
+    const r = await fetch(c.base + '/api/site')
+    if (!r.ok) return
+    const s = (await r.json()) as Site
+    const cached: Partial<Site> = {
+      brand: String(s.brand || DEFAULT_SITE.brand),
+      headline: String(s.headline || DEFAULT_SITE.headline),
+      subline: String(s.subline || DEFAULT_SITE.subline),
+      tagline: String(s.tagline || DEFAULT_SITE.tagline),
+      owner_name: String(s.owner_name || DEFAULT_SITE.owner_name),
+      owner_role: String(s.owner_role || DEFAULT_SITE.owner_role),
+      photo_v: Number(s.photo_v || 0),
+      announcement: String(s.announcement || ''),
+      signup_open: Boolean(s.signup_open),
+      video_for_members: Boolean(s.video_for_members),
+    }
+    localStorage.setItem('site', JSON.stringify(cached))
+    useStore.getState().set({ site: { ...DEFAULT_SITE, ...s } })
   } catch {}
 }
 export const photoUrl = (s: Site, c: Conn | null) =>
