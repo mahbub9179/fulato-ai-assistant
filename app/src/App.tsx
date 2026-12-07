@@ -979,6 +979,7 @@ function Composer({ big = false }: { big?: boolean }) {
   const [text, setText] = useState('')
   const [pics, setPics] = useState<string[]>([])
   const [rec, setRec] = useState<MediaRecorder | null>(null)
+  const [speechRec, setSpeechRec] = useState<any>(null)
   const [busy, setBusy] = useState(false)
   const [drag, setDrag] = useState(false)
   const [toolsOpen, setToolsOpen] = useState(false)
@@ -1038,7 +1039,46 @@ function Composer({ big = false }: { big?: boolean }) {
   }
   const mic = async () => {
     if (listening) { set({ listenUntil: 0 }); return }
+    if (speechRec) {
+      try { speechRec.stop() } catch {}
+      setSpeechRec(null)
+      return
+    }
     if (rec) { rec.stop(); return }
+    if (standalone) {
+      const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+      if (!SR) {
+        return toast('Voice input is not supported in this WebView. Use keyboard voice input.', false)
+      }
+      try {
+        const sr = new SR()
+        sr.continuous = false
+        sr.interimResults = true
+        sr.lang = navigator.language || 'en-US'
+        const baseText = text.trim()
+        sr.onresult = (ev: any) => {
+          let transcript = ''
+          for (let i = 0; i < ev.results.length; i++) transcript += ev.results[i][0]?.transcript || ''
+          setText((baseText ? baseText + ' ' : '') + transcript.trim())
+        }
+        sr.onerror = (ev: any) => {
+          setSpeechRec(null)
+          if (ev?.error && ev.error !== 'no-speech' && ev.error !== 'aborted') {
+            toast(`Voice input error: ${ev.error}`, false)
+          }
+        }
+        sr.onend = () => {
+          setSpeechRec(null)
+          setTimeout(() => inputRef.current?.focus(), 30)
+        }
+        sr.start()
+        setSpeechRec(sr)
+        toast('Listening… speak now')
+      } catch (e: any) {
+        toast(String(e?.message || 'Could not start voice input'), false)
+      }
+      return
+    }
     let stream: MediaStream
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
@@ -1071,7 +1111,7 @@ function Composer({ big = false }: { big?: boolean }) {
   }
 
   const speaking = state === 'speaking'
-  const active = rec || listening
+  const active = rec || speechRec || listening
   const h = big ? 'h-11 w-11' : 'h-9 w-9'
   return (
     <div className={`rounded-2xl ${drag ? 'bg-[#2f8cff]/10' : ''}`}
@@ -1126,18 +1166,16 @@ function Composer({ big = false }: { big?: boolean }) {
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files) } }} />
         <ModelPicker compact={!big} />
-        {!standalone && (
-          <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec}
-            title={rec ? 'Stop: your words go into the box' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec ? 'Stop recording' : 'Speak to type'}
-            className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
-              rec ? 'bg-rose-500/25 text-rose-100' : listening ? 'bg-emerald-400/20 text-emerald-200' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
-            {active && [0, 0.6].map((d) => (
-              <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec ? 'border-rose-400' : 'border-emerald-300'}`}
-                animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
-            ))}
-            {rec ? <MicOff size={18} /> : <Mic size={18} />}
-          </motion.button>
-        )}
+        <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec && !speechRec}
+          title={rec || speechRec ? 'Stop listening' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec || speechRec ? 'Stop recording' : 'Speak to type'}
+          className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
+            rec || speechRec ? 'bg-rose-500/25 text-rose-100' : listening ? 'bg-emerald-400/20 text-emerald-200' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
+          {active && [0, 0.6].map((d) => (
+            <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec || speechRec ? 'border-rose-400' : 'border-emerald-300'}`}
+              animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
+          ))}
+          {rec || speechRec ? <MicOff size={17} /> : <Mic size={17} />}
+        </motion.button>
         {speaking ? (
           <button className={`${h} shrink-0 rounded-full grid place-items-center btn-primary`} onClick={() => post('/api/stop', {})} title="Stop speaking"><Square size={15} /></button>
         ) : (

@@ -41,6 +41,7 @@ type PermStore = {
   refresh: () => Promise<PermissionRecord[]>
   requestMic: () => Promise<PermissionStatus>
   requestNotifications: () => Promise<PermissionStatus>
+  openSettings: () => Promise<void>
 }
 
 function buildDefaults(platform: PlatformKind): PermissionRecord[] {
@@ -150,6 +151,13 @@ function probeNotifications(): PermissionStatus {
   return 'not_requested'
 }
 
+function mapAndroidState(raw?: string): PermissionStatus {
+  const s = (raw || '').toLowerCase()
+  if (s === 'granted') return 'granted'
+  if (s === 'denied') return 'settings_required'
+  return 'not_requested'
+}
+
 export const usePermissions = create<PermStore>((set, get) => ({
   platform: detectPlatform(),
   items: buildDefaults(detectPlatform()),
@@ -159,10 +167,15 @@ export const usePermissions = create<PermStore>((set, get) => ({
     set({ checking: true })
     const platform = detectPlatform()
     const now = Date.now()
-    const micStatus = await probeMicrophone()
-    const notifStatus = probeNotifications()
+    let micStatus = await probeMicrophone()
+    let notifStatus = probeNotifications()
     let bgStatus: PermissionStatus = platform === 'windows' ? 'granted' : 'not_requested'
     if (platform === 'android') {
+      try {
+        const p = await Wake.checkVoicePermissions()
+        if (p?.microphone) micStatus = mapAndroidState(p.microphone)
+        if (p?.notifications) notifStatus = mapAndroidState(p.notifications)
+      } catch {}
       try {
         const w = await Wake.status()
         bgStatus = w?.running ? 'granted' : 'not_requested'
@@ -181,6 +194,13 @@ export const usePermissions = create<PermStore>((set, get) => ({
   },
 
   requestMic: async () => {
+    if (detectPlatform() === 'android') {
+      try {
+        const p = await Wake.requestVoicePermissions()
+        await get().refresh()
+        return mapAndroidState(p?.microphone)
+      } catch {}
+    }
     if (!navigator.mediaDevices?.getUserMedia) return 'not_supported'
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -198,6 +218,13 @@ export const usePermissions = create<PermStore>((set, get) => ({
   },
 
   requestNotifications: async () => {
+    if (detectPlatform() === 'android') {
+      try {
+        const p = await Wake.requestVoicePermissions()
+        await get().refresh()
+        return mapAndroidState(p?.notifications)
+      } catch {}
+    }
     if (typeof Notification === 'undefined') return 'not_supported'
     try {
       const r = await Notification.requestPermission()
@@ -208,6 +235,12 @@ export const usePermissions = create<PermStore>((set, get) => ({
       return status
     } catch {
       return 'error'
+    }
+  },
+
+  openSettings: async () => {
+    if (detectPlatform() === 'android') {
+      try { await Wake.openAppSettings() } catch {}
     }
   },
 }))
