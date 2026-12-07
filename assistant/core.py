@@ -338,6 +338,7 @@ class Assistant:
     def settings(self) -> dict:
         c = self.cfg
         return {"name": c["name"], "wake_words": c.get("wake_words", []), "user_title": c.get("user_title", ""),
+                "reply_language": c.get("reply_language", "auto"),
                 "languages": c.get("languages", []), "mode": c.get("mode", "auto"), "lan": c.get("lan", False),
                 "pc_access": c.get("pc_access", True), "allow_commands": c.get("allow_commands", False), "companion": c.get("companion", False), "companion_minutes": c.get("companion_minutes", 60), "screen_helper": c.get("screen_helper", False), "screen_minutes": c.get("screen_minutes", 8), "name_locked": True, "pc_access_locked": c.get("pc_access_locked", False), "call_names": c.get("call_names", []), "mic_on": c.get("mic_on", True), "voice_rate": c.get("voice_rate", 8), "voice_gain": c.get("voice_gain", 100), "premium_voice": c.get("premium_voice", False),
                 "llm": c["llm"].get("main"), "online": c.get("online", {}),
@@ -359,6 +360,9 @@ class Assistant:
                 c[k] = bool(new[k])
         if "user_title" in new:
             c["user_title"] = str(new["user_title"] or "").strip()[:40]
+        if "reply_language" in new:
+            lang = str(new["reply_language"] or "auto").strip()[:40]
+            c["reply_language"] = lang or "auto"
         if new.get("mode") in ("auto", "online", "offline"):
             c["mode"] = new["mode"]
         for k, lo, hi in (("voice_rate", -20, 40), ("voice_gain", 50, 200), ("companion_minutes", 10, 240),

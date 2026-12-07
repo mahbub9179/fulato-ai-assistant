@@ -170,6 +170,7 @@ type VaultData = {
   providers: StandaloneProvider[]
   history: Msg[]
   defaultModel: string
+  replyLanguage?: string
   accounts: StandaloneAccount[]
   activeSession: string
   activeUserId: string
@@ -190,7 +191,7 @@ async function hashPassword(password: string, saltB64: string): Promise<string> 
 }
 
 function emptyVault(): VaultData {
-  return { providers: [], history: [], defaultModel: '', accounts: [], activeSession: '', activeUserId: '', cloudSession: null }
+  return { providers: [], history: [], defaultModel: '', replyLanguage: 'auto', accounts: [], activeSession: '', activeUserId: '', cloudSession: null }
 }
 
 function secureId(): string {
@@ -330,6 +331,56 @@ async function setDefaultModel(model: string): Promise<void> {
   await persistVault()
 }
 
+const NON_CHAT_HINTS = [
+  'antigravity', 'embedding', 'embed-', 'aqa', 'imagen', 'veo', 'tts', 'whisper',
+  'audio', 'realtime', 'transcribe', 'moderation', 'rerank', 'lyria', 'bison',
+  'gecko', 'learnlm', 'robotics', 'computer-use', 'dall-e', 'text-moderation',
+]
+
+const PREFERRED_CHAT_MODELS = [
+  'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro',
+  'gpt-4o-mini', 'gpt-4o', 'gpt-4.1',
+  'claude-sonnet-4', 'claude-3-7-sonnet', 'claude-3-5-sonnet',
+  'llama-3.3-70b-versatile', 'llama-3.3-70b', 'deepseek-chat', 'mistral-large-latest', 'sonar',
+]
+
+function isChatModel(modelId: string): boolean {
+  const low = modelId.toLowerCase()
+  return !NON_CHAT_HINTS.some((h) => low.includes(h))
+}
+
+function rankChatModels(models: string[]): string[] {
+  const filtered = models.filter(isChatModel)
+  const list = filtered.length ? filtered : models
+  const score = (m: string): number => {
+    const low = m.toLowerCase()
+    for (let i = 0; i < PREFERRED_CHAT_MODELS.length; i++) {
+      const pref = PREFERRED_CHAT_MODELS[i]
+      if (low === pref || low.startsWith(pref + '-') || low.endsWith('/' + pref)) return i
+    }
+    if (low.includes('gemini') && low.includes('flash') && !low.includes('image')) return 40
+    if (low.includes('gemini') && low.includes('pro') && !low.includes('image')) return 50
+    return 100
+  }
+  return [...list].sort((a, b) => score(a) - score(b) || a.localeCompare(b))
+}
+
+function getReplyLanguage(): string {
+  return (_vault?.replyLanguage || 'auto').trim() || 'auto'
+}
+
+async function setReplyLanguage(lang: string): Promise<void> {
+  _vault ??= emptyVault()
+  _vault.replyLanguage = (lang || 'auto').trim() || 'auto'
+  await persistVault()
+}
+
+function languageInstruction(): string {
+  const lang = getReplyLanguage()
+  if (!lang || lang === 'auto') return 'Reply in the same language the user writes in.'
+  return `IMPORTANT: You MUST reply strictly in ${lang}, regardless of what language the user writes or speaks in.`
+}
+
 function isFreeModel(kind: string, modelId: string): boolean {
   if (kind === 'openrouter') return modelId.toLowerCase().includes(':free')
   return STANDALONE_PRESETS[kind]?.tier === 'free'
@@ -376,7 +427,7 @@ export async function testStandaloneProvider(p: StandaloneProvider): Promise<{ o
         const id = String(it?.id || it?.name || '').replace(/^models\//, '').trim()
         if (id) set.add(id)
       }
-      models = [...set].sort().slice(0, 400)
+      models = rankChatModels([...set]).slice(0, 400)
     }
     const list = loadStandaloneProviders()
     const idx = list.findIndex((x) => x.id === p.id)
@@ -409,7 +460,8 @@ export async function addStandaloneProvider(kind: string, apiKey: string): Promi
   await saveStandaloneProviders(next)
   const test = await testStandaloneProvider(p)
   if (test.ok && test.models.length && !getDefaultModel()) {
-    const preferred = test.models.find((m) => isFreeModel(kind, m)) || test.models[0]
+    const ranked = rankChatModels(test.models)
+    const preferred = ranked.find((m) => isFreeModel(kind, m)) || ranked[0] || test.models[0]
     await setDefaultModel(`api:${p.id}/${preferred}`)
   }
   return { ok: test.ok, id: p.id, models: test.models, error: test.error }
@@ -419,7 +471,7 @@ function allStandaloneModels() {
   const out: any[] = []
   for (const p of loadStandaloneProviders()) {
     if (!p.enabled) continue
-    for (const m of p.models) {
+    for (const m of rankChatModels(p.models)) {
       const free = isFreeModel(p.kind, m)
       out.push({
         value: `api:${p.id}/${m}`,
@@ -436,19 +488,26 @@ function allStandaloneModels() {
   return out
 }
 
-function resolveModel(requested?: string): { provider: StandaloneProvider; model: string; full: string } {
+function resolveModel(requested?: string): { provider: StandaloneProvider; model: string; full: string; candidates: string[] } {
   const provs = loadStandaloneProviders().filter((p) => p.enabled && p.models.length)
   if (!provs.length) throw new Error('No API key configured. Open Settings -> API Keys to add one.')
-  const chosen = requested && requested !== 'auto' ? requested : (getDefaultModel() || `api:${provs[0].id}/${provs[0].models[0]}`)
-  if (chosen.startsWith('api:')) {
+  const explicit = requested && requested !== 'auto'
+  const chosen = explicit ? requested : getDefaultModel()
+  if (chosen && chosen.startsWith('api:')) {
     const rest = chosen.slice(4)
     const slash = rest.indexOf('/')
     const pid = rest.slice(0, slash)
     const name = rest.slice(slash + 1)
     const p = provs.find((x) => x.id === pid)
-    if (p) return { provider: p, model: name, full: chosen }
+    if (p && (explicit || isChatModel(name))) {
+      const ranked = rankChatModels(p.models)
+      return { provider: p, model: name, full: chosen, candidates: explicit ? [name] : [name, ...ranked.filter((x) => x !== name)].slice(0, 4) }
+    }
   }
-  return { provider: provs[0], model: provs[0].models[0], full: `api:${provs[0].id}/${provs[0].models[0]}` }
+  const p0 = provs[0]
+  const ranked = rankChatModels(p0.models)
+  const best = ranked[0] || p0.models[0]
+  return { provider: p0, model: best, full: `api:${p0.id}/${best}`, candidates: ranked.slice(0, 4) }
 }
 
 function stripDataUrl(raw: string): { mime: string; b64: string } {
@@ -457,15 +516,74 @@ function stripDataUrl(raw: string): { mime: string; b64: string } {
   return { mime: 'image/jpeg', b64: raw }
 }
 
+const IMAGE_EDIT_RE = /\b(edit|change|remove|replace|add|make|turn|convert|transform|restyle|retouch|generate|create|draw)\b.*(image|photo|picture|pic|background|style|cartoon|anime|portrait|poster|logo)|ছবি.*(এডিট|বানা|তৈরি|চেঞ্জ|রিমুভ|ব্যাকগ্রাউন্ড)/i
+
+async function tryGeminiImageEdit(p: StandaloneProvider, text: string, images: string[]): Promise<{ text: string; images: string[] } | null> {
+  if (p.kind !== 'gemini' || !p.api_key) return null
+  if (!IMAGE_EDIT_RE.test(text || '')) return null
+  const imgModels = ['gemini-2.0-flash-exp-image-generation', 'gemini-2.5-flash-image-preview']
+  const parts: any[] = [{ text: `${text}\n\n(${languageInstruction()})` }]
+  for (const raw of images.filter(Boolean)) {
+    const { mime, b64 } = stripDataUrl(raw)
+    parts.push({ inlineData: { mimeType: mime, data: b64 } })
+  }
+  for (const m of imgModels) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(p.api_key)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+        }),
+      })
+      if (!r.ok) continue
+      const j = await r.json()
+      const candParts = j?.candidates?.[0]?.content?.parts || []
+      const outTexts: string[] = []
+      const outImgs: string[] = []
+      for (const cp of candParts) {
+        if (cp.text) outTexts.push(String(cp.text))
+        if (cp.inlineData?.data) {
+          outImgs.push(`data:${cp.inlineData.mimeType || 'image/png'};base64,${cp.inlineData.data}`)
+        }
+      }
+      if (outImgs.length) return { text: outTexts.join('\n').trim() || 'Here is your edited image:', images: outImgs }
+    } catch {}
+  }
+  return null
+}
+
+async function tryProviderImageGen(p: StandaloneProvider, text: string, images: string[]): Promise<{ text: string; images: string[] } | null> {
+  if (!IMAGE_EDIT_RE.test(text || '') || !p.api_key) return null
+  if (p.kind === 'gemini') return tryGeminiImageEdit(p, text, images)
+  if (p.kind === 'openai' && !images.length) {
+    try {
+      const r = await fetch(`${p.base_url}/images/generations`, {
+        method: 'POST',
+        headers: headersFor(p),
+        body: JSON.stringify({ model: 'gpt-image-1', prompt: text, size: '1024x1024', response_format: 'b64_json' }),
+      })
+      if (r.ok) {
+        const j = await r.json()
+        const b64 = j?.data?.[0]?.b64_json
+        if (b64) return { text: 'Here is your generated image:', images: [`data:image/png;base64,${b64}`] }
+      }
+    } catch {}
+  }
+  return null
+}
+
 async function callProviderChat(
   p: StandaloneProvider,
   model: string,
   history: Msg[],
   text: string,
   images: string[],
-  systemPrompt = 'You are FULATO, a helpful, concise private AI assistant. Reply in the same language the user writes in.',
+  systemPrompt?: string,
   signal?: AbortSignal,
 ): Promise<string> {
+  const effectiveSystem = `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'} ${languageInstruction()}`
   const recent = history.slice(-16)
   const normImages = images.filter(Boolean).map(stripDataUrl)
   if (p.kind === 'anthropic') {
@@ -489,7 +607,7 @@ async function callProviderChat(
       signal,
       body: JSON.stringify({
         model,
-        system: systemPrompt,
+        system: effectiveSystem,
         messages,
         max_tokens: 2048,
       }),
@@ -500,7 +618,7 @@ async function callProviderChat(
   }
 
   const messages: any[] = [
-    { role: 'system', content: systemPrompt },
+    { role: 'system', content: effectiveSystem },
     ...recent.map((m) => ({ role: m.type === 'user' ? 'user' : 'assistant', content: m.text })),
   ]
   if (normImages.length) {
@@ -712,9 +830,13 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   }
   if (path === '/api/memory') return { items: [] } as T
   if (path === '/api/settings') {
+    if (method === 'POST' && typeof body.reply_language === 'string') {
+      await setReplyLanguage(body.reply_language)
+    }
     return {
       name: 'FULATO', pc_access: false, pc_access_locked: false, call_names: [], allow_commands: false,
       companion: false, companion_minutes: 0, screen_helper: false, screen_minutes: 0, user_title: '',
+      reply_language: getReplyLanguage(),
       mode: 'online', lan: false, llm: '', en_voice: '', voice_rate: 1, voice_gain: 1,
       premium_voice: false, mic_on: false, online: { llm: getDefaultModel() },
       choices: { en_voices: [], online_voices: { bn: [], en: [] }, models: [], api_models: allStandaloneModels() },
@@ -765,9 +887,23 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       selection ? `Selected text:\n${selection.slice(0, 6000)}` : '',
       prompt,
     ].filter(Boolean)
-    const { provider, model } = resolveModel(body.model)
-    const replyText = await callProviderChat(provider, model, [], parts.join('\n\n'), imgs, WS_PROMPTS[kind] || WS_PROMPTS.write, opts.signal || undefined)
-    return { text: replyText, model, ms: Math.round(performance.now() - t0) } as T
+    const { provider, candidates } = resolveModel(body.model)
+    let replyText = ''
+    let usedModel = candidates[0]
+    let lastErr: any = null
+    for (const m of candidates) {
+      try {
+        replyText = await callProviderChat(provider, m, [], parts.join('\n\n'), imgs, WS_PROMPTS[kind] || WS_PROMPTS.write, opts.signal || undefined)
+        usedModel = m
+        lastErr = null
+        break
+      } catch (err: any) {
+        lastErr = err
+        if (!/400|404|not enabled|not supported|not found/i.test(String(err?.message || ''))) break
+      }
+    }
+    if (lastErr) throw lastErr
+    return { text: replyText, model: usedModel, ms: Math.round(performance.now() - t0) } as T
   }
   if (path.startsWith('/api/ws/docs')) {
     const url = new URL('http://local' + path)
@@ -943,9 +1079,32 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     const afterUser = [...hist, userMsg]
     await saveStandaloneHistory(afterUser)
     try {
-      const { provider, model } = resolveModel(body.model)
-      const replyText = await callProviderChat(provider, model, hist, text, images)
-      const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model }
+      const { provider, candidates } = resolveModel(body.model)
+      const imgRes = await tryProviderImageGen(provider, text, images)
+      if (imgRes) {
+        const replyMsg: Msg = { type: 'reply', text: imgRes.text, t: Date.now() / 1000, model: 'gemini-image', thumbs: imgRes.images }
+        st.add(replyMsg)
+        await saveStandaloneHistory([...afterUser, replyMsg])
+        st.set({ state: 'idle', status: 'Ready (API Mode)' })
+        return { ok: true, reply: imgRes.text } as T
+      }
+      let replyText = ''
+      let usedModel = candidates[0]
+      let lastErr: any = null
+      for (const m of candidates) {
+        try {
+          replyText = await callProviderChat(provider, m, hist, text, images)
+          usedModel = m
+          lastErr = null
+          break
+        } catch (err: any) {
+          lastErr = err
+          const msg = String(err?.message || '')
+          if (!/400|404|not enabled|not supported|not found/i.test(msg)) break
+        }
+      }
+      if (lastErr) throw lastErr
+      const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: usedModel }
       st.add(replyMsg)
       await saveStandaloneHistory([...afterUser, replyMsg])
       st.set({ state: 'idle', status: 'Ready (API Mode)' })

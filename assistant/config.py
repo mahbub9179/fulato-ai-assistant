@@ -11,6 +11,7 @@ DEFAULTS = {
     "name": "Jarvis",
     "wake_words": [],
     "user_title": "",
+    "reply_language": "auto",
     "languages": ["bn", "en"],
     "server": {"host": "127.0.0.1", "port": 8765, "tls_port": 8766},
     "listen": {"vad_threshold": 0.5, "silence_ms": 1100, "max_seconds": 25, "follow_up_seconds": 12},
