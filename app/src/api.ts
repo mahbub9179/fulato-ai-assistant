@@ -10,7 +10,7 @@ export const Wake = registerPlugin<{
   status(): Promise<{ running: boolean }>
   checkVoicePermissions(): Promise<{ microphone: string; notifications: string }>
   requestVoicePermissions(): Promise<{ microphone: string; notifications: string }>
-  openAppSettings(): Promise<void>
+  openAppSettings(o?: { target?: string }): Promise<void>
 }>('Wake')
 
 /** Native SHA-256 TLS certificate pinning on Android. */

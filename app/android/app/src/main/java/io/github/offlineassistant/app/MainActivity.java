@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(WakePlugin.class); // hands-free wake word service
         registerPlugin(TlsPinPlugin.class); // SHA-256 certificate pinning for LAN TLS
+        registerPlugin(LocalModelsPlugin.class); // On-device hardware inspection & resumable model downloader
         super.onCreate(savedInstanceState);
 
         if (this.bridge != null) {

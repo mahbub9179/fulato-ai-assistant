@@ -1,9 +1,10 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, Bot, Check, Copy, Download, ExternalLink, Info, Lock, LogOut, Shield, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { AlarmClock, Bot, Check, Copy, Cpu, Download, ExternalLink, Info, Lock, LogOut, Shield, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useState } from 'react'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, UpdateInfo } from './updater'
+import LocalModelsPanel from './LocalModelsPanel'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -78,6 +79,7 @@ type Provs = { member?: boolean; presets: Record<string, { name: string; base_ur
 const TABS = [
   { id: 'general', label: 'General', icon: Settings2 },
   { id: 'apis', label: 'API Keys', icon: KeyRound },
+  { id: 'local', label: 'Local Models', icon: Cpu },
   { id: 'tasks', label: 'Tasks', icon: AlarmClock },
   { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'agents', label: 'Agents', icon: Bot },
@@ -170,6 +172,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
           {tab === 'skills' && <Skills say={say} />}
           {tab === 'agents' && <Agents say={say} />}
           {tab === 'apis' && <Apis say={say} />}
+          {tab === 'local' && <LocalModelsPanel say={say} />}
         {tab === 'tasks' && <TasksTab say={say} />}
         </div>
       </motion.div>

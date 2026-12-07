@@ -1,7 +1,7 @@
 /** Centralized Permission Manager for FULATO across Windows, Android, and Web.
  *  Tracks real platform permissions without looping OS dialogs or bypassing denials. */
 import { create } from 'zustand'
-import { desktop, isNative, Wake } from './api'
+import { desktop, isNative, isStandaloneConn, post, useStore, Wake } from './api'
 
 export type PermissionStatus =
   | 'not_requested'
@@ -41,7 +41,7 @@ type PermStore = {
   refresh: () => Promise<PermissionRecord[]>
   requestMic: () => Promise<PermissionStatus>
   requestNotifications: () => Promise<PermissionStatus>
-  openSettings: () => Promise<void>
+  openSettings: (target?: string) => Promise<void>
 }
 
 function buildDefaults(platform: PlatformKind): PermissionRecord[] {
@@ -238,9 +238,14 @@ export const usePermissions = create<PermStore>((set, get) => ({
     }
   },
 
-  openSettings: async () => {
-    if (detectPlatform() === 'android') {
-      try { await Wake.openAppSettings() } catch {}
+  openSettings: async (target = 'microphone') => {
+    const plat = detectPlatform()
+    if (plat === 'android') {
+      try { await Wake.openAppSettings({ target }) } catch {}
+      return
+    }
+    if (plat === 'windows' && !isStandaloneConn(useStore.getState().conn)) {
+      try { await post('/api/system/open-settings', { target }) } catch {}
     }
   },
 }))

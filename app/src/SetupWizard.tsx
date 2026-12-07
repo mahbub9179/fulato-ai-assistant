@@ -283,9 +283,12 @@ export default function SetupWizard({ onClose, onOpenKeys }: { onClose: () => vo
                     FULATO needs microphone access to recognize your wake phrase locally and understand your voice commands.
                   </p>
                   <div className="rounded-xl bg-white/[0.04] border border-white/10 p-4 space-y-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button type="button" onClick={startMicTest} className="btn btn-primary !h-9 text-xs">
                         <Mic size={14} />{micTesting ? 'Stop Mic Test' : 'Allow & Test Microphone'}
+                      </button>
+                      <button type="button" onClick={() => openSettings('microphone')} className="btn !h-9 text-xs">
+                        Open Microphone Settings
                       </button>
                       <button type="button" onClick={() => refresh()} className="btn !h-9 text-xs">Re-check</button>
                     </div>
@@ -298,14 +301,11 @@ export default function SetupWizard({ onClose, onOpenKeys }: { onClose: () => vo
                         <div className="h-full rounded-full bg-emerald-400 transition-all duration-75" style={{ width: `${micLevel}%` }} />
                       </div>
                     </div>
-                    {micPerm && (micPerm.status === 'settings_required' || micPerm.status === 'denied') && (
-                      <div className="rounded-lg bg-rose-500/10 border border-rose-400/25 p-3 text-[12px] text-rose-200 space-y-1.5">
-                        <div className="font-semibold flex items-center gap-1.5"><AlertCircle size={14} />Manual permission needed</div>
+                    {micPerm && micPerm.status !== 'granted' && (
+                      <div className="rounded-lg bg-amber-500/10 border border-amber-400/25 p-3 text-[12px] text-amber-100 space-y-1.5">
+                        <div className="font-semibold flex items-center gap-1.5"><AlertCircle size={14} />Microphone permission required to continue</div>
                         <p>{micPerm.recoveryInstructions}</p>
-                        <p className="text-rose-300/80 font-mono text-[11px]">{micPerm.settingsDestination}</p>
-                        {platform === 'android' && (
-                          <button type="button" onClick={openSettings} className="btn !h-8 !px-3 text-[11.5px] mt-1">Open App Settings</button>
-                        )}
+                        <p className="text-amber-200/80 font-mono text-[11px]">{micPerm.settingsDestination}</p>
                       </div>
                     )}
                   </div>
@@ -401,20 +401,26 @@ export default function SetupWizard({ onClose, onOpenKeys }: { onClose: () => vo
                             <span className="text-[10px] uppercase tracking-wider text-slate-500">{it.required ? 'Essential' : 'Optional'}</span>
                           </div>
                           <div className="text-[11.5px] text-slate-400 mt-0.5">{it.purpose}</div>
+                          {it.status !== 'granted' && (
+                            <div className="flex flex-wrap gap-1.5 mt-2">
+                              {it.id === 'microphone' && (
+                                <button type="button" onClick={() => requestMic()} className="btn btn-primary !h-7 !px-2.5 text-[11px]">Allow</button>
+                              )}
+                              {it.id === 'notifications' && (
+                                <button type="button" onClick={() => requestNotifications()} className="btn btn-primary !h-7 !px-2.5 text-[11px]">Allow</button>
+                              )}
+                              <button type="button" onClick={() => openSettings(it.id)} className="btn !h-7 !px-2.5 text-[11px]">
+                                Open Settings
+                              </button>
+                            </div>
+                          )}
                         </div>
                         <StatusChip status={it.status} />
                       </div>
                     ))}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {notifPerm && notifPerm.status !== 'granted' && (
-                      <button type="button" onClick={requestNotifications} className="btn btn-primary !h-9 text-xs">
-                        <Bell size={14} />Allow Notifications
-                      </button>
-                    )}
-                    {platform === 'android' && (
-                      <button type="button" onClick={openSettings} className="btn !h-9 text-xs">Open Android App Settings</button>
-                    )}
+                    <button type="button" onClick={() => refresh()} className="btn !h-8 text-xs">Re-check All Permissions</button>
                   </div>
                 </div>
               )}
@@ -472,7 +478,13 @@ export default function SetupWizard({ onClose, onOpenKeys }: { onClose: () => vo
           )}
           <div className="flex-1" />
           {step < totalSteps - 1 ? (
-            <button type="button" onClick={() => setStep((s) => Math.min(totalSteps - 1, s + 1))} className="btn btn-primary !h-9 px-4 text-xs">
+            <button
+              type="button"
+              disabled={step === 3 && micPerm?.status !== 'granted'}
+              title={step === 3 && micPerm?.status !== 'granted' ? 'Grant microphone access first to continue' : 'Continue'}
+              onClick={() => setStep((s) => Math.min(totalSteps - 1, s + 1))}
+              className="btn btn-primary !h-9 px-4 text-xs disabled:opacity-45 disabled:cursor-not-allowed"
+            >
               Continue<ChevronRight size={14} />
             </button>
           ) : (
