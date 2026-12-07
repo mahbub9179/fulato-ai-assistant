@@ -441,14 +441,9 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
             <Download size={13} />Update to v{info.latest_version}
           </button>
         )}
-        {info?.update_available && (isNative || standalone) && info.android_url && (
-          <a className="btn btn-primary !h-9 !px-3.5 text-xs" href={info.android_url} target="_blank" rel="noreferrer">
-            <Download size={13} />Download APK v{info.latest_version}
-          </a>
-        )}
-        {info?.update_available && !info.android_url && (isNative || standalone) && (
+        {info?.update_available && (isNative || standalone) && (
           <a className="btn btn-primary !h-9 !px-3.5 text-xs" href={info.release_url} target="_blank" rel="noreferrer">
-            <ExternalLink size={13} />Open v{info.latest_version} release
+            <ExternalLink size={13} />What&apos;s new in v{info.latest_version}
           </a>
         )}
       </div>

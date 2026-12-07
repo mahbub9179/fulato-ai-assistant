@@ -45,8 +45,23 @@ jobs:
       - run: (cd dist && zip -r ../web-bundle.zip .)
       - run: npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Build signed Google Play AAB (when keystore secret is configured)
+        if: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/fulato-upload.p12"
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/fulato-upload.p12"
+          cd android && ./gradlew bundleRelease
+          rm -f "$RUNNER_TEMP/fulato-upload.p12"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: FULATO-android, path: "app/android/app/build/outputs/apk/debug/*.apk\napp/web-bundle.zip" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+        with: { name: FULATO-play-aab, path: "app/android/app/build/outputs/bundle/release/*.aab" }
 
   windows:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
