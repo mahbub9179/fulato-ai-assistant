@@ -1,13 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, Rocket, Bot, Clapperboard, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
-  Maximize2, Minus, MonitorCog, MonitorSmartphone, Paperclip, PenLine, Play, Plug, Search, Send, Settings, SkipForward,
-  Sparkles, Square, Volume1, Volume2, VolumeX, Wifi, WifiOff, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
+  AlarmClock, Rocket, Bot, Clapperboard, Copy, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
+  Maximize2, Minus, MonitorCog, MonitorSmartphone, Paperclip, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
+  Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, Wifi, WifiOff, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
 import Scenery, { phaseOf } from './Scenery'
 import { useEffect, useRef, useState } from 'react'
-import { api, connectLive, desktop, isNative, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
+import { api, connectLive, desktop, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
 import { Logo, greeting } from './brand'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
@@ -151,10 +151,10 @@ export default function App() {
   return (
     <div className="h-full flex flex-col pt-safe pb-safe">
       <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} />
-      <div className="flex-1 min-h-0 flex gap-3 p-2.5 sm:p-3 lg:gap-4 lg:p-4">
+      <div className="flex-1 min-h-0 flex gap-3 p-0 md:p-3 lg:gap-4 lg:p-4">
         <Sidebar onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col gap-2.5 sm:gap-3 md:grid md:grid-cols-[minmax(0,1fr)_minmax(290px,38%)] lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
-          {wide ? <Home onApps={() => setApps(true)} onOpen={setPanel} /> : <PhoneHeader />}
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_minmax(290px,38%)] md:gap-3 lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
+          {wide && <Home onApps={() => setApps(true)} onOpen={setPanel} />}
           <Chat wide={wide} onApps={() => setApps(true)} />
         </main>
       </div>
@@ -295,9 +295,13 @@ function VideoNotice() {
 
 // ── title bar ────────────────────────────────────────────────────────────────
 function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () => void }) {
-  const { connected, online, mode, pcAccess, pcLocked, set } = useStore()
+  const { connected, online, mode, pcAccess, pcLocked, msgs, set } = useStore()
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const brand = useStore((s) => s.site.brand)
+  const newChat = async () => {
+    try { await post('/api/clear', {}) } catch {}
+    set({ msgs: [] })
+  }
   const togglePc = async () => {
     if (pcLocked) return toast('PC access is on permanently. It stays on until the app is uninstalled.')
     if (useStore.getState().user?.role !== 'admin') return toast('Only an admin can give PC access.', false)
@@ -310,18 +314,23 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
     try { await post('/api/settings', { mode: m }); const s = await api('/api/status'); set({ online: s.online }) } catch {}
   }
   return (
-    <header className="drag flex items-center gap-2 sm:gap-2.5 px-3 sm:px-5 h-12 sm:h-[60px] shrink-0 border-b border-[var(--color-line)] bg-[#070c16]/85 backdrop-blur">
+    <header className="drag flex items-center gap-2 sm:gap-2.5 px-3 sm:px-5 h-12 sm:h-[60px] shrink-0 border-b border-white/[.06] md:border-[var(--color-line)] bg-[#090d14]/90 md:bg-[#070c16]/85 backdrop-blur">
       <button className="no-drag lg:hidden -ml-1 p-2 rounded-lg hover:bg-white/5 text-slate-200" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={20} /></button>
-      <Logo size={28} />
+      <Logo size={26} />
       <div className="flex flex-col justify-center shrink-0 leading-none">
-        <span className="font-bold tracking-[0.12em] text-[15px] sm:text-[16px] text-white truncate">{brand}</span>
+        <span className="font-bold tracking-[0.12em] text-[14.5px] sm:text-[16px] text-white truncate">{brand}</span>
         <span className="hidden lg:block text-[11px] text-slate-400 mt-1 tracking-wide">Personal AI Assistant</span>
       </div>
       <div className="flex-1" />
+      {msgs.length > 0 && (
+        <button className="no-drag md:hidden p-2 rounded-lg hover:bg-white/5 text-slate-300 hover:text-white" onClick={newChat} title="New chat" aria-label="New chat">
+          <SquarePen size={18} />
+        </button>
+      )}
       <span title={connected ? 'Connected to this PC' : 'Connecting…'}
         className={`hidden xl:flex items-center gap-2 h-8 px-3 rounded-full text-[12.5px] font-medium ring-1 ${connected ? 'ring-emerald-400/25 bg-emerald-400/[0.07] text-emerald-200' : 'ring-amber-300/30 bg-amber-300/[0.07] text-amber-200'}`}>
         <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-300 animate-pulse'}`} />{connected ? 'Connected' : 'Connecting…'}</span>
-      <span title={connected ? 'Connected' : 'Connecting…'} className={`xl:hidden w-2 h-2 rounded-full shrink-0 ${connected ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-300 animate-pulse'}`} />
+      <span title={connected ? 'Connected' : 'Connecting…'} className={`hidden lg:inline-block xl:hidden w-2 h-2 rounded-full shrink-0 ${connected ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-300 animate-pulse'}`} />
       {isAdmin && <><div className="no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
         {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
           <button key={m} onClick={() => setMode(m)}
@@ -331,7 +340,7 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
         ))}
       </div>
       <motion.button whileTap={{ scale: 0.92 }} onClick={togglePc} title="PC Mode: let the assistant control this PC"
-        className={`no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
+        className={`no-drag shrink-0 whitespace-nowrap hidden md:flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
           pcAccess ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-200' : 'border-[var(--color-line)] text-slate-400'}`}>
         <MonitorCog size={15} /><span className="hidden min-[400px]:inline">{pcAccess ? 'PC Mode' : 'Grant PC access'}</span>
         {pcLocked ? <Lock size={11} className="text-emerald-300/80" /> : <span className={`w-1.5 h-1.5 rounded-full ${pcAccess ? 'bg-emerald-400' : 'bg-slate-500'}`} />}
@@ -339,10 +348,10 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
       <ScreenSwitch />
       <MicSwitch />
       <EmergencyStop /></>}
-      {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="no-drag hidden min-[360px]:inline">
+      {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="no-drag hidden lg:inline">
         {online ? <Wifi size={18} className="text-[#4aa8ff]" /> : <WifiOff size={18} className="text-slate-500" />}
       </span>}
-      <button className="no-drag p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onSettings} title="Settings"><Settings size={18} /></button>
+      <button className="no-drag hidden lg:inline-flex p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onSettings} title="Settings"><Settings size={18} /></button>
       {desktop && (
         <div className="no-drag ml-2 pl-2.5 border-l border-white/[0.08] flex items-center">
           <TrafficLights />
@@ -397,6 +406,14 @@ function Sidebar(p: NavProps) {
   )
 }
 
+const MOBILE_TOOLS: { id: WsId; label: string; desc: string; icon: any; color: string }[] = [
+  { id: 'write', label: 'Write & Create', desc: 'Draft, rewrite & polish', icon: PenLine, color: 'text-[#4aa8ff]' },
+  { id: 'docs', label: 'PDF & Docs', desc: 'Read & summarize files', icon: FileText, color: 'text-rose-400' },
+  { id: 'code', label: 'Code & Debug', desc: 'Generate & fix code', icon: Code2, color: 'text-amber-400' },
+  { id: 'research', label: 'Research', desc: 'Structured topic reports', icon: Search, color: 'text-sky-400' },
+  { id: 'visual', label: 'Analyze Image', desc: 'Ask about a picture', icon: ImageIcon, color: 'text-pink-400' },
+]
+
 /** Phones and small windows: the same sections in a slide-in menu. */
 function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
@@ -415,19 +432,27 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
           <Logo size={24} /><span className="font-semibold tracking-[0.14em] text-white flex-1">{useStore.getState().site.brand}</span>
           <button className="p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onClose} aria-label="Close menu"><X size={18} /></button>
         </div>
-        <div className="flex-1 overflow-y-auto p-2.5 flex flex-col gap-1">
+        <div className="flex-1 overflow-y-auto scroll-thin p-2.5 flex flex-col gap-1">
           {items.map(([Icon, label, fn, active]) => (
             <button key={label} onClick={() => { onClose(); fn() }}
-              className={`flex items-center gap-3 min-h-12 rounded-xl px-3.5 text-[15px] text-left transition ${
+              className={`flex items-center gap-3 min-h-11 rounded-xl px-3.5 text-[14.5px] text-left transition ${
                 active ? 'bg-gradient-to-r from-[#2f8cff] to-[#1f6fe5] text-white' : 'text-slate-200 hover:bg-white/5'}`}>
-              <Icon size={19} />{label}
+              <Icon size={18} />{label}
+            </button>
+          ))}
+          <div className="mt-3 mb-1 px-3.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Tools</div>
+          {MOBILE_TOOLS.map((t) => (
+            <button key={t.id} onClick={() => { onClose(); openWorkspace(t.id) }}
+              className="flex items-center gap-3 min-h-10 rounded-xl px-3.5 text-[14px] text-slate-200 hover:bg-white/5 text-left transition">
+              <t.icon size={17} className={t.color} />
+              <span className="truncate">{t.label}</span>
             </button>
           ))}
         </div>
         <div className="p-2.5 border-t border-[var(--color-line)] grid gap-2">
           {isAdmin ? <OwnerCard wide /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide />}
           <button onClick={() => { if (confirm('Sign out?')) signOut() }}
-            className="flex items-center gap-3 min-h-11 rounded-xl px-3.5 text-[14px] text-slate-300 hover:bg-white/5"><LogOut size={17} />Sign out</button>
+            className="flex items-center gap-3 min-h-10 rounded-xl px-3.5 text-[14px] text-slate-300 hover:bg-white/5"><LogOut size={17} />Sign out</button>
         </div>
       </motion.nav>
     </motion.div>
@@ -786,33 +811,72 @@ function when(t: number) {
 }
 
 function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
-  const { msgs, partial } = useStore()
+  const { msgs, partial, state } = useStore()
   const site = useStore((s) => s.site)
+  const user = useStore((s) => s.user)
   const end = useRef<HTMLDivElement>(null)
-  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs.length, partial.length > 0])
+  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs.length, partial.length > 0, state === 'thinking'])
+  void onApps
   return (
-    <section className="glass flex flex-col flex-1 min-h-0">
-      <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--color-line)] shrink-0">
-        <MessageSquare size={17} className="text-slate-300" />
-        <span className="font-semibold text-white text-[15px]">Conversation</span>
-        <div className="flex-1" />
-        {msgs.length > 0 && <span className="text-[11px] text-slate-500">{msgs.length} messages</span>}
-      </div>
-      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3 sm:p-4 space-y-4">
+    <section className={wide ? 'glass flex flex-col flex-1 min-h-0' : 'flex flex-col flex-1 min-h-0 bg-[#090d14]'}>
+      {wide && (
+        <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--color-line)] shrink-0">
+          <MessageSquare size={17} className="text-slate-300" />
+          <span className="font-semibold text-white text-[15px]">Conversation</span>
+          <div className="flex-1" />
+          {msgs.length > 0 && <span className="text-[11px] text-slate-500">{msgs.length} messages</span>}
+        </div>
+      )}
+      <div className={`flex-1 min-h-0 overflow-y-auto scroll-thin ${wide ? 'p-3 sm:p-4 space-y-4' : 'px-4 py-3 space-y-5'}`}>
         {msgs.length === 0 && (wide ? (
           <div className="h-full grid place-items-center text-center text-sm text-slate-500 px-6">
             <div><Logo size={40} className="mx-auto mb-3 opacity-80" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
           </div>
         ) : (
-          <div className="flex flex-col gap-4 py-2">
+          <div className="h-full flex flex-col items-center justify-center text-center px-6 pb-8">
             <Announcement />
-            <Headline text={site.headline} className="bn text-[24px] font-bold text-white text-center leading-tight" />
-            <TaskCards onApps={onApps} className="grid grid-cols-2 gap-2" />
+            <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.25 }}
+              className="flex flex-col items-center gap-3.5">
+              <div className="w-14 h-14 rounded-2xl bg-[#111928] ring-1 ring-white/10 grid place-items-center shadow-[0_12px_36px_-12px_rgba(47,140,255,0.45)]">
+                <Logo size={34} />
+              </div>
+              <h1 className="text-[24px] font-semibold tracking-tight text-slate-100 leading-snug">
+                Hey there{user?.first ? `, ${user.first}` : ''}
+              </h1>
+            </motion.div>
           </div>
         ))}
         <VideoNotice />
         {msgs.map((m, i) => {
           const me = m.type === 'user'
+          if (!wide) {
+            return (
+              <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
+                {me ? (
+                  <div dir="auto" className="bn max-w-[84%] rounded-[20px] rounded-br-md bg-[#1b2332] border border-white/[.08] px-3.5 py-2.5 text-[14.5px] leading-relaxed text-slate-100 whitespace-pre-wrap break-words select-text">
+                    {m.thumbs && m.thumbs.length > 0 && (
+                      <div className="flex gap-1.5 mb-1.5 flex-wrap">{m.thumbs.map((t, j) => <img key={j} src={t} className="max-h-40 max-w-full rounded-lg" />)}</div>
+                    )}
+                    {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-200/80 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
+                    <Linked text={m.text} />
+                  </div>
+                ) : (
+                  <div className="w-full max-w-full">
+                    <div dir="auto" className="bn text-[15px] leading-[1.62] text-slate-100 whitespace-pre-wrap break-words select-text">
+                      <Linked text={m.text} />
+                    </div>
+                    <div className="flex items-center gap-2.5 mt-2 text-slate-500">
+                      <button type="button" onClick={() => { navigator.clipboard?.writeText(m.text); toast('Copied') }}
+                        className="p-1 -ml-1 rounded-md hover:text-slate-200 hover:bg-white/5" title="Copy">
+                        <Copy size={14} />
+                      </button>
+                      <span className="text-[11px] truncate">{when(m.t)}{m.model ? ` · ${m.model.replace(/^api:[^/]+\//, '')}` : ''}</span>
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            )
+          }
           return (
             <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex gap-2.5 ${me ? 'flex-row-reverse' : ''}`}>
               {me ? <Avatar className="w-8 h-8 text-[11px] shrink-0 mt-0.5" />
@@ -831,10 +895,16 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
             </motion.div>
           )
         })}
+        {!wide && state === 'thinking' && !partial && (
+          <div className="flex items-center gap-2 text-[13px] text-slate-400">
+            <Loader2 size={14} className="animate-spin text-[#5b9dff]" />
+            <span>Thinking…</span>
+          </div>
+        )}
         {partial && (
           <div className="flex gap-2.5">
-            <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>
-            <div dir="auto" className="bn max-w-[82%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white">
+            {wide && <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>}
+            <div dir="auto" className={`bn whitespace-pre-wrap break-words ${wide ? 'max-w-[82%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[15px] leading-relaxed bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white' : 'text-[15px] leading-[1.62] text-slate-100'}`}>
               {partial}<span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
             </div>
           </div>
@@ -842,9 +912,11 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
         <div ref={end} />
       </div>
       {!wide && (
-        <div className="border-t border-[var(--color-line)] p-2 space-y-2">
+        <div className="shrink-0 px-3 pb-3 pt-1.5 bg-[#090d14]">
           <ActionStrip />
-          <Composer />
+          <div className="rounded-[24px] bg-[#121824] ring-1 ring-white/12 focus-within:ring-[#5b9dff]/60 transition-shadow shadow-[0_8px_24px_-12px_rgba(0,0,0,0.8)]">
+            <Composer />
+          </div>
         </div>
       )}
     </section>
@@ -875,15 +947,26 @@ function shrink(file: File): Promise<string> {
 }
 
 function Composer({ big = false }: { big?: boolean }) {
-  const { local, state, set, listenUntil, mic: micOn, draft } = useStore()
+  const { conn, local, state, set, listenUntil, mic: micOn, draft } = useStore()
+  const standalone = isStandaloneConn(conn)
   const [text, setText] = useState('')
   const [pics, setPics] = useState<string[]>([])
   const [rec, setRec] = useState<MediaRecorder | null>(null)
   const [busy, setBusy] = useState(false)
   const [drag, setDrag] = useState(false)
+  const [toolsOpen, setToolsOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const toolsRef = useRef<HTMLDivElement>(null)
   const listening = local && listenUntil > Date.now()
+
+  useEffect(() => {
+    if (!toolsOpen) return
+    const out = (e: MouseEvent) => { if (!toolsRef.current?.contains(e.target as Node)) setToolsOpen(false) }
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setToolsOpen(false)
+    addEventListener('mousedown', out); addEventListener('keydown', esc)
+    return () => { removeEventListener('mousedown', out); removeEventListener('keydown', esc) }
+  }, [toolsOpen])
 
   useEffect(() => { if (draft.n) { setText(draft.text); setTimeout(() => inputRef.current?.focus(), 30) } }, [draft.n])
   useEffect(() => {
@@ -962,7 +1045,7 @@ function Composer({ big = false }: { big?: boolean }) {
 
   const speaking = state === 'speaking'
   const active = rec || listening
-  const h = big ? 'h-11 w-11' : 'h-10 w-10'
+  const h = big ? 'h-11 w-11' : 'h-9 w-9'
   return (
     <div className={`rounded-2xl ${drag ? 'bg-[#2f8cff]/10' : ''}`}
       onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
@@ -978,31 +1061,62 @@ function Composer({ big = false }: { big?: boolean }) {
           ))}
         </div>
       )}
-      <div className={`flex items-center gap-1.5 ${big ? 'p-2.5 pl-3' : 'p-1'}`}>
-        <button className={`${h} shrink-0 rounded-full grid place-items-center text-slate-400 hover:text-white hover:bg-white/5`}
-          onClick={() => fileRef.current?.click()} title="Attach a picture"><Paperclip size={19} /></button>
+      <div className={`flex items-center gap-1.5 ${big ? 'p-2.5 pl-3' : 'p-1.5 pl-2'}`}>
+        {big ? (
+          <button className={`${h} shrink-0 rounded-full grid place-items-center text-slate-400 hover:text-white hover:bg-white/5`}
+            onClick={() => fileRef.current?.click()} title="Attach a picture"><Paperclip size={19} /></button>
+        ) : (
+          <div ref={toolsRef} className="relative shrink-0">
+            <button type="button" onClick={() => setToolsOpen(!toolsOpen)} title="Tools & attach" aria-label="Tools and attach"
+              className={`${h} rounded-full grid place-items-center transition-colors ${toolsOpen ? 'bg-[#2f8cff]/20 text-[#8ab8ff]' : 'bg-white/[0.06] text-slate-300 hover:text-white'}`}>
+              <Plus size={18} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
+            </button>
+            {toolsOpen && (
+              <div className="absolute bottom-full left-0 mb-2.5 z-50 w-[230px] rounded-2xl border border-white/12 bg-[#0d131c] shadow-2xl p-1.5">
+                <button type="button" onClick={() => { setToolsOpen(false); fileRef.current?.click() }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] text-slate-100 hover:bg-white/5 text-left">
+                  <Paperclip size={15} className="text-slate-400 shrink-0" />
+                  <span>Attach photo</span>
+                </button>
+                <div className="my-1 border-t border-white/[.07]" />
+                {MOBILE_TOOLS.map((t) => (
+                  <button key={t.id} type="button" onClick={() => { setToolsOpen(false); openWorkspace(t.id) }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left hover:bg-white/5">
+                    <t.icon size={15} className={`${t.color} shrink-0`} />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-medium text-slate-100 leading-tight">{t.label}</span>
+                      <span className="block text-[11px] text-slate-400 truncate">{t.desc}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
-        <input ref={inputRef} className={`bn min-w-0 flex-1 bg-transparent outline-none text-slate-100 placeholder:text-slate-500 ${big ? 'text-[16px] px-1' : 'text-[15px]'}`}
-          placeholder={pics.length ? 'Ask about the picture…' : 'Type your message here…'} value={text}
+        <input ref={inputRef} className={`bn min-w-0 flex-1 bg-transparent outline-none text-slate-100 placeholder:text-slate-500 ${big ? 'text-[16px] px-1' : 'text-[14.5px] px-1'}`}
+          placeholder={pics.length ? 'Ask about the picture…' : big ? 'Type your message here…' : 'Message FULATO…'} value={text}
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files) } }} />
         <ModelPicker compact={!big} />
-        <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec}
-          title={rec ? 'Stop: your words go into the box' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec ? 'Stop recording' : 'Speak to type'}
-          className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
-            rec ? 'bg-rose-500/25 text-rose-100' : listening ? 'bg-emerald-400/20 text-emerald-200' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
-          {active && [0, 0.6].map((d) => (
-            <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec ? 'border-rose-400' : 'border-emerald-300'}`}
-              animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
-          ))}
-          {rec ? <MicOff size={19} /> : <Mic size={19} />}
-        </motion.button>
+        {!standalone && (
+          <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec}
+            title={rec ? 'Stop: your words go into the box' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec ? 'Stop recording' : 'Speak to type'}
+            className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
+              rec ? 'bg-rose-500/25 text-rose-100' : listening ? 'bg-emerald-400/20 text-emerald-200' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
+            {active && [0, 0.6].map((d) => (
+              <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec ? 'border-rose-400' : 'border-emerald-300'}`}
+                animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
+            ))}
+            {rec ? <MicOff size={18} /> : <Mic size={18} />}
+          </motion.button>
+        )}
         {speaking ? (
-          <button className={`${h} shrink-0 rounded-full grid place-items-center btn-primary`} onClick={() => post('/api/stop', {})} title="Stop speaking"><Square size={16} /></button>
+          <button className={`${h} shrink-0 rounded-full grid place-items-center btn-primary`} onClick={() => post('/api/stop', {})} title="Stop speaking"><Square size={15} /></button>
         ) : (
           <motion.button whileTap={{ scale: 0.88 }} className={`${h} shrink-0 rounded-full grid place-items-center btn-primary disabled:opacity-40`}
             onClick={send} disabled={busy || (!text.trim() && !pics.length)} title="Send">
-            {busy ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} className="-ml-0.5" />}
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} className="-ml-0.5" />}
           </motion.button>
         )}
       </div>

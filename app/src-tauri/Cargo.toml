@@ -1,6 +1,6 @@
 [package]
 name = "fulato"
-version = "1.2.3"
+version = "1.2.4"
 description = "FULATO - Your Private AI Workspace"
 authors = ["FULATO contributors"]
 license = "MIT"

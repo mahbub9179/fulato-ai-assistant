@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
-import { loadStandaloneHistory, STANDALONE_BASE, standaloneApi } from './standalone'
+import { getStandaloneMediaUrl, loadStandaloneHistory, STANDALONE_BASE, standaloneApi } from './standalone'
 
 export const isStandaloneConn = (c: Conn | null | undefined) => c?.base === STANDALONE_BASE
 
@@ -404,6 +404,7 @@ export function myPhotoUrl(v = 0) {
 export function mediaUrl(path: string) {
   const c = useStore.getState().conn
   if (!c) return ''
+  if (isStandaloneConn(c)) return getStandaloneMediaUrl(path)
   return `${c.base}${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(c.token)}&session=${encodeURIComponent(getSession())}`
 }
 

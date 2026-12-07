@@ -451,17 +451,32 @@ function resolveModel(requested?: string): { provider: StandaloneProvider; model
   return { provider: provs[0], model: provs[0].models[0], full: `api:${provs[0].id}/${provs[0].models[0]}` }
 }
 
-async function callProviderChat(p: StandaloneProvider, model: string, history: Msg[], text: string, images: string[]): Promise<string> {
+function stripDataUrl(raw: string): { mime: string; b64: string } {
+  const m = raw.match(/^data:([^;]+);base64,(.+)$/)
+  if (m) return { mime: m[1], b64: m[2] }
+  return { mime: 'image/jpeg', b64: raw }
+}
+
+async function callProviderChat(
+  p: StandaloneProvider,
+  model: string,
+  history: Msg[],
+  text: string,
+  images: string[],
+  systemPrompt = 'You are FULATO, a helpful, concise private AI assistant. Reply in the same language the user writes in.',
+  signal?: AbortSignal,
+): Promise<string> {
   const recent = history.slice(-16)
+  const normImages = images.filter(Boolean).map(stripDataUrl)
   if (p.kind === 'anthropic') {
     const messages: any[] = recent.map((m) => ({
       role: m.type === 'user' ? 'user' : 'assistant',
       content: m.text,
     }))
-    if (images.length) {
-      const blocks: any[] = images.map((b64) => ({
+    if (normImages.length) {
+      const blocks: any[] = normImages.map(({ mime, b64 }) => ({
         type: 'image',
-        source: { type: 'base64', media_type: 'image/jpeg', data: b64 },
+        source: { type: 'base64', media_type: mime, data: b64 },
       }))
       blocks.push({ type: 'text', text: text || 'What is in this picture?' })
       messages.push({ role: 'user', content: blocks })
@@ -471,9 +486,10 @@ async function callProviderChat(p: StandaloneProvider, model: string, history: M
     const r = await fetch(`${p.base_url}/messages`, {
       method: 'POST',
       headers: headersFor(p),
+      signal,
       body: JSON.stringify({
         model,
-        system: 'You are FULATO, a helpful, concise private AI assistant. Reply in the same language the user writes in.',
+        system: systemPrompt,
         messages,
         max_tokens: 2048,
       }),
@@ -484,15 +500,15 @@ async function callProviderChat(p: StandaloneProvider, model: string, history: M
   }
 
   const messages: any[] = [
-    { role: 'system', content: 'You are FULATO, a helpful, concise private AI assistant. Reply in the same language the user writes in.' },
+    { role: 'system', content: systemPrompt },
     ...recent.map((m) => ({ role: m.type === 'user' ? 'user' : 'assistant', content: m.text })),
   ]
-  if (images.length) {
+  if (normImages.length) {
     messages.push({
       role: 'user',
       content: [
         { type: 'text', text: text || 'What is in this picture?' },
-        ...images.map((b64) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } })),
+        ...normImages.map(({ mime, b64 }) => ({ type: 'image_url', image_url: { url: `data:${mime};base64,${b64}` } })),
       ],
     })
   } else {
@@ -501,11 +517,56 @@ async function callProviderChat(p: StandaloneProvider, model: string, history: M
   const r = await fetch(`${p.base_url}/chat/completions`, {
     method: 'POST',
     headers: headersFor(p),
+    signal,
     body: JSON.stringify({ model, messages, max_tokens: 2048, temperature: 0.4 }),
   })
   if (!r.ok) throw new Error(`${p.name} error ${r.status}: ${(await r.text()).slice(0, 220)}`)
   const j = await r.json()
   return j?.choices?.[0]?.message?.content || '(empty reply)'
+}
+
+type StandaloneDoc = { id: string; kind: string; title: string; html: string; extra?: any; updated: number }
+type StandaloneFile = {
+  id: string; name: string; ext: string; kind: 'doc' | 'image'; size: number; updated: number
+  pages: number; pages_text: string[]; width?: number; height?: number; format?: string; dataUrl: string
+}
+const _wsDocs = new Map<string, StandaloneDoc>()
+const _wsFiles = new Map<string, StandaloneFile>()
+
+export function getStandaloneMediaUrl(path: string): string {
+  const m = path.match(/^\/api\/ws\/files\/([^/]+)\/raw/)
+  if (!m) return ''
+  return _wsFiles.get(m[1])?.dataUrl || ''
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((res, rej) => {
+    const r = new FileReader()
+    r.onload = () => res(String(r.result || ''))
+    r.onerror = () => rej(new Error('Could not read file'))
+    r.readAsDataURL(file)
+  })
+}
+
+function imageDims(dataUrl: string): Promise<{ width: number; height: number }> {
+  return new Promise((res) => {
+    const img = new Image()
+    img.onload = () => res({ width: img.naturalWidth, height: img.naturalHeight })
+    img.onerror = () => res({ width: 0, height: 0 })
+    img.src = dataUrl
+  })
+}
+
+const WS_PROMPTS: Record<string, string> = {
+  write: 'You are FULATO Writing Studio. Help the user draft, rewrite, edit, and polish documents cleanly. Match their language and tone.',
+  docs: 'You are FULATO Document Studio. Answer questions, summarize, and analyze the user\'s document content accurately and concisely.',
+  code: 'You are FULATO Development Studio. Write clean, bug-free code, explain concepts clearly, and provide complete code blocks when asked.',
+  research: 'You are FULATO Research Studio. Provide clear, well-structured, factual research summaries with headings and bullet points.',
+  visual: 'You are FULATO Visual Intelligence. Analyze images, screenshots, diagrams, and text in pictures accurately and concisely.',
+}
+
+function notifyModelsChanged() {
+  try { window.dispatchEvent(new Event('fulato:models-changed')) } catch {}
 }
 
 function providersPayload() {
@@ -661,14 +722,182 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   }
   if (path === '/api/ws/info') {
     const models = allStandaloneModels()
-    const main = models[0]?.label || 'Add API key'
+    const main = models[0]?.label || 'Add API key in Settings'
     return {
+      capabilities: {
+        write: 'available',
+        docs: 'available',
+        code: 'available',
+        'code.run': 'unsupported',
+        research: 'available',
+        visual: 'available',
+        apps: 'needs_permission',
+        pdf_edit: 'unsupported',
+        office_edit: 'unsupported',
+      },
       models: [{ value: 'auto', label: 'Auto', group: 'Recommended', note: `Uses ${main}` }, ...models],
       online: true,
       main,
     } as T
   }
   if (path === '/api/ws/models/check') return { ok: true } as T
+  if (path === '/api/ws/ai' && method === 'POST') {
+    const t0 = performance.now()
+    const kind = String(body.kind || 'write')
+    const prompt = String(body.prompt || '').trim()
+    const context = String(body.context || '').trim()
+    const selection = String(body.selection || '').trim()
+    const imgs: string[] = Array.isArray(body.images) ? [...body.images] : []
+    if (Array.isArray(body.image_ids)) {
+      for (const id of body.image_ids) {
+        const f = _wsFiles.get(String(id))
+        if (f?.dataUrl) imgs.push(f.dataUrl)
+      }
+    }
+    let fileContext = ''
+    if (body.file_id) {
+      const f = _wsFiles.get(String(body.file_id))
+      if (f) fileContext = `File: ${f.name}\n${(f.pages_text || []).join('\n\n').slice(0, 18000)}`
+    }
+    const parts = [
+      context ? `Current work:\n${context.slice(0, 18000)}` : '',
+      fileContext,
+      selection ? `Selected text:\n${selection.slice(0, 6000)}` : '',
+      prompt,
+    ].filter(Boolean)
+    const { provider, model } = resolveModel(body.model)
+    const replyText = await callProviderChat(provider, model, [], parts.join('\n\n'), imgs, WS_PROMPTS[kind] || WS_PROMPTS.write, opts.signal || undefined)
+    return { text: replyText, model, ms: Math.round(performance.now() - t0) } as T
+  }
+  if (path.startsWith('/api/ws/docs')) {
+    const url = new URL('http://local' + path)
+    const rest = url.pathname.replace(/^\/api\/ws\/docs\/?/, '')
+    if (!rest && method === 'GET') {
+      const kind = url.searchParams.get('kind') || ''
+      const docs = [..._wsDocs.values()]
+        .filter((d) => !kind || d.kind === kind)
+        .sort((a, b) => b.updated - a.updated)
+      return { docs } as T
+    }
+    if (!rest && method === 'POST') {
+      const id = body.id ? String(body.id) : secureId()
+      const doc: StandaloneDoc = {
+        id,
+        kind: String(body.kind || 'write'),
+        title: String(body.title || 'Untitled'),
+        html: String(body.html || ''),
+        extra: body.extra,
+        updated: Math.floor(Date.now() / 1000),
+      }
+      _wsDocs.set(id, doc)
+      return doc as T
+    }
+    if (rest.endsWith('/duplicate') && method === 'POST') {
+      const src = _wsDocs.get(rest.replace(/\/duplicate$/, ''))
+      if (!src) throw new Error('Document not found')
+      const copy: StandaloneDoc = { ...src, id: secureId(), title: `${src.title} (copy)`, updated: Math.floor(Date.now() / 1000) }
+      _wsDocs.set(copy.id, copy)
+      return copy as T
+    }
+    if (rest && method === 'GET') {
+      const doc = _wsDocs.get(rest)
+      if (!doc) throw new Error('Document not found')
+      return doc as T
+    }
+    if (rest && method === 'DELETE') {
+      _wsDocs.delete(rest)
+      return { ok: true } as T
+    }
+  }
+  if (path.startsWith('/api/ws/files')) {
+    const url = new URL('http://local' + path)
+    const rest = url.pathname.replace(/^\/api\/ws\/files\/?/, '')
+    if (!rest && method === 'GET') {
+      const kind = url.searchParams.get('kind') || ''
+      const files = [..._wsFiles.values()]
+        .filter((f) => !kind || f.kind === kind)
+        .sort((a, b) => b.updated - a.updated)
+        .map(({ dataUrl: _omit, ...meta }) => meta)
+      return { files } as T
+    }
+    if (!rest && method === 'POST' && opts.body instanceof FormData) {
+      const file = opts.body.get('file')
+      if (!(file instanceof File)) throw new Error('No file provided')
+      const id = secureId()
+      const extMatch = file.name.match(/(\.[^.]+)$/)
+      const ext = (extMatch ? extMatch[1] : '').toLowerCase()
+      const isImg = file.type.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)
+      const dataUrl = await readAsDataUrl(file)
+      let pagesText: string[] = []
+      let dims = { width: 0, height: 0 }
+      if (isImg) {
+        dims = await imageDims(dataUrl)
+      } else if (file.type.startsWith('text/') || ['.txt', '.md', '.csv', '.json', '.js', '.ts', '.py', '.html', '.css'].includes(ext)) {
+        const txt = await file.text()
+        pagesText = [txt]
+      } else {
+        pagesText = [`Uploaded ${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB). Ask the assistant questions or paste text directly.`]
+      }
+      const rec: StandaloneFile = {
+        id,
+        name: file.name,
+        ext,
+        kind: isImg ? 'image' : 'doc',
+        size: file.size,
+        updated: Math.floor(Date.now() / 1000),
+        pages: Math.max(1, pagesText.length),
+        pages_text: pagesText,
+        width: dims.width || undefined,
+        height: dims.height || undefined,
+        format: isImg ? (ext.replace('.', '').toUpperCase() || 'IMG') : undefined,
+        dataUrl,
+      }
+      _wsFiles.set(id, rec)
+      const { dataUrl: _omit, ...meta } = rec
+      return meta as T
+    }
+    if (rest.endsWith('/search') && method === 'GET') {
+      const fid = rest.replace(/\/search$/, '')
+      const q = (url.searchParams.get('q') || '').toLowerCase()
+      const f = _wsFiles.get(fid)
+      if (!f) return { hits: [] } as T
+      const hits: { page: number; snippet: string }[] = []
+      f.pages_text.forEach((p, idx) => {
+        const pos = p.toLowerCase().indexOf(q)
+        if (pos >= 0) hits.push({ page: idx + 1, snippet: p.slice(Math.max(0, pos - 60), pos + 140) })
+      })
+      return { hits } as T
+    }
+    if (rest && method === 'GET') {
+      const f = _wsFiles.get(rest)
+      if (!f) throw new Error('File not found')
+      const { dataUrl: _omit, ...meta } = f
+      return meta as T
+    }
+    if (rest && method === 'DELETE') {
+      _wsFiles.delete(rest)
+      return { ok: true } as T
+    }
+  }
+  if (path === '/api/ws/research' && method === 'POST') {
+    const q = String(body.question || '').trim()
+    const depth = String(body.depth || 'standard')
+    const { provider, model } = resolveModel(body.model)
+    const prompt = `Write a clear, ${depth === 'deep' ? 'comprehensive' : 'concise'} research report on: "${q}". Format with clean HTML tags (<h2>, <p>, <ul>, <li>, <strong>) only — no markdown fences.`
+    const raw = await callProviderChat(provider, model, [], prompt, [], WS_PROMPTS.research)
+    const cleaned = raw.replace(/^```html?\s*/i, '').replace(/```\s*$/i, '').trim()
+    const html = /<(h2|p|ul|ol|div)\b/i.test(cleaned)
+      ? cleaned
+      : cleaned.split(/\n{2,}/).map((p) => `<p>${p.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`).join('')
+    return { html, sources: [], model } as T
+  }
+  if (path === '/api/ws/knowledge/ask' && method === 'POST') {
+    const q = String(body.question || '').trim()
+    const docsText = [..._wsFiles.values()].filter((f) => f.kind === 'doc').map((f) => `### ${f.name}\n${f.pages_text.join('\n')}`).join('\n\n').slice(0, 18000)
+    const { provider, model } = resolveModel(body.model)
+    const answer = await callProviderChat(provider, model, [], `Documents:\n${docsText || '(none uploaded yet)'}\n\nQuestion: ${q}`, [], WS_PROMPTS.docs)
+    return { answer, sources: [], model } as T
+  }
   if (path === '/api/providers' && method === 'GET') return providersPayload() as T
   if (path === '/api/providers' && method === 'POST') {
     const list = loadStandaloneProviders()
@@ -687,11 +916,13 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
     await saveStandaloneProviders([...list.filter((x) => x.id !== pid), p])
     const test = await testStandaloneProvider(p)
+    notifyModelsChanged()
     return { ...providersPayload(), id: pid, test } as T
   }
   if (path.startsWith('/api/providers/') && method === 'DELETE') {
     const pid = path.split('/')[3]
     await saveStandaloneProviders(loadStandaloneProviders().filter((x) => x.id !== pid))
+    notifyModelsChanged()
     return providersPayload() as T
   }
   if (path.startsWith('/api/providers/') && path.endsWith('/test')) {
@@ -699,13 +930,14 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     const p = loadStandaloneProviders().find((x) => x.id === pid)
     if (!p) throw new Error('Provider not found')
     const test = await testStandaloneProvider(p)
+    notifyModelsChanged()
     return { ...providersPayload(), test } as T
   }
-  if (path === '/api/say' && method === 'POST') {
+  if ((path === '/api/command' || path === '/api/say') && method === 'POST') {
     const text = String(body.text || '').trim()
     const images: string[] = Array.isArray(body.images) ? body.images : []
     const hist = loadStandaloneHistory()
-    const userMsg: Msg = { type: 'user', text, t: Date.now() / 1000, images: images.length || undefined }
+    const userMsg: Msg = { type: 'user', text, t: Date.now() / 1000, images: images.length || undefined, thumbs: images.length ? images : undefined }
     st.add(userMsg)
     st.set({ state: 'thinking', status: 'Thinking…' })
     const afterUser = [...hist, userMsg]

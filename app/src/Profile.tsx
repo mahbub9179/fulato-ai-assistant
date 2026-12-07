@@ -9,6 +9,7 @@ export const PROFILE = {
   hello: "Hello, I'm",
   headline: ['Code.', 'Design.', 'Grow.'],
   site: 'https://fulato.com',
+  whatsapp: 'https://wa.me/8801791791236?text=Hello%20Mahbub%2C%20I%27m%20interested%20in%20your%20services.%20I%27d%20like%20to%20discuss%20a%20project.',
   services: [
     ['Software Development', 'Custom software & automation'],
     ['Web Design & Development', 'Frontend, backend & APIs'],
@@ -51,48 +52,48 @@ function Shell({ on, close, children, wide }: { on: boolean; close: () => void; 
   )
 }
 
-/** "What I do" card: photo on the left, services on the right (stacked on phones). */
+/** "What I do" card: photo on the left, services on the right (compact single-screen fit on phones). */
 export function ProfileModal({ on, close, name, photo }: { on: boolean; close: () => void; name: string; photo: string }) {
   return (
     <Shell on={on} close={close} wide>
-      <div className="grid md:grid-cols-[1fr_1.05fr] min-h-[min(640px,88vh)]">
-        <div className="relative min-h-[340px] md:min-h-0 overflow-hidden rounded-t-2xl md:rounded-l-2xl md:rounded-tr-none">
+      <div className="grid md:grid-cols-[1fr_1.05fr] md:min-h-[min(640px,88vh)]">
+        <div className="relative h-44 sm:h-52 md:h-auto md:min-h-0 overflow-hidden rounded-t-2xl md:rounded-l-2xl md:rounded-tr-none">
           <img src={photo} alt={name} draggable={false} className="absolute inset-0 w-full h-full object-cover object-top" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-transparent to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-[#0a0a0a]/20 to-transparent" />
           <div className="absolute inset-0 hidden md:block bg-gradient-to-r from-transparent via-transparent to-[#0a0a0a]" />
-          <div className="absolute left-6 bottom-6 sm:left-8 sm:bottom-8">
-            <div className="text-[11px] tracking-[0.4em] uppercase text-slate-300/80">{PROFILE.hello}</div>
-            <div className="mt-1 text-4xl sm:text-5xl font-black tracking-tight text-white uppercase">{name}</div>
+          <div className="absolute left-4 bottom-3 sm:left-6 sm:bottom-5 md:left-8 md:bottom-8">
+            <div className="text-[10px] md:text-[11px] tracking-[0.35em] uppercase text-slate-300/85">{PROFILE.hello}</div>
+            <div className="mt-0.5 text-2xl sm:text-3xl md:text-5xl font-black tracking-tight text-white uppercase">{name}</div>
           </div>
         </div>
 
-        <div className="flex flex-col p-6 sm:p-9 md:pl-6">
-          <div className="text-[11px] font-semibold tracking-[0.45em] text-[#facc15]">WHAT I DO</div>
-          <h2 className="mt-3 text-[40px] sm:text-[52px] leading-[0.98] font-black tracking-tight">
+        <div className="flex flex-col p-4 sm:p-6 md:p-9 md:pl-6">
+          <div className="text-[10px] md:text-[11px] font-semibold tracking-[0.4em] text-[#facc15]">WHAT I DO</div>
+          <h2 className="mt-1 md:mt-3 text-[22px] sm:text-[28px] md:text-[52px] leading-[1.02] md:leading-[0.98] font-black tracking-tight flex flex-wrap gap-x-2 md:block">
             {PROFILE.headline.map((w, i) => (
-              <div key={w} className={i === PROFILE.headline.length - 1 ? 'text-[#facc15]' : 'text-white'}>{w}</div>
+              <span key={w} className={`md:block ${i === PROFILE.headline.length - 1 ? 'text-[#facc15]' : 'text-white'}`}>{w}</span>
             ))}
           </h2>
-          <ol className="mt-6 border-t border-white/10">
+          <ol className="mt-3 md:mt-6 border-t border-white/10">
             {PROFILE.services.map(([title, sub], i) => (
-              <motion.li key={title} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.05 * i + 0.1 }}
-                className="flex gap-5 py-3.5 border-b border-white/10">
-                <span className="w-6 pt-0.5 text-sm font-bold text-[#facc15]">{String(i + 1).padStart(2, '0')}</span>
+              <motion.li key={title} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.04 * i + 0.05 }}
+                className="flex items-start gap-3 md:gap-5 py-1.5 sm:py-2 md:py-3.5 border-b border-white/10">
+                <span className="w-5 md:w-6 pt-0.5 text-[11px] md:text-sm font-bold text-[#facc15] shrink-0">{String(i + 1).padStart(2, '0')}</span>
                 <span className="min-w-0">
-                  <span className="block text-[16px] sm:text-[17px] font-semibold text-white">{title}</span>
-                  <span className="block text-[13px] text-slate-400">{sub}</span>
+                  <span className="block text-[13.5px] sm:text-[14.5px] md:text-[17px] font-semibold text-white leading-tight">{title}</span>
+                  <span className="block text-[11.5px] md:text-[13px] text-slate-400 leading-snug">{sub}</span>
                 </span>
               </motion.li>
             ))}
           </ol>
-          <div className="flex-1 min-h-6" />
-          <div className="flex items-center justify-between gap-3 mt-6">
-            <button onClick={() => open(PROFILE.site)} className="text-[13px] text-slate-400 hover:text-white flex items-center gap-1.5">
+          <div className="hidden md:block flex-1 min-h-6" />
+          <div className="flex items-center justify-between gap-3 mt-3.5 md:mt-6">
+            <button onClick={() => open(PROFILE.site)} className="text-[12.5px] md:text-[13px] text-slate-400 hover:text-white flex items-center gap-1.5">
               <Globe size={14} />fulato.com
             </button>
-            <button onClick={() => open(PROFILE.site)}
-              className="px-6 py-3 rounded-lg bg-[#facc15] hover:bg-[#fde047] text-black font-extrabold tracking-wide flex items-center gap-2">
-              HIRE ME <ArrowRight size={16} />
+            <button onClick={() => open(PROFILE.whatsapp)}
+              className="px-4 py-2 md:px-6 md:py-3 rounded-lg bg-[#facc15] hover:bg-[#fde047] text-black text-[13px] md:text-[15px] font-extrabold tracking-wide flex items-center gap-1.5 md:gap-2">
+              HIRE ME <ArrowRight size={15} />
             </button>
           </div>
         </div>

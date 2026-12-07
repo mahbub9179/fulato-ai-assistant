@@ -6,7 +6,7 @@ import {
   Maximize, PanelRight, PenLine, Pilcrow, Plus, Quote, Redo2, RotateCcw, Save, Scissors, Search, Send, Sparkles, Square,
   Star, Table, Trash2, Underline, Undo2, Upload, Wand2, X, ZoomIn, ZoomOut, FilePlus2,
 } from 'lucide-react'
-import { api, getSession, mediaUrl, post, toast, useStore } from './api'
+import { api, getSession, isStandaloneConn, mediaUrl, post, toast, useStore } from './api'
 import { chatModel } from './ModelPicker'
 import { highlight, langOf, MAX_HIGHLIGHT } from './highlight'
 import { MicButton, SpeakButton } from './voice'
@@ -46,9 +46,9 @@ const STATUS: Record<string, [string, string]> = {
   needs_install: ['Needs installation', 'text-amber-300'], needs_permission: ['Admin only', 'text-slate-400'],
   in_development: ['In development', 'text-slate-400'], unsupported: ['Not supported', 'text-slate-500'],
 }
-const cap = (k: string) => useWs.getState().info?.capabilities[k] || 'available'
+const cap = (k: string) => useWs.getState().info?.capabilities?.[k] || 'available'
 function CapTag({ k }: { k: string }) {
-  const s = useWs((st) => st.info?.capabilities[k])
+  const s = useWs((st) => st.info?.capabilities?.[k])
   if (!s || s === 'available') return null
   const [t, c] = STATUS[s] || [s, 'text-slate-400']
   return <span className={`text-[10.5px] ${c} whitespace-nowrap`}>{t}</span>
@@ -61,6 +61,21 @@ function raw(path: string, body: unknown) {
 }
 async function download(title: string, html: string, format: string) {
   try {
+    const c = useStore.getState().conn
+    if (isStandaloneConn(c)) {
+      const safeTitle = (title || 'document').replace(/[^a-z0-9._-]+/gi, '_')
+      const isHtml = format === 'html'
+      const content = isHtml
+        ? `<!doctype html><html><head><meta charset="utf-8"><title>${safeTitle}</title></head><body>${html}</body></html>`
+        : stripTags(html)
+      const ext = isHtml ? 'html' : format === 'md' ? 'md' : 'txt'
+      const blob = new Blob([content], { type: isHtml ? 'text/html;charset=utf-8' : 'text/plain;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a'); a.href = url; a.download = `${safeTitle}.${ext}`; a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 4000)
+      toast(`Saved ${safeTitle}.${ext}`)
+      return
+    }
     const r = await raw('/api/ws/export', { title, html, format })
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Export failed')
     const name = decodeURIComponent((r.headers.get('Content-Disposition') || '').split("''")[1] || `${title}.${format}`)
@@ -95,6 +110,7 @@ type EnvProps = { setCtx: (f: () => Ctx) => void; setApply: (a: Apply) => void; 
 export function Workspace() {
   const { open, set, info } = useWs()
   const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const standalone = useStore((s) => isStandaloneConn(s.conn))
   const uid = useStore((s) => s.user?.id || '')
   // another account signed in: its own model list, model choice and AI chats, nothing of the previous one
   useEffect(() => { set({ info: null, chats: {}, model: localStorage.getItem('ws.model.' + (uid || 'none')) || 'auto' }) }, [uid])
@@ -105,14 +121,20 @@ export function Workspace() {
   const sendRef = useRef<(p: string) => void>(() => {})
   useEffect(() => { if (open && !info) api<Info>('/api/ws/info').then((i) => set({ info: i })).catch(() => {}) }, [open, uid, info])
   useEffect(() => {
+    const onChange = () => set({ info: null })
+    window.addEventListener('fulato:models-changed', onChange)
+    return () => window.removeEventListener('fulato:models-changed', onChange)
+  }, [])
+  useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[data-ws-modal]')) set({ open: null }) }
     addEventListener('keydown', k); return () => removeEventListener('keydown', k)
   }, [])
   if (!open) return null
   const env = ENVS.find((e) => e.id === open)!
-  const envs = ENVS.filter((e) => !e.admin || isAdmin)
+  const canEnv = (e: (typeof ENVS)[number]) => !e.admin || isAdmin || (e.id === 'code' && standalone)
+  const envs = ENVS.filter(canEnv)
   const props: EnvProps = { setCtx: (f) => { ctxRef.current = f }, setApply, send: (p) => { setPanel(true); sendRef.current(p) } }
-  if (env.admin && !isAdmin) return null
+  if (!canEnv(env)) return null
   return (
     <div className="fixed inset-0 z-[55] bg-[#090c11] text-slate-200 flex flex-col pt-safe pb-safe" role="dialog" aria-label={env.label}>
       <header className="shrink-0 flex items-center gap-2 h-12 px-2 sm:px-3 border-b border-white/[.07] bg-[#0c1017]">
@@ -722,20 +744,26 @@ type Tab = { path: string; text: string; saved: string; mtime: number }
 const dev: { root: string; tree: Node | null; tabs: Tab[]; cur: string } = { root: localStorage.getItem('ws.code.root') || '', tree: null, tabs: [], cur: '' }
 
 function DevStudio({ setCtx, setApply, send }: EnvProps) {
+  const standalone = useStore((s) => isStandaloneConn(s.conn))
   const [root, setRoot] = useState(dev.root)
   const [tree, setTree] = useState<Node | null>(dev.tree)
-  const [tabs, setTabs] = useState<Tab[]>(dev.tabs)
-  const [cur, setCur] = useState(dev.cur)
+  const [tabs, setTabs] = useState<Tab[]>(() => {
+    if (dev.tabs.length) return dev.tabs
+    if (standalone) return [{ path: 'scratch.js', text: '// Paste or write code here, then tap Assistant to explain, fix, or generate code.\n', saved: '', mtime: 0 }]
+    return []
+  })
+  const [cur, setCur] = useState(() => dev.cur || (standalone ? 'scratch.js' : ''))
   const [err, setErr] = useState('')
   const [cks, setCks] = useState<{ id: string; when: string; path: string }[] | null>(null)
   useEffect(() => { Object.assign(dev, { tree, tabs, cur }) }, [tree, tabs, cur])
   const tab = tabs.find((t) => t.path === cur)
   const openFolder = async (p = root) => {
+    if (standalone) return toast('PC folder browsing requires a paired PC. Use the code scratchpad here!', false)
     setErr('')
     try { const t = await api(`/api/ws/code/tree?path=${encodeURIComponent(p.trim())}`); setTree(t); setRoot(t.root); dev.root = t.root; localStorage.setItem('ws.code.root', t.root) }
     catch (e: any) { setErr(String(e.message || e)) }
   }
-  useEffect(() => { if (dev.root && !dev.tree) openFolder(dev.root) }, [])
+  useEffect(() => { if (!standalone && dev.root && !dev.tree) openFolder(dev.root) }, [standalone])
   const openFile = async (p: string) => {
     if (tabs.some((t) => t.path === p)) return setCur(p)
     try { const f = await api(`/api/ws/code/file?path=${encodeURIComponent(p)}`); setTabs([...tabs, { path: f.path, text: f.text, saved: f.text, mtime: f.mtime }]); setCur(f.path) }
@@ -786,15 +814,15 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
         </div>
       </aside>
       <div className="flex-1 min-w-0 flex flex-col">
-        <div className="md:hidden p-2 border-b border-white/[.07] flex gap-1"><input value={root} onChange={(e) => setRoot(e.target.value)} placeholder="Project folder" className="ws-field flex-1" /><button className="ws-btn" onClick={() => openFolder()}>Open</button></div>
+        {!standalone && <div className="md:hidden p-2 border-b border-white/[.07] flex gap-1"><input value={root} onChange={(e) => setRoot(e.target.value)} placeholder="Project folder" className="ws-field flex-1" /><button className="ws-btn" onClick={() => openFolder()}>Open</button></div>}
         {tabs.length > 0 && <div className="shrink-0 flex overflow-x-auto no-scrollbar border-b border-white/[.07] bg-[#0b0f15]">
           {tabs.map((t) => <div key={t.path} className={`flex items-center gap-1.5 h-9 pl-3 pr-1 text-[12.5px] border-r border-white/[.06] cursor-pointer whitespace-nowrap ${t.path === cur ? 'bg-[#0e1219] text-white' : 'text-slate-400'}`} onClick={() => setCur(t.path)} title={t.path}>
-            {t.path.split(/[\\/]/).pop()}{t.text !== t.saved && <span className="w-1.5 h-1.5 rounded-full bg-amber-300" title="Unsaved" />}
-            <button className="ws-icon !w-6 !h-6" onClick={(e) => { e.stopPropagation(); close(t.path) }} aria-label="Close tab"><X size={12} /></button></div>)}
+            {t.path.split(/[\\/]/).pop()}{!standalone && t.text !== t.saved && <span className="w-1.5 h-1.5 rounded-full bg-amber-300" title="Unsaved" />}
+            {!standalone && <button className="ws-icon !w-6 !h-6" onClick={(e) => { e.stopPropagation(); close(t.path) }} aria-label="Close tab"><X size={12} /></button>}</div>)}
         </div>}
         {tab && <Bar>
-          <button className="ws-btn" onClick={save} disabled={tab.text === tab.saved}><Save size={14} />Save</button>
-          <span className="ws-sep" />{actions.map(([l, p]) => <button key={l} className="ws-chip" onClick={() => send(p)}>{l}</button>)}
+          {!standalone && <><button className="ws-btn" onClick={save} disabled={tab.text === tab.saved}><Save size={14} />Save</button><span className="ws-sep" /></>}
+          {actions.map(([l, p]) => <button key={l} className="ws-chip" onClick={() => send(p)}>{l}</button>)}
           <span className="ml-auto text-[11px] text-slate-500">{lines} lines</span>
         </Bar>}
         {!tab ? <Empty icon={Code2} title={tree ? 'Open a file' : 'Open a project'} text={tree ? 'Pick a file in the explorer. The assistant reads the open file before it suggests changes; nothing is written to disk until you press Save, and every save keeps a checkpoint.' : 'Enter the folder of a project on this PC. FULATO shows its structure, opens files in tabs and helps you explain, review, refactor and test code.'} /> : (
