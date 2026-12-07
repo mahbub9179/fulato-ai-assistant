@@ -51,12 +51,17 @@ function ReplyLanguageCard({ value, onChange, say }: { value: string; onChange: 
     }
   }
   return (
-    <Section title="Reply language">
+    <Section title="Reply language & Voice setup">
       <Row label="Always reply in" hint="Choose Auto to match whatever language you use, or lock a single language so FULATO always answers in that language no matter what language you speak or type.">
         <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
           {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
         </select>
       </Row>
+      <div className="pt-1">
+        <button type="button" onClick={() => window.dispatchEvent(new Event('fulato:open-setup'))} className="btn !h-9 !px-3.5 text-xs">
+          <Sparkles size={13} />Open Voice &amp; Permissions Setup Wizard
+        </button>
+      </div>
     </Section>
   )
 }
