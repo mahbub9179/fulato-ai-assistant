@@ -5,21 +5,26 @@ export const BRAND = 'FULATO'
 export const OWNER = { name: 'Mahbub', role: 'Admin', photo: './owner.webp' }
 
 let uid = 0
-/** The M mark: two overlapping ribbons. */
+/** The FULATO mark: five overlapping luminous petals around a white core. */
 export function Logo({ size = 32, className = '' }: { size?: number; className?: string }) {
-  const id = `m${++uid}`
+  const id = `fl${++uid}`
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" className={`shrink-0 ${className}`} aria-label={BRAND}>
       <defs>
-        <linearGradient id={`${id}a`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#38bdf8" /><stop offset="1" stopColor="#2563eb" />
-        </linearGradient>
-        <linearGradient id={`${id}b`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#7dd3fc" /><stop offset="1" stopColor="#1d4ed8" />
-        </linearGradient>
+        <radialGradient id={`${id}g`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#3880f5" stopOpacity="0.45" />
+          <stop offset="100%" stopColor="#3880f5" stopOpacity="0" />
+        </radialGradient>
       </defs>
-      <path d="M13 49 L22 15 L32 37" fill="none" stroke={`url(#${id}a)`} strokeWidth="8.6" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M32 37 L42 15 L51 49" fill="none" stroke={`url(#${id}b)`} strokeWidth="8.6" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="32" cy="32" r="30" fill={`url(#${id}g)`} />
+      <g>
+        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#58e0c8" fillOpacity="0.9" />
+        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#2ccdb2" fillOpacity="0.9" transform="rotate(72 32 32)" />
+        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#38b6f6" fillOpacity="0.9" transform="rotate(144 32 32)" />
+        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#4184f6" fillOpacity="0.9" transform="rotate(216 32 32)" />
+        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#6c6ef5" fillOpacity="0.9" transform="rotate(288 32 32)" />
+      </g>
+      <circle cx="32" cy="32" r="4.6" fill="#ffffff" />
     </svg>
   )
 }
