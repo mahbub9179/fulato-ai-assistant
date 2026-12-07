@@ -52,18 +52,18 @@
     .dot.close { background: #FF5F57; }
     .wrap { text-align: center; }
     .orb {
-      width: 90px;
-      height: 90px;
-      margin: 0 auto 22px;
-      border-radius: 50%;
-      background: #67e8f9;
-      box-shadow: 0 0 60px #22d3ee, 0 0 120px #0891b2;
-      animation: pulse 1.6s ease-in-out infinite;
+      width: 104px;
+      height: 104px;
+      margin: 0 auto 20px;
+      display: grid;
+      place-items: center;
+      filter: drop-shadow(0 0 28px rgba(56, 146, 246, 0.55));
+      animation: pulse 2.2s ease-in-out infinite;
     }
     #title { letter-spacing: 0.3em; }
     #sub { opacity: 0.65; font-size: 12px; margin-top: 6px; font-weight: 500; }
     @keyframes pulse {
-      50% { transform: scale(0.85); opacity: 0.7; }
+      50% { transform: scale(0.92); opacity: 0.85; }
     }
   </style>
 </head>
@@ -76,7 +76,16 @@
     </div>
   </div>
   <div class="wrap">
-    <div class="orb"></div>
+    <div class="orb">
+      <svg width="96" height="96" viewBox="0 0 64 64" aria-label="FULATO">
+        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#58e0c8" fill-opacity="0.92" />
+        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#2ccdb2" fill-opacity="0.92" transform="rotate(72 32 32)" />
+        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#38b6f6" fill-opacity="0.92" transform="rotate(144 32 32)" />
+        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#4184f6" fill-opacity="0.92" transform="rotate(216 32 32)" />
+        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#6c6ef5" fill-opacity="0.92" transform="rotate(288 32 32)" />
+        <circle cx="32" cy="32" r="4.6" fill="#ffffff" />
+      </svg>
+    </div>
     <div id="title">STARTING</div>
     <div id="sub">Loading voice and AI models…</div>
   </div>
