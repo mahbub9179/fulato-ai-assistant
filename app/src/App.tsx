@@ -384,6 +384,7 @@ function useNav({ onOpen, onApps, onAdmin }: NavProps) {
     [MessageSquare, 'Chat', () => {}, true],
     ...(isAdmin ? [[LayoutGrid, 'Apps', onApps]] as [any, string, () => void][] : []),  // the owner's PC apps
     [KeyRound, 'API Keys', () => onOpen('apis')],
+    [Cpu, 'Local Models', () => onOpen('local')],
     [Sparkles, 'Skills', () => onOpen('skills')], [Bot, 'Agents', () => onOpen('agents')],
     ...(canVideo ? [[Clapperboard, 'Video Studio', () => useStore.getState().set({ studio: true })]] as [any, string, () => void][] : []),
     [Rocket, 'Autopilot', openAutopilot],

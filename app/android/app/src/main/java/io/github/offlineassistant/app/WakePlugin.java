@@ -107,14 +107,34 @@ public class WakePlugin extends Plugin {
 
     @PluginMethod
     public void openAppSettings(PluginCall call) {
+        String target = call.getString("target", "app");
+        String pkg = getContext().getPackageName();
+        Intent i;
         try {
-            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", getContext().getPackageName(), null));
+            if ("notifications".equals(target) && Build.VERSION.SDK_INT >= 26) {
+                i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, pkg);
+            } else if ("background_service".equals(target) && Build.VERSION.SDK_INT >= 23) {
+                i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+            } else if ("default_assistant".equals(target)) {
+                i = new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS);
+            } else {
+                i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", pkg, null));
+            }
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(i);
             call.resolve();
-        } catch (Exception e) {
-            call.reject("Could not open settings: " + e.getMessage());
+        } catch (Exception primary) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", pkg, null));
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(fallback);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Could not open settings: " + e.getMessage());
+            }
         }
     }
 }

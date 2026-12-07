@@ -1,0 +1,320 @@
+/** FULATO Android Local AI Model Store & Device Compatibility Panel.
+ *  Provides Device Compatibility inspection (6 GB RAM / 32 GB free storage),
+ *  Storage Management, Verified Model Store, Resumable Downloads, and Offline AI Mode status. */
+import { useEffect, useState } from 'react'
+import {
+  AlertTriangle, CheckCircle2, Cpu, Download, HardDrive, Info, Loader2, Pause, Play,
+  RefreshCw, ShieldCheck, Trash2, WifiOff, X,
+} from 'lucide-react'
+import { isNative, toast } from './api'
+import {
+  CompatibilityState, DownloadedModelFile, DownloadProgressEvent,
+  evaluateDeviceEligibility, evaluateModelCompatibility, formatBytes,
+  LOCAL_MODEL_REGISTRY, LocalDeviceInfo, LocalModelsBridge, LocalModelSpec,
+  ModelTier, REGISTRY_VERSION,
+} from './localModels'
+
+const OFFLINE_MODE_KEY = 'fulato.local.offline_mode'
+const ACTIVE_MODEL_KEY = 'fulato.local.active_model'
+
+function CompatBadge({ status }: { status: CompatibilityState }) {
+  const styles: Record<CompatibilityState, string> = {
+    Recommended: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/35',
+    Compatible: 'bg-sky-500/15 text-sky-300 ring-sky-400/35',
+    'Limited Performance': 'bg-amber-500/15 text-amber-200 ring-amber-400/35',
+    'Not Recommended': 'bg-orange-500/15 text-orange-200 ring-orange-400/35',
+    Unsupported: 'bg-rose-500/15 text-rose-300 ring-rose-400/35',
+    'Requires More Storage': 'bg-rose-500/15 text-rose-300 ring-rose-400/35',
+    'Requires More RAM': 'bg-rose-500/15 text-rose-300 ring-rose-400/35',
+  }
+  return <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ring-1 whitespace-nowrap ${styles[status]}`}>{status}</span>
+}
+
+export default function LocalModelsPanel({ say }: { say: (t: string) => void }) {
+  const [device, setDevice] = useState<LocalDeviceInfo | null>(null)
+  const [downloaded, setDownloaded] = useState<DownloadedModelFile[]>([])
+  const [usedBytes, setUsedBytes] = useState(0)
+  const [progress, setProgress] = useState<Record<string, DownloadProgressEvent>>({})
+  const [tier, setTier] = useState<'all' | ModelTier>('all')
+  const [detail, setDetail] = useState<LocalModelSpec | null>(null)
+  const [wifiOnly, setWifiOnly] = useState(true)
+  const [offlineMode, setOfflineMode] = useState(() => localStorage.getItem(OFFLINE_MODE_KEY) === '1')
+  const [activeId, setActiveId] = useState(() => localStorage.getItem(ACTIVE_MODEL_KEY) || '')
+  const [loading, setLoading] = useState(true)
+
+  const refresh = async () => {
+    if (!isNative) {
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    try {
+      const [info, list] = await Promise.all([
+        LocalModelsBridge.getDeviceInfo(),
+        LocalModelsBridge.listDownloaded(),
+      ])
+      setDevice(info)
+      setDownloaded(list.files || [])
+      setUsedBytes(list.totalUsedBytes || 0)
+    } catch (e: any) {
+      say(String(e?.message || 'Could not inspect Android hardware'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    refresh()
+    if (!isNative) return
+    let handle: { remove: () => void } | null = null
+    LocalModelsBridge.addListener('downloadProgress', (ev) => {
+      setProgress((prev) => ({ ...prev, [ev.id]: ev }))
+      if (ev.state === 'completed') {
+        toast('Model downloaded and verified')
+        refresh()
+      } else if (ev.state === 'error' && ev.message) {
+        toast(ev.message, false)
+      }
+    }).then((h) => { handle = h }).catch(() => {})
+    return () => { handle?.remove() }
+  }, [])
+
+  if (!isNative) {
+    return (
+      <div className="space-y-4">
+        <div className="rounded-xl bg-white/[0.03] border border-white/10 p-4 space-y-2">
+          <div className="flex items-center gap-2 text-white font-semibold text-[15px]">
+            <Cpu size={17} className="text-[#5b9dff]" />
+            <span>Android On-Device Local Models</span>
+          </div>
+          <p className="text-[13px] text-slate-400 leading-relaxed">
+            This store manages on-device Android AI models (6 GB+ RAM, 32 GB+ free internal storage). On Windows PC, manage local Ollama &amp; offline speech packs in <strong>General → Offline AI Models</strong>.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  const eligibility = device ? evaluateDeviceEligibility(device) : null
+  const isInstalled = (m: LocalModelSpec) => downloaded.some((f) => f.filename === m.filename)
+  const visible = LOCAL_MODEL_REGISTRY.filter((m) => tier === 'all' || m.tier === tier)
+
+  const startDownload = async (m: LocalModelSpec) => {
+    if (!eligibility?.eligible) {
+      return toast(eligibility?.reasons[0] || 'Device does not meet minimum requirements', false)
+    }
+    try {
+      await LocalModelsBridge.downloadModel({ id: m.id, url: m.downloadUrl, filename: m.filename })
+      say(`Downloading ${m.name}…`)
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    }
+  }
+
+  const pauseDownload = async (m: LocalModelSpec) => {
+    try { await LocalModelsBridge.pauseDownload({ id: m.id }) } catch {}
+  }
+
+  const cancelDownload = async (m: LocalModelSpec) => {
+    try {
+      await LocalModelsBridge.cancelDownload({ id: m.id, filename: m.filename })
+      setProgress((p) => { const n = { ...p }; delete n[m.id]; return n })
+    } catch {}
+  }
+
+  const removeModel = async (m: LocalModelSpec) => {
+    if (activeId === m.id) {
+      return toast('Switch or unload the active model before deleting it.', false)
+    }
+    if (!confirm(`Delete ${m.name} (${m.downloadSizeMb} MB) from device storage?`)) return
+    try {
+      await LocalModelsBridge.deleteModel({ filename: m.filename })
+      toast(`Deleted ${m.name}`)
+      refresh()
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    }
+  }
+
+  const selectActive = (m: LocalModelSpec) => {
+    setActiveId(m.id)
+    localStorage.setItem(ACTIVE_MODEL_KEY, m.id)
+    toast(`Selected ${m.name} as Active Local Model`)
+  }
+
+  const toggleOffline = () => {
+    const next = !offlineMode
+    setOfflineMode(next)
+    localStorage.setItem(OFFLINE_MODE_KEY, next ? '1' : '0')
+    say(next ? 'Offline AI Mode enabled (no cloud APIs)' : 'Cloud / Hybrid Mode active')
+  }
+
+  return (
+    <div className="space-y-5 pb-6">
+      {/* 1. Offline AI Status */}
+      <div className="rounded-xl bg-[#111928] border border-white/10 p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <WifiOff size={16} className={offlineMode ? 'text-emerald-400' : 'text-slate-400'} />
+            <span className="text-[14px] font-semibold text-white">Offline AI Mode</span>
+          </div>
+          <button type="button" onClick={toggleOffline}
+            className={`px-3 py-1 rounded-full text-[11.5px] font-semibold ring-1 transition ${
+              offlineMode ? 'bg-emerald-500/20 text-emerald-200 ring-emerald-400/40' : 'bg-white/[0.06] text-slate-300 ring-white/10'
+            }`}>
+            {offlineMode ? 'Local AI Only' : 'Cloud / Hybrid'}
+          </button>
+        </div>
+        <p className="text-[12px] text-slate-400 leading-relaxed">
+          {offlineMode
+            ? 'Cloud APIs (Gemini, Groq, OpenRouter, DeepSeek) are paused in Offline AI Mode. On-device JNI inference runtime activation is scheduled in Phase 6.'
+            : 'Download verified open-weight models below so your device is prepared for internet-free AI.'}
+        </p>
+      </div>
+
+      {/* 2. Device Compatibility & Storage */}
+      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3.5 space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-[14px] font-semibold text-white flex items-center gap-2"><Cpu size={15} className="text-[#5b9dff]" />Device Compatibility</span>
+          <button type="button" onClick={refresh} className="p-1 text-slate-400 hover:text-white" title="Refresh hardware info">
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          </button>
+        </div>
+        {device ? (
+          <>
+            <div className="grid grid-cols-2 gap-2 text-[12px]">
+              <div className="rounded-lg bg-black/25 p-2.5 border border-white/[.06]">
+                <div className="text-slate-400">Physical RAM</div>
+                <div className="text-white font-semibold mt-0.5">{formatBytes(device.totalRamBytes)} <span className="text-[10.5px] text-slate-400">(min 6 GB)</span></div>
+              </div>
+              <div className="rounded-lg bg-black/25 p-2.5 border border-white/[.06]">
+                <div className="text-slate-400">Free Storage</div>
+                <div className="text-white font-semibold mt-0.5">{formatBytes(device.availStorageBytes)} <span className="text-[10.5px] text-slate-400">(min 32 GB)</span></div>
+              </div>
+              <div className="rounded-lg bg-black/25 p-2.5 border border-white/[.06]">
+                <div className="text-slate-400">CPU / ABI</div>
+                <div className="text-white font-semibold mt-0.5">{device.primaryAbi} · {device.cpuCores} cores</div>
+              </div>
+              <div className="rounded-lg bg-black/25 p-2.5 border border-white/[.06]">
+                <div className="text-slate-400">Models Used</div>
+                <div className="text-white font-semibold mt-0.5 flex items-center gap-1"><HardDrive size={12} />{formatBytes(usedBytes)}</div>
+              </div>
+            </div>
+            {eligibility && !eligibility.eligible ? (
+              <div className="rounded-lg bg-rose-500/10 border border-rose-400/30 p-3 text-[12px] text-rose-200 space-y-1">
+                {eligibility.reasons.map((r) => (
+                  <div key={r} className="flex items-start gap-1.5"><AlertTriangle size={14} className="shrink-0 mt-0.5" /><span>{r}</span></div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-lg bg-emerald-500/10 border border-emerald-400/25 px-3 py-2 text-[12px] text-emerald-200 flex items-center gap-2">
+                <CheckCircle2 size={14} className="shrink-0" />
+                <span>Device meets FULATO minimum Local AI requirements ({device.deviceModel.trim()} · Android {device.androidRelease}).</span>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="flex items-center gap-2 text-xs text-slate-400"><Loader2 size={14} className="animate-spin" />Inspecting device hardware…</div>
+        )}
+      </div>
+
+      {/* 3. Model Store Controls */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-[14px] font-semibold text-white">Verified Model Store <span className="text-[11px] font-normal text-slate-500">v{REGISTRY_VERSION}</span></span>
+          <label className="flex items-center gap-1.5 text-[11.5px] text-slate-400 cursor-pointer">
+            <input type="checkbox" checked={wifiOnly} onChange={(e) => setWifiOnly(e.target.checked)} />Wi-Fi preferred
+          </label>
+        </div>
+
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+          {([['all', 'All'], ['lightweight', 'Lightweight (0.5B–1.5B)'], ['standard', 'Standard (2B–3B)'], ['advanced', 'Advanced (4B+)']] as const).map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setTier(id)}
+              className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium whitespace-nowrap border transition ${
+                tier === id ? 'border-[#287df0] bg-[#287df0]/15 text-white' : 'border-white/10 bg-white/[0.03] text-slate-400'
+              }`}>{label}</button>
+          ))}
+        </div>
+
+        <div className="space-y-2.5">
+          {visible.map((m) => {
+            const installed = isInstalled(m)
+            const ev = progress[m.id]
+            const downloading = ev?.state === 'downloading' || ev?.state === 'verifying'
+            const pct = ev?.totalBytes ? Math.min(100, Math.round((ev.downloadedBytes / ev.totalBytes) * 100)) : 0
+            const compat = device ? evaluateModelCompatibility(device, m) : null
+            const isActive = activeId === m.id
+
+            return (
+              <div key={m.id} className="rounded-xl bg-white/[0.03] border border-white/10 p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold text-white truncate">{m.name}</div>
+                    <div className="text-[11.5px] text-slate-400">{m.developer} · {m.parameters} · {m.quantization} · {m.license}</div>
+                  </div>
+                  {compat && <CompatBadge status={compat.status} />}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-300">
+                  <span className="px-2 py-0.5 rounded-md bg-white/[0.05]">{m.downloadSizeMb} MB</span>
+                  <span className="px-2 py-0.5 rounded-md bg-white/[0.05]">~{m.estimatedRamGb} GB RAM</span>
+                  <span className="px-2 py-0.5 rounded-md bg-white/[0.05]">{m.format}</span>
+                </div>
+
+                {downloading && ev && (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] text-sky-300">
+                      <span>{ev.state === 'verifying' ? 'Verifying SHA-256…' : `${pct}% · ${formatBytes(ev.downloadedBytes)} / ${formatBytes(ev.totalBytes)}`}</span>
+                      {ev.speedBps > 0 && <span>{formatBytes(ev.speedBps)}/s</span>}
+                    </div>
+                    <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div className="h-full bg-[#287df0] transition-all duration-300" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {installed ? (
+                    <>
+                      <button type="button" onClick={() => selectActive(m)}
+                        className={`btn !h-8 !px-3 text-xs ${isActive ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40' : 'btn-primary'}`}>
+                        <ShieldCheck size={13} />{isActive ? 'Active Model' : 'Set Active'}
+                      </button>
+                      <button type="button" onClick={() => removeModel(m)} className="btn !h-8 !px-2.5 text-xs text-rose-300">
+                        <Trash2 size={13} />Delete
+                      </button>
+                    </>
+                  ) : downloading ? (
+                    <>
+                      <button type="button" onClick={() => pauseDownload(m)} className="btn !h-8 !px-3 text-xs"><Pause size={13} />Pause</button>
+                      <button type="button" onClick={() => cancelDownload(m)} className="btn !h-8 !px-2.5 text-xs text-rose-300"><X size={13} />Cancel</button>
+                    </>
+                  ) : (
+                    <button type="button" onClick={() => startDownload(m)}
+                      disabled={!eligibility?.eligible || compat?.status === 'Unsupported' || compat?.status === 'Requires More Storage' || compat?.status === 'Requires More RAM'}
+                      className="btn btn-primary !h-8 !px-3 text-xs disabled:opacity-40">
+                      {ev?.state === 'paused' ? <><Play size={13} />Resume</> : <><Download size={13} />Download</>}
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setDetail(detail?.id === m.id ? null : m)} className="btn !h-8 !px-2.5 text-xs ml-auto">
+                    <Info size={13} />Details
+                  </button>
+                </div>
+
+                {detail?.id === m.id && compat && (
+                  <div className="rounded-lg bg-black/30 border border-white/[.07] p-3 text-[11.5px] text-slate-300 space-y-1">
+                    <div><strong>Runtime:</strong> {m.runtime}</div>
+                    <div><strong>Capabilities:</strong> {m.capabilities.join(', ')}</div>
+                    <div><strong>Storage needed (incl. temp + 2 GB safety reserve):</strong> {formatBytes(compat.storage.totalRequiredBytes)}</div>
+                    <div><strong>Compatibility note:</strong> {compat.reason}</div>
+                    <div className="text-slate-400">{m.notes}</div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
+}

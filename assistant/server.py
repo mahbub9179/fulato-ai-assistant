@@ -583,6 +583,28 @@ def create_app(hub: Hub, asst) -> FastAPI:
                                     status_code=403)
         return asst.update_settings(new)
 
+    WIN_SETTINGS_URIS = {
+        "microphone": "ms-settings:privacy-microphone",
+        "notifications": "ms-settings:notifications",
+        "startup_login": "ms-settings:startupapps",
+        "background_service": "ms-settings:privacy-backgroundapps",
+        "app": "ms-settings:privacy-microphone",
+    }
+
+    @app.post("/api/system/open-settings")
+    def open_os_settings(body: dict, request: Request):
+        if not is_local(request.client.host if request.client else None, request.headers):
+            return JSONResponse({"error": "only from this PC"}, status_code=403)
+        target = str(body.get("target") or "microphone").strip().lower()
+        uri = WIN_SETTINGS_URIS.get(target, "ms-settings:privacy-microphone")
+        if hasattr(os, "startfile"):
+            try:
+                os.startfile(uri)
+                return {"ok": True, "uri": uri}
+            except Exception as e:
+                return fail(e, 500)
+        return JSONResponse({"error": "Opening OS settings is only supported on Windows."}, status_code=400)
+
     @app.get("/api/pair")
     def pair(request: Request, renew: bool = False):
         if not is_local(request.client.host if request.client else None, request.headers):
