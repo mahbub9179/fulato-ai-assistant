@@ -24,7 +24,7 @@ from .config import ROOT
 
 log = logging.getLogger(__name__)
 
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 REPO = "mahbub9179/fulato-ai-assistant"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ALLOWED_HOSTS = {"github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
