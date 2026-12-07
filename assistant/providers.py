@@ -218,14 +218,20 @@ FALLBACK_MODELS = {
 
 
 NON_CHAT_HINTS = (
-    "antigravity", "embedding", "embed-", "aqa", "imagen", "veo", "tts", "whisper",
-    "audio", "realtime", "transcribe", "moderation", "rerank", "lyria", "bison",
-    "gecko", "learnlm", "robotics", "computer-use", "dall-e", "text-moderation",
+    "antigravity", "allam", "orpheus", "guard", "shield", "reward", "embedding", "embed-",
+    "aqa", "imagen", "veo", "tts", "whisper", "audio", "realtime", "transcribe", "moderation",
+    "rerank", "lyria", "bison", "gecko", "learnlm", "robotics", "computer-use", "dall-e",
+    "sora", "playai", "compound", "live-", "image-gen", "image-preview", "preview-tts",
+    "native-audio", "flux", "stable-diffusion", "sdxl", "bge-", "nomic-embed", "voyage-",
+    "text-moderation", "nvclip", "deplot", "kosmos", "paligemma",
 )
 PREFERRED_CHAT_PREFIXES = (
-    "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro",
-    "gpt-4o-mini", "gpt-4o", "gpt-4.1", "claude-sonnet-4", "claude-3-7-sonnet", "claude-3-5-sonnet",
-    "llama-3.3-70b", "deepseek-chat", "mistral-large", "sonar",
+    "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro", "gemini-1.5-flash", "gemini-1.5-pro",
+    "llama-3.3-70b-versatile", "llama-3.1-8b-instant", "meta/llama-3.3-70b-instruct", "llama-3.3-70b",
+    "gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1",
+    "claude-sonnet-4", "claude-3-7-sonnet", "claude-3-5-sonnet",
+    "deepseek-chat", "deepseek-v3", "qwen2.5-72b", "qwen3-32b", "mistral-small-latest",
+    "mistral-large-latest", "grok-3-mini", "grok-3", "sonar",
 )
 
 

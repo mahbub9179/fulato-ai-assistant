@@ -1,7 +1,7 @@
 /** Shared GitHub Releases update checker for Windows PC and Android standalone mode. */
 import { api, isNative, isStandaloneConn, post, useStore } from './api'
 
-export const APP_VERSION = '1.2.5'
+export const APP_VERSION = '1.2.6'
 const REPO = 'mahbub9179/fulato-ai-assistant'
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`
 

@@ -18,6 +18,8 @@ import { Autopilot, openAutopilot } from './Autopilot'
 import { Workspace, openWorkspace, type WsId } from './Workspace'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
+import SetupWizard, { isSetupWizardDone } from './SetupWizard'
+import FloatingAssistant from './FloatingAssistant'
 
 /** Brand, owner and photo: set by the admin, updated live. */
 function useBrand() {
@@ -135,7 +137,14 @@ export default function App() {
   const [apps, setApps] = useState(false)
   const [admin, setAdmin] = useState(false)
   const [menu, setMenu] = useState(false)
+  const [wizard, setWizard] = useState(() => !isSetupWizardDone())
   const wide = useMedia('(min-width: 768px)')
+
+  useEffect(() => {
+    const openWiz = () => setWizard(true)
+    window.addEventListener('fulato:open-setup', openWiz)
+    return () => window.removeEventListener('fulato:open-setup', openWiz)
+  }, [])
 
   useEffect(() => { if (conn) loadSite() }, [conn])
   useEffect(() => (conn && !needSignin ? connectLive() : undefined), [conn, needSignin])
@@ -173,6 +182,10 @@ export default function App() {
       </AnimatePresence>
       <AlertModal />
       <AboutLayer />
+      <FloatingAssistant />
+      <AnimatePresence>
+        {wizard && <SetupWizard key="wiz" onClose={() => setWizard(false)} onOpenKeys={() => { setWizard(false); setPanel('apis') }} />}
+      </AnimatePresence>
     </div>
   )
 }
