@@ -401,7 +401,6 @@ export async function loadSite(conn?: Conn) {
       photo_v: Number(s.photo_v || 0),
       announcement: String(s.announcement || ''),
       signup_open: Boolean(s.signup_open),
-      video_for_members: Boolean(s.video_for_members),
     }
     localStorage.setItem('site', JSON.stringify(cached))
     useStore.getState().set({ site: { ...DEFAULT_SITE, ...s } })
