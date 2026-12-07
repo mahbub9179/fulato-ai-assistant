@@ -3,6 +3,7 @@ import { Eye, EyeOff, Loader2, Mail } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, isNative, isStandaloneConn, loadSite, photoUrl, post, setSession, useStore } from './api'
 import { Logo } from './brand'
+import { cloudGoogleAuthUrl } from './cloudAuth'
 
 /** Sign in, or create an account (first name, last name, email, password). */
 export default function AuthScreen() {
@@ -110,6 +111,14 @@ export default function AuthScreen() {
             <h2 className="text-2xl font-semibold text-white">{mode === 'in' ? 'Welcome back' : 'Create your account'}</h2>
             <p className="mt-1 text-sm text-slate-400">{mode === 'in' ? 'Sign in to continue.' : 'It takes less than a minute.'}</p>
 
+            {isStandaloneConn(conn) && (
+              <div className="mt-6 grid gap-2.5">
+                <a className="btn h-11 w-full justify-center" href={cloudGoogleAuthUrl()} target="_blank" rel="noreferrer">
+                  <GoogleMark />Continue with Google
+                </a>
+                <div className="flex items-center gap-3 my-1 text-[11px] text-slate-500"><span className="h-px flex-1 bg-[var(--color-line)]" />OR<span className="h-px flex-1 bg-[var(--color-line)]" /></div>
+              </div>
+            )}
             {providers.length > 0 && (
               <div className="mt-6 grid gap-2.5">
                 {providers.map((p) => (
@@ -122,7 +131,7 @@ export default function AuthScreen() {
               </div>
             )}
 
-            <form onSubmit={submit} className={`${providers.length ? '' : 'mt-6'} grid gap-3`}>
+            <form onSubmit={submit} className={`${providers.length || isStandaloneConn(conn) ? '' : 'mt-6'} grid gap-3`}>
               {mode === 'up' && (
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="First name"><input className="field" autoComplete="given-name" required maxLength={40} value={f.first} onChange={up('first')} /></Field>

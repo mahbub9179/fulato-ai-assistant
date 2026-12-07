@@ -149,3 +149,7 @@ export async function cloudSignOut(accessToken: string): Promise<void> {
     await fetch(`${CLOUD_AUTH_URL}/auth/v1/logout`, { method: 'POST', headers: headers(accessToken) })
   } catch {}
 }
+
+export function cloudGoogleAuthUrl(redirectTo = 'https://fulato.com/account.html'): string {
+  return `${CLOUD_AUTH_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}`
+}
