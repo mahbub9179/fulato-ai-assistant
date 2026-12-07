@@ -249,6 +249,37 @@ def _throttled(key: str, limit: int = 6) -> bool:
     return len(recent) >= limit
 
 
+CLOUD_AUTH_URL = "https://mqmqhfmmpxrzdcaruhor.supabase.co"
+CLOUD_AUTH_KEY = "sb_publishable_Y0ARvZnNtVYtyma42_Zryw_g4zNeLQU"
+
+
+def _cloud_verify(email: str, password: str) -> dict | None:
+    """Verify an email + password against FULATO Cloud Auth (Supabase) so accounts created
+    on fulato.com or Android also sign in seamlessly on Windows PC (even after reinstall)."""
+    if not email or not password or "@" not in email:
+        return None
+    try:
+        import requests
+        r = requests.post(
+            f"{CLOUD_AUTH_URL}/auth/v1/token?grant_type=password",
+            headers={"apikey": CLOUD_AUTH_KEY, "Content-Type": "application/json"},
+            json={"email": email, "password": password},
+            timeout=5,
+        )
+        if not r.ok:
+            return None
+        j = r.json()
+        u = j.get("user") or {}
+        if not j.get("access_token") or not u.get("email"):
+            return None
+        meta = u.get("user_metadata") or {}
+        first = str(meta.get("first") or meta.get("first_name") or email.split("@")[0] or "User").strip()[:40]
+        last = str(meta.get("last") or meta.get("last_name") or "").strip()[:40]
+        return {"email": str(u["email"]).strip().lower(), "first": first, "last": last}
+    except Exception:
+        return None
+
+
 def login(email, password, ip: str = "") -> dict:
     email = str(email or "").strip().lower()
     key = f"{ip}|{email}"
@@ -258,9 +289,27 @@ def login(email, password, ip: str = "") -> dict:
     with _lock:
         u = _find(users(), email=email)
     if not u or not u.get("hash") or not _check(str(password or ""), u["salt"], u["hash"]):
-        _fails.setdefault(key, []).append(time.time())
-        _fails.setdefault("ip|" + ip, []).append(time.time())
-        raise Problem("Wrong email or password.")
+        # Allow local PC sign-in (or open sign-up) to authenticate against FULATO Cloud Auth
+        cloud = None
+        if ip in ("", "127.0.0.1", "::1", "localhost") or site().get("signup_open"):
+            cloud = _cloud_verify(email, str(password or ""))
+        if cloud:
+            with _lock:
+                us = users()
+                u = _find(us, email=cloud["email"])
+                if u:
+                    if u.get("disabled"):
+                        raise Problem("This account is turned off. Please contact the admin.")
+                    u["salt"], u["hash"] = _hash(str(password or ""))
+                else:
+                    role = "admin" if not us else "user"
+                    u = _new_user(cloud["first"], cloud["last"], cloud["email"], str(password or ""), role, "cloud")
+                    us.append(u)
+                _save_users(us)
+        else:
+            _fails.setdefault(key, []).append(time.time())
+            _fails.setdefault("ip|" + ip, []).append(time.time())
+            raise Problem("Wrong email or password.")
     if u.get("disabled"):
         raise Problem("This account is turned off. Please contact the admin.")
     _fails.pop(key, None)

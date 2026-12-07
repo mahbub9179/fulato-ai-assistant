@@ -3,6 +3,7 @@ import { Eye, EyeOff, Loader2, Mail } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, isNative, isStandaloneConn, loadSite, photoUrl, post, setSession, useStore } from './api'
 import { Logo } from './brand'
+import { cloudGoogleAuthUrl } from './cloudAuth'
 
 /** Sign in, or create an account (first name, last name, email, password). */
 export default function AuthScreen() {
@@ -12,6 +13,7 @@ export default function AuthScreen() {
   const [f, setF] = useState({ first: '', last: '', email: '', password: '' })
   const [show, setShow] = useState(false)
   const [err, setErr] = useState('')
+  const [info, setInfo] = useState('')
   const [busy, setBusy] = useState('')
   const stopPoll = useRef<number | undefined>(undefined)
 
@@ -24,13 +26,34 @@ export default function AuthScreen() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setErr('')
+    setInfo('')
     if (mode === 'up' && f.password.length < 8) return setErr('Password must be at least 8 characters.')
     setBusy('form')
     try {
       const r = mode === 'in'
         ? await post('/api/auth/login', { email: f.email, password: f.password })
         : await post('/api/auth/signup', f)
-      setSession(r.session, r.user)
+      if (r.needs_confirm) {
+        setInfo(r.message || 'Check your email for the confirmation link from noreply@fulato.com, then sign in.')
+        setMode('in')
+      } else {
+        setSession(r.session, r.user)
+      }
+    } catch (e: any) {
+      setErr(String(e.message || e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const forgotPassword = async () => {
+    setErr('')
+    setInfo('')
+    if (!f.email.trim()) return setErr('Enter your email address above first.')
+    setBusy('forgot')
+    try {
+      const r = await post('/api/auth/forgot', { email: f.email.trim() })
+      setInfo(r.message || 'Password reset link sent from noreply@fulato.com.')
     } catch (e: any) {
       setErr(String(e.message || e))
     } finally {
@@ -88,6 +111,14 @@ export default function AuthScreen() {
             <h2 className="text-2xl font-semibold text-white">{mode === 'in' ? 'Welcome back' : 'Create your account'}</h2>
             <p className="mt-1 text-sm text-slate-400">{mode === 'in' ? 'Sign in to continue.' : 'It takes less than a minute.'}</p>
 
+            {isStandaloneConn(conn) && (
+              <div className="mt-6 grid gap-2.5">
+                <a className="btn h-11 w-full justify-center" href={cloudGoogleAuthUrl()} target="_blank" rel="noreferrer">
+                  <GoogleMark />Continue with Google
+                </a>
+                <div className="flex items-center gap-3 my-1 text-[11px] text-slate-500"><span className="h-px flex-1 bg-[var(--color-line)]" />OR<span className="h-px flex-1 bg-[var(--color-line)]" /></div>
+              </div>
+            )}
             {providers.length > 0 && (
               <div className="mt-6 grid gap-2.5">
                 {providers.map((p) => (
@@ -100,7 +131,7 @@ export default function AuthScreen() {
               </div>
             )}
 
-            <form onSubmit={submit} className={`${providers.length ? '' : 'mt-6'} grid gap-3`}>
+            <form onSubmit={submit} className={`${providers.length || isStandaloneConn(conn) ? '' : 'mt-6'} grid gap-3`}>
               {mode === 'up' && (
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="First name"><input className="field" autoComplete="given-name" required maxLength={40} value={f.first} onChange={up('first')} /></Field>
@@ -120,6 +151,7 @@ export default function AuthScreen() {
                 {mode === 'up' && <span className="text-[11px] text-slate-500">At least 8 characters, letters and numbers.</span>}
               </Field>
               {err && <p role="alert" className="text-sm text-rose-300">{err}</p>}
+              {info && <p role="status" className="text-sm text-emerald-300 bg-emerald-400/10 ring-1 ring-emerald-400/30 rounded-lg px-3 py-2">{info}</p>}
               <button className="btn btn-primary h-11 w-full justify-center mt-1" disabled={!!busy}>
                 {busy === 'form' ? <Loader2 size={16} className="animate-spin" /> : <Mail size={16} />}
                 {mode === 'in' ? 'Sign in' : 'Create account'}
@@ -134,8 +166,16 @@ export default function AuthScreen() {
                 </button>
               </p>
             )}
-            {mode === 'in' && !isStandaloneConn(conn) && (
-              <p className="mt-3 text-[12px] text-slate-500 text-center">Forgot your password? Ask the admin to set a new one.</p>
+            {mode === 'in' && (
+              <p className="mt-3 text-[12px] text-slate-500 text-center">
+                {isStandaloneConn(conn) ? (
+                  <button type="button" className="text-[#4aa8ff] hover:underline" disabled={!!busy} onClick={forgotPassword}>
+                    {busy === 'forgot' ? 'Sending reset link…' : 'Forgot password? Send reset email'}
+                  </button>
+                ) : (
+                  'Forgot your password? Ask the admin to set a new one.'
+                )}
+              </p>
             )}
             {isStandaloneConn(conn) && (
               <p className="mt-4 text-[12px] text-slate-400 text-center">

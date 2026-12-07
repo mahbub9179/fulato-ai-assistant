@@ -4,6 +4,7 @@
  *  OpenAI, DeepSeek, xAI Grok, Perplexity, Together, Fireworks).
  */
 import { DEFAULT_SITE, Msg, useStore } from './api'
+import { cloudRefresh, cloudResetPassword, CloudSession, cloudSignIn, cloudSignOut, cloudSignUp, cloudUpdateProfile } from './cloudAuth'
 
 export const STANDALONE_BASE = 'standalone://api'
 
@@ -172,6 +173,7 @@ type VaultData = {
   accounts: StandaloneAccount[]
   activeSession: string
   activeUserId: string
+  cloudSession: CloudSession | null
 }
 
 let _vault: VaultData | null = null
@@ -188,7 +190,7 @@ async function hashPassword(password: string, saltB64: string): Promise<string> 
 }
 
 function emptyVault(): VaultData {
-  return { providers: [], history: [], defaultModel: '', accounts: [], activeSession: '', activeUserId: '' }
+  return { providers: [], history: [], defaultModel: '', accounts: [], activeSession: '', activeUserId: '', cloudSession: null }
 }
 
 function secureId(): string {
@@ -266,6 +268,7 @@ export async function initStandaloneVault(): Promise<void> {
           accounts: Array.isArray(parsed?.accounts) ? parsed.accounts : [],
           activeSession: typeof parsed?.activeSession === 'string' ? parsed.activeSession : '',
           activeUserId: typeof parsed?.activeUserId === 'string' ? parsed.activeUserId : '',
+          cloudSession: parsed?.cloudSession && parsed.cloudSession.access_token ? parsed.cloudSession : null,
         }
       }
     } catch {
@@ -533,6 +536,17 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   if (path === '/api/site') return { ...DEFAULT_SITE, signup_open: true } as T
   if (path === '/api/auth/me') {
     _vault ??= emptyVault()
+    if (_vault.cloudSession?.user) {
+      const now = Math.floor(Date.now() / 1000)
+      if (_vault.cloudSession.expires_at && now >= _vault.cloudSession.expires_at && _vault.cloudSession.refresh_token) {
+        const refreshed = await cloudRefresh(_vault.cloudSession.refresh_token)
+        if (refreshed) {
+          _vault.cloudSession = refreshed
+          await persistVault()
+        }
+      }
+      return { user: _vault.cloudSession.user } as T
+    }
     const cur = _vault.accounts.find((a) => a.id === _vault!.activeUserId)
     if (!cur || !_vault.activeSession) {
       useStore.getState().set({ user: null, needSignin: true })
@@ -547,33 +561,60 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     const email = String(body.email || '').trim().toLowerCase()
     const password = String(body.password || '')
     if (!first || !email || password.length < 8) throw new Error('Fill in your name, email, and an 8+ character password.')
-    if (_vault.accounts.some((a) => a.email === email)) throw new Error('An account with this email already exists on this device.')
-    const salt = toB64(crypto.getRandomValues(new Uint8Array(16)))
-    const hash = await hashPassword(password, salt)
-    const acc: StandaloneAccount = { id: secureId(), first, last, email, salt, hash }
-    const session = secureId() + secureId()
-    _vault.accounts = [..._vault.accounts, acc]
-    _vault.activeSession = session
-    _vault.activeUserId = acc.id
-    await persistVault()
-    return { session, user: { id: acc.id, first: acc.first, last: acc.last, email: acc.email, role: 'user' as const } } as T
+    const res = await cloudSignUp(first, last, email, password)
+    if (res.session) {
+      _vault.cloudSession = res.session
+      await persistVault()
+      return { session: 'cloud', user: res.session.user } as T
+    }
+    return {
+      needs_confirm: true,
+      message: 'Account created! Check your email inbox for the confirmation link from noreply@fulato.com, then sign in.',
+    } as T
   }
   if (path === '/api/auth/login' && method === 'POST') {
     _vault ??= emptyVault()
     const email = String(body.email || '').trim().toLowerCase()
     const password = String(body.password || '')
-    const acc = _vault.accounts.find((a) => a.email === email)
-    if (!acc) throw new Error('No account found for this email. Tap "Create an account" below.')
-    const hash = await hashPassword(password, acc.salt)
-    if (hash !== acc.hash) throw new Error('Incorrect email or password.')
-    const session = secureId() + secureId()
-    _vault.activeSession = session
-    _vault.activeUserId = acc.id
-    await persistVault()
-    return { session, user: { id: acc.id, first: acc.first, last: acc.last, email: acc.email, role: 'user' as const } } as T
+    try {
+      const cs = await cloudSignIn(email, password)
+      _vault.cloudSession = cs
+      await persistVault()
+      return { session: 'cloud', user: cs.user } as T
+    } catch (cloudErr: any) {
+      // Fallback to local on-device account if one exists
+      const acc = _vault.accounts.find((a) => a.email === email)
+      if (acc) {
+        const hash = await hashPassword(password, acc.salt)
+        if (hash === acc.hash) {
+          const session = secureId() + secureId()
+          _vault.activeSession = session
+          _vault.activeUserId = acc.id
+          await persistVault()
+          return { session, user: { id: acc.id, first: acc.first, last: acc.last, email: acc.email, role: 'user' as const } } as T
+        }
+      }
+      throw cloudErr
+    }
+  }
+  if (path === '/api/auth/forgot' && method === 'POST') {
+    await cloudResetPassword(String(body.email || ''))
+    return { ok: true, message: 'Password reset link sent from noreply@fulato.com. Check your inbox.' } as T
   }
   if (path === '/api/auth/profile' && method === 'POST') {
     _vault ??= emptyVault()
+    if (_vault.cloudSession?.access_token) {
+      const updated = await cloudUpdateProfile(
+        _vault.cloudSession.access_token,
+        String(body.first || _vault.cloudSession.user.first),
+        String(body.last || _vault.cloudSession.user.last),
+      )
+      if (updated) {
+        _vault.cloudSession = { ..._vault.cloudSession, user: updated }
+        await persistVault()
+        return { user: updated } as T
+      }
+    }
     const acc = _vault.accounts.find((a) => a.id === _vault!.activeUserId)
     if (!acc) throw new Error('Not signed in')
     acc.first = String(body.first || acc.first).trim()
@@ -583,6 +624,10 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   }
   if (path === '/api/auth/logout') {
     if (_vault) {
+      if (_vault.cloudSession?.access_token) {
+        await cloudSignOut(_vault.cloudSession.access_token)
+      }
+      _vault.cloudSession = null
       _vault.activeSession = ''
       _vault.activeUserId = ''
       await persistVault()
