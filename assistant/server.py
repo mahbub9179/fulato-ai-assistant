@@ -187,7 +187,13 @@ def tls_port_for(cfg: dict) -> int:
 
 
 def create_app(hub: Hub, asst) -> FastAPI:
-    app = FastAPI(title="Assistant local API")
+    enable_docs = os.environ.get("FULATO_ENABLE_DOCS") == "1"
+    app = FastAPI(
+        title="Assistant local API",
+        docs_url="/docs" if enable_docs else None,
+        redoc_url="/redoc" if enable_docs else None,
+        openapi_url="/openapi.json" if enable_docs else None,
+    )
     # Only the phone app (Capacitor serves it from http://localhost) is a cross-origin caller. The desktop app
     # and the browser page are served by this engine itself, so they are same-origin and need no CORS entry.
     APP_ORIGINS = ["http://localhost", "https://localhost", "capacitor://localhost"]
@@ -289,6 +295,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 request.state.user = user
                 tools.set_who(user, remote=not local)
         return await call_next(request)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
+        return resp
 
     def fail(e: Exception, code: int = 400):
         return JSONResponse({"error": str(e)}, status_code=code)
