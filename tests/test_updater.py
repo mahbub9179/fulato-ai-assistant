@@ -80,6 +80,25 @@ class UpdaterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 updater._extract_zip_safe(zpath, Path(td) / "out")
 
+    def test_git_checkout_guard_and_auto_update_behavior(self):
+        self.assertIn(".git", updater.PRESERVE_DIRS)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.assertFalse(updater.is_git_checkout(root))
+            (root / ".git").mkdir()
+            self.assertTrue(updater.is_git_checkout(root))
+
+        with mock.patch.object(updater, "is_git_checkout", return_value=True), \
+             mock.patch.object(updater, "start_update") as mstart:
+            updater.auto_update_if_available()
+            mstart.assert_not_called()
+
+        with mock.patch.object(updater, "is_git_checkout", return_value=False), \
+             mock.patch.object(updater, "check_update", return_value={"update_available": True, "latest_version": "9.9.9"}), \
+             mock.patch.object(updater, "start_update") as mstart:
+            updater.auto_update_if_available()
+            mstart.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

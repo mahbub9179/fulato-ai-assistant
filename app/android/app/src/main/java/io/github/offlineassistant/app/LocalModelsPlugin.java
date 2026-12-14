@@ -38,8 +38,8 @@ public class LocalModelsPlugin extends Plugin {
     private static final String PREFS_NAME = "fulato_local_models";
     private static final String KEY_ACTIVE_ID = "active_model_id";
     private static final String KEY_OFFLINE_MODE = "offline_mode";
-    private static final long MIN_RAM_BYTES = 5000L * 1024L * 1024L;       // ~6 GB physical RAM (accounts for kernel/GPU reserve)
-    private static final long MIN_STORAGE_BYTES = 32L * 1024L * 1024L * 1024L; // 32 GB free internal storage
+    private static final long MIN_RAM_BYTES = 3400L * 1024L * 1024L;       // ~4 GB physical RAM (supports entry-level & flagship Android phones)
+    private static final long MIN_STORAGE_BYTES = 4L * 1024L * 1024L * 1024L; // 4 GB floor (per-model checks enforce exact download + reserve)
     private static final Set<String> ALLOWED_HOSTS = new HashSet<>(Arrays.asList(
             "huggingface.co", "cdn-lfs.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co",
             "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"
@@ -142,6 +142,7 @@ public class LocalModelsPlugin extends Plugin {
         final String urlStr = call.getString("url", "");
         final String filename = call.getString("filename", "");
         final String expectedSha = call.getString("sha256", "").trim().toLowerCase();
+        final String authToken = call.getString("authToken", "").trim();
 
         if (id.isEmpty() || !isSafeFilename(filename) || !isAllowedUrl(urlStr)) {
             call.reject("Invalid model download request or untrusted host.");
@@ -163,17 +164,49 @@ public class LocalModelsPlugin extends Plugin {
             HttpURLConnection conn = null;
             try {
                 long existing = part.exists() ? part.length() : 0L;
-                URL url = new URL(urlStr);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setInstanceFollowRedirects(true);
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(30000);
-                conn.setRequestProperty("User-Agent", "FULATO-Android/1.2");
-                if (existing > 0L) {
-                    conn.setRequestProperty("Range", "bytes=" + existing + "-");
+                String currentUrl = urlStr;
+                int code = 0;
+                for (int hop = 0; hop < 6; hop++) {
+                    if (!isAllowedUrl(currentUrl)) {
+                        emitProgress(id, "error", existing, 0L, 0L, "Blocked untrusted redirect host.");
+                        return;
+                    }
+                    URL url = new URL(currentUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestProperty("User-Agent", "FULATO-Android/1.2");
+                    if (!authToken.isEmpty() && "huggingface.co".equalsIgnoreCase(url.getHost())) {
+                        conn.setRequestProperty("Authorization", "Bearer " + authToken);
+                    }
+                    if (existing > 0L) {
+                        conn.setRequestProperty("Range", "bytes=" + existing + "-");
+                    }
+                    code = conn.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP
+                            || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (loc == null || loc.isEmpty()) {
+                            emitProgress(id, "error", existing, 0L, 0L, "Empty redirect response.");
+                            return;
+                        }
+                        currentUrl = new URL(url, loc).toString();
+                        continue;
+                    }
+                    break;
                 }
-
-                int code = conn.getResponseCode();
+                if (conn == null) {
+                    emitProgress(id, "error", existing, 0L, 0L, "Too many redirects.");
+                    return;
+                }
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                    emitProgress(id, "error", existing, 0L, 0L,
+                            "This gated model requires accepting Google's Gemma Terms of Use on huggingface.co and entering a free Hugging Face access token.");
+                    return;
+                }
                 boolean resumed = (code == HttpURLConnection.HTTP_PARTIAL);
                 if (!resumed && code != HttpURLConnection.HTTP_OK) {
                     emitProgress(id, "error", existing, 0L, 0L, "HTTP " + code);
