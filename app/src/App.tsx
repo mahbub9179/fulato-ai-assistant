@@ -147,6 +147,22 @@ export default function App() {
     return () => window.removeEventListener('fulato:open-setup', openWiz)
   }, [])
 
+  // Native Android hardware/gesture Back button: close active drawer/modal/settings before exiting
+  useEffect(() => {
+    ;(window as any).__fulatoHandleBack = () => {
+      const st = useStore.getState()
+      if (wizard) { setWizard(false); return true }
+      if (panel) { setPanel(null); return true }
+      if (admin) { setAdmin(false); return true }
+      if (apps) { setApps(false); return true }
+      if (menu) { setMenu(false); return true }
+      if (st.about) { st.set({ about: '' }); return true }
+      if (st.studio) { st.set({ studio: false }); return true }
+      return false
+    }
+    return () => { delete (window as any).__fulatoHandleBack }
+  }, [wizard, panel, admin, apps, menu])
+
   useEffect(() => { if (conn) loadSite() }, [conn])
   useEffect(() => { if (isNative) { prewarmActiveLocalModel() } }, [])
   useEffect(() => (conn && !needSignin ? connectLive() : undefined), [conn, needSignin])

@@ -13,6 +13,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.mediapipe.tasks.genai.llminference.LlmInference;
+import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -360,36 +361,40 @@ public class LocalModelsPlugin extends Plugin {
                     try { llmInference.close(); } catch (Exception ignored) {}
                     llmInference = null;
                     loadedFilename = "";
+                    System.gc();
                 }
+                // Guard against Android OOM process kill on large 1.5B+ models
+                try {
+                    ActivityManager am = (ActivityManager) getContext().getSystemService(Context.ACTIVITY_SERVICE);
+                    if (am != null && modelFile.length() > 900L * 1024L * 1024L) {
+                        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                        am.getMemoryInfo(mi);
+                        if (mi.lowMemory || mi.availMem < 1500L * 1024L * 1024L) {
+                            call.reject("Not enough free RAM right now for this 1.5B model. Close background apps or use the fast 0.5B model.");
+                            return;
+                        }
+                    }
+                } catch (Exception ignored) {}
                 try {
                     LlmInference engine = null;
-                    String backendUsed = "GPU";
+                    String backendUsed = "CPU";
+                    // Use CPU backend first: MediaPipe INT8 Qwen2.5 .task bundles are 100% accurate on ARM64 CPU
+                    // and avoid Mali/Adreno GPU delegate corruption (garbled tokens) and native GPU OOM crashes.
                     try {
-                        LlmInference.LlmInferenceOptions gpuOpts = LlmInference.LlmInferenceOptions.builder()
+                        LlmInference.LlmInferenceOptions cpuOpts = LlmInference.LlmInferenceOptions.builder()
                                 .setModelPath(modelFile.getAbsolutePath())
-                                .setMaxTokens(maxTokens)
+                                .setMaxTokens(Math.min(maxTokens, 512))
                                 .setMaxTopK(40)
-                                .setPreferredBackend(LlmInference.Backend.GPU)
+                                .setPreferredBackend(LlmInference.Backend.CPU)
                                 .build();
-                        engine = LlmInference.createFromOptions(getContext(), gpuOpts);
-                    } catch (Throwable gpuErr) {
-                        backendUsed = "CPU";
-                        try {
-                            LlmInference.LlmInferenceOptions cpuOpts = LlmInference.LlmInferenceOptions.builder()
-                                    .setModelPath(modelFile.getAbsolutePath())
-                                    .setMaxTokens(maxTokens)
-                                    .setMaxTopK(40)
-                                    .setPreferredBackend(LlmInference.Backend.CPU)
-                                    .build();
-                            engine = LlmInference.createFromOptions(getContext(), cpuOpts);
-                        } catch (Throwable cpuErr) {
-                            backendUsed = "Default";
-                            LlmInference.LlmInferenceOptions defaultOpts = LlmInference.LlmInferenceOptions.builder()
-                                    .setModelPath(modelFile.getAbsolutePath())
-                                    .setMaxTokens(maxTokens)
-                                    .build();
-                            engine = LlmInference.createFromOptions(getContext(), defaultOpts);
-                        }
+                        engine = LlmInference.createFromOptions(getContext(), cpuOpts);
+                    } catch (Throwable cpuErr) {
+                        backendUsed = "Default";
+                        LlmInference.LlmInferenceOptions defaultOpts = LlmInference.LlmInferenceOptions.builder()
+                                .setModelPath(modelFile.getAbsolutePath())
+                                .setMaxTokens(Math.min(maxTokens, 512))
+                                .build();
+                        engine = LlmInference.createFromOptions(getContext(), defaultOpts);
                     }
                     llmInference = engine;
                     loadedFilename = filename;
@@ -433,7 +438,20 @@ public class LocalModelsPlugin extends Plugin {
                         call.reject("Local model was unloaded.");
                         return;
                     }
-                    out = llmInference.generateResponse(prompt);
+                    try {
+                        LlmInferenceSession.LlmInferenceSessionOptions sessOpts =
+                                LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                                        .setTopK(40)
+                                        .setTopP(0.9f)
+                                        .setTemperature(0.6f)
+                                        .build();
+                        try (LlmInferenceSession session = LlmInferenceSession.createFromOptions(llmInference, sessOpts)) {
+                            session.addQueryChunk(prompt);
+                            out = session.generateResponse();
+                        }
+                    } catch (Throwable sessErr) {
+                        out = llmInference.generateResponse(prompt);
+                    }
                 }
                 JSObject r = new JSObject();
                 r.put("text", out != null ? out.trim() : "");

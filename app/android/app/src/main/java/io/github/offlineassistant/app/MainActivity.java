@@ -6,6 +6,8 @@ import android.os.Bundle;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebView;
 
+import androidx.activity.OnBackPressedCallback;
+
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 
@@ -39,6 +41,24 @@ public class MainActivity extends BridgeActivity {
             OtaUpdater.applySavedIfNewer(this, this.bridge);
             OtaUpdater.checkAndApplyInBackground(this, this.bridge);
         }
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().evaluateJavascript(
+                        "(function(){return window.__fulatoHandleBack ? !!window.__fulatoHandleBack() : false;})()",
+                        value -> {
+                            if (!"true".equals(value)) {
+                                moveTaskToBack(true);
+                            }
+                        }
+                    );
+                } else {
+                    moveTaskToBack(true);
+                }
+            }
+        });
     }
 
     @Override
