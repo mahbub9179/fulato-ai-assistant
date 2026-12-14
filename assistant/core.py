@@ -25,6 +25,7 @@ class Assistant:
         self.cfg, self.hub = cfg, hub
         self.use_mic, self.use_voice = use_mic, use_voice
         self._alarm_stop = threading.Event()
+        self._stop = threading.Event()
         self.brain = self.speaker = self.listener = None
         self.await_command = 0.0  # until then the next phrase is a command even without the name
         self.ready = threading.Event()

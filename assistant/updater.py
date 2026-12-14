@@ -24,12 +24,12 @@ from .config import ROOT
 
 log = logging.getLogger(__name__)
 
-APP_VERSION = "1.2.16"
+APP_VERSION = "1.2.17"
 REPO = "mahbub9179/fulato-ai-assistant"
 LATEST_WEB = f"https://github.com/{REPO}/releases/latest"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ALLOWED_HOSTS = {"github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
-PRESERVE_DIRS = {"data", "config", ".venv", "models", "logs", "vendor", "tools"}
+PRESERVE_DIRS = {".git", "data", "config", ".venv", "models", "logs", "vendor", "tools"}
 UA = {"User-Agent": f"FULATO/{APP_VERSION}"}
 
 _cache_lock = threading.Lock()
@@ -292,9 +292,17 @@ def start_update() -> dict:
     return {**info, "apply": dict(_apply_state)}
 
 
+def is_git_checkout(root: Path = ROOT) -> bool:
+    """Return True when running from a developer git clone so background auto-updates never overwrite local edits."""
+    return (root / ".git").exists()
+
+
 def auto_update_if_available() -> None:
     """Silently check GitHub Releases on startup and apply updates in the background when online."""
     try:
+        if is_git_checkout():
+            log.debug("Skipping background auto-update inside git checkout")
+            return
         info = check_update(force=False)
         if info.get("update_available"):
             log.info("Auto-updating FULATO from v%s to v%s", APP_VERSION, info.get("latest_version"))

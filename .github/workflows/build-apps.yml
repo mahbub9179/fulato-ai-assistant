@@ -13,6 +13,9 @@ permissions:
 jobs:
   tests:
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      should_release: ${{ steps.ver.outputs.should_release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -27,9 +30,28 @@ jobs:
         working-directory: app
       - run: cargo test
         working-directory: app/src-tauri
+      - id: ver
+        shell: pwsh
+        env:
+          CUR_REF: ${{ github.ref }}
+          CUR_REF_NAME: ${{ github.ref_name }}
+          CUR_EVENT: ${{ github.event_name }}
+        run: |
+          $v = (Get-Content app/package.json -Raw | ConvertFrom-Json).version.Trim()
+          $isTag = $env:CUR_REF.StartsWith("refs/tags/v")
+          $tag = if ($isTag) { $env:CUR_REF_NAME } else { "v$v" }
+          $should = $false
+          if ($isTag) {
+            $should = $true
+          } elseif ($env:CUR_EVENT -eq "push" -and $env:CUR_REF -eq "refs/heads/main") {
+            $existing = git ls-remote --tags origin "refs/tags/$tag"
+            if (-not $existing) { $should = $true }
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "should_release=$($should.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
   android:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' || needs.tests.outputs.should_release == 'true'
     needs: tests
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: app } }
@@ -69,7 +91,7 @@ jobs:
           if-no-files-found: ignore
 
   windows:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' || needs.tests.outputs.should_release == 'true'
     needs: tests
     runs-on: windows-latest
     defaults: { run: { working-directory: app } }
@@ -90,8 +112,8 @@ jobs:
         with: { name: FULATO-windows, path: release/FULATO.exe }
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, windows]
+    if: needs.tests.outputs.should_release == 'true'
+    needs: [tests, android, windows]
     runs-on: ubuntu-latest
     # contents: publish the release. id-token + attestations: sign a build provenance with Sigstore (no stored keys).
     permissions: { contents: write, id-token: write, attestations: write }
@@ -113,7 +135,8 @@ jobs:
           (cd out && sha256sum FULATO.exe FULATO.apk web-bundle.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          name: FULATO ${{ github.ref_name }}
+          tag_name: ${{ needs.tests.outputs.tag }}
+          name: FULATO ${{ needs.tests.outputs.tag }}
           generate_release_notes: true
           files: |
             out/FULATO.exe
