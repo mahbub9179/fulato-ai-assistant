@@ -328,3 +328,32 @@ html[data-theme="light"] .bg-black\/60,
 html[data-theme="light"] .bg-black\/70,
 html[data-theme="light"] .bg-black\/80 { background-color: rgba(15, 23, 42, 0.35) !important; }
 html[data-theme="light"] .scroll-thin::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.18); }
+
+/* ── Settings: one compact design system, scoped to the Settings panel only ── */
+.settings { --s-btn: rgba(148, 163, 184, .09); --s-btn-hi: rgba(148, 163, 184, .16); --s-btn-text: #e2e8f0; }
+.settings .field { scroll-margin-block: 20px; min-height: 38px; padding: 7px 11px; font-size: 14px; }
+.settings .btn { position: relative; gap: 6px; border-radius: 9px; background: var(--s-btn); border-color: var(--border-1); color: var(--s-btn-text); line-height: 1; }
+.settings .btn:hover { background: var(--s-btn-hi); border-color: var(--border-2); }
+.settings .text-slate-500 { color: #8d9bb0; }
+.settings .btn-primary { background: #2563eb; border-color: transparent; color: #fff; }
+.settings .btn-primary:hover { background: #2f6fee; border-color: transparent; }
+.settings .btn:disabled { opacity: .5; cursor: not-allowed; pointer-events: none; }
+/* Small controls keep a comfortable finger-sized touch area */
+.settings [data-hit] { position: relative; }
+.settings .btn::after, .settings [data-hit]::after { content: ""; position: absolute; inset: -6px -2px; }
+
+html[data-theme="light"] .settings { --s-btn: #ffffff; --s-btn-hi: #f4f6f9; --s-btn-text: #1e293b; }
+html[data-theme="light"] .settings .btn { background: var(--s-btn); border-color: rgba(15, 23, 42, .14); color: var(--s-btn-text); }
+html[data-theme="light"] .settings .btn:hover { background: var(--s-btn-hi); }
+html[data-theme="light"] .settings .btn-primary { background: #2563eb; border-color: transparent; }
+html[data-theme="light"] .settings .btn-primary:hover { background: #1d4ed8; }
+html[data-theme="light"] .settings [role="switch"][aria-checked="false"] { background-color: #cbd5e1 !important; }
+html[data-theme="light"] .settings [class*="bg-white/10"] { background-color: rgba(15, 23, 42, .1) !important; }
+html[data-theme="light"] .settings [class*="bg-[#2563eb]/"],
+html[data-theme="light"] .settings [class*="bg-[#2f8cff]/"] { color: #1d4ed8 !important; }
+html[data-theme="light"] .settings [class*="text-amber-100"],
+html[data-theme="light"] .settings .text-orange-200 { color: #92400e !important; }
+html[data-theme="light"] .settings [class*="text-cyan-"] { color: #1d4ed8 !important; }
+html[data-theme="light"] .settings .text-slate-500 { color: #64748b !important; }
+html[data-theme="light"] [data-toast="ok"] { background: #ecfdf5 !important; border-color: #a7f3d0 !important; color: #065f46 !important; }
+html[data-theme="light"] [data-toast="error"] { background: #fff1f2 !important; border-color: #fecdd3 !important; color: #9f1239 !important; }

@@ -105,7 +105,7 @@ function TrafficLights() {
       <button
         type="button"
         aria-label="Close"
-        title="Close to tray"
+        title="Close"
         onClick={() => desktop?.close()}
         className="no-drag w-3 h-3 rounded-full bg-[#FF5F57] ring-1 ring-inset ring-black/20 grid place-items-center transition-transform active:scale-90 hover:brightness-105 cursor-pointer"
       >
@@ -1484,7 +1484,8 @@ function Toast() {
     <AnimatePresence>
       {show && t && (
         <motion.div key={t.t} initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}
-          className={`fixed top-16 left-1/2 -translate-x-1/2 z-[60] max-w-[90vw] px-4 py-2 rounded-xl border text-sm bn backdrop-blur-md ${
+          role="status" data-toast={t.ok ? 'ok' : 'error'}
+          className={`fixed top-16 left-1/2 -translate-x-1/2 z-[60] w-max max-w-[min(90vw,420px)] px-4 py-2 rounded-xl border text-sm bn backdrop-blur-md ${
             t.ok ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-100' : 'bg-rose-500/15 border-rose-400/50 text-rose-100'}`}>
           {t.text}
         </motion.div>

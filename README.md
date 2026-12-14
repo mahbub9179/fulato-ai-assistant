@@ -74,6 +74,9 @@ It runs on your PC, understands **all languages and voices**, talks back and con
   </tr>
 </table>
 
+<img src="docs/images/settings.png" alt="Phone settings in the light and dark themes, and the AI provider list" width="100%">
+<p align="center"><b>Phone settings</b>: compact, with Light and Dark themes and your own API keys</p>
+
 ## How it fits together
 
 ```
@@ -136,7 +139,7 @@ Sign in, then change the password in **Admin → My account**.
 Want 100% internet-free AI on your PC? Open **Settings → General → Offline AI Models (Optional)** and download individual packs (*Offline AI Brain*, *Offline Speech Recognition*, *Offline Neural Voices*) or all packs at once with live progress.
 
 **Say hello**
-Press **Ctrl+Alt+J** anywhere (or say the wake name when offline speech is installed) and talk. Opening `FULATO.exe` starts the background local server automatically; closing the window hides it to the system tray. Right-click the tray icon to quit or manage startup.
+Press **Ctrl+Alt+J** anywhere (or say the wake name when offline speech is installed) and talk. Opening `FULATO.exe` starts the background local server automatically; closing the window exits FULATO completely and stops the server. FULATO does not start with Windows.
 
 ---
 
