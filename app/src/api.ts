@@ -7,7 +7,8 @@ export const isStandaloneConn = (c: Conn | null | undefined) => c?.base === STAN
 export const Wake = registerPlugin<{
   start(o: { base: string; token: string; session: string; fingerprint?: string }): Promise<{ running: boolean }>
   stop(): Promise<void>
-  status(): Promise<{ running: boolean }>
+  /** available is false in the Google Play build, which has no background listener. */
+  status(): Promise<{ running: boolean; available?: boolean }>
   checkVoicePermissions(): Promise<{ microphone: string; notifications: string }>
   requestVoicePermissions(): Promise<{ microphone: string; notifications: string }>
   openAppSettings(o?: { target?: string }): Promise<void>

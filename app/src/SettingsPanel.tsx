@@ -1288,12 +1288,14 @@ function TasksTab({ say }: { say: (t: string) => void }) {
 function PhoneWake() {
   const [on, setOn] = useState(wakeWanted())
   const [running, setRunning] = useState(false)
-  useEffect(() => { Wake.status().then((r) => setRunning(r.running)).catch(() => {}) }, [on])
+  const [available, setAvailable] = useState(true)
+  useEffect(() => { Wake.status().then((r) => { setRunning(r.running); setAvailable(r.available !== false) }).catch(() => {}) }, [on])
   const set = async (v: boolean) => {
     localStorage.setItem('wake', v ? 'on' : 'off'); setOn(v)
     if (v) await startWake(); else await Wake.stop().catch(() => {})
     setTimeout(() => Wake.status().then((r) => setRunning(r.running)).catch(() => {}), 800)
   }
+  if (!available) return null
   return (
     <Section title="Hands-free on this phone">
       <div className="flex items-start gap-3 text-sm"><Toggle on={on} set={set} label="Hands-free" />

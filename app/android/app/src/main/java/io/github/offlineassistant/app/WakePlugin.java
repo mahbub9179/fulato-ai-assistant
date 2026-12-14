@@ -24,8 +24,21 @@ import com.getcapacitor.annotation.PermissionCallback;
 })
 public class WakePlugin extends Plugin {
 
+    /** False in the Google Play build, whose manifest leaves WakeService out. */
+    private boolean available() {
+        Intent i = new Intent(getContext(), WakeService.class);
+        return getContext().getPackageManager().resolveService(i, 0) != null;
+    }
+
     @PluginMethod
     public void start(PluginCall call) {
+        if (!available()) {
+            JSObject off = new JSObject();
+            off.put("running", false);
+            off.put("available", false);
+            call.resolve(off);
+            return;
+        }
         boolean needNotes = Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED;
         if (getPermissionState("microphone") != PermissionState.GRANTED || needNotes) {
             String[] aliases = Build.VERSION.SDK_INT >= 33 ? new String[] { "microphone", "notifications" } : new String[] { "microphone" };
@@ -79,6 +92,7 @@ public class WakePlugin extends Plugin {
     public void status(PluginCall call) {
         JSObject r = new JSObject();
         r.put("running", WakeService.running);
+        r.put("available", available());
         call.resolve(r);
     }
 

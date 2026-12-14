@@ -170,6 +170,7 @@ export const usePermissions = create<PermStore>((set, get) => ({
     let micStatus = await probeMicrophone()
     let notifStatus = probeNotifications()
     let bgStatus: PermissionStatus = platform === 'windows' ? 'granted' : 'not_requested'
+    let bgAvailable = true
     if (platform === 'android') {
       try {
         const p = await Wake.checkVoicePermissions()
@@ -179,11 +180,12 @@ export const usePermissions = create<PermStore>((set, get) => ({
       try {
         const w = await Wake.status()
         bgStatus = w?.running ? 'granted' : 'not_requested'
+        bgAvailable = w?.available !== false
       } catch {
         bgStatus = 'not_requested'
       }
     }
-    const next = buildDefaults(platform).map((item) => {
+    const next = buildDefaults(platform).filter((item) => bgAvailable || item.id !== 'background_service').map((item) => {
       if (item.id === 'microphone') return { ...item, status: micStatus, lastChecked: now }
       if (item.id === 'notifications') return { ...item, status: notifStatus, lastChecked: now }
       if (item.id === 'background_service') return { ...item, status: bgStatus, lastChecked: now }

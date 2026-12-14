@@ -4,6 +4,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Changed
+- Google Play build (`bundleRelease`) leaves out the background wake listener and its foreground-service and boot permissions. Voice input while the app is open is unchanged, and the GitHub APK keeps hands-free listening. Android `versionCode` is now 19.
+
 ### Added
 - Native Tauri v2 Windows desktop shell (`app/src-tauri/`): ~4.7 MB native WebView2 executable replacing the ~128 MB Electron portable wrapper, with system tray, `Ctrl+Alt+J` global hotkey, single-instance lock, Windows login autostart, Python engine supervisor, and compact macOS-style traffic-light window controls.
 - Optional ~25 GB offline AI models: `setup/install.py` now performs a fast ~2-minute core install by default (`--offline` installs all offline models), `assistant/core.py` boots cleanly in API-only mode, and **Settings → General → Offline AI Models** lets admins download individual or full offline packs with live progress.
