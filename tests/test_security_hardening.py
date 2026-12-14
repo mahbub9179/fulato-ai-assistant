@@ -91,7 +91,11 @@ class SecurityHardeningTests(unittest.TestCase):
     def test_windows_close_to_exit_and_android_keystore(self):
         tauri_src = (ROOT / "app" / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
         self.assertNotIn("api.prevent_close()", tauri_src)
-        self.assertIn("window.close()", tauri_src)
+        # The visible close button must close (which stops the engine), never hide to the tray
+        self.assertIn("close: function () { invokeWindow('close'); }", tauri_src)
+        self.assertNotIn("invokeWindow('hide')", tauri_src)
+        self.assertNotIn("starts with Windows", tauri_src)
+        self.assertNotIn('"start", "\\"FULATO Setup', tauri_src)  # opened the setup folder instead of the installer
 
         electron_src = (ROOT / "app" / "electron" / "main.js").read_text(encoding="utf-8")
         self.assertNotIn("e.preventDefault(); win.hide()", electron_src)
