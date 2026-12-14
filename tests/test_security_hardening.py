@@ -66,6 +66,43 @@ class SecurityHardeningTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 backup.verify_backup(arch)
 
+    def test_encrypted_backup_and_restore_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "data"
+            dst = Path(td) / "backups"
+            restored = Path(td) / "restored"
+            src.mkdir()
+            (src / "users.json").write_text(json.dumps({"users": [{"id": "u2"}]}), encoding="utf-8")
+
+            created = backup.create_backup(src, dst, passphrase="strong-test-passphrase")
+            self.assertTrue(created["encrypted"])
+            arch = Path(created["archive"])
+            self.assertTrue(arch.name.endswith(".zip.enc"))
+
+            # Wrong passphrase must fail
+            with self.assertRaises(ValueError):
+                backup.verify_backup(arch, passphrase="wrong-passphrase")
+
+            # Valid passphrase verifies and restores cleanly
+            res = backup.restore_backup(arch, restored, passphrase="strong-test-passphrase")
+            self.assertTrue(res["ok"])
+            self.assertEqual(json.loads((restored / "users.json").read_text(encoding="utf-8"))["users"][0]["id"], "u2")
+
+    def test_windows_close_to_exit_and_android_keystore(self):
+        tauri_src = (ROOT / "app" / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
+        self.assertNotIn("api.prevent_close()", tauri_src)
+        self.assertIn("window.close()", tauri_src)
+
+        electron_src = (ROOT / "app" / "electron" / "main.js").read_text(encoding="utf-8")
+        self.assertNotIn("e.preventDefault(); win.hide()", electron_src)
+        self.assertIn("openAtLogin: false", electron_src)
+
+        vault_java = (ROOT / "app" / "android" / "app" / "src" / "main" / "java" / "io" / "github" / "offlineassistant" / "app" / "SecureVaultPlugin.java").read_text(encoding="utf-8")
+        self.assertIn("AndroidKeyStore", vault_java)
+        self.assertIn("AES/GCM/NoPadding", vault_java)
+        main_act = (ROOT / "app" / "android" / "app" / "src" / "main" / "java" / "io" / "github" / "offlineassistant" / "app" / "MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("registerPlugin(SecureVaultPlugin.class)", main_act)
+
 
 if __name__ == "__main__":
     unittest.main()

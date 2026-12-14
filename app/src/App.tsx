@@ -15,8 +15,8 @@ import AuthScreen from './Auth'
 import AdminPanel from './Admin'
 import Studio from './Studio'
 import { ModelPicker, chatModel } from './ModelPicker'
-import { Autopilot, openAutopilot } from './Autopilot'
-import { Workspace, openWorkspace, type WsId } from './Workspace'
+import { Autopilot, openAutopilot, useAutopilot } from './Autopilot'
+import { Workspace, openWorkspace, useWs, type WsId } from './Workspace'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
 import SetupWizard, { isSetupWizardDone } from './SetupWizard'
@@ -147,21 +147,58 @@ export default function App() {
     return () => window.removeEventListener('fulato:open-setup', openWiz)
   }, [])
 
-  // Native Android hardware/gesture Back button: close active drawer/modal/settings before exiting
+  // Native Android hardware/gesture Back button: close active modal/settings/drawer/workspace
+  // consistently with X buttons; only exit from Home on double-press confirmation.
+  const navRef = useRef({ wizard, panel, admin, apps, menu, lastHomeBackMs: 0 })
+  navRef.current.wizard = wizard
+  navRef.current.panel = panel
+  navRef.current.admin = admin
+  navRef.current.apps = apps
+  navRef.current.menu = menu
+
   useEffect(() => {
-    ;(window as any).__fulatoHandleBack = () => {
+    const handleBack = (): boolean => {
+      const cur = navRef.current
       const st = useStore.getState()
-      if (wizard) { setWizard(false); return true }
-      if (panel) { setPanel(null); return true }
-      if (admin) { setAdmin(false); return true }
-      if (apps) { setApps(false); return true }
-      if (menu) { setMenu(false); return true }
+      const ws = useWs.getState()
+      const ap = useAutopilot.getState()
+
+      // 1. Inner workspace modal (e.g., export/file dialog)
+      if (document.querySelector('[data-ws-modal]')) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+        return true
+      }
+      // 2. Top-level overlays & Settings (identical to clicking Settings X button)
+      if (cur.wizard) { setWizard(false); return true }
+      if (cur.panel) { setPanel(null); return true }
+      if (cur.admin) { setAdmin(false); return true }
+      if (cur.apps) { setApps(false); return true }
+      if (cur.menu) { setMenu(false); return true }
       if (st.about) { st.set({ about: '' }); return true }
       if (st.studio) { st.set({ studio: false }); return true }
+      // 3. Full-screen secondary views (Workspace & Autopilot)
+      if (ws.open) { ws.set({ open: null }); return true }
+      if (ap.open) { useAutopilot.setState({ open: false }); return true }
+
+      // 4. Home screen: require second press within 2 seconds to avoid accidental exit
+      const now = Date.now()
+      if (now - cur.lastHomeBackMs > 2000) {
+        cur.lastHomeBackMs = now
+        toast('Press back again to exit')
+        return true
+      }
+      cur.lastHomeBackMs = 0
       return false
     }
-    return () => { delete (window as any).__fulatoHandleBack }
-  }, [wizard, panel, admin, apps, menu])
+
+    ;(window as any).__fulatoHandleBack = handleBack
+    const onPopState = () => { handleBack() }
+    window.addEventListener('popstate', onPopState)
+    return () => {
+      delete (window as any).__fulatoHandleBack
+      window.removeEventListener('popstate', onPopState)
+    }
+  }, [])
 
   useEffect(() => { if (conn) loadSite() }, [conn])
   useEffect(() => { if (isNative) { prewarmActiveLocalModel() } }, [])

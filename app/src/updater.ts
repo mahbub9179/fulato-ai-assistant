@@ -2,7 +2,7 @@
 import { registerPlugin } from '@capacitor/core'
 import { api, isNative, isStandaloneConn, post, useStore } from './api'
 
-export const APP_VERSION = '1.2.14'
+export const APP_VERSION = '1.2.15'
 const REPO = 'mahbub9179/fulato-ai-assistant'
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`
 

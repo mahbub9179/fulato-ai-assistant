@@ -214,8 +214,8 @@ function createWindow() {
   win.webContents.session.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'))
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })
   win.loadURL(SPLASH)
-  win.once('ready-to-show', () => { if (!HIDDEN) win.show() })
-  win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide() } })
+  win.once('ready-to-show', () => { win.show() })
+  win.on('close', () => { quitting = true })
   win.on('page-title-updated', (_e, t) => tray?.setToolTip(t))
   // The engine was not up yet (or restarted): try again instead of leaving an error page.
   win.webContents.on('did-fail-load', (_e, code, _d, url) => {
@@ -250,14 +250,12 @@ ipcMain.on('win', (_e, a) => {
   if (!win) return
   if (a === 'min') win.minimize()
   else if (a === 'max') win.isMaximized() ? win.unmaximize() : win.maximize()
-  else if (a === 'close') win.hide()
+  else if (a === 'close') { quitting = true; app.quit() }
 })
 
 app.whenReady().then(async () => {
   app.setAppUserModelId('io.github.offlineassistant')
   createWindow()
-  createTray()
-  globalShortcut.register(HOTKEY, () => { show(); post('/api/listen') })
 
   if (!(await ping())) {
     const root = findRoot()
@@ -275,4 +273,4 @@ app.whenReady().then(async () => {
 })
 
 app.on('before-quit', () => { quitting = true; globalShortcut.unregisterAll(); stopBackend() })
-app.on('window-all-closed', () => {})
+app.on('window-all-closed', () => { quitting = true; app.quit() })
