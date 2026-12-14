@@ -3,7 +3,7 @@
  *  Storage Management, Verified Model Store, Resumable Downloads, and Offline AI Mode status. */
 import { useEffect, useState } from 'react'
 import {
-  AlertTriangle, CheckCircle2, Cpu, Download, HardDrive, Info, Loader2, Pause, Play,
+  AlertTriangle, CheckCircle2, Cpu, Download, Info, Loader2, Pause, Play,
   RefreshCw, ShieldCheck, Trash2, WifiOff, X,
 } from 'lucide-react'
 import { isNative, toast } from './api'
@@ -27,8 +27,19 @@ function CompatBadge({ status, label }: { status: CompatibilityState; label?: st
     'Requires More Storage': 'bg-rose-500/15 text-rose-300 ring-rose-400/35',
     'Requires More RAM': 'bg-rose-500/15 text-rose-300 ring-rose-400/35',
   }
-  return <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ring-1 whitespace-nowrap shrink-0 ${styles[status]}`}>{label || status}</span>
+  return <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ring-1 whitespace-nowrap shrink-0 ${styles[status]}`}>{label || status}</span>
 }
+
+type ModelState = 'Not downloaded' | 'Downloading' | 'Verifying' | 'Paused' | 'Downloaded' | 'Loading' | 'Active' | 'Unloaded' | 'Failed' | 'Incompatible'
+const STATE_TONE: Record<ModelState, string> = {
+  'Not downloaded': 'text-slate-400', Downloading: 'text-sky-300', Verifying: 'text-sky-300', Paused: 'text-amber-300', Downloaded: 'text-slate-200',
+  Loading: 'text-sky-300', Active: 'text-emerald-300', Unloaded: 'text-slate-200', Failed: 'text-rose-300', Incompatible: 'text-rose-300',
+}
+
+const Fact = ({ label, children }: { label: string; children: any }) => (
+  <div className="min-w-0"><dt className="text-[11.5px] text-slate-400 leading-tight">{label}</dt>
+    <dd className="text-[13px] text-white font-medium leading-snug break-words">{children}</dd></div>
+)
 
 export default function LocalModelsPanel({ say }: { say: (t: string) => void }) {
   const [device, setDevice] = useState<LocalDeviceInfo | null>(null)
@@ -212,69 +223,57 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
             href="https://github.com/mahbub9179/fulato-ai-assistant/releases/latest"
             target="_blank"
             rel="noreferrer"
-            className="btn btn-primary !h-7 !px-2.5 text-[11.5px] inline-flex"
+            className="btn btn-primary !h-8 !px-2.5 text-xs inline-flex"
           >
             <Download size={12} />Open Latest Release
           </a>
         </div>
       )}
       {/* 1. Offline AI Status */}
-      <div className="rounded-xl bg-[#111928] border border-white/10 p-2.5 space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <WifiOff size={14} className={offlineMode ? 'text-emerald-400 shrink-0' : 'text-slate-400 shrink-0'} />
-            <span className="text-[13px] font-semibold text-white truncate">Offline AI Mode</span>
+      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2">
+        <div className="flex items-center gap-2">
+          <WifiOff size={15} className={offlineMode ? 'text-emerald-300 shrink-0' : 'text-slate-400 shrink-0'} />
+          <div className="min-w-0 flex-1">
+            <div className="text-[14px] font-semibold text-white leading-tight">Offline AI Mode</div>
+            <div className="text-[12px] text-slate-400 leading-snug">{offlineMode ? 'Local AI only. Cloud APIs are not called.' : 'Cloud / Hybrid. Cloud APIs may be used.'}</div>
           </div>
-          <button type="button" onClick={toggleOffline}
-            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ring-1 transition shrink-0 ${
-              offlineMode ? 'bg-emerald-500/20 text-emerald-200 ring-emerald-400/40' : 'bg-white/[0.06] text-slate-300 ring-white/10'
-            }`}>
-            {offlineMode ? 'Local AI Only' : 'Cloud / Hybrid'}
+          <button type="button" role="switch" aria-checked={offlineMode} aria-label="Offline AI Mode" data-hit onClick={toggleOffline}
+            className={`shrink-0 h-6 w-11 rounded-full relative transition-colors duration-150 ${offlineMode ? 'bg-[#3b82f6]' : 'bg-white/[0.12]'}`}>
+            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-150 ${offlineMode ? 'left-[22px]' : 'left-0.5'}`} />
           </button>
         </div>
-        <p className="text-[11.5px] text-slate-400 leading-snug">
-          {offlineMode
-            ? `On-device via Google LiteRT-LM${loadedFile ? ` (${loadedFile})` : ''}. Zero cloud APIs called.`
-            : 'Download a LiteRT (.task) model below and tap Load & Activate for 100% offline chat.'}
-        </p>
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+          <Fact label="Active model">{LOCAL_MODEL_REGISTRY.find((m) => loadedFile && m.filename === loadedFile)?.name || loadedFile || 'None loaded'}</Fact>
+          <Fact label="Runtime">Google LiteRT-LM</Fact>
+        </dl>
+        {!loadedFile && <p className="text-[12px] text-slate-400 leading-snug">{downloaded.length ? 'Tap Load & Activate on a model below to chat offline.' : 'Download a model below, then tap Load & Activate to chat offline.'}</p>}
       </div>
 
       {/* 2. Device Compatibility & Storage */}
-      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-2.5 space-y-2">
+      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[13px] font-semibold text-white flex items-center gap-1.5"><Cpu size={14} className="text-[#5b9dff]" />Device Compatibility</span>
-          <button type="button" onClick={refresh} className="p-1 text-slate-400 hover:text-white rounded-md" aria-label="Refresh hardware info" title="Refresh hardware info">
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+          <span className="text-[14px] font-semibold text-white flex items-center gap-2"><Cpu size={15} className="text-[#5b9dff]" />Device Compatibility</span>
+          <button type="button" data-hit onClick={refresh} className="w-7 h-7 grid place-items-center text-slate-400 hover:text-white rounded-md" aria-label="Refresh hardware info" title="Refresh hardware info">
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
         {device ? (
           <>
-            <div className="grid grid-cols-2 gap-1.5 text-[11.5px]">
-              <div className="rounded-lg bg-black/25 px-2.5 py-1.5 border border-white/[.06]">
-                <div className="text-[10.5px] text-slate-400">Physical RAM</div>
-                <div className="text-[12.5px] text-white font-semibold mt-0.5">{formatBytes(device.totalRamBytes)} <span className="text-[10px] font-normal text-slate-400">(6 GB+)</span></div>
-              </div>
-              <div className="rounded-lg bg-black/25 px-2.5 py-1.5 border border-white/[.06]">
-                <div className="text-[10.5px] text-slate-400">Free Storage</div>
-                <div className="text-[12.5px] text-white font-semibold mt-0.5">{formatBytes(device.availStorageBytes)} <span className="text-[10px] font-normal text-slate-400">(32 GB+)</span></div>
-              </div>
-              <div className="rounded-lg bg-black/25 px-2.5 py-1.5 border border-white/[.06]">
-                <div className="text-[10.5px] text-slate-400">CPU / ABI</div>
-                <div className="text-[12.5px] text-white font-semibold mt-0.5">{device.primaryAbi} · {device.cpuCores}c</div>
-              </div>
-              <div className="rounded-lg bg-black/25 px-2.5 py-1.5 border border-white/[.06]">
-                <div className="text-[10.5px] text-slate-400">Models Used</div>
-                <div className="text-[12.5px] text-white font-semibold mt-0.5 flex items-center gap-1"><HardDrive size={11} />{formatBytes(usedBytes)}</div>
-              </div>
-            </div>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+              <Fact label="Physical RAM">{formatBytes(device.totalRamBytes)}</Fact>
+              <Fact label="Free storage">{formatBytes(device.availStorageBytes)}</Fact>
+              <Fact label="CPU">{device.primaryAbi}, {device.cpuCores} cores</Fact>
+              <Fact label="Used by models">{formatBytes(usedBytes)}</Fact>
+            </dl>
+            <p className="text-[12px] text-slate-400 leading-snug">Minimum: 6 GB RAM, 32 GB free storage, ARM64.</p>
             {eligibility && !eligibility.eligible ? (
-              <div className="rounded-lg bg-rose-500/10 border border-rose-400/30 px-2.5 py-1.5 text-[11.5px] text-rose-200 space-y-1">
+              <div className="rounded-lg bg-rose-500/10 border border-rose-400/30 px-2.5 py-1.5 text-[12px] text-rose-200 space-y-1">
                 {eligibility.reasons.map((r) => (
                   <div key={r} className="flex items-start gap-1.5"><AlertTriangle size={13} className="shrink-0 mt-0.5" /><span>{r}</span></div>
                 ))}
               </div>
             ) : (
-              <div className="rounded-lg bg-emerald-500/10 border border-emerald-400/25 px-2.5 py-1.5 text-[11.5px] text-emerald-200 flex items-center gap-1.5">
+              <div className="rounded-lg bg-emerald-500/10 border border-emerald-400/25 px-2.5 py-1.5 text-[12px] text-emerald-200 flex items-center gap-1.5">
                 <CheckCircle2 size={13} className="shrink-0" />
                 <span className="truncate">Eligible · {device.deviceModel.trim()} (Android {device.androidRelease})</span>
               </div>
@@ -288,22 +287,23 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
       {/* 3. Model Store Controls */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[13px] font-semibold text-white">Model Store <span className="text-[10.5px] font-normal text-slate-500">v{REGISTRY_VERSION}</span></span>
-          <label className="flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer">
+          <span className="text-[14px] font-semibold text-white">Model Store <span className="text-[11.5px] font-normal text-slate-500">v{REGISTRY_VERSION}</span></span>
+          <label className="flex items-center gap-1.5 min-h-8 text-[12px] text-slate-400 cursor-pointer">
             <input type="checkbox" checked={wifiOnly} onChange={(e) => setWifiOnly(e.target.checked)} />Wi-Fi preferred
           </label>
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mt-1 pt-1 pb-0.5" role="group" aria-label="Model size">
           {([['all', 'All'], ['lightweight', 'Lightweight'], ['standard', 'Standard'], ['advanced', 'Advanced']] as const).map(([id, label]) => (
-            <button key={id} type="button" onClick={() => setTier(id)}
-              className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium whitespace-nowrap border transition ${
+            <button key={id} type="button" data-hit aria-pressed={tier === id} onClick={() => setTier(id)}
+              className={`h-8 px-3 rounded-full text-[12.5px] font-medium whitespace-nowrap border transition ${
                 tier === id ? 'border-[#2563eb] bg-[#2563eb]/15 text-white' : 'border-white/10 bg-white/[0.03] text-slate-400'
               }`}>{label}</button>
           ))}
         </div>
 
         <div className="space-y-2">
+          {!visible.length && <p className="text-[13px] text-slate-400 py-2">No models in this size yet.</p>}
           {visible.map((m) => {
             const installed = isInstalled(m)
             const ev = progress[m.id]
@@ -312,22 +312,22 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
             const compat = device ? evaluateModelCompatibility(device, m) : null
             const isActive = activeId === m.id
             const isLoaded = isActive && loadedFile === m.filename
-            const badgeLabel = loadingId === m.id ? 'Loading' : isLoaded ? 'Active' : installed ? 'Downloaded' : undefined
+            const blocked = !eligibility?.eligible || compat?.status === 'Unsupported' || compat?.status === 'Requires More Storage' || compat?.status === 'Requires More RAM'
+            const state: ModelState = loadingId === m.id ? 'Loading' : isLoaded ? 'Active' : installed ? (isActive ? 'Unloaded' : 'Downloaded')
+              : ev?.state === 'verifying' ? 'Verifying' : downloading ? 'Downloading' : ev?.state === 'paused' ? 'Paused' : ev?.state === 'error' ? 'Failed'
+              : device && blocked ? 'Incompatible' : 'Not downloaded'
 
             return (
-              <div key={m.id} className="rounded-xl bg-white/[0.03] border border-white/10 p-2.5 space-y-2">
+              <div key={m.id} className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-1.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-[13.5px] font-semibold text-white truncate">{m.name}</div>
-                    <div className="text-[11px] text-slate-400 truncate">{m.developer} · {m.parameters} · {m.quantization} · {m.license}</div>
-                  </div>
-                  {compat && <CompatBadge status={isLoaded || installed ? 'Recommended' : compat.status} label={badgeLabel} />}
+                  <div className="text-[14px] leading-snug font-semibold text-white min-w-0 break-words">{m.name}</div>
+                  {compat && <CompatBadge status={compat.status} />}
                 </div>
-
-                <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-slate-300">
-                  <span className="px-1.5 py-0.5 rounded bg-white/[0.05]">{m.downloadSizeMb} MB</span>
-                  <span className="px-1.5 py-0.5 rounded bg-white/[0.05]">~{m.estimatedRamGb} GB RAM</span>
-                  <span className="px-1.5 py-0.5 rounded bg-white/[0.05]">{m.format}</span>
+                <div className="text-[12px] text-slate-400 leading-snug">{m.developer} · {m.parameters} · {m.quantization} · {m.license}</div>
+                <div className="text-[12px] text-slate-300 leading-snug">{m.downloadSizeMb} MB download · ~{m.estimatedRamGb} GB RAM · {m.format}</div>
+                <div role="status" className={`flex items-center gap-1.5 text-[12px] font-medium ${STATE_TONE[state]}`}>
+                  <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" aria-hidden />{state}
+                  {state === 'Failed' && ev?.message && <span className="font-normal min-w-0 break-words">{ev.message}</span>}
                 </div>
 
                 {downloading && ev && (
@@ -345,37 +345,37 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   {installed ? (
                     <>
-                      <button type="button" disabled={loadingId === m.id} onClick={() => selectActive(m)}
-                        className={`btn !h-7 !px-2.5 text-[11.5px] ${isLoaded ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40' : 'btn-primary'}`}>
+                      <button type="button" disabled={!!loadingId || isLoaded} onClick={() => selectActive(m)}
+                        className={`btn !h-8 !px-2.5 text-xs ${isLoaded ? '' : 'btn-primary'}`}>
                         {loadingId === m.id ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} />}
                         {loadingId === m.id ? 'Loading…' : isLoaded ? 'Active' : 'Load & Activate'}
                       </button>
                       {loadedFile === m.filename && (
-                        <button type="button" onClick={unloadActive} className="btn !h-7 !px-2 text-[11.5px]">Unload</button>
+                        <button type="button" onClick={unloadActive} className="btn !h-8 !px-2 text-xs">Unload</button>
                       )}
-                      <button type="button" onClick={() => removeModel(m)} className="btn !h-7 !px-2 text-[11.5px] text-rose-300">
-                        <Trash2 size={12} />Delete
+                      <button type="button" onClick={() => removeModel(m)} className="btn !h-8 !px-2 text-xs text-rose-300">
+                        <Trash2 size={12} /><span className="max-[359px]:sr-only">Delete</span>
                       </button>
                     </>
                   ) : downloading ? (
                     <>
-                      <button type="button" onClick={() => pauseDownload(m)} className="btn !h-7 !px-2.5 text-[11.5px]"><Pause size={12} />Pause</button>
-                      <button type="button" onClick={() => cancelDownload(m)} className="btn !h-7 !px-2 text-[11.5px] text-rose-300"><X size={12} />Cancel</button>
+                      <button type="button" onClick={() => pauseDownload(m)} className="btn !h-8 !px-2.5 text-xs"><Pause size={12} />Pause</button>
+                      <button type="button" onClick={() => cancelDownload(m)} className="btn !h-8 !px-2 text-xs text-rose-300"><X size={12} />Cancel</button>
                     </>
                   ) : (
                     <button type="button" onClick={() => startDownload(m)}
-                      disabled={!eligibility?.eligible || compat?.status === 'Unsupported' || compat?.status === 'Requires More Storage' || compat?.status === 'Requires More RAM'}
-                      className="btn btn-primary !h-7 !px-2.5 text-[11.5px] disabled:opacity-40">
-                      {ev?.state === 'paused' ? <><Play size={12} />Resume</> : <><Download size={12} />Download</>}
+                      disabled={blocked}
+                      className="btn btn-primary !h-8 !px-3 text-xs">
+                      {ev?.state === 'paused' ? <><Play size={12} />Resume</> : <><Download size={12} />{ev?.state === 'error' ? 'Try again' : 'Download'}</>}
                     </button>
                   )}
-                  <button type="button" onClick={() => setDetail(detail?.id === m.id ? null : m)} className="btn !h-7 !px-2 text-[11.5px] ml-auto">
+                  <button type="button" aria-expanded={detail?.id === m.id} onClick={() => setDetail(detail?.id === m.id ? null : m)} className="btn !h-8 !px-2 text-xs ml-auto">
                     <Info size={12} />Details
                   </button>
                 </div>
 
                 {detail?.id === m.id && compat && (
-                  <div className="rounded-lg bg-black/30 border border-white/[.07] p-2.5 text-[11px] text-slate-300 space-y-1">
+                  <div className="rounded-lg bg-black/30 border border-white/[.07] p-2.5 text-[12px] leading-snug text-slate-300 space-y-1 break-words">
                     <div><strong>Runtime:</strong> {m.runtime}</div>
                     <div><strong>Capabilities:</strong> {m.capabilities.join(', ')}</div>
                     <div><strong>Storage needed (incl. reserve):</strong> {formatBytes(compat.storage.totalRequiredBytes)}</div>

@@ -55,7 +55,7 @@ function ReplyLanguageCard({ value, onChange, say }: { value: string; onChange: 
   return (
     <Section title="Reply language & Voice setup">
       <Row label="Always reply in" hint="Match your language automatically, or lock one reply language.">
-        <select className="field !min-h-[34px] !py-1.5 !text-[13px]" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
+        <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
           {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
         </select>
       </Row>
@@ -152,18 +152,17 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
   const say = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 4000) }
   return (
     <motion.div className="fixed inset-0 z-50 flex justify-end bg-black/50" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
-      <motion.div role="dialog" aria-modal="true" aria-label="Settings" className="w-full sm:max-w-xl h-full flex flex-col pt-safe pb-safe bg-[#0d121b] border-l border-white/[0.08] shadow-[-30px_0_80px_-20px_rgba(0,0,0,.7)]" onClick={(e) => e.stopPropagation()}
+      <motion.div role="dialog" aria-modal="true" aria-label="Settings" className="settings w-full sm:max-w-xl h-full flex flex-col pt-safe pb-safe bg-[#0d121b] border-l border-white/[0.08] shadow-[-30px_0_80px_-20px_rgba(0,0,0,.7)]" onClick={(e) => e.stopPropagation()}
         initial={{ x: 40, opacity: 0.6 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 40, opacity: 0 }} transition={{ duration: 0.2 }}>
         <div className="flex items-center px-4 h-12 border-b border-[var(--color-line)] shrink-0">
-          <h2 className="text-[15.5px] font-semibold text-white tracking-[-0.01em]">Settings</h2>
-          <div className="flex-1" />
-          <span role="status" className="text-[11.5px] text-slate-400 mr-2 truncate max-w-[180px]">{msg}</span>
-          <button aria-label="Close settings" className="w-8 h-8 grid place-items-center rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff]" onClick={onClose}><X size={16} /></button>
+          <h2 className="text-[17px] font-semibold text-white tracking-[-0.01em]">Settings</h2>
+          <span role="status" className="text-[12px] text-slate-400 mr-2 ml-3 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
+          <button aria-label="Close settings" data-hit className="w-8 h-8 shrink-0 grid place-items-center rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff]" onClick={onClose}><X size={16} /></button>
         </div>
-        <div className="shrink-0 sticky top-0 z-10 flex gap-1 px-3 border-b border-[var(--color-line)] overflow-x-auto no-scrollbar" role="tablist">
+        <div className="shrink-0 sticky top-0 z-10 flex gap-0.5 px-1.5 min-[360px]:px-2.5 border-b border-[var(--color-line)] overflow-x-auto no-scrollbar" role="tablist">
           {tabs.map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)} role="tab" aria-selected={tab === t.id}
-              className={`relative h-10 px-2.5 shrink-0 inline-flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#5b9dff] rounded-t-md ${tab === t.id ? 'text-white' : 'text-slate-400 hover:text-slate-200'}`}>
+              className={`relative h-11 px-2.5 shrink-0 inline-flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#5b9dff] rounded-t-md ${tab === t.id ? 'text-white' : 'text-slate-400 hover:text-slate-200'}`}>
               <t.icon size={14} /><span>{t.label}</span>
               {tab === t.id && <span className="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-[#2563eb]" />}</button>
           ))}
@@ -234,7 +233,7 @@ function Account({ onAdmin, say }: { onAdmin: () => void; say: (t: string) => vo
   return (
     <Section title="Account">
       <div className="flex items-center gap-2.5">
-        <span className="w-9 h-9 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-xs font-semibold shrink-0">
+        <span className="w-9 h-9 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-[#fff] text-xs font-semibold shrink-0">
           {user.role === 'admin' ? <Shield size={16} /> : (user.first[0] || '') + (user.last[0] || '')}</span>
         <div className="min-w-0 flex-1">
           <div className="text-[13.5px] text-white font-medium truncate">{user.first} {user.last}</div>
@@ -248,8 +247,8 @@ function Account({ onAdmin, say }: { onAdmin: () => void; say: (t: string) => vo
       </div>
       {pw && (
         <div className="grid gap-1.5 sm:grid-cols-[1fr_1fr_auto]">
-          <input className="field !min-h-[34px] !py-1.5 !text-[13px]" type="password" autoComplete="current-password" placeholder="Current password" value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} />
-          <input className="field !min-h-[34px] !py-1.5 !text-[13px]" type="password" autoComplete="new-password" placeholder="New password (8+ chars)" value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} />
+          <input className="field" type="password" autoComplete="current-password" placeholder="Current password" value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} />
+          <input className="field" type="password" autoComplete="new-password" placeholder="New password (8+ chars)" value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} />
           <button className="btn btn-primary !h-8 !px-3 text-xs" onClick={change}>Update</button>
         </div>
       )}
@@ -280,7 +279,7 @@ function MyPhoto() {
       <div className="flex items-center gap-3">
         {user.photo_v
           ? <img src={myPhotoUrl(user.photo_v)} alt="" className="w-11 h-11 rounded-full object-cover ring-2 ring-[#2f8cff]/50 shrink-0" />
-          : <span className="w-11 h-11 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-sm font-semibold shrink-0">
+          : <span className="w-11 h-11 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-[#fff] text-sm font-semibold shrink-0">
               {(user.first[0] || '') + (user.last[0] || '')}</span>}
         <div className="flex flex-wrap gap-1.5 min-w-0">
           <label className="btn btn-primary !h-8 !px-3 text-xs cursor-pointer">
@@ -312,15 +311,15 @@ function MyName() {
   }
   return (
     <Section title="Your name">
-      <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <label className="grid gap-1"><span className="text-[11.5px] text-slate-400">First name</span>
-          <input className="field !min-h-[34px] !py-1.5 !text-[13px]" maxLength={40} autoComplete="given-name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} /></label>
+          <input className="field" maxLength={40} autoComplete="given-name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} /></label>
         <label className="grid gap-1"><span className="text-[11.5px] text-slate-400">Last name</span>
-          <input className="field !min-h-[34px] !py-1.5 !text-[13px]" maxLength={40} autoComplete="family-name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} /></label>
+          <input className="field" maxLength={40} autoComplete="family-name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} /></label>
       </div>
-      {!f.first.trim() && <p className="text-[11px] text-rose-300">First name is required.</p>}
       <div className="flex items-center gap-2">
-        <span className="text-[11px] text-slate-500 flex-1 truncate">{user.email} · {user.role === 'admin' ? 'Admin' : 'Member'}</span>
+        <span className={`text-[12px] flex-1 min-w-0 ${f.first.trim() ? 'text-slate-500' : 'text-rose-300'}`} role="status">
+          {!f.first.trim() ? 'First name is required.' : dirty ? 'Not saved yet' : 'Shown in your greeting'}</span>
         <button className="btn btn-primary !h-8 !px-3 text-xs shrink-0" disabled={!dirty || !ok || busy} onClick={save}>
           {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}Save</button>
       </div>
@@ -473,7 +472,7 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
   const apply = info?.apply
   return (
     <Section title="Software Update" right={
-      <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] text-slate-300">v{info?.current_version || APP_VERSION}</span>
+      <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] text-slate-300">v{info?.current_version || APP_VERSION}</span>
     }>
       <p className="text-[11.5px] text-slate-400 leading-snug">
         Automatic live updates keep your app, AI providers, and security fixes current.
@@ -715,14 +714,14 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
         <span className="flex-1 text-sm text-white">About {useStore.getState().site.brand}</span>
         <span className="text-xs text-slate-500">fulato.com</span>
       </button>
-      {<div className="sticky bottom-0 z-20 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 bg-[#040a12]/95 backdrop-blur border-t border-[var(--color-line)]">
+      {<div className="sticky bottom-0 z-20 -mx-3.5 sm:-mx-4 px-3.5 sm:px-4 py-2.5 bg-[#0d121b]/95 backdrop-blur border-t border-[var(--color-line)]">
         {dirty || busy || (result && !result.ok) ? (
           <div className="flex items-center gap-2" role="status" aria-live="polite">
             <span className={`w-2 h-2 rounded-full shrink-0 ${busy ? 'bg-[#5b9dff] motion-safe:animate-pulse' : result && !result.ok ? 'bg-rose-400' : 'bg-amber-300'}`} />
             <span className={`text-sm flex-1 min-w-0 truncate ${result && !result.ok && !busy ? 'text-rose-200' : 'text-slate-200'}`} title={result?.text}>
               {busy ? 'Saving…' : result && !result.ok ? `Couldn't save: ${result.text}` : 'Unsaved changes'}</span>
-            <button className="btn !h-10 !px-3 text-sm" onClick={() => { discard(); setResult(null) }} disabled={busy}><RotateCcw size={14} />Discard</button>
-            <button className="btn btn-primary !h-10 !px-5 text-sm" onClick={save} disabled={busy} title="Save (Ctrl+S)">
+            <button className="btn !h-9 !px-3 text-[13px]" onClick={() => { discard(); setResult(null) }} disabled={busy}><RotateCcw size={14} />Discard</button>
+            <button className="btn btn-primary !h-9 !px-4 text-[13px]" onClick={save} disabled={busy} title="Save (Ctrl+S)">
               {busy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}{result && !result.ok ? 'Retry' : 'Save'}</button>
           </div>
         ) : result?.ok ? <div role="status" className="text-[12.5px] text-emerald-300 text-center flex items-center justify-center gap-1.5"><Check size={14} />Saved</div>
@@ -801,7 +800,7 @@ function Skills({ say }: { say: (t: string) => void }) {
               </div>
               <Desc text={s.description} />
               {s.requirements.length > 0 && <div className="flex flex-wrap gap-1">
-                {s.requirements.map((r) => <span key={r.label} className={`text-[10px] px-1.5 py-0.5 rounded border ${r.installed ? 'border-emerald-400/30 text-emerald-300' : 'border-amber-400/30 text-amber-300'}`}>{r.installed ? '✓' : '↓'} {r.label}</span>)}
+                {s.requirements.map((r) => <span key={r.label} className={`text-[11px] px-1.5 py-0.5 rounded border ${r.installed ? 'border-emerald-400/30 text-emerald-300' : 'border-amber-400/30 text-amber-300'}`}>{r.installed ? '✓' : '↓'} {r.label}</span>)}
               </div>}
               {j && (j.running || j.error) && <div className="space-y-1">
                 {j.running && <div className="h-1 bg-white/10 rounded overflow-hidden"><div className="h-full bg-cyan-400 transition-all" style={{ width: `${j.total_mb ? Math.min(100, (j.done_mb / j.total_mb) * 100) : 30}%` }} /></div>}
@@ -1034,26 +1033,29 @@ function Apis({ say }: { say: (t: string) => void }) {
       <Section title="AI providers (optional)">
         <p className="text-[11.5px] text-slate-500 leading-snug">Private per account. Tap <b>Get key</b> to copy a key, then tap <b>Add key</b>.</p>
         {!f ? (<>
-          <div className="grid gap-2.5 min-w-0">
+          <div className="grid gap-4 min-w-0">
             {([['free', 'Free API', 'Free tier available'], ['paid', 'Paid API', 'Pay as you go']] as const).map(([tier, title, sub]) => (
-              <div key={tier} className={`min-w-0 overflow-hidden rounded-xl p-2.5 ring-1 ${tier === 'free' ? 'ring-emerald-400/25 bg-emerald-400/[0.03]' : 'ring-amber-300/25 bg-amber-300/[0.03]'}`}>
-                <div className="flex items-baseline justify-between gap-2 px-0.5"><span className={`text-[12.5px] font-semibold ${tier === 'free' ? 'text-emerald-200' : 'text-amber-200'}`}>{title}</span>
-                  <span className="text-[10.5px] text-slate-500">{sub}</span></div>
-                <div className="mt-1.5 grid gap-1.5 min-w-0">
+              <div key={tier} className="min-w-0">
+                <div className="flex items-baseline justify-between gap-2 px-0.5 pb-1.5"><h4 className="text-[13px] font-semibold text-slate-200">{title}</h4>
+                  <span className="text-[12px] text-slate-500">{sub}</span></div>
+                <div className="min-w-0 rounded-xl ring-1 ring-white/[0.08] bg-white/[0.025] divide-y divide-[var(--color-line)]">
                   {Object.entries(d.presets).filter(([, p]) => p.tier === tier).map(([k, p]) => {
-                    const added = d.providers.some((x) => x.kind === k)
+                    const mine = d.providers.find((x) => x.kind === k)
+                    const [label, tone] = !mine ? ['No key', 'text-slate-500'] : mine.models.length ? ['Connected', 'text-emerald-300'] : ['Key saved, not tested', 'text-amber-300']
                     return (
-                      <div key={k} className="min-w-0 flex items-center gap-2 rounded-lg bg-black/20 px-2.5 py-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[13px] font-medium text-slate-100 flex items-center gap-1.5 min-w-0">
-                            <span className="truncate">{p.name}</span>
-                            {added && <span className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-[10px] text-emerald-300 font-medium"><Check size={10} />Added</span>}
+                      <div key={k} className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+                        <div className="min-w-[165px] flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 leading-snug">
+                            <span className="text-[14px] font-medium text-slate-100 break-words">{p.name}</span>
+                            <span className={`inline-flex items-center gap-1 text-[11.5px] font-medium ${tone}`}>
+                              <span className="w-1.5 h-1.5 rounded-full bg-current" aria-hidden />{label}</span>
                           </div>
-                          {p.note && <div className="text-[11px] text-slate-500 truncate">{p.note}</div>}
+                          {p.note && <div className="text-[12px] text-slate-400 leading-snug">{p.note}</div>}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {p.key_url && <a className="btn !h-7 !px-2 text-[11px] whitespace-nowrap" href={p.key_url} target="_blank" rel="noreferrer" title={`Open ${p.name} key page`}><ExternalLink size={11} />Key</a>}
-                          <button className="btn btn-primary !h-7 !px-2.5 text-[11px] whitespace-nowrap" onClick={() => pick(k)}><KeyRound size={11} />{added ? 'Update' : 'Add'}</button>
+                        <div className="flex items-center gap-2.5 shrink-0 ml-auto">
+                          {p.key_url && <a data-hit className="text-xs font-medium text-sky-300 hover:underline whitespace-nowrap" href={p.key_url} target="_blank" rel="noreferrer" aria-label={`Get a key from ${p.name}`}>Get key</a>}
+                          <button className="btn !h-8 !px-2.5 text-xs whitespace-nowrap min-w-[68px]" aria-label={`${mine ? 'Manage' : 'Add'} key for ${p.name}`}
+                            onClick={() => mine ? setF({ id: mine.id, kind: mine.kind, name: mine.name, base_url: mine.base_url, api_key: '' }) : pick(k)}>{mine ? 'Manage' : 'Add key'}</button>
                         </div>
                       </div>
                     )
@@ -1064,18 +1066,18 @@ function Apis({ say }: { say: (t: string) => void }) {
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] text-slate-500">Other:</span>
-            {Object.entries(d.presets).filter(([, p]) => p.tier === 'local' || !p.tier).map(([k, p]) => <button key={k} className="btn !h-7 !px-2.5 text-[11.5px]" onClick={() => pick(k)}><Plus size={11} />{p.name}</button>)}
+            {Object.entries(d.presets).filter(([, p]) => p.tier === 'local' || !p.tier).map(([k, p]) => <button key={k} className="btn !h-8 !px-2.5 text-xs" onClick={() => pick(k)}><Plus size={11} />{p.name}</button>)}
           </div>
         </>) : (
           <div className="space-y-2 hud-panel rounded-xl p-2.5">
             <div className="text-[13px] font-semibold text-cyan-100">{f.name}</div>
             <Row label={preset?.no_key ? 'API key (optional)' : 'Paste your API key'}>
-              <input className="field !min-h-[34px] !py-1.5 font-mono text-xs" type="password" autoComplete="off" autoFocus spellCheck={false}
+              <input className="field font-mono text-xs" type="password" autoComplete="off" autoFocus spellCheck={false}
                 placeholder={f.id ? 'Leave empty to keep the saved key' : 'Paste the key here'} value={f.api_key} onChange={(e) => setF({ ...f, api_key: e.target.value.trim() })} />
             </Row>
             {(preset?.tier === 'local' || !preset?.tier) && <>
-              <Row label="Name"><input className="field !min-h-[34px] !py-1.5 !text-[13px]" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Row>
-              <Row label="Base URL" hint="OpenAI-compatible endpoint (…/v1)"><input className="field !min-h-[34px] !py-1.5 font-mono text-xs" value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} /></Row>
+              <Row label="Name"><input className="field" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Row>
+              <Row label="Base URL" hint="OpenAI-compatible endpoint (…/v1)"><input className="field font-mono text-xs" value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} /></Row>
             </>}
             {preset?.key_url && <a className="inline-flex items-center gap-1 text-[11.5px] text-cyan-300 underline" href={preset.key_url} target="_blank" rel="noreferrer"><ExternalLink size={11} />Get a key from {preset.name}</a>}
             <div className="flex gap-1.5"><button className="btn btn-primary !h-8 flex-1 text-xs" onClick={saveProv} disabled={!!busy || (!preset?.no_key && !f.id && !f.api_key)}>{busy === 'save' ? <Loader2 size={13} className="animate-spin" /> : <KeyRound size={13} />}Save &amp; test</button>
@@ -1088,9 +1090,9 @@ function Apis({ say }: { say: (t: string) => void }) {
               <Plug size={14} className={p.models.length ? 'text-emerald-300 shrink-0' : 'text-slate-500 shrink-0'} />
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-semibold text-cyan-100 truncate">{p.name}</div>
-                <div className="text-[10.5px] text-slate-500 truncate font-mono">{p.base_url}{p.key ? ` · ${p.key}` : ''}</div>
+                <div className="text-[11px] text-slate-500 truncate font-mono">{p.base_url}{p.key ? ` · ${p.key}` : ''}</div>
               </div>
-              <button className="btn !h-7 !px-2 text-[11px]" onClick={() => test(p.id)} disabled={busy === p.id}>{busy === p.id ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}Test</button>
+              <button className="btn !h-8 !px-2.5 text-xs" onClick={() => test(p.id)} disabled={busy === p.id}>{busy === p.id ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}Test</button>
               <button className="p-1 text-slate-400 hover:text-cyan-200 text-xs" onClick={() => setF({ id: p.id, kind: p.kind, name: p.name, base_url: p.base_url, api_key: '' })}>Edit</button>
               <button className="p-1 text-slate-500 hover:text-rose-300" aria-label={`Remove ${p.name}`} onClick={() => confirm(`Remove ${p.name}?`) && api(`/api/providers/${p.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={13} /></button>
             </div>
@@ -1099,7 +1101,7 @@ function Apis({ say }: { say: (t: string) => void }) {
               {p.models.map((m) => (
                 <div key={m} className="flex items-center gap-2 text-[11.5px]">
                   <span className="font-mono text-slate-300 truncate flex-1">{m}</span>
-                  {chat[p.id + m] && <span className="text-[10px] text-slate-400 truncate max-w-[45%]">{chat[p.id + m]}</span>}
+                  {chat[p.id + m] && <span className="text-[11px] text-slate-400 truncate max-w-[45%]">{chat[p.id + m]}</span>}
                   <button className="text-cyan-300 shrink-0" onClick={() => tryModel(p.id, m)}>Try</button>
                 </div>
               ))}
@@ -1137,7 +1139,7 @@ function Apis({ say }: { say: (t: string) => void }) {
               <button className="p-1 text-slate-500 hover:text-rose-300" onClick={() => confirm(`Remove ${a.name}?`) && api(`/api/apis/${a.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={14} /></button>
             </div>
             <div className="text-[11px] text-slate-500 font-mono truncate">{a.base_url}</div>
-            {tres[a.id] && <pre className="text-[10px] text-slate-400 whitespace-pre-wrap max-h-32 overflow-y-auto scroll-thin">{tres[a.id]}</pre>}
+            {tres[a.id] && <pre className="text-[11px] text-slate-400 whitespace-pre-wrap max-h-32 overflow-y-auto scroll-thin">{tres[a.id]}</pre>}
           </div>
         ))}
       </Section>}
@@ -1193,7 +1195,7 @@ function TasksTab({ say }: { say: (t: string) => void }) {
   const past = allItems.filter((i) => i.status === hist).slice(0, 30)
   const row = (i: Item) => (
     <div key={i.id} className={`flex items-center gap-3 text-sm py-1.5 ${i.status !== 'waiting' ? 'opacity-60' : ''}`}>
-      <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/5 text-slate-300 w-16 text-center shrink-0">{KIND[i.kind] || i.kind}</span>
+      <span className="text-[11px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/5 text-slate-300 w-16 text-center shrink-0">{KIND[i.kind] || i.kind}</span>
       <div className="min-w-0 flex-1"><div dir="auto" className={`bn text-slate-100 truncate ${i.status === 'cancelled' ? 'line-through' : ''}`}>{i.text || 'Alarm'}</div>
         <div className="text-[11px] text-slate-500">{fmt(i.at)}{i.repeat !== 'none' ? ` · ${i.repeat}` : ''}{i.status === 'cancelled' && i.cancelled ? ` · cancelled ${fmt(i.cancelled)}` : ''}</div></div>
       {i.status === 'waiting' && <button className="p-1.5 text-slate-400 hover:text-rose-300" title="Cancel" aria-label="Cancel" onClick={() => act(i.id, () => api(`/api/schedule/${i.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>}
@@ -1243,7 +1245,7 @@ function TasksTab({ say }: { say: (t: string) => void }) {
         </form>
         {allNotes.map((n) => (
           <div key={n.id} className="flex items-start gap-2 text-sm py-1">
-            <div dir="auto" className="bn flex-1 text-slate-200 whitespace-pre-wrap break-words">{n.text}<div className="text-[10px] text-slate-500">{fmt(n.t)}</div></div>
+            <div dir="auto" className="bn flex-1 text-slate-200 whitespace-pre-wrap break-words">{n.text}<div className="text-[11px] text-slate-500">{fmt(n.t)}</div></div>
             <button className="p-1.5 text-slate-400 hover:text-rose-300" onClick={() => act(n.id, () => api(`/api/notes/${n.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>
           </div>
         ))}

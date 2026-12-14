@@ -22,6 +22,8 @@ const SOURCE_ZIP_URL: &str =
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 /// Injected into every page loaded by the main WebView (both the bundled splash and
 /// http://127.0.0.1:8765). Exposes the exact `window.desktop` bridge expected by the
@@ -40,7 +42,7 @@ const DESKTOP_BRIDGE_SCRIPT: &str = r#"
     window.desktop = Object.freeze({
       minimize: function () { invokeWindow('minimize'); },
       maximize: function () { invokeWindow('toggle_maximize'); },
-      close: function () { invokeWindow('hide'); },
+      close: function () { invokeWindow('close'); },
     });
   }
 
@@ -331,6 +333,10 @@ fn start_backend_supervisor(root: PathBuf, state: Arc<EngineState>) {
             match spawn_backend_once(&root) {
                 Ok(mut child) => {
                     state.set_pid(Some(child.id()));
+                    // The app may have been closed while the engine was being spawned.
+                    if state.quitting.load(Ordering::SeqCst) {
+                        stop_backend(&state);
+                    }
                     let _ = child.wait();
                     state.set_pid(None);
                 }
@@ -416,10 +422,21 @@ try {
         }
     }
 
-    let _ = Command::new("cmd.exe")
-        .args(["/c", "start", "\"FULATO Setup\"", "cmd.exe", "/c", "\"Install-Assistant.bat\" --no-pause"])
-        .current_dir(&install_dir)
-        .spawn();
+    // Run the installer directly in its own console. Going through `start` with quoted arguments made
+    // cmd.exe open the `setup` folder in Explorer instead of running the installer.
+    let mut setup = Command::new("cmd.exe");
+    setup
+        .args(["/c", r".\Install-Assistant.bat", "--no-pause"])
+        .current_dir(&install_dir);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        setup.creation_flags(CREATE_NEW_CONSOLE);
+    }
+    if setup.spawn().is_err() {
+        set_splash_text(app, "SETUP FAILED", "Could not start Install-Assistant.bat.");
+        return;
+    }
 
     state.quitting.store(true, Ordering::SeqCst);
     app.exit(0);
@@ -429,27 +446,10 @@ fn setup_tray(app: &AppHandle, state: Arc<EngineState>) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
     let listen_item =
         MenuItem::with_id(app, "listen", "Listen now (Ctrl+Alt+J)", true, None::<&str>)?;
-    let sep1 = PredefinedMenuItem::separator(app)?;
-    let auto_item = MenuItem::with_id(
-        app,
-        "autostart",
-        "Always on: starts with Windows",
-        false,
-        None::<&str>,
-    )?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(
-        app,
-        "quit",
-        "Quit (stops listening until next start)",
-        true,
-        None::<&str>,
-    )?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
 
-    let menu = Menu::with_items(
-        app,
-        &[&open_item, &listen_item, &sep1, &auto_item, &sep2, &quit_item],
-    )?;
+    let menu = Menu::with_items(app, &[&open_item, &listen_item, &sep, &quit_item])?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .tooltip(APP_NAME)

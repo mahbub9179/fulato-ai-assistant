@@ -17,7 +17,7 @@ let win = null, tray = null, backend = null, quitting = false, restarts = 0
 const NAME = 'FULATO'
 const HIDDEN = process.argv.includes('--hidden')  // started by Windows at login: stay in the tray, keep listening
 
-/** Do not auto-start hidden at Windows login; the user opens FULATO first, then closing keeps it in the tray. */
+/** Do not auto-start hidden at Windows login; the user opens FULATO, and closing it exits fully. */
 function startAtLogin() {
   const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
   try { app.setLoginItemSettings({ openAtLogin: false, path: exe, name: 'MAHBUB' }) } catch {}
@@ -237,9 +237,7 @@ function createTray() {
     { label: 'Open', click: show },
     { label: `Listen now (${HOTKEY.replace('Control', 'Ctrl')})`, click: () => post('/api/listen') },
     { type: 'separator' },
-    { label: 'Always on: starts with Windows', enabled: false },
-    { type: 'separator' },
-    { label: 'Quit (stops listening until next start)', click: () => { quitting = true; app.quit() } },
+    { label: 'Quit', click: () => { quitting = true; app.quit() } },
   ])
   tray.setContextMenu(menu())
   tray.on('click', show)

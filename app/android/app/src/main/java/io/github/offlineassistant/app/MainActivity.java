@@ -58,6 +58,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LocalModelsPlugin.class); // On-device hardware inspection & resumable model downloader
         registerPlugin(OtaPlugin.class); // Live OTA web-bundle updater (APK & Google Play)
         registerPlugin(SecureVaultPlugin.class); // Hardware-backed Android Keystore AES-256-GCM vault
+        registerPlugin(SystemThemePlugin.class); // Status and navigation bars follow the Light/Dark theme
         super.onCreate(savedInstanceState);
 
         if (this.bridge != null) {
