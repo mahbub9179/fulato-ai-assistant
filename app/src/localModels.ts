@@ -41,6 +41,10 @@ export const LocalModelsBridge = registerPlugin<{
   pauseDownload(o: { id: string }): Promise<void>
   cancelDownload(o: { id: string; filename: string }): Promise<void>
   deleteModel(o: { filename: string }): Promise<{ deleted: boolean }>
+  loadModel(o: { filename: string; maxTokens?: number }): Promise<{ ok: boolean; filename: string; ms: number }>
+  generate(o: { prompt: string }): Promise<{ text: string; filename: string; ms: number }>
+  unloadModel(): Promise<{ unloaded: boolean }>
+  getRuntimeStatus(): Promise<{ loaded: boolean; filename: string }>
   addListener(event: 'downloadProgress', fn: (e: DownloadProgressEvent) => void): Promise<{ remove: () => void }>
 }>('LocalModels')
 
@@ -77,121 +81,118 @@ export type LocalModelSpec = {
   notes: string
 }
 
-export const REGISTRY_VERSION = '2026.12.1'
+export const REGISTRY_VERSION = '2026.12.2'
 
-/** Verified open-weight model catalog from official repositories (never bundled in APK). */
+/** Verified open-weight MediaPipe/LiteRT-LM (.task) models from official litert-community repos (never bundled in APK). */
 export const LOCAL_MODEL_REGISTRY: LocalModelSpec[] = [
   {
-    id: 'qwen2.5-0.5b-instruct-q4',
-    name: 'Qwen 2.5 0.5B Instruct',
+    id: 'qwen2.5-0.5b-litert',
+    name: 'Qwen 2.5 0.5B Instruct (Offline)',
     family: 'Qwen 2.5',
-    developer: 'Alibaba Qwen Team',
+    developer: 'Alibaba Qwen / LiteRT Community',
     version: '2.5',
     tier: 'lightweight',
     parameters: '0.5B',
-    quantization: 'Q4_K_M',
-    format: 'GGUF',
-    runtime: 'llama.cpp (Android ARM64)',
-    downloadSizeMb: 469,
-    estimatedRamGb: 1.2,
+    quantization: 'INT8 (q8_ekv1280)',
+    format: 'LiteRT-LM',
+    runtime: 'Google LiteRT-LM',
+    downloadSizeMb: 520,
+    estimatedRamGb: 1.4,
     minRamGb: 6,
-    recommendedContext: 2048,
+    recommendedContext: 1280,
     license: 'Apache-2.0',
-    capabilities: ['General Chat', 'Multilingual', 'Summarization', 'Lightweight'],
-    filename: 'qwen2.5-0.5b-instruct-q4_k_m.gguf',
-    repoUrl: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF',
-    downloadUrl: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
-    notes: 'Fastest entry-level multilingual model for minimum 6 GB RAM phones.',
+    capabilities: ['Offline Chat', 'Multilingual', 'Summarization', 'Lightweight'],
+    filename: 'Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task',
+    repoUrl: 'https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct',
+    downloadUrl: 'https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task',
+    notes: 'Fastest offline multilingual model — runs directly on-device via Google LiteRT-LM on 6 GB+ RAM phones.',
   },
   {
-    id: 'qwen2.5-1.5b-instruct-q4',
-    name: 'Qwen 2.5 1.5B Instruct',
+    id: 'qwen2.5-1.5b-litert',
+    name: 'Qwen 2.5 1.5B Instruct (Offline)',
     family: 'Qwen 2.5',
-    developer: 'Alibaba Qwen Team',
+    developer: 'Alibaba Qwen / LiteRT Community',
     version: '2.5',
     tier: 'lightweight',
     parameters: '1.5B',
-    quantization: 'Q4_K_M',
-    format: 'GGUF',
-    runtime: 'llama.cpp (Android ARM64)',
-    downloadSizeMb: 1117,
-    estimatedRamGb: 2.3,
+    quantization: 'INT8 (q8_ekv1280)',
+    format: 'LiteRT-LM',
+    runtime: 'Google LiteRT-LM',
+    downloadSizeMb: 1580,
+    estimatedRamGb: 2.8,
     minRamGb: 6,
-    recommendedContext: 2048,
+    recommendedContext: 1280,
     license: 'Apache-2.0',
-    capabilities: ['General Chat', 'Multilingual', 'Writing', 'Coding', 'Summarization'],
-    filename: 'qwen2.5-1.5b-instruct-q4_k_m.gguf',
-    repoUrl: 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF',
-    downloadUrl: 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf',
-    notes: 'Balanced quality and speed for 6 GB+ RAM devices across multiple languages.',
+    capabilities: ['Offline Chat', 'Multilingual', 'Writing', 'Coding', 'Summarization'],
+    filename: 'Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task',
+    repoUrl: 'https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct',
+    downloadUrl: 'https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task',
+    notes: 'High-quality offline assistant & multilingual writer for 6 GB–8 GB+ RAM Android phones.',
   },
   {
-    id: 'gemma-2-2b-it-q4',
-    name: 'Gemma 2 2B Instruct',
-    family: 'Google Gemma',
-    developer: 'Google DeepMind',
-    version: '2.0',
-    tier: 'standard',
-    parameters: '2.6B',
-    quantization: 'Q4_K_M',
-    format: 'GGUF',
-    runtime: 'llama.cpp (Android ARM64)',
-    downloadSizeMb: 1710,
-    estimatedRamGb: 3.4,
-    minRamGb: 6,
-    recommendedContext: 2048,
-    license: 'Gemma Terms of Use',
-    capabilities: ['General Chat', 'Writing', 'Question Answering', 'Translation'],
-    filename: 'gemma-2-2b-it-Q4_K_M.gguf',
-    repoUrl: 'https://huggingface.co/bartowski/gemma-2-2b-it-GGUF',
-    downloadUrl: 'https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf',
-    notes: 'Strong writing & reasoning quality; best on 8 GB+ RAM devices.',
-  },
-  {
-    id: 'qwen2.5-3b-instruct-q4',
-    name: 'Qwen 2.5 3B Instruct',
+    id: 'qwen2.5-1.5b-4k-litert',
+    name: 'Qwen 2.5 1.5B Long Context (4K)',
     family: 'Qwen 2.5',
-    developer: 'Alibaba Qwen Team',
+    developer: 'Alibaba Qwen / LiteRT Community',
     version: '2.5',
     tier: 'standard',
-    parameters: '3.1B',
-    quantization: 'Q4_K_M',
-    format: 'GGUF',
-    runtime: 'llama.cpp (Android ARM64)',
-    downloadSizeMb: 1930,
-    estimatedRamGb: 4.0,
+    parameters: '1.5B',
+    quantization: 'INT8 (q8_ekv4096)',
+    format: 'LiteRT-LM',
+    runtime: 'Google LiteRT-LM',
+    downloadSizeMb: 1620,
+    estimatedRamGb: 3.4,
     minRamGb: 8,
     recommendedContext: 4096,
     license: 'Apache-2.0',
-    capabilities: ['General Chat', 'Multilingual', 'Coding', 'Writing', 'Document Analysis'],
-    filename: 'qwen2.5-3b-instruct-q4_k_m.gguf',
-    repoUrl: 'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF',
-    downloadUrl: 'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf',
-    notes: 'High-quality multilingual assistant & coding helper; requires 8 GB+ RAM.',
-  },
-  {
-    id: 'phi-3.5-mini-instruct-q4',
-    name: 'Phi-3.5 Mini Instruct',
-    family: 'Microsoft Phi',
-    developer: 'Microsoft',
-    version: '3.5',
-    tier: 'advanced',
-    parameters: '3.8B',
-    quantization: 'Q4_K_M',
-    format: 'GGUF',
-    runtime: 'llama.cpp (Android ARM64)',
-    downloadSizeMb: 2390,
-    estimatedRamGb: 4.8,
-    minRamGb: 8,
-    recommendedContext: 4096,
-    license: 'MIT',
-    capabilities: ['Reasoning', 'Coding', 'General Chat', 'Summarization'],
-    filename: 'Phi-3.5-mini-instruct-Q4_K_M.gguf',
-    repoUrl: 'https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF',
-    downloadUrl: 'https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/resolve/main/Phi-3.5-mini-instruct-Q4_K_M.gguf',
-    notes: 'Advanced reasoning & code model; recommended for 12 GB+ RAM flagship phones.',
+    capabilities: ['Offline Chat', 'Multilingual', 'Long Context', 'Coding', 'Documents'],
+    filename: 'Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task',
+    repoUrl: 'https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct',
+    downloadUrl: 'https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task',
+    notes: 'Extended 4096-token context window for longer conversations & document analysis on 8 GB+ RAM phones.',
   },
 ]
+
+export const OFFLINE_MODE_KEY = 'fulato.local.offline_mode'
+export const ACTIVE_MODEL_KEY = 'fulato.local.active_model'
+
+export function isOfflineLocalMode(): boolean {
+  try { return localStorage.getItem(OFFLINE_MODE_KEY) === '1' } catch { return false }
+}
+
+export function getActiveLocalModelSpec(): LocalModelSpec | null {
+  try {
+    const id = localStorage.getItem(ACTIVE_MODEL_KEY) || ''
+    return LOCAL_MODEL_REGISTRY.find((m) => m.id === id) || null
+  } catch { return null }
+}
+
+export async function runLocalOfflineInference(
+  text: string,
+  history: { type: string; text: string }[],
+  systemPrompt: string,
+): Promise<{ text: string; model: string }> {
+  const active = getActiveLocalModelSpec()
+  const list = await LocalModelsBridge.listDownloaded()
+  const files = (list.files || []).filter((f) => f.filename.toLowerCase().endsWith('.task'))
+  const chosenFile = (active && files.find((f) => f.filename === active.filename)?.filename) || files[0]?.filename
+  if (!chosenFile) {
+    throw new Error('No runnable offline model installed. Open Local Models and download Qwen 2.5 0.5B or 1.5B (.task).')
+  }
+  const spec = LOCAL_MODEL_REGISTRY.find((m) => m.filename === chosenFile)
+  await LocalModelsBridge.loadModel({ filename: chosenFile, maxTokens: Math.min(1024, spec?.recommendedContext || 1024) })
+
+  // Format clean Qwen ChatML prompt for accurate instruction following
+  const turns = history
+    .slice(-6)
+    .filter((m) => m.text && !m.text.startsWith('Error:'))
+    .map((m) => `<|im_start|>${m.type === 'user' ? 'user' : 'assistant'}\n${m.text}<|im_end|>`)
+    .join('\n')
+  const fullPrompt = `<|im_start|>system\n${systemPrompt}<|im_end|>\n${turns ? turns + '\n' : ''}<|im_start|>user\n${text}<|im_end|>\n<|im_start|>assistant\n`
+  const res = await LocalModelsBridge.generate({ prompt: fullPrompt })
+  const clean = (res.text || '').replace(/<\|im_end\|>[\s\S]*$/, '').trim()
+  return { text: clean || '(empty offline reply)', model: `local:${spec?.name || chosenFile}` }
+}
 
 export type StorageBreakdown = {
   modelBytes: number

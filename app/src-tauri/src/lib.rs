@@ -261,16 +261,14 @@ fn register_start_at_login() {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
 
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
+    // Do not auto-start hidden in the background before the user explicitly opens FULATO.
+    // Clean up any legacy hidden autostart entries so the app always launches visibly first.
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if let Ok((run_key, _)) =
         hkcu.create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
     {
         let _ = run_key.delete_value("MAHBUB");
-        let cmd = format!("\"{}\" --hidden", exe.display());
-        let _ = run_key.set_value(APP_NAME, &cmd);
+        let _ = run_key.delete_value(APP_NAME);
     }
 }
 
@@ -489,7 +487,6 @@ fn setup_tray(app: &AppHandle, state: Arc<EngineState>) -> tauri::Result<()> {
 }
 
 pub fn run() {
-    let hidden = std::env::args().any(|a| a == "--hidden");
     let state = Arc::new(EngineState::default());
 
     let state_for_setup = Arc::clone(&state);
@@ -528,8 +525,8 @@ pub fn run() {
             .min_inner_size(900.0, 600.0)
             .center()
             .decorations(false)
-            .visible(!hidden)
-            .focused(!hidden)
+            .visible(true)
+            .focused(true)
             .initialization_script(DESKTOP_BRIDGE_SCRIPT)
             .on_new_window(|url, _features| {
                 open_external_url(url.as_str());

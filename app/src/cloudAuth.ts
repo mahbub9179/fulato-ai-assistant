@@ -3,6 +3,7 @@
  */
 export const CLOUD_AUTH_URL = 'https://mqmqhfmmpxrzdcaruhor.supabase.co'
 export const CLOUD_AUTH_KEY = 'sb_publishable_Y0ARvZnNtVYtyma42_Zryw_g4zNeLQU'
+export const CLOUD_REDIRECT_URL = 'https://fulato.com/account.html'
 
 export type CloudUser = {
   id: string
@@ -51,7 +52,7 @@ function parseError(j: any, fallback: string): string {
 }
 
 export async function cloudSignUp(first: string, last: string, email: string, password: string): Promise<{ session: CloudSession | null; needsConfirm: boolean }> {
-  const r = await fetch(`${CLOUD_AUTH_URL}/auth/v1/signup`, {
+  const r = await fetch(`${CLOUD_AUTH_URL}/auth/v1/signup?redirect_to=${encodeURIComponent(CLOUD_REDIRECT_URL)}`, {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify({
@@ -121,7 +122,7 @@ export async function cloudRefresh(refreshToken: string): Promise<CloudSession |
 export async function cloudResetPassword(email: string): Promise<void> {
   const clean = email.trim().toLowerCase()
   if (!clean || !clean.includes('@')) throw new Error('Enter your email address first.')
-  const r = await fetch(`${CLOUD_AUTH_URL}/auth/v1/recover`, {
+  const r = await fetch(`${CLOUD_AUTH_URL}/auth/v1/recover?redirect_to=${encodeURIComponent(CLOUD_REDIRECT_URL)}`, {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify({ email: clean }),

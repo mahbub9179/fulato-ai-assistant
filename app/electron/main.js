@@ -17,12 +17,11 @@ let win = null, tray = null, backend = null, quitting = false, restarts = 0
 const NAME = 'FULATO'
 const HIDDEN = process.argv.includes('--hidden')  // started by Windows at login: stay in the tray, keep listening
 
-/** Always start with Windows (hidden in the tray) so the wake word works as soon as the PC is on. */
+/** Do not auto-start hidden at Windows login; the user opens FULATO first, then closing keeps it in the tray. */
 function startAtLogin() {
   const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
-  const args = app.isPackaged ? ['--hidden'] : [app.getAppPath(), '--hidden']
-  try { app.setLoginItemSettings({ openAtLogin: false, path: exe, args, name: 'MAHBUB' }) } catch {}  // old name
-  try { app.setLoginItemSettings({ openAtLogin: true, path: exe, args, name: NAME }) } catch {}
+  try { app.setLoginItemSettings({ openAtLogin: false, path: exe, name: 'MAHBUB' }) } catch {}
+  try { app.setLoginItemSettings({ openAtLogin: false, path: exe, name: NAME }) } catch {}
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()
