@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(WakePlugin.class); // hands-free wake word service
         registerPlugin(TlsPinPlugin.class); // SHA-256 certificate pinning for LAN TLS
         registerPlugin(LocalModelsPlugin.class); // On-device hardware inspection & resumable model downloader
+        registerPlugin(OtaPlugin.class); // Live OTA web-bundle updater (APK & Google Play)
         super.onCreate(savedInstanceState);
 
         if (this.bridge != null) {
@@ -36,6 +37,14 @@ public class MainActivity extends BridgeActivity {
                 }
             });
             OtaUpdater.applySavedIfNewer(this, this.bridge);
+            OtaUpdater.checkAndApplyInBackground(this, this.bridge);
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (this.bridge != null) {
             OtaUpdater.checkAndApplyInBackground(this, this.bridge);
         }
     }

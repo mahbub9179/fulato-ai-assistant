@@ -89,10 +89,17 @@ class Assistant:
             studio.start(self.hub)
             if self.cfg.get("auto_update", True):
                 def _bg_update():
+                    from . import updater
+                    updater.set_on_installed_callback(lambda ver: self.hub.emit("update_installed", version=ver))
                     time.sleep(15)
-                    if self.internet():
-                        from . import updater
-                        updater.auto_update_if_available()
+                    while not self._stop.is_set():
+                        try:
+                            if self.internet():
+                                updater.auto_update_if_available()
+                        except Exception:
+                            pass
+                        if self._stop.wait(1800):
+                            break
                 threading.Thread(target=_bg_update, daemon=True, name="auto-updater").start()
             if not self.cfg.get("companion", False):  # the companion greets by itself when it is on
                 self.say_pc(f"{self.cfg['name']} online.")

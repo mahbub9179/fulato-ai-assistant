@@ -1,14 +1,30 @@
-/** Shared GitHub Releases update checker for Windows PC and Android standalone mode. */
+/** Shared GitHub Releases auto-updater for Windows PC and Android (APK + Google Play live OTA). */
+import { registerPlugin } from '@capacitor/core'
 import { api, isNative, isStandaloneConn, post, useStore } from './api'
 
-export const APP_VERSION = '1.2.10'
+export const APP_VERSION = '1.2.11'
 const REPO = 'mahbub9179/fulato-ai-assistant'
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`
+
+interface FulatoOtaPlugin {
+  getStatus(): Promise<{ installedVersion: string; activeVersion: string }>
+  checkAndApply(): Promise<{
+    current_version: string
+    latest_version: string
+    update_available: boolean
+    applied_now: boolean
+    release_url: string
+    error?: string
+  }>
+}
+
+const FulatoOta = registerPlugin<FulatoOtaPlugin>('FulatoOta')
 
 export type UpdateInfo = {
   current_version: string
   latest_version: string
   update_available: boolean
+  applied_now?: boolean
   release_url: string
   notes: string
   windows_url: string
@@ -63,8 +79,26 @@ async function checkDirectGitHub(): Promise<UpdateInfo> {
 }
 
 export async function checkAppUpdate(force = false): Promise<UpdateInfo> {
+  if (isNative) {
+    try {
+      const r = await FulatoOta.checkAndApply()
+      return {
+        current_version: r.current_version || APP_VERSION,
+        latest_version: r.latest_version || APP_VERSION,
+        update_available: !!r.update_available,
+        applied_now: !!r.applied_now,
+        release_url: r.release_url || `https://github.com/${REPO}/releases/latest`,
+        notes: '',
+        windows_url: '',
+        android_url: '',
+        error: r.error || '',
+      }
+    } catch {
+      return checkDirectGitHub()
+    }
+  }
   const conn = useStore.getState().conn
-  if (!conn || isStandaloneConn(conn) || isNative) {
+  if (!conn || isStandaloneConn(conn)) {
     return checkDirectGitHub()
   }
   try {

@@ -24,8 +24,9 @@ from .config import ROOT
 
 log = logging.getLogger(__name__)
 
-APP_VERSION = "1.2.10"
+APP_VERSION = "1.2.11"
 REPO = "mahbub9179/fulato-ai-assistant"
+LATEST_WEB = f"https://github.com/{REPO}/releases/latest"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ALLOWED_HOSTS = {"github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 PRESERVE_DIRS = {"data", "config", ".venv", "models", "logs", "vendor", "tools"}
@@ -35,6 +36,12 @@ _cache_lock = threading.Lock()
 _cached: tuple[float, dict] = (0.0, {})
 _apply_lock = threading.Lock()
 _apply_state = {"running": False, "step": "", "done": False, "error": ""}
+_on_installed_cb = None
+
+
+def set_on_installed_callback(cb) -> None:
+    global _on_installed_cb
+    _on_installed_cb = cb
 
 
 def parse_version(tag: str) -> tuple[int, ...]:
@@ -71,11 +78,46 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest().lower()
 
 
+def _build_release_info(base: dict, tag: str, release_url: str = "", notes: str = "",
+                        win_url: str = "", apk_url: str = "", web_url: str = "",
+                        sums_url: str = "", zip_url: str = "") -> dict:
+    clean_tag = str(tag or "").lstrip("vV").strip()
+    dl_base = f"https://github.com/{REPO}/releases/download/v{clean_tag}" if clean_tag else ""
+    win = win_url or (f"{dl_base}/FULATO.exe" if dl_base else "")
+    apk = apk_url or (f"{dl_base}/FULATO.apk" if dl_base else "")
+    web = web_url or (f"{dl_base}/web-bundle.zip" if dl_base else "")
+    sums = sums_url or (f"{dl_base}/SHA256SUMS.txt" if dl_base else "")
+    zurl = zip_url or (f"https://github.com/{REPO}/archive/refs/tags/v{clean_tag}.zip" if clean_tag else "")
+    return {
+        **base,
+        "latest_version": clean_tag or APP_VERSION,
+        "update_available": bool(clean_tag and is_newer(clean_tag, APP_VERSION)),
+        "release_url": release_url or (f"https://github.com/{REPO}/releases/tag/v{clean_tag}" if clean_tag else base["release_url"]),
+        "notes": notes[:600],
+        "windows_url": win if is_allowed_download_url(win) else "",
+        "android_url": apk if is_allowed_download_url(apk) else "",
+        "web_bundle_url": web if is_allowed_download_url(web) else "",
+        "checksums_url": sums if is_allowed_download_url(sums) else "",
+        "zip_url": zurl if is_allowed_download_url(zurl) else "",
+    }
+
+
+def _check_via_redirect(base: dict) -> dict | None:
+    """Rate-limit-free latest tag lookup via GitHub's /releases/latest 302 redirect."""
+    r = requests.head(LATEST_WEB, headers=UA, timeout=10, allow_redirects=False)
+    loc = str(r.headers.get("Location") or "")
+    m = re.search(r"/releases/tag/v?([0-9]+(?:\.[0-9]+)*)", loc)
+    if not m:
+        return None
+    tag = m.group(1)
+    return _build_release_info(base, tag, release_url=loc if is_allowed_download_url(loc) else "")
+
+
 def check_update(force: bool = False) -> dict:
     global _cached
     now = time.time()
     with _cache_lock:
-        if not force and _cached[1] and (now - _cached[0]) < 1800:
+        if not force and _cached[1] and (now - _cached[0]) < 900:
             return {**_cached[1], "apply": dict(_apply_state)}
 
     base = {
@@ -86,41 +128,70 @@ def check_update(force: bool = False) -> dict:
         "notes": "",
         "windows_url": "",
         "android_url": "",
+        "web_bundle_url": "",
         "checksums_url": "",
         "zip_url": "",
         "error": "",
     }
     try:
+        # Try GitHub API first if available (gives release notes & exact asset list),
+        # then seamlessly fall back to rate-limit-free /releases/latest redirect on 403/rate-limit.
         r = requests.get(LATEST_API, headers=UA, timeout=10)
+        if r.status_code == 200:
+            rel = r.json()
+            tag = str(rel.get("tag_name") or "").lstrip("vV")
+            assets = rel.get("assets") or []
+            win_url = next((a["browser_download_url"] for a in assets if a.get("name") == "FULATO.exe"), "")
+            apk_url = next((a["browser_download_url"] for a in assets if a.get("name") == "FULATO.apk"), "")
+            web_url = next((a["browser_download_url"] for a in assets if a.get("name") == "web-bundle.zip"), "")
+            sums_url = next((a["browser_download_url"] for a in assets if a.get("name") == "SHA256SUMS.txt"), "")
+            zip_url = str(rel.get("zipball_url") or "")
+            info = _build_release_info(
+                base, tag,
+                release_url=str(rel.get("html_url") or ""),
+                notes=str(rel.get("body") or ""),
+                win_url=win_url, apk_url=apk_url, web_url=web_url, sums_url=sums_url, zip_url=zip_url,
+            )
+            with _cache_lock:
+                _cached = (now, info)
+            return {**info, "apply": dict(_apply_state)}
         if r.status_code == 404:
             with _cache_lock:
                 _cached = (now, base)
             return {**base, "apply": dict(_apply_state)}
-        r.raise_for_status()
-        rel = r.json()
-        tag = str(rel.get("tag_name") or "").lstrip("vV")
-        assets = rel.get("assets") or []
-        win_url = next((a["browser_download_url"] for a in assets if a.get("name") == "FULATO.exe"), "")
-        apk_url = next((a["browser_download_url"] for a in assets if a.get("name") == "FULATO.apk"), "")
-        sums_url = next((a["browser_download_url"] for a in assets if a.get("name") == "SHA256SUMS.txt"), "")
-        zip_url = str(rel.get("zipball_url") or f"https://github.com/{REPO}/archive/refs/tags/v{tag}.zip") if tag else ""
-        info = {
-            **base,
-            "latest_version": tag or APP_VERSION,
-            "update_available": bool(tag and is_newer(tag, APP_VERSION)),
-            "release_url": str(rel.get("html_url") or base["release_url"]),
-            "notes": str(rel.get("body") or "")[:600],
-            "windows_url": win_url if is_allowed_download_url(win_url) else "",
-            "android_url": apk_url if is_allowed_download_url(apk_url) else "",
-            "checksums_url": sums_url if is_allowed_download_url(sums_url) else "",
-            "zip_url": zip_url if is_allowed_download_url(zip_url) else "",
-        }
-        with _cache_lock:
-            _cached = (now, info)
-        return {**info, "apply": dict(_apply_state)}
     except Exception as e:
-        log.debug("update check failed: %s", e)
-        return {**base, "error": "Could not check GitHub Releases right now.", "apply": dict(_apply_state)}
+        log.debug("GitHub API update check failed, trying redirect: %s", e)
+
+    try:
+        info = _check_via_redirect(base)
+        if info:
+            with _cache_lock:
+                _cached = (now, info)
+            return {**info, "apply": dict(_apply_state)}
+    except Exception as e:
+        log.debug("redirect update check failed: %s", e)
+
+    return {**base, "error": "Could not check GitHub Releases right now.", "apply": dict(_apply_state)}
+
+
+def _extract_zip_safe(zip_path: Path, dest_dir: Path) -> None:
+    """Extract zip safely, blocking path traversal (Zip Slip)."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    base = dest_dir.resolve()
+    with zipfile.ZipFile(zip_path) as zf:
+        for member in zf.infolist():
+            name = member.filename.replace("\\", "/")
+            if not name or name.startswith("/") or ".." in Path(name).parts:
+                raise ValueError(f"Blocked unsafe zip entry: {name}")
+            target = (base / name).resolve()
+            if base != target and base not in target.parents:
+                raise ValueError(f"Blocked zip traversal: {name}")
+            if member.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member, "r") as src, open(target, "wb") as out:
+                    shutil.copyfileobj(src, out)
 
 
 def _download_verified(url: str, dest: Path, expected_sha256: str = "") -> None:
@@ -172,8 +243,7 @@ def _apply_worker(info: dict) -> None:
                 zip_tmp = tdir / "src.zip"
                 _download_verified(info["zip_url"], zip_tmp)
                 ext = tdir / "ext"
-                with zipfile.ZipFile(zip_tmp) as zf:
-                    zf.extractall(ext)
+                _extract_zip_safe(zip_tmp, ext)
                 roots = [p for p in ext.iterdir() if p.is_dir()]
                 if roots:
                     src_root = roots[0]
@@ -187,7 +257,24 @@ def _apply_worker(info: dict) -> None:
                         else:
                             shutil.copy2(item, dst)
 
-        _apply_state = {"running": False, "step": "Update installed. Restart FULATO to finish.", "done": True, "error": ""}
+            if info.get("web_bundle_url"):
+                _apply_state["step"] = "Updating desktop web UI bundle…"
+                wb_tmp = tdir / "web-bundle.zip"
+                _download_verified(info["web_bundle_url"], wb_tmp, checksums.get("web-bundle.zip", ""))
+                dist_stage = tdir / "dist_stage"
+                _extract_zip_safe(wb_tmp, dist_stage)
+                if (dist_stage / "index.html").is_file():
+                    dist_dir = ROOT / "app" / "dist"
+                    dist_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copytree(dist_stage, dist_dir, dirs_exist_ok=True)
+
+        latest = str(info.get("latest_version") or APP_VERSION)
+        _apply_state = {"running": False, "step": f"Updated to v{latest}. Reloading…", "done": True, "error": ""}
+        if _on_installed_cb:
+            try:
+                _on_installed_cb(latest)
+            except Exception:
+                pass
     except Exception as e:
         log.exception("auto-update failed")
         _apply_state = {"running": False, "step": "", "done": False, "error": f"Update failed: {type(e).__name__}"}

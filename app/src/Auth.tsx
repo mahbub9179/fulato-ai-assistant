@@ -9,7 +9,7 @@ import { cloudGoogleAuthUrl, cloudResetPassword, cloudSignUp } from './cloudAuth
 export default function AuthScreen() {
   const site = useStore((s) => s.site)
   const conn = useStore((s) => s.conn)
-  const [mode, setMode] = useState<'in' | 'up'>('in')
+  const [mode, setMode] = useState<'in' | 'up' | 'forgot'>('in')
   const [f, setF] = useState({ first: '', last: '', email: '', password: '' })
   const [show, setShow] = useState(false)
   const [err, setErr] = useState('')
@@ -26,6 +26,10 @@ export default function AuthScreen() {
     e.preventDefault()
     setErr('')
     setInfo('')
+    if (mode === 'forgot') {
+      await forgotPassword()
+      return
+    }
     if (mode === 'up' && f.password.length < 8) return setErr('Password must be at least 8 characters.')
     setBusy('form')
     try {
@@ -123,10 +127,18 @@ export default function AuthScreen() {
               <Logo size={48} />
               <div className="mt-2 font-semibold tracking-[0.16em] text-white">{site.brand}</div>
             </div>
-            <h2 className="text-2xl font-semibold text-white">{mode === 'in' ? 'Welcome back' : 'Create your account'}</h2>
-            <p className="mt-1 text-sm text-slate-400">{mode === 'in' ? 'Sign in to continue.' : 'It takes less than a minute.'}</p>
+            <h2 className="text-2xl font-semibold text-white">
+              {mode === 'in' ? 'Welcome back' : mode === 'up' ? 'Create your account' : 'Reset your password'}
+            </h2>
+            <p className="mt-1 text-sm text-slate-400">
+              {mode === 'in'
+                ? 'Sign in to continue.'
+                : mode === 'up'
+                  ? 'It takes less than a minute.'
+                  : 'Enter your email address and we will send a password reset link from noreply@fulato.com.'}
+            </p>
 
-            {providers.length === 0 && (
+            {mode !== 'forgot' && providers.length === 0 && (
               <div className="mt-6 grid gap-2.5">
                 <a className="btn h-11 w-full justify-center" href={cloudGoogleAuthUrl()} target="_blank" rel="noreferrer">
                   <GoogleMark />Continue with Google
@@ -134,7 +146,7 @@ export default function AuthScreen() {
                 <div className="flex items-center gap-3 my-1 text-[11px] text-slate-500"><span className="h-px flex-1 bg-[var(--color-line)]" />OR<span className="h-px flex-1 bg-[var(--color-line)]" /></div>
               </div>
             )}
-            {providers.length > 0 && (
+            {mode !== 'forgot' && providers.length > 0 && (
               <div className="mt-6 grid gap-2.5">
                 {providers.map((p) => (
                   <button key={p} type="button" className="btn h-11 w-full justify-center" disabled={!!busy} onClick={() => oauth(p)}>
@@ -146,7 +158,7 @@ export default function AuthScreen() {
               </div>
             )}
 
-            <form onSubmit={submit} className="grid gap-3">
+            <form onSubmit={submit} className={`grid gap-3 ${mode === 'forgot' ? 'mt-6' : ''}`}>
               {mode === 'up' && (
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="First name"><input className="field" autoComplete="given-name" required maxLength={40} value={f.first} onChange={up('first')} /></Field>
@@ -154,35 +166,37 @@ export default function AuthScreen() {
                 </div>
               )}
               <Field label="Email">
-                <input className="field" type="email" autoComplete="email" required maxLength={254} value={f.email} onChange={up('email')} inputMode="email" />
+                <input className="field" type="email" autoComplete="email" required maxLength={254} value={f.email} onChange={up('email')} inputMode="email" placeholder="you@example.com" />
               </Field>
-              <Field label="Password">
-                <div className="relative">
-                  <input className="field !pr-11" type={show ? 'text' : 'password'} required maxLength={128}
-                    autoComplete={mode === 'in' ? 'current-password' : 'new-password'} value={f.password} onChange={up('password')} />
-                  <button type="button" onClick={() => setShow(!show)} title={show ? 'Hide password' : 'Show password'}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-white">{show ? <EyeOff size={16} /> : <Eye size={16} />}</button>
-                </div>
-                {mode === 'up' && <span className="text-[11px] text-slate-500">At least 8 characters, letters and numbers.</span>}
-              </Field>
+              {mode !== 'forgot' && (
+                <Field label="Password">
+                  <div className="relative">
+                    <input className="field !pr-11" type={show ? 'text' : 'password'} required maxLength={128}
+                      autoComplete={mode === 'in' ? 'current-password' : 'new-password'} value={f.password} onChange={up('password')} />
+                    <button type="button" onClick={() => setShow(!show)} title={show ? 'Hide password' : 'Show password'}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-white">{show ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+                  </div>
+                  {mode === 'up' && <span className="text-[11px] text-slate-500">At least 8 characters, letters and numbers.</span>}
+                </Field>
+              )}
               {err && <p role="alert" className="text-sm text-rose-300">{err}</p>}
               {info && <p role="status" className="text-sm text-emerald-300 bg-emerald-400/10 ring-1 ring-emerald-400/30 rounded-lg px-3 py-2">{info}</p>}
               <button className="btn btn-primary h-11 w-full justify-center mt-1" disabled={!!busy}>
-                {busy === 'form' ? <Loader2 size={16} className="animate-spin" /> : <Mail size={16} />}
-                {mode === 'in' ? 'Sign in' : 'Create account'}
+                {busy === 'form' || busy === 'forgot' ? <Loader2 size={16} className="animate-spin" /> : <Mail size={16} />}
+                {mode === 'in' ? 'Sign in' : mode === 'up' ? 'Create account' : busy === 'forgot' ? 'Sending reset link…' : 'Send reset email'}
               </button>
             </form>
 
             <p className="mt-5 text-sm text-slate-400 text-center">
-              {mode === 'in' ? 'New here? ' : 'Already have an account? '}
-              <button className="text-[#4aa8ff] hover:underline" onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setErr(''); setInfo('') }}>
-                {mode === 'in' ? 'Create an account' : 'Sign in'}
+              {mode === 'in' ? 'New here? ' : mode === 'up' ? 'Already have an account? ' : 'Remembered your password? '}
+              <button type="button" className="text-[#4aa8ff] hover:underline" onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setErr(''); setInfo('') }}>
+                {mode === 'in' ? 'Create an account' : 'Back to Sign in'}
               </button>
             </p>
             {mode === 'in' && (
               <p className="mt-3 text-[12px] text-slate-500 text-center">
-                <button type="button" className="text-[#4aa8ff] hover:underline" disabled={!!busy} onClick={forgotPassword}>
-                  {busy === 'forgot' ? 'Sending reset link…' : 'Forgot password? Send reset email'}
+                <button type="button" className="text-[#4aa8ff] hover:underline" disabled={!!busy} onClick={() => { setMode('forgot'); setErr(''); setInfo('') }}>
+                  Forgot password?
                 </button>
               </p>
             )}
