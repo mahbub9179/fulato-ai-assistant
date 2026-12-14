@@ -91,6 +91,7 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
       setProgress((prev) => ({ ...prev, [ev.id]: ev }))
       if (ev.state === 'completed') {
         toast('Model downloaded and verified')
+        window.dispatchEvent(new Event('fulato:models-changed'))
         refresh()
       } else if (ev.state === 'error' && ev.message) {
         toast(ev.message, false)

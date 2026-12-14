@@ -5,7 +5,7 @@
  */
 import { DEFAULT_SITE, isNative, Msg, useStore } from './api'
 import { cloudRefresh, cloudResetPassword, CloudSession, cloudSignIn, cloudSignOut, cloudSignUp, cloudUpdateProfile } from './cloudAuth'
-import { isOfflineLocalMode, runLocalOfflineInference } from './localModels'
+import { isOfflineLocalMode, listDownloadedLocalModelOptions, runLocalOfflineInference } from './localModels'
 
 export const STANDALONE_BASE = 'standalone://api'
 
@@ -933,8 +933,13 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     } as T
   }
   if (path === '/api/ws/info') {
-    const models = allStandaloneModels()
-    const main = models[0]?.label || 'Add API key in Settings'
+    const cloudModels = allStandaloneModels()
+    const localModels = isNative ? await listDownloadedLocalModelOptions() : []
+    const models = [...localModels, ...cloudModels]
+    const preferLocal = localModels.length > 0 && (isOfflineLocalMode() || cloudModels.length === 0)
+    const main = preferLocal
+      ? localModels[0].label
+      : (cloudModels[0]?.label || localModels[0]?.label || 'Add API key or download a Local AI model in Settings')
     return {
       capabilities: {
         write: 'available',
@@ -977,9 +982,10 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       selection ? `Selected text:\n${selection.slice(0, 6000)}` : '',
       prompt,
     ].filter(Boolean)
-    if (isNative && (isOfflineLocalMode() || !loadStandaloneProviders().some((p) => p.enabled && p.models.length))) {
+    const requestedLocalId = typeof body.model === 'string' && body.model.startsWith('local:') ? body.model.slice(6) : ''
+    if (isNative && (requestedLocalId || isOfflineLocalMode() || !loadStandaloneProviders().some((p) => p.enabled && p.models.length))) {
       const sys = `${WS_PROMPTS[kind] || WS_PROMPTS.write} ${languageInstruction()}`
-      const localRes = await runLocalOfflineInference(parts.join('\n\n'), [], sys)
+      const localRes = await runLocalOfflineInference(parts.join('\n\n'), [], sys, requestedLocalId || undefined)
       return { text: localRes.text, model: localRes.model, ms: Math.round(performance.now() - t0) } as T
     }
     const { candidates } = resolveModel(body.model)
@@ -1175,9 +1181,10 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     await saveStandaloneHistory(afterUser)
     try {
       const hasCloud = loadStandaloneProviders().some((p) => p.enabled && p.models.length)
-      if (isNative && (isOfflineLocalMode() || !hasCloud)) {
+      const requestedLocalId = typeof body.model === 'string' && body.model.startsWith('local:') ? body.model.slice(6) : ''
+      if (isNative && (requestedLocalId || isOfflineLocalMode() || !hasCloud)) {
         const sys = `You are FULATO, a helpful, concise private offline AI assistant. ${languageInstruction()}`
-        const localRes = await runLocalOfflineInference(text, hist, sys)
+        const localRes = await runLocalOfflineInference(text, hist, sys, requestedLocalId || undefined)
         const replyMsg: Msg = { type: 'reply', text: localRes.text, t: Date.now() / 1000, model: localRes.model }
         st.add(replyMsg)
         await saveStandaloneHistory([...afterUser, replyMsg])

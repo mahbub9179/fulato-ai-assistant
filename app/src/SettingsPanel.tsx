@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, Bot, Check, Copy, Cpu, Download, ExternalLink, Info, Lock, LogOut, Shield, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { AlarmClock, Bot, Check, Copy, Cpu, Download, ExternalLink, Info, Lock, LogOut, Moon, Shield, Sun, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useState } from 'react'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
+import { applyTheme, getTheme, ThemeMode } from './theme'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
 
@@ -79,7 +80,7 @@ type Provs = { member?: boolean; presets: Record<string, { name: string; base_ur
 const TABS = [
   { id: 'general', label: 'General', icon: Settings2 },
   { id: 'apis', label: 'API Keys', icon: KeyRound },
-  { id: 'local', label: 'Local Models', icon: Cpu },
+  { id: 'local', label: 'Local AI', icon: Cpu },
   { id: 'tasks', label: 'Tasks', icon: AlarmClock },
   { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'agents', label: 'Agents', icon: Bot },
@@ -143,10 +144,10 @@ const Toggle = ({ on, set, label }: { on: boolean; set: (v: boolean) => void; la
 )
 
 export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }: { onClose: () => void; onAdmin: () => void; initial?: string }) {
-  const isAdmin = useStore((s) => s.user?.role === 'admin')
-  const [tab, setTab] = useState<(typeof TABS)[number]['id']>((TABS.some((t) => t.id === initial) ? initial : 'general') as any)
-  // Customers manage their own account, reminders and notes; API keys and PC settings belong to the owner.
-  const tabs = TABS  // every account manages its own private API keys
+  const conn = useStore((s) => s.conn)
+  const standalone = isStandaloneConn(conn)
+  const tabs = standalone ? TABS.filter((t) => t.id === 'general' || t.id === 'apis' || t.id === 'local') : TABS
+  const [tab, setTab] = useState<(typeof TABS)[number]['id']>((tabs.some((t) => t.id === initial) ? initial : 'general') as any)
   const [msg, setMsg] = useState('')
   const say = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 4000) }
   return (
@@ -168,7 +169,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
           ))}
         </div>
         <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-thin p-4 sm:p-5 pb-0 sm:pb-0">
-          {tab === 'general' && <><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} /></>}
+          {tab === 'general' && <><AppearanceCard say={say} /><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} /></>}
           {tab === 'skills' && <Skills say={say} />}
           {tab === 'agents' && <Agents say={say} />}
           {tab === 'apis' && <Apis say={say} />}
@@ -177,6 +178,43 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
         </div>
       </motion.div>
     </motion.div>
+  )
+}
+
+// ── Appearance (Light / Dark) ─────────────────────────────────────────────────
+function AppearanceCard({ say }: { say: (t: string) => void }) {
+  const [mode, setMode] = useState<ThemeMode>(() => getTheme())
+  const pick = (next: ThemeMode) => {
+    setMode(applyTheme(next))
+    say(next === 'light' ? 'Light mode enabled' : 'Dark mode enabled')
+  }
+  return (
+    <Section title="Appearance">
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => pick('light')}
+          className={`flex items-center justify-center gap-2 h-10 rounded-xl text-[13px] font-medium border transition ${
+            mode === 'light'
+              ? 'border-[#2563eb] bg-[#2563eb]/10 text-[#1d4ed8]'
+              : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-white'
+          }`}
+        >
+          <Sun size={15} />Light (Default)
+        </button>
+        <button
+          type="button"
+          onClick={() => pick('dark')}
+          className={`flex items-center justify-center gap-2 h-10 rounded-xl text-[13px] font-medium border transition ${
+            mode === 'dark'
+              ? 'border-[#5b9dff] bg-[#5b9dff]/15 text-white'
+              : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-white'
+          }`}
+        >
+          <Moon size={15} />Dark
+        </button>
+      </div>
+    </Section>
   )
 }
 

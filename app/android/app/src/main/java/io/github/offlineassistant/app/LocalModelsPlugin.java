@@ -374,13 +374,22 @@ public class LocalModelsPlugin extends Plugin {
                         engine = LlmInference.createFromOptions(getContext(), gpuOpts);
                     } catch (Throwable gpuErr) {
                         backendUsed = "CPU";
-                        LlmInference.LlmInferenceOptions cpuOpts = LlmInference.LlmInferenceOptions.builder()
-                                .setModelPath(modelFile.getAbsolutePath())
-                                .setMaxTokens(maxTokens)
-                                .setMaxTopK(40)
-                                .setPreferredBackend(LlmInference.Backend.CPU)
-                                .build();
-                        engine = LlmInference.createFromOptions(getContext(), cpuOpts);
+                        try {
+                            LlmInference.LlmInferenceOptions cpuOpts = LlmInference.LlmInferenceOptions.builder()
+                                    .setModelPath(modelFile.getAbsolutePath())
+                                    .setMaxTokens(maxTokens)
+                                    .setMaxTopK(40)
+                                    .setPreferredBackend(LlmInference.Backend.CPU)
+                                    .build();
+                            engine = LlmInference.createFromOptions(getContext(), cpuOpts);
+                        } catch (Throwable cpuErr) {
+                            backendUsed = "Default";
+                            LlmInference.LlmInferenceOptions defaultOpts = LlmInference.LlmInferenceOptions.builder()
+                                    .setModelPath(modelFile.getAbsolutePath())
+                                    .setMaxTokens(maxTokens)
+                                    .build();
+                            engine = LlmInference.createFromOptions(getContext(), defaultOpts);
+                        }
                     }
                     llmInference = engine;
                     loadedFilename = filename;
