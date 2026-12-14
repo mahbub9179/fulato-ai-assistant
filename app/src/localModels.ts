@@ -246,10 +246,10 @@ export async function runLocalOfflineInference(
   }
   const spec = LOCAL_MODEL_REGISTRY.find((m) => m.filename === chosenFile)
   try {
-    await LocalModelsBridge.loadModel({ filename: chosenFile, maxTokens: Math.min(768, spec?.recommendedContext || 768) })
+    await LocalModelsBridge.loadModel({ filename: chosenFile, maxTokens: Math.min(512, spec?.recommendedContext || 512) })
   } catch (err) {
     if (isNativeRuntimeMissingError(err)) {
-      throw new Error('Please install the latest FULATO.apk (v1.2.13) once to activate the native on-device AI engine. Your downloaded models will stay saved.')
+      throw new Error('Please install the latest FULATO.apk (v1.2.14) once to activate the native on-device AI engine. Your downloaded models will stay saved.')
     }
     throw err
   }
@@ -262,7 +262,7 @@ export async function runLocalOfflineInference(
     .join('\n')
   const fullPrompt = `<|im_start|>system\n${systemPrompt}<|im_end|>\n${turns ? turns + '\n' : ''}<|im_start|>user\n${text}<|im_end|>\n<|im_start|>assistant\n`
   const res = await LocalModelsBridge.generate({ prompt: fullPrompt })
-  const clean = (res.text || '').replace(/<\|im_end\|>[\s\S]*$/, '').trim()
+  const clean = (res.text || '').replace(/(?:<\|im_end\|>|<\|endoftext\|>)[\s\S]*$/, '').trim()
   return { text: clean || '(empty offline reply)', model: `local:${spec?.name || chosenFile}` }
 }
 
