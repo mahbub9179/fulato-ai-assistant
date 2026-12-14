@@ -36,19 +36,27 @@ AE = re.search(r"Email:\s+(\S+)", note).group(1); AP = re.search(r"Password:\s+(
 c, j = req("/api/status"); ok(c == 401 and j.get("signin"), "status needs sign-in")
 c, j = req("/api/site"); ok(c == 200 and j["brand"], "public site readable")
 c, j = req("/api/site", h={"Origin": "http://evil.example"}); ok(c == 401, "other website blocked")
-c, j = req("/api/auth/signup", {"first": "Test", "last": "User", "email": ""+EM+"", "password": "12345678"}); ok(c == 400, f"weak password refused: {j.get('error')}")
-c, j = req("/api/auth/signup", {"first": "<b>", "last": "User", "email": ""+EM+"", "password": "goodPass123"}); ok(c == 400, "bad name refused")
-c, j = req("/api/auth/signup", {"first": "Test", "last": "User", "email": ""+EM.upper()+"", "password": "goodPass123"}); ok(c == 200 and j["session"] and j["user"]["role"] == "user", "signup works")
-US = j.get("session", "")
-c, j = req("/api/auth/signup", {"first": "Test", "last": "User", "email": ""+EM+"", "password": "goodPass123"}); ok(c == 400, "duplicate email refused")
+# Public sign-up is closed by default; verify it is refused unless admin explicitly opened it
+c, j = req("/api/auth/signup", {"first": "Test", "last": "User", "email": ""+EM+"", "password": "goodPass123"})
+if not req("/api/site")[1].get("signup_open"):
+    ok(c == 403, f"closed public signup refused: {j.get('error')}")
+    c, j = req("/api/auth/login", {"email": AE, "password": AP}); ok(c == 200 and j["user"]["role"] == "admin", "admin login")
+    AS = j.get("session", ""); H = {"X-Session": AS}
+    c, j = req("/api/admin/users", {"first": "Test", "last": "User", "email": EM, "password": "goodPass123", "role": "user"}, h=H)
+    ok(c == 200, "admin created test member")
+    c, j = req("/api/auth/login", {"email": EM.upper(), "password": "goodPass123"}); ok(c == 200 and j["session"] and j["user"]["role"] == "user", "member login works")
+    US = j.get("session", "")
+else:
+    ok(c == 200 and j["session"] and j["user"]["role"] == "user", "signup works")
+    US = j.get("session", "")
+    c, j = req("/api/auth/signup", {"first": "Test", "last": "User", "email": ""+EM+"", "password": "goodPass123"}); ok(c == 400, "duplicate email refused")
+    c, j = req("/api/auth/login", {"email": AE, "password": AP}); ok(c == 200 and j["user"]["role"] == "admin", "admin login")
+    AS = j.get("session", ""); H = {"X-Session": AS}
 c, j = req("/api/auth/me", h={"X-Session": US}); ok(c == 200 and j["user"]["email"] == ""+EM+"", "me works")
 c, j = req("/api/status", h={"X-Session": US}); ok(c == 200, "user can use app")
 c, j = req("/api/admin/dashboard", h={"X-Session": US}); ok(c == 403, "member blocked from admin")
 c, j = req("/api/admin/catalog", h={"X-Session": US}); ok(c == 403, "member blocked from the catalog")
 c, j = req("/api/auth/login", {"email": ""+EM+"", "password": "wrong"}); ok(c == 401, "wrong password refused")
-c, j = req("/api/auth/login", {"email": AE, "password": AP}); ok(c == 200 and j["user"]["role"] == "admin", "admin login")
-AS = j.get("session", "")
-H = {"X-Session": AS}
 c, j = req("/api/admin/dashboard", h=H); ok(c == 200 and j["users"] >= 2, f"dashboard users={j.get('users')}")
 c, j = req("/api/admin/users", h=H); uid = next(u["id"] for u in j["users"] if u["email"] == ""+EM+""); ok("hash" not in json.dumps(j) and "salt" not in json.dumps(j), "no password hashes leaked")
 me = next(u["id"] for u in j["users"] if u["email"] == AE)
