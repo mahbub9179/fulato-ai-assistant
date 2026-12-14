@@ -246,6 +246,9 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return method != "GET" or path in ("/api/apps", "/api/apis")
         return method != "GET" and any(path == p or path.startswith(p + "/") for p in OWNER_WRITES)
 
+    def is_admin(request: Request) -> bool:
+        return (getattr(request.state, "user", None) or {}).get("role") == "admin"
+
     bad_tokens: dict[str, list[float]] = {}  # ip -> times a wrong pair code was sent
     sent: dict[str, list[float]] = {}  # account -> recent command times
     key_tests: dict[str, list[float]] = {}  # account -> recent API key checks (each one calls an outside service)
@@ -1633,6 +1636,95 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return JSONResponse({"error": "Only the admin can cancel offline model downloads."}, status_code=403)
         from . import offline_models
         return await asyncio.to_thread(offline_models.cancel_download)
+
+    @app.get("/api/local-models/pc/catalog")
+    async def pc_local_models_catalog():
+        from . import offline_models
+        active = str((asst.cfg.get("llm") or {}).get("main") or "")
+        return await asyncio.to_thread(offline_models.pc_catalog, active)
+
+    @app.post("/api/local-models/pc/pull")
+    async def pc_local_models_pull(request: Request):
+        if not is_admin(request):
+            return JSONResponse({"error": "Only the admin can download local PC models."}, status_code=403)
+        from . import offline_models
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        model_id = str((body or {}).get("model_id") or "").strip()
+        try:
+            return await asyncio.to_thread(offline_models.start_pc_pull, model_id)
+        except ValueError as e:
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
+        except Exception as e:
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=500)
+
+    @app.post("/api/local-models/pc/pull/cancel")
+    async def pc_local_models_pull_cancel(request: Request):
+        if not is_admin(request):
+            return JSONResponse({"error": "Only the admin can cancel local PC downloads."}, status_code=403)
+        from . import offline_models
+        return await asyncio.to_thread(offline_models.cancel_pc_pull)
+
+    @app.post("/api/local-models/pc/activate")
+    async def pc_local_models_activate(request: Request):
+        if not is_admin(request):
+            return JSONResponse({"error": "Only the admin can switch the active local PC model."}, status_code=403)
+        from . import config, offline_models
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        model_id = str((body or {}).get("model_id") or "").strip()
+        hit = next((m for m in offline_models.PC_MODEL_CATALOG if m["id"] == model_id or m["ollama_tag"] == model_id), None)
+        if not hit:
+            return JSONResponse({"error": "Unknown Windows PC catalog model."}, status_code=400)
+        tag = hit["ollama_tag"]
+        _, installed = await asyncio.to_thread(offline_models._ollama_installed_map)
+        if tag not in installed:
+            return JSONResponse({"error": "Download this model first before activating it."}, status_code=400)
+        asst.cfg.setdefault("llm", {})["main"] = tag
+        asst.cfg["llm"]["num_ctx"] = int(hit.get("context_length") or 8192)
+        if asst.brain:
+            asst.brain.model = tag
+        config.save(asst.cfg)
+        return {"ok": True, "active_model": tag}
+
+    @app.post("/api/local-models/pc/unload")
+    async def pc_local_models_unload(request: Request):
+        if not is_admin(request):
+            return JSONResponse({"error": "Only the admin can unload local PC models."}, status_code=403)
+        from . import offline_models
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        model_id = str((body or {}).get("model_id") or "").strip()
+        try:
+            return await asyncio.to_thread(offline_models.unload_pc_model, model_id)
+        except ValueError as e:
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
+        except Exception as e:
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=500)
+
+    @app.post("/api/local-models/pc/delete")
+    async def pc_local_models_delete(request: Request):
+        if not is_admin(request):
+            return JSONResponse({"error": "Only the admin can delete local PC models."}, status_code=403)
+        from . import offline_models
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        model_id = str((body or {}).get("model_id") or "").strip()
+        active = str((asst.cfg.get("llm") or {}).get("main") or "")
+        try:
+            return await asyncio.to_thread(offline_models.delete_pc_model, model_id, active)
+        except ValueError as e:
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
+        except Exception as e:
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=500)
 
     @app.get("/api/update/check")
     async def update_check(force: int = 0):
