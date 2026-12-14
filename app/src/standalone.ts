@@ -3,7 +3,14 @@
  *  OpenRouter, GitHub Models, SambaNova, Cerebras, Mistral, Hugging Face, Anthropic Claude,
  *  OpenAI, DeepSeek, xAI Grok, Perplexity, Together, Fireworks).
  */
+import { registerPlugin } from '@capacitor/core'
 import { DEFAULT_SITE, isNative, Msg, useStore } from './api'
+
+interface SecureVaultBridge {
+  encrypt(opts: { plaintext: string }): Promise<{ iv: string; ct: string }>
+  decrypt(opts: { iv: string; ct: string }): Promise<{ plaintext: string }>
+}
+const SecureVault = registerPlugin<SecureVaultBridge>('SecureVault')
 import { cloudRefresh, cloudResetPassword, CloudSession, cloudSignIn, cloudSignOut, cloudSignUp, cloudUpdateProfile } from './cloudAuth'
 import { isOfflineLocalMode, listDownloadedLocalModelOptions, runLocalOfflineInference } from './localModels'
 
@@ -252,14 +259,23 @@ export async function initStandaloneVault(): Promise<void> {
     try {
       const raw = localStorage.getItem(PROVS_VAULT_KEY)
       if (!raw) { _vault = emptyVault(); return }
-      const { iv, ct } = JSON.parse(raw) as { iv: string; ct: string }
-      const key = await getVaultKey()
-      const plainBuf = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: fromB64(iv) as BufferSource },
-        key,
-        fromB64(ct) as BufferSource,
-      )
-      const parsed = JSON.parse(new TextDecoder().decode(plainBuf))
+      const box = JSON.parse(raw) as { iv: string; ct: string; ks?: boolean }
+      let jsonStr = ''
+      let needsKeystoreMigration = false
+      if (isNative && box.ks) {
+        const dec = await SecureVault.decrypt({ iv: box.iv, ct: box.ct })
+        jsonStr = dec.plaintext
+      } else {
+        const key = await getVaultKey()
+        const plainBuf = await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: fromB64(box.iv) as BufferSource },
+          key,
+          fromB64(box.ct) as BufferSource,
+        )
+        jsonStr = new TextDecoder().decode(plainBuf)
+        if (isNative) needsKeystoreMigration = true
+      }
+      const parsed = JSON.parse(jsonStr)
       if (Array.isArray(parsed)) {
         _vault = { ...emptyVault(), providers: parsed }
       } else {
@@ -272,6 +288,9 @@ export async function initStandaloneVault(): Promise<void> {
           activeUserId: typeof parsed?.activeUserId === 'string' ? parsed.activeUserId : '',
           cloudSession: parsed?.cloudSession && parsed.cloudSession.access_token ? parsed.cloudSession : null,
         }
+      }
+      if (needsKeystoreMigration) {
+        await persistVault()
       }
     } catch {
       _vault = emptyVault()
@@ -290,10 +309,20 @@ export function loadStandaloneProviders(): StandaloneProvider[] {
 
 async function persistVault(): Promise<void> {
   if (!_vault) return
+  const payload = JSON.stringify(_vault)
+  if (isNative) {
+    try {
+      const enc = await SecureVault.encrypt({ plaintext: payload })
+      localStorage.setItem(PROVS_VAULT_KEY, JSON.stringify({ ks: true, iv: enc.iv, ct: enc.ct }))
+      return
+    } catch {
+      // Fallback to Web Crypto if running on an older native APK before SecureVaultPlugin
+    }
+  }
   try {
     const key = await getVaultKey()
     const iv = crypto.getRandomValues(new Uint8Array(12))
-    const encoded = new TextEncoder().encode(JSON.stringify(_vault))
+    const encoded = new TextEncoder().encode(payload)
     const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded)
     localStorage.setItem(PROVS_VAULT_KEY, JSON.stringify({ iv: toB64(iv), ct: toB64(new Uint8Array(ctBuf)) }))
   } catch {

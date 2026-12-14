@@ -103,7 +103,7 @@ fn win_maximize(window: WebviewWindow) {
 
 #[tauri::command]
 fn win_close(window: WebviewWindow) {
-    let _ = window.hide();
+    let _ = window.close();
 }
 
 #[tauri::command]
@@ -535,20 +535,14 @@ pub fn run() {
             .build()?;
 
             let close_state = Arc::clone(&state_for_setup);
-            let win_for_close = win.clone();
             win.on_window_event(move |event| {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    if !close_state.quitting.load(Ordering::SeqCst) {
-                        api.prevent_close();
-                        let _ = win_for_close.hide();
-                    }
+                if let WindowEvent::CloseRequested { .. } = event {
+                    // Close-to-exit by default: stop FULATO-owned backend and exit completely
+                    // (background execution & tray persistence are disabled by default).
+                    close_state.quitting.store(true, Ordering::SeqCst);
+                    stop_backend(&close_state);
                 }
             });
-
-            setup_tray(&handle, Arc::clone(&state_for_setup))?;
-
-            let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyJ);
-            let _ = app.global_shortcut().register(shortcut);
 
             let boot_handle = handle.clone();
             let boot_state = Arc::clone(&state_for_setup);
@@ -576,27 +570,12 @@ pub fn run() {
                     thread::sleep(Duration::from_millis(300));
                 }
 
+                if boot_state.quitting.load(Ordering::SeqCst) {
+                    return;
+                }
                 if let Some(main_win) = boot_handle.get_webview_window("main") {
                     if let Ok(target) = url::Url::parse(ENGINE_URL) {
                         let _ = main_win.navigate(target);
-                    }
-                }
-
-                // Always-on watchdog: if the engine was started externally and later stops,
-                // automatically start our managed supervisor so the UI never hits "Failed to fetch".
-                if let Some(r) = root {
-                    loop {
-                        for _ in 0..5 {
-                            if boot_state.quitting.load(Ordering::SeqCst) {
-                                return;
-                            }
-                            thread::sleep(Duration::from_secs(1));
-                        }
-                        let has_child = boot_state.backend_pid.lock().map(|g| g.is_some()).unwrap_or(false);
-                        if !has_child && !ping_engine() {
-                            start_backend_supervisor(r.clone(), Arc::clone(&boot_state));
-                            return;
-                        }
                     }
                 }
             });

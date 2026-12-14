@@ -306,7 +306,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return resp
 
     def fail(e: Exception, code: int = 400):
-        return JSONResponse({"error": str(e)}, status_code=code)
+        return JSONResponse({"error": wsp.safe_error(e)}, status_code=code)
 
     def push_site():
         hub.emit("site", site=accounts.public_site())
