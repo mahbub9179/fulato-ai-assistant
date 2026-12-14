@@ -41,10 +41,12 @@ export const LocalModelsBridge = registerPlugin<{
   pauseDownload(o: { id: string }): Promise<void>
   cancelDownload(o: { id: string; filename: string }): Promise<void>
   deleteModel(o: { filename: string }): Promise<{ deleted: boolean }>
-  loadModel(o: { filename: string; maxTokens?: number }): Promise<{ ok: boolean; filename: string; ms: number }>
+  loadModel(o: { filename: string; maxTokens?: number }): Promise<{ ok: boolean; filename: string; backend?: string; ms: number }>
   generate(o: { prompt: string }): Promise<{ text: string; filename: string; ms: number }>
   unloadModel(): Promise<{ unloaded: boolean }>
   getRuntimeStatus(): Promise<{ loaded: boolean; filename: string }>
+  getPrefs(): Promise<{ activeModelId: string; offlineMode: boolean }>
+  setPrefs(o: { activeModelId?: string; offlineMode?: boolean }): Promise<{ ok: boolean }>
   addListener(event: 'downloadProgress', fn: (e: DownloadProgressEvent) => void): Promise<{ remove: () => void }>
 }>('LocalModels')
 
@@ -141,8 +143,8 @@ export const LOCAL_MODEL_REGISTRY: LocalModelSpec[] = [
     format: 'LiteRT-LM',
     runtime: 'Google LiteRT-LM',
     downloadSizeMb: 1620,
-    estimatedRamGb: 3.4,
-    minRamGb: 8,
+    estimatedRamGb: 3.2,
+    minRamGb: 6,
     recommendedContext: 4096,
     license: 'Apache-2.0',
     capabilities: ['Offline Chat', 'Multilingual', 'Long Context', 'Coding', 'Documents'],
@@ -167,11 +169,50 @@ export function getActiveLocalModelSpec(): LocalModelSpec | null {
   } catch { return null }
 }
 
+export function isNativeRuntimeMissingError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || '').toLowerCase()
+  return msg.includes('not implemented') || msg.includes('unimplemented')
+}
+
+export async function syncLocalPrefsFromNative(): Promise<{ activeModelId: string; offlineMode: boolean }> {
+  try {
+    const p = await LocalModelsBridge.getPrefs()
+    if (p.activeModelId) localStorage.setItem(ACTIVE_MODEL_KEY, p.activeModelId)
+    if (p.offlineMode) localStorage.setItem(OFFLINE_MODE_KEY, '1')
+    return p
+  } catch {
+    return {
+      activeModelId: localStorage.getItem(ACTIVE_MODEL_KEY) || '',
+      offlineMode: localStorage.getItem(OFFLINE_MODE_KEY) === '1',
+    }
+  }
+}
+
+export async function prewarmActiveLocalModel(): Promise<void> {
+  try {
+    const prefs = await syncLocalPrefsFromNative()
+    const list = await LocalModelsBridge.listDownloaded()
+    const files = (list.files || []).filter((f) => f.filename.toLowerCase().endsWith('.task'))
+    if (!files.length) return
+    const active = LOCAL_MODEL_REGISTRY.find((m) => m.id === prefs.activeModelId)
+    const chosenFile = (active && files.find((f) => f.filename === active.filename)?.filename) || files[0].filename
+    const spec = LOCAL_MODEL_REGISTRY.find((m) => m.filename === chosenFile)
+    if (spec && !prefs.activeModelId) {
+      localStorage.setItem(ACTIVE_MODEL_KEY, spec.id)
+      await LocalModelsBridge.setPrefs({ activeModelId: spec.id }).catch(() => {})
+    }
+    if (prefs.offlineMode) {
+      await LocalModelsBridge.loadModel({ filename: chosenFile, maxTokens: Math.min(768, spec?.recommendedContext || 768) }).catch(() => {})
+    }
+  } catch {}
+}
+
 export async function runLocalOfflineInference(
   text: string,
   history: { type: string; text: string }[],
   systemPrompt: string,
 ): Promise<{ text: string; model: string }> {
+  await syncLocalPrefsFromNative()
   const active = getActiveLocalModelSpec()
   const list = await LocalModelsBridge.listDownloaded()
   const files = (list.files || []).filter((f) => f.filename.toLowerCase().endsWith('.task'))
@@ -180,11 +221,18 @@ export async function runLocalOfflineInference(
     throw new Error('No runnable offline model installed. Open Local Models and download Qwen 2.5 0.5B or 1.5B (.task).')
   }
   const spec = LOCAL_MODEL_REGISTRY.find((m) => m.filename === chosenFile)
-  await LocalModelsBridge.loadModel({ filename: chosenFile, maxTokens: Math.min(1024, spec?.recommendedContext || 1024) })
+  try {
+    await LocalModelsBridge.loadModel({ filename: chosenFile, maxTokens: Math.min(768, spec?.recommendedContext || 768) })
+  } catch (err) {
+    if (isNativeRuntimeMissingError(err)) {
+      throw new Error('Please install the latest FULATO.apk (v1.2.12) once to activate the native on-device AI engine. Your downloaded models will stay saved.')
+    }
+    throw err
+  }
 
   // Format clean Qwen ChatML prompt for accurate instruction following
   const turns = history
-    .slice(-6)
+    .slice(-4)
     .filter((m) => m.text && !m.text.startsWith('Error:'))
     .map((m) => `<|im_start|>${m.type === 'user' ? 'user' : 'assistant'}\n${m.text}<|im_end|>`)
     .join('\n')
@@ -244,7 +292,7 @@ export function evaluateModelCompatibility(info: LocalDeviceInfo, model: LocalMo
   if (!info.meetsMinStorage || info.availStorageBytes < storage.totalRequiredBytes) {
     return { status: 'Requires More Storage', reason: 'At least 32 GB of free storage is required before installing Local AI Models.', storage }
   }
-  if (!info.meetsMinRam || totalRamGb + 0.5 < model.minRamGb) {
+  if (!info.meetsMinRam || totalRamGb + 1.0 < model.minRamGb) {
     return { status: 'Requires More RAM', reason: `Requires at least ${model.minRamGb} GB physical RAM (this device reports ${totalRamGb.toFixed(1)} GB).`, storage }
   }
   if (model.tier === 'lightweight') {
