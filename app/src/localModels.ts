@@ -171,7 +171,28 @@ export function getActiveLocalModelSpec(): LocalModelSpec | null {
 
 export function isNativeRuntimeMissingError(err: unknown): boolean {
   const msg = String((err as any)?.message || err || '').toLowerCase()
-  return msg.includes('not implemented') || msg.includes('unimplemented')
+  return msg.includes('is not implemented on android') || msg.includes('plugin is not implemented')
+}
+
+export async function listDownloadedLocalModelOptions(): Promise<
+  { value: string; label: string; group: string; note: string }[]
+> {
+  try {
+    const list = await LocalModelsBridge.listDownloaded()
+    const files = (list.files || []).filter((f) => f.filename.toLowerCase().endsWith('.task'))
+    return files.map((f) => {
+      const spec = LOCAL_MODEL_REGISTRY.find((m) => m.filename === f.filename)
+      const id = spec?.id || f.filename
+      return {
+        value: `local:${id}`,
+        label: spec?.name || f.filename.replace(/\.task$/i, ''),
+        group: 'Local AI (On-Device)',
+        note: 'Runs 100% offline on this device',
+      }
+    })
+  } catch {
+    return []
+  }
 }
 
 export async function syncLocalPrefsFromNative(): Promise<{ activeModelId: string; offlineMode: boolean }> {
@@ -211,21 +232,24 @@ export async function runLocalOfflineInference(
   text: string,
   history: { type: string; text: string }[],
   systemPrompt: string,
+  preferredModelId?: string,
 ): Promise<{ text: string; model: string }> {
   await syncLocalPrefsFromNative()
-  const active = getActiveLocalModelSpec()
+  const active = preferredModelId
+    ? LOCAL_MODEL_REGISTRY.find((m) => m.id === preferredModelId || m.filename === preferredModelId) || getActiveLocalModelSpec()
+    : getActiveLocalModelSpec()
   const list = await LocalModelsBridge.listDownloaded()
   const files = (list.files || []).filter((f) => f.filename.toLowerCase().endsWith('.task'))
   const chosenFile = (active && files.find((f) => f.filename === active.filename)?.filename) || files[0]?.filename
   if (!chosenFile) {
-    throw new Error('No runnable offline model installed. Open Local Models and download Qwen 2.5 0.5B or 1.5B (.task).')
+    throw new Error('No runnable offline model installed. Open Settings → Local AI and download a model.')
   }
   const spec = LOCAL_MODEL_REGISTRY.find((m) => m.filename === chosenFile)
   try {
     await LocalModelsBridge.loadModel({ filename: chosenFile, maxTokens: Math.min(768, spec?.recommendedContext || 768) })
   } catch (err) {
     if (isNativeRuntimeMissingError(err)) {
-      throw new Error('Please install the latest FULATO.apk (v1.2.12) once to activate the native on-device AI engine. Your downloaded models will stay saved.')
+      throw new Error('Please install the latest FULATO.apk (v1.2.13) once to activate the native on-device AI engine. Your downloaded models will stay saved.')
     }
     throw err
   }
