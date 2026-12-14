@@ -3,8 +3,9 @@
  *  OpenRouter, GitHub Models, SambaNova, Cerebras, Mistral, Hugging Face, Anthropic Claude,
  *  OpenAI, DeepSeek, xAI Grok, Perplexity, Together, Fireworks).
  */
-import { DEFAULT_SITE, Msg, useStore } from './api'
+import { DEFAULT_SITE, isNative, Msg, useStore } from './api'
 import { cloudRefresh, cloudResetPassword, CloudSession, cloudSignIn, cloudSignOut, cloudSignUp, cloudUpdateProfile } from './cloudAuth'
+import { isOfflineLocalMode, runLocalOfflineInference } from './localModels'
 
 export const STANDALONE_BASE = 'standalone://api'
 
@@ -976,6 +977,11 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       selection ? `Selected text:\n${selection.slice(0, 6000)}` : '',
       prompt,
     ].filter(Boolean)
+    if (isNative && (isOfflineLocalMode() || !loadStandaloneProviders().some((p) => p.enabled && p.models.length))) {
+      const sys = `${WS_PROMPTS[kind] || WS_PROMPTS.write} ${languageInstruction()}`
+      const localRes = await runLocalOfflineInference(parts.join('\n\n'), [], sys)
+      return { text: localRes.text, model: localRes.model, ms: Math.round(performance.now() - t0) } as T
+    }
     const { candidates } = resolveModel(body.model)
     let replyText = ''
     let usedModel = candidates[0]?.model || ''
@@ -1168,6 +1174,16 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     const afterUser = [...hist, userMsg]
     await saveStandaloneHistory(afterUser)
     try {
+      const hasCloud = loadStandaloneProviders().some((p) => p.enabled && p.models.length)
+      if (isNative && (isOfflineLocalMode() || !hasCloud)) {
+        const sys = `You are FULATO, a helpful, concise private offline AI assistant. ${languageInstruction()}`
+        const localRes = await runLocalOfflineInference(text, hist, sys)
+        const replyMsg: Msg = { type: 'reply', text: localRes.text, t: Date.now() / 1000, model: localRes.model }
+        st.add(replyMsg)
+        await saveStandaloneHistory([...afterUser, replyMsg])
+        st.set({ state: 'idle', status: 'Ready (Offline AI)' })
+        return { ok: true, reply: localRes.text } as T
+      }
       const { provider, candidates } = resolveModel(body.model)
       const imgRes = await tryProviderImageGen(provider, text, images)
       if (imgRes) {

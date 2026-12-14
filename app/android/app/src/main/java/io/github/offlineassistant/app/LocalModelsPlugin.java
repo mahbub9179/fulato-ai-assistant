@@ -11,6 +11,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.mediapipe.tasks.genai.llminference.LlmInference;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -40,6 +41,9 @@ public class LocalModelsPlugin extends Plugin {
     ));
 
     private final ConcurrentHashMap<String, AtomicBoolean> activeCancel = new ConcurrentHashMap<>();
+    private final Object runtimeLock = new Object();
+    private volatile LlmInference llmInference = null;
+    private volatile String loadedFilename = "";
 
     private File modelsDir() {
         File dir = new File(getContext().getFilesDir(), "local_models");
@@ -265,10 +269,131 @@ public class LocalModelsPlugin extends Plugin {
         }
         File target = new File(modelsDir(), filename);
         File part = new File(modelsDir(), filename + ".part");
+        synchronized (runtimeLock) {
+            if (filename.equals(loadedFilename) && llmInference != null) {
+                try { llmInference.close(); } catch (Exception ignored) {}
+                llmInference = null;
+                loadedFilename = "";
+            }
+        }
         boolean ok = true;
         if (target.exists()) ok = target.delete();
         if (part.exists()) part.delete();
         call.resolve(new JSObject().put("deleted", ok));
+    }
+
+    @PluginMethod
+    public void getRuntimeStatus(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("loaded", llmInference != null);
+        r.put("filename", loadedFilename != null ? loadedFilename : "");
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void unloadModel(PluginCall call) {
+        synchronized (runtimeLock) {
+            if (llmInference != null) {
+                try { llmInference.close(); } catch (Exception ignored) {}
+                llmInference = null;
+            }
+            loadedFilename = "";
+        }
+        call.resolve(new JSObject().put("unloaded", true));
+    }
+
+    @PluginMethod
+    public void loadModel(PluginCall call) {
+        final String filename = call.getString("filename", "");
+        final int maxTokens = Math.max(256, Math.min(2048, call.getInt("maxTokens", 1024)));
+        if (!isSafeFilename(filename)) {
+            call.reject("Invalid model filename.");
+            return;
+        }
+        final File modelFile = new File(modelsDir(), filename);
+        if (!modelFile.exists() || !modelFile.isFile()) {
+            call.reject("Model file is not downloaded yet.");
+            return;
+        }
+        if (!filename.toLowerCase().endsWith(".task")) {
+            call.reject("This file is an older format (.gguf). Please delete it and download the updated LiteRT (.task) model in Local Models.");
+            return;
+        }
+        new Thread(() -> {
+            long t0 = System.currentTimeMillis();
+            synchronized (runtimeLock) {
+                if (llmInference != null && filename.equals(loadedFilename)) {
+                    JSObject r = new JSObject();
+                    r.put("ok", true);
+                    r.put("filename", filename);
+                    r.put("ms", 0);
+                    call.resolve(r);
+                    return;
+                }
+                if (llmInference != null) {
+                    try { llmInference.close(); } catch (Exception ignored) {}
+                    llmInference = null;
+                    loadedFilename = "";
+                }
+                try {
+                    LlmInference.LlmInferenceOptions options = LlmInference.LlmInferenceOptions.builder()
+                            .setModelPath(modelFile.getAbsolutePath())
+                            .setMaxTokens(maxTokens)
+                            .build();
+                    llmInference = LlmInference.createFromOptions(getContext(), options);
+                    loadedFilename = filename;
+                    JSObject r = new JSObject();
+                    r.put("ok", true);
+                    r.put("filename", filename);
+                    r.put("ms", System.currentTimeMillis() - t0);
+                    call.resolve(r);
+                } catch (OutOfMemoryError oom) {
+                    llmInference = null;
+                    loadedFilename = "";
+                    call.reject("Not enough free RAM to load this model. Close other apps or use the smaller 0.5B model.");
+                } catch (Throwable t) {
+                    llmInference = null;
+                    loadedFilename = "";
+                    call.reject("Could not initialize model: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+                }
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void generate(PluginCall call) {
+        final String prompt = call.getString("prompt", "").trim();
+        if (prompt.isEmpty()) {
+            call.reject("Empty prompt.");
+            return;
+        }
+        final LlmInference engine = llmInference;
+        if (engine == null) {
+            call.reject("No local model is loaded. Open Local Models and tap Load on a downloaded model.");
+            return;
+        }
+        new Thread(() -> {
+            long t0 = System.currentTimeMillis();
+            try {
+                String out;
+                synchronized (runtimeLock) {
+                    if (llmInference == null) {
+                        call.reject("Local model was unloaded.");
+                        return;
+                    }
+                    out = llmInference.generateResponse(prompt);
+                }
+                JSObject r = new JSObject();
+                r.put("text", out != null ? out.trim() : "");
+                r.put("filename", loadedFilename);
+                r.put("ms", System.currentTimeMillis() - t0);
+                call.resolve(r);
+            } catch (OutOfMemoryError oom) {
+                call.reject("Low memory during offline generation. Try a shorter message or the 0.5B model.");
+            } catch (Throwable t) {
+                call.reject("Offline inference failed: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        }).start();
     }
 
     private void emitProgress(String id, String state, long downloaded, long total, long bps, String message) {

@@ -40,6 +40,8 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
   const [wifiOnly, setWifiOnly] = useState(true)
   const [offlineMode, setOfflineMode] = useState(() => localStorage.getItem(OFFLINE_MODE_KEY) === '1')
   const [activeId, setActiveId] = useState(() => localStorage.getItem(ACTIVE_MODEL_KEY) || '')
+  const [loadedFile, setLoadedFile] = useState('')
+  const [loadingId, setLoadingId] = useState('')
   const [loading, setLoading] = useState(true)
 
   const refresh = async () => {
@@ -49,13 +51,15 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
     }
     setLoading(true)
     try {
-      const [info, list] = await Promise.all([
+      const [info, list, rt] = await Promise.all([
         LocalModelsBridge.getDeviceInfo(),
         LocalModelsBridge.listDownloaded(),
+        LocalModelsBridge.getRuntimeStatus().catch(() => ({ loaded: false, filename: '' })),
       ])
       setDevice(info)
       setDownloaded(list.files || [])
       setUsedBytes(list.totalUsedBytes || 0)
+      setLoadedFile(rt.loaded ? rt.filename : '')
     } catch (e: any) {
       say(String(e?.message || 'Could not inspect Android hardware'))
     } finally {
@@ -136,10 +140,29 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
     }
   }
 
-  const selectActive = (m: LocalModelSpec) => {
-    setActiveId(m.id)
-    localStorage.setItem(ACTIVE_MODEL_KEY, m.id)
-    toast(`Selected ${m.name} as Active Local Model`)
+  const selectActive = async (m: LocalModelSpec) => {
+    setLoadingId(m.id)
+    try {
+      const r = await LocalModelsBridge.loadModel({ filename: m.filename, maxTokens: Math.min(1024, m.recommendedContext) })
+      setLoadedFile(r.filename)
+      setActiveId(m.id)
+      localStorage.setItem(ACTIVE_MODEL_KEY, m.id)
+      localStorage.setItem(OFFLINE_MODE_KEY, '1')
+      setOfflineMode(true)
+      toast(`${m.name} loaded in ${(r.ms / 1000).toFixed(1)}s — Offline AI Mode ready!`)
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setLoadingId('')
+    }
+  }
+
+  const unloadActive = async () => {
+    try {
+      await LocalModelsBridge.unloadModel()
+      setLoadedFile('')
+      toast('Model unloaded from RAM')
+    } catch {}
   }
 
   const toggleOffline = () => {
@@ -167,8 +190,8 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
         </div>
         <p className="text-[12px] text-slate-400 leading-relaxed">
           {offlineMode
-            ? 'Cloud APIs (Gemini, Groq, OpenRouter, DeepSeek) are paused in Offline AI Mode. On-device JNI inference runtime activation is scheduled in Phase 6.'
-            : 'Download verified open-weight models below so your device is prepared for internet-free AI.'}
+            ? `Running 100% on-device via Google LiteRT-LM${loadedFile ? ` (${loadedFile})` : ''}. No Gemini, Groq, or cloud API keys are called.`
+            : 'Download a verified LiteRT (.task) model below and tap Load & Activate to chat completely offline.'}
         </p>
       </div>
 
@@ -276,10 +299,14 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {installed ? (
                     <>
-                      <button type="button" onClick={() => selectActive(m)}
-                        className={`btn !h-8 !px-3 text-xs ${isActive ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40' : 'btn-primary'}`}>
-                        <ShieldCheck size={13} />{isActive ? 'Active Model' : 'Set Active'}
+                      <button type="button" disabled={loadingId === m.id} onClick={() => selectActive(m)}
+                        className={`btn !h-8 !px-3 text-xs ${isActive && loadedFile === m.filename ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40' : 'btn-primary'}`}>
+                        {loadingId === m.id ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
+                        {loadingId === m.id ? 'Loading…' : isActive && loadedFile === m.filename ? 'Loaded & Active' : 'Load & Activate'}
                       </button>
+                      {loadedFile === m.filename && (
+                        <button type="button" onClick={unloadActive} className="btn !h-8 !px-2.5 text-xs">Unload</button>
+                      )}
                       <button type="button" onClick={() => removeModel(m)} className="btn !h-8 !px-2.5 text-xs text-rose-300">
                         <Trash2 size={13} />Delete
                       </button>
