@@ -388,7 +388,11 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
     try {
       const r = await checkAppUpdate(force)
       setInfo(r)
-      if (force) say(r.update_available ? `Update v${r.latest_version} available` : `Up to date (v${r.current_version})`)
+      if (r.applied_now) {
+        say(`Updated to v${r.latest_version} — reloading…`)
+      } else if (force) {
+        say(r.error ? r.error : r.update_available ? `Update v${r.latest_version} available` : `Up to date (v${r.current_version})`)
+      }
     } catch {
       if (force) say('Could not check for updates right now')
     } finally {
@@ -399,7 +403,14 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
   useEffect(() => { check(false) }, [])
   useEffect(() => {
     if (!info?.apply?.running) return
-    const id = setInterval(() => { checkAppUpdate(false).then(setInfo).catch(() => {}) }, 2000)
+    const id = setInterval(() => {
+      checkAppUpdate(false).then((next) => {
+        setInfo(next)
+        if (next.apply?.done) {
+          setTimeout(() => { try { window.location.reload() } catch {} }, 1200)
+        }
+      }).catch(() => {})
+    }, 2000)
     return () => clearInterval(id)
   }, [info?.apply?.running])
 
@@ -423,8 +434,12 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
       <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] text-slate-300">v{info?.current_version || APP_VERSION}</span>
     }>
       <p className="text-[12.5px] text-slate-400 leading-relaxed">
-        Checks GitHub Releases automatically so you always get the latest features, AI providers, and security fixes.
+        Automatic live updates are enabled across Windows, Android, and Google Play so you always get the latest features, AI providers, and security fixes.
       </p>
+      {info?.applied_now && (
+        <p className="text-xs text-emerald-300">Updated to v{info.latest_version}. Reloading…</p>
+      )}
+      {info?.error && !apply?.error && <p className="text-xs text-amber-300">{info.error}</p>}
       {apply?.running && (
         <div className="flex items-center gap-2 rounded-lg bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/35 px-3 py-2 text-xs text-sky-200">
           <Loader2 size={14} className="animate-spin shrink-0" /><span>{apply.step || 'Updating…'}</span>

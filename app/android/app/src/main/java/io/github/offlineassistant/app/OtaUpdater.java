@@ -40,8 +40,14 @@ public final class OtaUpdater {
     private static final String PREFS = "fulato_ota";
     private static final String KEY_VER = "ota_version";
     private static final String KEY_PATH = "ota_path";
+    private static final String REPO = "mahbub9179/fulato-ai-assistant";
+    private static final String LATEST_WEB =
+        "https://github.com/" + REPO + "/releases/latest";
     private static final String LATEST_API =
-        "https://api.github.com/repos/mahbub9179/fulato-ai-assistant/releases/latest";
+        "https://api.github.com/repos/" + REPO + "/releases/latest";
+    private static final long MIN_BG_CHECK_INTERVAL_MS = 5 * 60 * 1000L;
+    private static volatile long lastBgCheckMs = 0L;
+    private static final Object UPDATE_LOCK = new Object();
     private static final Set<String> ALLOWED_HOSTS = new HashSet<>(Arrays.asList(
         "github.com",
         "api.github.com",
@@ -50,15 +56,47 @@ public final class OtaUpdater {
         "codeload.github.com"
     ));
 
+    public static final class CheckResult {
+        public final String currentVersion;
+        public final String latestVersion;
+        public final boolean updateAvailable;
+        public final boolean appliedNow;
+        public final String releaseUrl;
+        public final String error;
+
+        CheckResult(String currentVersion, String latestVersion, boolean updateAvailable,
+                    boolean appliedNow, String releaseUrl, String error) {
+            this.currentVersion = currentVersion;
+            this.latestVersion = latestVersion;
+            this.updateAvailable = updateAvailable;
+            this.appliedNow = appliedNow;
+            this.releaseUrl = releaseUrl;
+            this.error = error;
+        }
+    }
+
     private OtaUpdater() {}
 
-    private static String appVersion(Context ctx) {
+    public static String appVersion(Context ctx) {
         try {
             String v = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
-            return v != null && !v.isEmpty() ? v : "1.2.2";
+            return v != null && !v.isEmpty() ? v : "1.2.11";
         } catch (Exception e) {
-            return "1.2.2";
+            return "1.2.11";
         }
+    }
+
+    public static String activeVersion(Context ctx) {
+        String installed = appVersion(ctx);
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String savedVer = prefs.getString(KEY_VER, "");
+        String savedPath = prefs.getString(KEY_PATH, "");
+        if (!savedVer.isEmpty() && !savedPath.isEmpty()
+                && new File(savedPath, "index.html").isFile()
+                && compareVersions(savedVer, installed) > 0) {
+            return savedVer;
+        }
+        return installed;
     }
 
     public static void applySavedIfNewer(Activity activity, Bridge bridge) {
@@ -77,86 +115,143 @@ public final class OtaUpdater {
 
     public static void checkAndApplyInBackground(Activity activity, Bridge bridge) {
         if (bridge == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastBgCheckMs < MIN_BG_CHECK_INTERVAL_MS) return;
+        lastBgCheckMs = now;
         new Thread(() -> {
             try {
-                runCheck(activity, bridge);
+                runCheckAndApply(activity, bridge);
             } catch (Exception e) {
                 Log.d(TAG, "OTA check skipped: " + e.getMessage());
             }
         }, "fulato-ota").start();
     }
 
-    private static void runCheck(Activity activity, Bridge bridge) throws Exception {
-        String installedVer = appVersion(activity);
-        String jsonStr = fetchText(LATEST_API, installedVer);
-        if (jsonStr == null || jsonStr.isEmpty()) return;
-        JSONObject rel = new JSONObject(jsonStr);
-        String tag = rel.optString("tag_name", "").replaceFirst("^[vV]", "").trim();
-        if (tag.isEmpty()) return;
+    public static CheckResult runCheckAndApply(Activity activity, Bridge bridge) {
+        synchronized (UPDATE_LOCK) {
+            String installedVer = appVersion(activity);
+            String currentVer = activeVersion(activity);
+            String defaultReleaseUrl = LATEST_WEB;
+            try {
+                String tag = fetchLatestTagViaRedirect(installedVer);
+                if (tag == null || tag.isEmpty()) {
+                    tag = fetchLatestTagViaApi(installedVer);
+                }
+                if (tag == null || tag.isEmpty()) {
+                    return new CheckResult(currentVer, currentVer, false, false, defaultReleaseUrl,
+                        "Could not check for updates right now.");
+                }
+                String releaseUrl = "https://github.com/" + REPO + "/releases/tag/v" + tag;
+                if (compareVersions(tag, currentVer) <= 0) {
+                    return new CheckResult(currentVer, tag, false, false, releaseUrl, "");
+                }
 
-        SharedPreferences prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String savedVer = prefs.getString(KEY_VER, "");
-        String activeVer = compareVersions(savedVer, installedVer) > 0
-            ? savedVer : installedVer;
-        if (compareVersions(tag, activeVer) <= 0) {
-            return;
+                String dlBase = "https://github.com/" + REPO + "/releases/download/v" + tag;
+                String bundleUrl = dlBase + "/web-bundle.zip";
+                String sumsUrl = dlBase + "/SHA256SUMS.txt";
+                if (!isAllowedUrl(bundleUrl)) {
+                    return new CheckResult(currentVer, tag, true, false, releaseUrl, "Blocked update URL");
+                }
+
+                String expectedSha = "";
+                try {
+                    if (isAllowedUrl(sumsUrl)) {
+                        String sumsText = fetchText(sumsUrl, installedVer);
+                        expectedSha = parseShaFor(sumsText, "web-bundle.zip");
+                    }
+                } catch (Exception ignored) {
+                    // Continue only if bundle itself downloads cleanly
+                }
+
+                File zipFile = new File(activity.getCacheDir(), "ota-" + sanitizeVer(tag) + ".zip");
+                try {
+                    downloadToFile(bundleUrl, zipFile, installedVer);
+                    if (!expectedSha.isEmpty()) {
+                        String actualSha = sha256File(zipFile);
+                        if (!expectedSha.equalsIgnoreCase(actualSha)) {
+                            Log.w(TAG, "OTA SHA-256 mismatch; aborting update");
+                            return new CheckResult(currentVer, tag, true, false, releaseUrl,
+                                "Update checksum verification failed.");
+                        }
+                    }
+                    File baseDir = new File(activity.getFilesDir(), "ota_web");
+                    File targetDir = new File(baseDir, sanitizeVer(tag));
+                    deleteRecursive(targetDir);
+                    if (!targetDir.mkdirs()) {
+                        return new CheckResult(currentVer, tag, true, false, releaseUrl,
+                            "Could not prepare update folder.");
+                    }
+
+                    extractZipSafe(zipFile, targetDir);
+                    if (!new File(targetDir, "index.html").isFile()) {
+                        deleteRecursive(targetDir);
+                        return new CheckResult(currentVer, tag, true, false, releaseUrl,
+                            "Update bundle was incomplete.");
+                    }
+
+                    SharedPreferences prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                    prefs.edit()
+                        .putString(KEY_VER, tag)
+                        .putString(KEY_PATH, targetDir.getAbsolutePath())
+                        .apply();
+
+                    Log.i(TAG, "Applied live OTA update v" + tag);
+                    if (bridge != null) {
+                        activity.runOnUiThread(() -> {
+                            if (!activity.isFinishing() && !activity.isDestroyed()) {
+                                bridge.setServerBasePath(targetDir.getAbsolutePath());
+                            }
+                        });
+                    }
+                    return new CheckResult(tag, tag, false, true, releaseUrl, "");
+                } finally {
+                    //noinspection ResultOfMethodCallIgnored
+                    zipFile.delete();
+                }
+            } catch (Exception e) {
+                Log.d(TAG, "OTA check failed: " + e.getMessage());
+                return new CheckResult(currentVer, currentVer, false, false, defaultReleaseUrl,
+                    "Could not check for updates right now.");
+            }
         }
+    }
 
-        JSONArray assets = rel.optJSONArray("assets");
-        if (assets == null) return;
-        String bundleUrl = "";
-        String sumsUrl = "";
-        for (int i = 0; i < assets.length(); i++) {
-            JSONObject a = assets.optJSONObject(i);
-            if (a == null) continue;
-            String name = a.optString("name", "");
-            String dl = a.optString("browser_download_url", "");
-            if ("web-bundle.zip".equals(name)) bundleUrl = dl;
-            else if ("SHA256SUMS.txt".equals(name)) sumsUrl = dl;
-        }
-        if (!isAllowedUrl(bundleUrl)) return;
-
-        String expectedSha = "";
-        if (isAllowedUrl(sumsUrl)) {
-            String sumsText = fetchText(sumsUrl, installedVer);
-            expectedSha = parseShaFor(sumsText, "web-bundle.zip");
-        }
-
-        File zipFile = new File(activity.getCacheDir(), "ota-" + sanitizeVer(tag) + ".zip");
+    private static String fetchLatestTagViaRedirect(String ver) {
+        HttpURLConnection conn = null;
         try {
-            downloadToFile(bundleUrl, zipFile, installedVer);
-            if (!expectedSha.isEmpty()) {
-                String actualSha = sha256File(zipFile);
-                if (!expectedSha.equalsIgnoreCase(actualSha)) {
-                    Log.w(TAG, "OTA SHA-256 mismatch; aborting update");
-                    return;
+            if (!isAllowedUrl(LATEST_WEB)) return "";
+            conn = (HttpURLConnection) new URL(LATEST_WEB).openConnection();
+            conn.setRequestMethod("HEAD");
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("User-Agent", "FULATO-Android/" + ver);
+            int code = conn.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = conn.getHeaderField("Location");
+                if (loc != null) {
+                    Matcher m = Pattern.compile("/releases/tag/v?([0-9]+(?:\\.[0-9]+)*)").matcher(loc);
+                    if (m.find()) {
+                        return m.group(1);
+                    }
                 }
             }
-            File baseDir = new File(activity.getFilesDir(), "ota_web");
-            File targetDir = new File(baseDir, sanitizeVer(tag));
-            deleteRecursive(targetDir);
-            if (!targetDir.mkdirs()) return;
-
-            extractZipSafe(zipFile, targetDir);
-            if (!new File(targetDir, "index.html").isFile()) {
-                deleteRecursive(targetDir);
-                return;
-            }
-
-            prefs.edit()
-                .putString(KEY_VER, tag)
-                .putString(KEY_PATH, targetDir.getAbsolutePath())
-                .apply();
-
-            Log.i(TAG, "Applied silent OTA update v" + tag);
-            activity.runOnUiThread(() -> {
-                if (!activity.isFinishing() && !activity.isDestroyed()) {
-                    bridge.setServerBasePath(targetDir.getAbsolutePath());
-                }
-            });
+        } catch (Exception e) {
+            Log.d(TAG, "Redirect tag lookup failed: " + e.getMessage());
         } finally {
-            //noinspection ResultOfMethodCallIgnored
-            zipFile.delete();
+            if (conn != null) conn.disconnect();
+        }
+        return "";
+    }
+
+    private static String fetchLatestTagViaApi(String ver) {
+        try {
+            String jsonStr = fetchText(LATEST_API, ver);
+            if (jsonStr == null || jsonStr.isEmpty()) return "";
+            JSONObject rel = new JSONObject(jsonStr);
+            return rel.optString("tag_name", "").replaceFirst("^[vV]", "").trim();
+        } catch (Exception e) {
+            return "";
         }
     }
 

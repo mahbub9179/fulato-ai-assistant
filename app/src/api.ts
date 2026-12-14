@@ -356,6 +356,10 @@ export function connectLive(): () => void {
       else if (m.type === 'approval') st.set({ approvals: [...useStore.getState().approvals, { ...m, t: Date.now() }] })
       else if (m.type === 'approval_done') st.set({ approvals: useStore.getState().approvals.filter((a) => a.id !== m.id) })
       else if (m.type === 'studio') st.set({ studioEvt: { project: m.project, export: m.export, t: Date.now() } })
+      else if (m.type === 'update_installed') {
+        st.set({ status: `Updated to v${m.version || ''} — reloading…` })
+        setTimeout(() => { try { window.location.reload() } catch {} }, 1500)
+      }
       else if (m.type === 'user' && m.images) {
         const thumbs = useStore.getState().thumbs
         st.set({ thumbs: [] })

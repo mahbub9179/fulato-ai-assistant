@@ -55,6 +55,30 @@ class UpdaterTests(unittest.TestCase):
             self.assertEqual(info["latest_version"], "9.9.9")
             self.assertTrue(info["windows_url"].endswith("FULATO.exe"))
             self.assertTrue(info["android_url"].endswith("FULATO.apk"))
+            self.assertTrue(info["web_bundle_url"].endswith("web-bundle.zip"))
+
+    def test_check_update_falls_back_to_redirect_on_rate_limit(self):
+        api_403 = mock.MagicMock()
+        api_403.status_code = 403
+        head_302 = mock.MagicMock()
+        head_302.status_code = 302
+        head_302.headers = {"Location": "https://github.com/mahbub9179/fulato-ai-assistant/releases/tag/v9.8.7"}
+        with mock.patch.object(updater.requests, "get", return_value=api_403), \
+             mock.patch.object(updater.requests, "head", return_value=head_302):
+            info = updater.check_update(force=True)
+            self.assertTrue(info["update_available"])
+            self.assertEqual(info["latest_version"], "9.8.7")
+            self.assertEqual(info["error"], "")
+            self.assertTrue(info["web_bundle_url"].endswith("/v9.8.7/web-bundle.zip"))
+
+    def test_extract_zip_safe_blocks_traversal(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as td:
+            zpath = Path(td) / "evil.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("../escape.txt", "nope")
+            with self.assertRaises(ValueError):
+                updater._extract_zip_safe(zpath, Path(td) / "out")
 
 
 if __name__ == "__main__":
