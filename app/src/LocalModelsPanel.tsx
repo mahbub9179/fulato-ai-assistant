@@ -10,8 +10,8 @@ import { isNative, toast } from './api'
 import {
   CompatibilityState, DownloadedModelFile, DownloadProgressEvent,
   evaluateDeviceEligibility, evaluateModelCompatibility, formatBytes,
-  LOCAL_MODEL_REGISTRY, LocalDeviceInfo, LocalModelsBridge, LocalModelSpec,
-  ModelTier, REGISTRY_VERSION,
+  isNativeRuntimeMissingError, LOCAL_MODEL_REGISTRY, LocalDeviceInfo, LocalModelsBridge,
+  LocalModelSpec, ModelTier, REGISTRY_VERSION, syncLocalPrefsFromNative,
 } from './localModels'
 
 const OFFLINE_MODE_KEY = 'fulato.local.offline_mode'
@@ -42,6 +42,7 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
   const [activeId, setActiveId] = useState(() => localStorage.getItem(ACTIVE_MODEL_KEY) || '')
   const [loadedFile, setLoadedFile] = useState('')
   const [loadingId, setLoadingId] = useState('')
+  const [needNativeApk, setNeedNativeApk] = useState(false)
   const [loading, setLoading] = useState(true)
 
   const refresh = async () => {
@@ -51,15 +52,30 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
     }
     setLoading(true)
     try {
-      const [info, list, rt] = await Promise.all([
+      const [info, list, rt, prefs] = await Promise.all([
         LocalModelsBridge.getDeviceInfo(),
         LocalModelsBridge.listDownloaded(),
-        LocalModelsBridge.getRuntimeStatus().catch(() => ({ loaded: false, filename: '' })),
+        LocalModelsBridge.getRuntimeStatus().catch((err) => {
+          if (isNativeRuntimeMissingError(err)) setNeedNativeApk(true)
+          return { loaded: false, filename: '' }
+        }),
+        syncLocalPrefsFromNative(),
       ])
       setDevice(info)
-      setDownloaded(list.files || [])
+      const files = list.files || []
+      setDownloaded(files)
       setUsedBytes(list.totalUsedBytes || 0)
       setLoadedFile(rt.loaded ? rt.filename : '')
+      if (prefs.offlineMode) setOfflineMode(true)
+      if (prefs.activeModelId) {
+        setActiveId(prefs.activeModelId)
+      } else {
+        const firstInstalled = LOCAL_MODEL_REGISTRY.find((m) => files.some((f) => f.filename === m.filename))
+        if (firstInstalled) {
+          setActiveId(firstInstalled.id)
+          localStorage.setItem(ACTIVE_MODEL_KEY, firstInstalled.id)
+        }
+      }
     } catch (e: any) {
       say(String(e?.message || 'Could not inspect Android hardware'))
     } finally {
@@ -143,15 +159,22 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
   const selectActive = async (m: LocalModelSpec) => {
     setLoadingId(m.id)
     try {
-      const r = await LocalModelsBridge.loadModel({ filename: m.filename, maxTokens: Math.min(1024, m.recommendedContext) })
+      const r = await LocalModelsBridge.loadModel({ filename: m.filename, maxTokens: Math.min(768, m.recommendedContext) })
+      setNeedNativeApk(false)
       setLoadedFile(r.filename)
       setActiveId(m.id)
       localStorage.setItem(ACTIVE_MODEL_KEY, m.id)
       localStorage.setItem(OFFLINE_MODE_KEY, '1')
       setOfflineMode(true)
-      toast(`${m.name} loaded in ${(r.ms / 1000).toFixed(1)}s — Offline AI Mode ready!`)
+      LocalModelsBridge.setPrefs({ activeModelId: m.id, offlineMode: true }).catch(() => {})
+      toast(`${m.name} loaded (${r.backend || 'LiteRT'}, ${(r.ms / 1000).toFixed(1)}s) — Offline AI ready!`)
     } catch (e: any) {
-      toast(String(e?.message || e), false)
+      if (isNativeRuntimeMissingError(e)) {
+        setNeedNativeApk(true)
+        toast('Install the latest FULATO.apk once to activate the native on-device AI engine.', false)
+      } else {
+        toast(String(e?.message || e), false)
+      }
     } finally {
       setLoadingId('')
     }
@@ -169,11 +192,31 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
     const next = !offlineMode
     setOfflineMode(next)
     localStorage.setItem(OFFLINE_MODE_KEY, next ? '1' : '0')
+    LocalModelsBridge.setPrefs({ offlineMode: next }).catch(() => {})
     say(next ? 'Offline AI Mode enabled (no cloud APIs)' : 'Cloud / Hybrid Mode active')
   }
 
   return (
     <div className="space-y-5 pb-6">
+      {needNativeApk && (
+        <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 p-3.5 space-y-2 text-[12.5px] text-amber-100">
+          <div className="flex items-center gap-2 font-semibold text-amber-200">
+            <AlertTriangle size={15} className="shrink-0" />
+            <span>One-time app update required for on-device AI</span>
+          </div>
+          <p className="text-amber-100/85 leading-relaxed">
+            Your downloaded models stay saved on this phone. Install the latest FULATO release once to enable the native LiteRT-LM GPU/CPU engine.
+          </p>
+          <a
+            href="https://github.com/mahbub9179/fulato-ai-assistant/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-primary !h-8 !px-3 text-xs inline-flex"
+          >
+            <Download size={13} />Open Latest Release
+          </a>
+        </div>
+      )}
       {/* 1. Offline AI Status */}
       <div className="rounded-xl bg-[#111928] border border-white/10 p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">

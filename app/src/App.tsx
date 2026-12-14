@@ -9,6 +9,7 @@ import Scenery, { phaseOf } from './Scenery'
 import { useEffect, useRef, useState } from 'react'
 import { api, connectLive, desktop, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
 import { Logo, greeting } from './brand'
+import { prewarmActiveLocalModel } from './localModels'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
 import AdminPanel from './Admin'
@@ -147,6 +148,7 @@ export default function App() {
   }, [])
 
   useEffect(() => { if (conn) loadSite() }, [conn])
+  useEffect(() => { if (isNative) { prewarmActiveLocalModel() } }, [])
   useEffect(() => (conn && !needSignin ? connectLive() : undefined), [conn, needSignin])
   useEffect(() => { document.title = brand }, [brand])
   useEffect(() => { if (user?.role !== 'admin') setAdmin(false) }, [user])

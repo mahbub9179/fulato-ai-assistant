@@ -2,6 +2,7 @@ package io.github.offlineassistant.app;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.StatFs;
 
@@ -33,7 +34,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 @CapacitorPlugin(name = "LocalModels")
 public class LocalModelsPlugin extends Plugin {
-    private static final long MIN_RAM_BYTES = 5500L * 1024L * 1024L;       // ~6 GB physical RAM (accounts for kernel reserve)
+    private static final String PREFS_NAME = "fulato_local_models";
+    private static final String KEY_ACTIVE_ID = "active_model_id";
+    private static final String KEY_OFFLINE_MODE = "offline_mode";
+    private static final long MIN_RAM_BYTES = 5000L * 1024L * 1024L;       // ~6 GB physical RAM (accounts for kernel/GPU reserve)
     private static final long MIN_STORAGE_BYTES = 32L * 1024L * 1024L * 1024L; // 32 GB free internal storage
     private static final Set<String> ALLOWED_HOSTS = new HashSet<>(Arrays.asList(
             "huggingface.co", "cdn-lfs.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co",
@@ -283,6 +287,28 @@ public class LocalModelsPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getPrefs(PluginCall call) {
+        SharedPreferences p = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        JSObject r = new JSObject();
+        r.put("activeModelId", p.getString(KEY_ACTIVE_ID, ""));
+        r.put("offlineMode", p.getBoolean(KEY_OFFLINE_MODE, false));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void setPrefs(PluginCall call) {
+        SharedPreferences.Editor ed = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit();
+        if (call.hasOption("activeModelId")) {
+            ed.putString(KEY_ACTIVE_ID, call.getString("activeModelId", ""));
+        }
+        if (call.hasOption("offlineMode")) {
+            ed.putBoolean(KEY_OFFLINE_MODE, Boolean.TRUE.equals(call.getBoolean("offlineMode", false)));
+        }
+        ed.apply();
+        call.resolve(new JSObject().put("ok", true));
+    }
+
+    @PluginMethod
     public void getRuntimeStatus(PluginCall call) {
         JSObject r = new JSObject();
         r.put("loaded", llmInference != null);
@@ -336,15 +362,32 @@ public class LocalModelsPlugin extends Plugin {
                     loadedFilename = "";
                 }
                 try {
-                    LlmInference.LlmInferenceOptions options = LlmInference.LlmInferenceOptions.builder()
-                            .setModelPath(modelFile.getAbsolutePath())
-                            .setMaxTokens(maxTokens)
-                            .build();
-                    llmInference = LlmInference.createFromOptions(getContext(), options);
+                    LlmInference engine = null;
+                    String backendUsed = "GPU";
+                    try {
+                        LlmInference.LlmInferenceOptions gpuOpts = LlmInference.LlmInferenceOptions.builder()
+                                .setModelPath(modelFile.getAbsolutePath())
+                                .setMaxTokens(maxTokens)
+                                .setMaxTopK(40)
+                                .setPreferredBackend(LlmInference.Backend.GPU)
+                                .build();
+                        engine = LlmInference.createFromOptions(getContext(), gpuOpts);
+                    } catch (Throwable gpuErr) {
+                        backendUsed = "CPU";
+                        LlmInference.LlmInferenceOptions cpuOpts = LlmInference.LlmInferenceOptions.builder()
+                                .setModelPath(modelFile.getAbsolutePath())
+                                .setMaxTokens(maxTokens)
+                                .setMaxTopK(40)
+                                .setPreferredBackend(LlmInference.Backend.CPU)
+                                .build();
+                        engine = LlmInference.createFromOptions(getContext(), cpuOpts);
+                    }
+                    llmInference = engine;
                     loadedFilename = filename;
                     JSObject r = new JSObject();
                     r.put("ok", true);
                     r.put("filename", filename);
+                    r.put("backend", backendUsed);
                     r.put("ms", System.currentTimeMillis() - t0);
                     call.resolve(r);
                 } catch (OutOfMemoryError oom) {
