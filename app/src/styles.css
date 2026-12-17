@@ -692,3 +692,234 @@ html[data-theme="light"] .tr-badge-offline {
   color: #b45309;
 }
 
+/* ── Studio Workspaces (Writing, Document, Research, Visual, Dev, Apps) ── */
+.studio-shell {
+  background: var(--bg);
+  color: var(--text-1);
+}
+.studio-topbar {
+  background: var(--surface-solid);
+  border-bottom: 1px solid var(--border-1);
+}
+.studio-side {
+  background: var(--surface-solid);
+  border-color: var(--border-1);
+}
+.studio-canvas {
+  background: #0d1016;
+}
+.studio-bar {
+  background: var(--surface-solid);
+  border-bottom: 1px solid var(--border-1);
+}
+.studio-paper {
+  background: #131822;
+  border: 1px solid var(--border-1);
+  color: var(--text-1);
+  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.55);
+}
+.studio-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border-1);
+  border-radius: 14px;
+  color: var(--text-1);
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease), transform 110ms var(--ease);
+}
+button.studio-card:hover:not(:disabled),
+a.studio-card:hover {
+  border-color: var(--border-2);
+  background: var(--surface-3);
+}
+.studio-dropzone {
+  background: var(--surface-1);
+  border: 2px dashed var(--border-2);
+  border-radius: 18px;
+  color: var(--text-1);
+}
+.studio-switcher {
+  background: var(--surface-2);
+  border: 1px solid var(--border-1);
+  border-radius: 12px;
+}
+.studio-tab {
+  color: var(--text-2);
+  border-radius: 9px;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+.studio-tab:hover:not(.is-active) {
+  color: var(--text-1);
+}
+.studio-tab.is-active {
+  background: var(--surface-3);
+  color: var(--text-1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+.studio-tab.is-active svg {
+  color: var(--accent-hi);
+}
+.studio-ai-strip {
+  background: var(--surface-1);
+  border: 1px solid var(--border-1);
+  border-radius: 12px;
+}
+.studio-soft-btn {
+  background: rgba(47, 124, 246, 0.13);
+  border: 1px solid rgba(91, 157, 255, 0.28);
+  color: #93c5fd;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+}
+.studio-soft-btn:hover:not(:disabled) {
+  background: rgba(47, 124, 246, 0.20);
+  border-color: rgba(91, 157, 255, 0.45);
+}
+.studio-primary-btn {
+  background: var(--accent);
+  color: #ffffff;
+  border: 1px solid transparent;
+  transition: filter 140ms var(--ease), transform 100ms var(--ease);
+}
+.studio-primary-btn:hover:not(:disabled) { filter: brightness(1.08); }
+.studio-primary-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.studio-composer {
+  background: var(--surface-1);
+  border: 1px solid var(--border-2);
+  border-radius: 16px;
+}
+.studio-composer:focus-within {
+  border-color: rgba(91, 157, 255, 0.65);
+}
+.studio-input {
+  background: var(--surface-2);
+  border: 1px solid var(--border-1);
+  color: var(--text-1);
+  border-radius: 10px;
+}
+.studio-input:focus {
+  border-color: var(--accent-hi);
+  outline: none;
+}
+.studio-switch {
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  padding: 2px;
+  transition: background-color 150ms var(--ease);
+}
+.studio-switch[aria-checked="true"] {
+  background: var(--accent);
+}
+.studio-switch-thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  transition: transform 150ms var(--ease);
+}
+.studio-switch[aria-checked="true"] .studio-switch-thumb {
+  transform: translateX(14px);
+}
+.studio-menu {
+  background: var(--surface-solid);
+  border: 1px solid var(--border-2);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-1);
+}
+.studio-msg-user {
+  background: var(--accent-soft);
+  border: 1px solid rgba(91, 157, 255, 0.24);
+  color: var(--text-1);
+}
+.studio-msg-ai {
+  background: var(--surface-1);
+  border: 1px solid var(--border-1);
+  color: var(--text-1);
+}
+
+html[data-theme="light"] .studio-shell { background: #f8fafc; color: #0f172a; }
+html[data-theme="light"] .studio-topbar,
+html[data-theme="light"] .studio-side,
+html[data-theme="light"] .studio-bar {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.09);
+}
+html[data-theme="light"] .studio-canvas { background: #f3f5f9; }
+html[data-theme="light"] .studio-paper {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.09);
+  color: #0f172a;
+  box-shadow: 0 4px 20px -6px rgba(15, 23, 42, 0.08);
+}
+html[data-theme="light"] .studio-card {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.09);
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+html[data-theme="light"] button.studio-card:hover:not(:disabled),
+html[data-theme="light"] a.studio-card:hover {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.18);
+}
+html[data-theme="light"] .studio-dropzone {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.15);
+  color: #0f172a;
+}
+html[data-theme="light"] .studio-switcher {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.08);
+}
+html[data-theme="light"] .studio-tab { color: #475569; }
+html[data-theme="light"] .studio-tab:hover:not(.is-active) { color: #0f172a; }
+html[data-theme="light"] .studio-tab.is-active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.09);
+}
+html[data-theme="light"] .studio-ai-strip {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.09);
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.06);
+}
+html[data-theme="light"] .studio-soft-btn {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+html[data-theme="light"] .studio-soft-btn:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+html[data-theme="light"] .studio-primary-btn {
+  background: #2563eb;
+  color: #ffffff !important;
+}
+html[data-theme="light"] .studio-composer {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.13);
+  box-shadow: 0 4px 14px -6px rgba(15, 23, 42, 0.08);
+}
+html[data-theme="light"] .studio-input {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.11);
+  color: #0f172a;
+}
+html[data-theme="light"] .studio-menu {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+html[data-theme="light"] .studio-msg-user {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #0f172a;
+}
+html[data-theme="light"] .studio-msg-ai {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.09);
+  color: #0f172a;
+}
+
+
