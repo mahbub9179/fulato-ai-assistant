@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
-  Maximize2, Minus, MonitorCog, MonitorSmartphone, Paperclip, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
+  Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
   Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, Wifi, WifiOff, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
@@ -9,6 +9,8 @@ import Scenery, { phaseOf } from './Scenery'
 import { useEffect, useRef, useState } from 'react'
 import { api, connectLive, desktop, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
 import { Logo, greeting } from './brand'
+import { useMedia } from './hooks'
+import ToolsMenu from './ToolsMenu'
 import { prewarmActiveLocalModel } from './localModels'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
@@ -60,17 +62,6 @@ function Announcement() {
   )
 }
 import SettingsPanel from './SettingsPanel'
-
-function useMedia(q: string) {
-  const [m, setM] = useState(() => window.matchMedia(q).matches)
-  useEffect(() => {
-    const mq = window.matchMedia(q)
-    const on = () => setM(mq.matches)
-    mq.addEventListener('change', on)
-    return () => mq.removeEventListener('change', on)
-  }, [q])
-  return m
-}
 
 const STATE_LABEL: Record<string, string> = {
   listening: 'Listening', idle: 'Ready', thinking: 'Thinking', speaking: 'Speaking', starting: 'Starting', error: 'Error', offline: 'Offline',
@@ -163,11 +154,12 @@ export default function App() {
       const ws = useWs.getState()
       const ap = useAutopilot.getState()
 
-      // 1. Inner workspace modal (e.g., export/file dialog)
+      // 1. Inner workspace modal (e.g., export/file dialog) or tools bottom sheet/popover
       if (document.querySelector('[data-ws-modal]')) {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
         return true
       }
+      if (st.toolsOpen) { st.set({ toolsOpen: false }); return true }
       // 2. Top-level overlays & Settings (identical to clicking Settings X button)
       if (cur.wizard) { setWizard(false); return true }
       if (cur.panel) { setPanel(null); return true }
@@ -210,14 +202,30 @@ export default function App() {
 
   if (!conn || (needPair && !connected)) return <><DesktopWindowControls /><ConnectScreen /></>
   if (needSignin) return <><DesktopWindowControls /><AuthScreen /></>
-  if (!user) return <><DesktopWindowControls /><div className="h-full grid place-items-center"><Loader2 className="animate-spin text-[#4aa8ff]" /></div></>
+  if (!user) return (
+    <>
+      <DesktopWindowControls />
+      <div className="h-full w-full flex flex-col items-center justify-center gap-4 px-6 bg-[var(--bg)]">
+        <motion.div
+          animate={{ scale: [1, 1.04, 1], opacity: [0.9, 1, 0.9] }}
+          transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+        >
+          <Logo size={56} />
+        </motion.div>
+        <div className="flex items-center gap-2 text-[14px] text-[var(--text-2)] font-medium">
+          <Loader2 size={16} className="animate-spin text-[var(--accent-hi)]" />
+          <span>Loading your workspace…</span>
+        </div>
+      </div>
+    </>
+  )
 
   return (
     <div className="h-full flex flex-col pt-safe pb-safe">
       <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} />
       <div className="flex-1 min-h-0 flex gap-3 p-0 md:p-3 lg:gap-4 lg:p-4">
         <Sidebar onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_minmax(290px,38%)] md:gap-3 lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_minmax(265px,36%)] md:gap-3 lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
           {wide && <Home onApps={() => setApps(true)} onOpen={setPanel} />}
           <Chat wide={wide} onApps={() => setApps(true)} />
         </main>
@@ -382,23 +390,22 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
     try { await post('/api/settings', { mode: m }); const s = await api('/api/status'); set({ online: s.online }) } catch {}
   }
   return (
-    <header className="drag flex items-center gap-2 sm:gap-2.5 px-3 sm:px-5 h-12 sm:h-[60px] shrink-0 border-b border-white/[.06] md:border-[var(--color-line)] bg-[#090d14]/90 md:bg-[#070c16]/85 backdrop-blur">
-      <button className="no-drag lg:hidden -ml-1 p-2 rounded-lg hover:bg-white/5 text-slate-200" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={20} /></button>
-      <Logo size={26} />
-      <div className="flex flex-col justify-center shrink-0 leading-none">
-        <span className="font-bold tracking-[0.12em] text-[14.5px] sm:text-[16px] text-white truncate">{brand}</span>
-        <span className="hidden lg:block text-[11px] text-slate-400 mt-1 tracking-wide">Personal AI Assistant</span>
+    <header className="drag flex items-center gap-2 sm:gap-3 px-3 sm:px-5 h-14 shrink-0 border-b border-[var(--border-1)] bg-[var(--surface-solid)]">
+      <button className="no-drag lg:hidden -ml-1 w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={18} strokeWidth={1.5} /></button>
+      <div className="flex items-center gap-2 lg:hidden min-w-0">
+        <Logo size={24} />
+        <span className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
       </div>
       <div className="flex-1" />
       {msgs.length > 0 && (
-        <button className="no-drag md:hidden p-2 rounded-lg hover:bg-white/5 text-slate-300 hover:text-white" onClick={newChat} title="New chat" aria-label="New chat">
-          <SquarePen size={18} />
+        <button className="no-drag md:hidden w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors" onClick={newChat} title="New chat" aria-label="New chat">
+          <SquarePen size={18} strokeWidth={1.5} />
         </button>
       )}
       <span title={connected ? 'Connected to this PC' : 'Connecting…'}
-        className={`hidden xl:flex items-center gap-2 h-8 px-3 rounded-full text-[12.5px] font-medium ring-1 ${connected ? 'ring-emerald-400/25 bg-emerald-400/[0.07] text-emerald-200' : 'ring-amber-300/30 bg-amber-300/[0.07] text-amber-200'}`}>
-        <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-300 animate-pulse'}`} />{connected ? 'Connected' : 'Connecting…'}</span>
-      <span title={connected ? 'Connected' : 'Connecting…'} className={`hidden lg:inline-block xl:hidden w-2 h-2 rounded-full shrink-0 ${connected ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-300 animate-pulse'}`} />
+        className="hidden xl:flex items-center gap-2 h-8 px-3 rounded-lg text-[12.5px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)]">
+        <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />{connected ? 'Connected' : 'Connecting…'}</span>
+      <span title={connected ? 'Connected' : 'Connecting…'} className={`hidden lg:inline-block xl:hidden w-1.5 h-1.5 rounded-full shrink-0 ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />
       {isAdmin && <><div className="no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
         {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
           <button key={m} onClick={() => setMode(m)}
@@ -419,7 +426,7 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
       {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="no-drag hidden lg:inline">
         {online ? <Wifi size={18} className="text-[#4aa8ff]" /> : <WifiOff size={18} className="text-slate-500" />}
       </span>}
-      <button className="no-drag hidden lg:inline-flex p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onSettings} title="Settings"><Settings size={18} /></button>
+      <button className="no-drag hidden lg:inline-flex w-9 h-9 items-center justify-center rounded-xl hover:bg-white/5 text-slate-300 hover:text-white transition" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={18} /></button>
       {desktop && (
         <div className="no-drag ml-2 pl-2.5 border-l border-white/[0.08] flex items-center">
           <TrafficLights />
@@ -431,59 +438,141 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
 
 // ── sidebar (laptops and larger) ─────────────────────────────────────────────
 type NavProps = { onOpen: (t: string) => void; onApps: () => void; onAdmin: () => void }
+type NavGroup = 'workspace' | 'configure' | 'help'
+type NavEntry = { icon: any; label: string; fn: () => void; active?: boolean; group: NavGroup }
 
-function useNav({ onOpen, onApps, onAdmin }: NavProps) {
+const NAV_GROUP_LABELS: { id: NavGroup; label: string }[] = [
+  { id: 'workspace', label: 'Workspace' },
+  { id: 'configure', label: 'Configure' },
+  { id: 'help', label: 'Help' },
+]
+
+function useNav({ onOpen, onApps, onAdmin }: NavProps): NavEntry[] {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const canVideo = useStore((s) => videoOn(s.site, s.user))
-  const items: [any, string, () => void, boolean?][] = [
-    [MessageSquare, 'Chat', () => {}, true],
-    ...(isAdmin ? [[LayoutGrid, 'Apps', onApps]] as [any, string, () => void][] : []),  // the owner's PC apps
-    [KeyRound, 'API Keys', () => onOpen('apis')],
-    [Cpu, 'Local Models', () => onOpen('local')],
-    [Sparkles, 'Skills', () => onOpen('skills')], [Bot, 'Agents', () => onOpen('agents')],
-    ...(canVideo ? [[Clapperboard, 'Video Studio', () => useStore.getState().set({ studio: true })]] as [any, string, () => void][] : []),
-    [Rocket, 'Autopilot', openAutopilot],
-    [AlarmClock, 'Tasks', () => onOpen('tasks')],
-    [Settings, 'Settings', () => onOpen('general')],
-    [Info, 'About', () => useStore.getState().set({ about: 'about' })],
-    ...(isAdmin ? [[Shield, 'Admin', onAdmin] as [any, string, () => void]] : []),
+  return [
+    { icon: MessageSquare, label: 'Chat', fn: () => {}, active: true, group: 'workspace' },
+    ...(isAdmin ? [{ icon: LayoutGrid, label: 'Apps', fn: onApps, group: 'workspace' as const }] : []),
+    { icon: Bot, label: 'Agents', fn: () => onOpen('agents'), group: 'workspace' },
+    { icon: Rocket, label: 'Autopilot', fn: openAutopilot, group: 'workspace' },
+    { icon: AlarmClock, label: 'Tasks', fn: () => onOpen('tasks'), group: 'workspace' },
+    { icon: Sparkles, label: 'Skills', fn: () => onOpen('skills'), group: 'workspace' },
+    ...(canVideo ? [{ icon: Clapperboard, label: 'Video Studio', fn: () => useStore.getState().set({ studio: true }), group: 'workspace' as const }] : []),
+    { icon: KeyRound, label: 'API Keys', fn: () => onOpen('apis'), group: 'configure' },
+    { icon: Cpu, label: 'Local Models', fn: () => onOpen('local'), group: 'configure' },
+    { icon: Settings, label: 'Settings', fn: () => onOpen('general'), group: 'configure' },
+    ...(isAdmin ? [{ icon: Shield, label: 'Admin', fn: onAdmin, group: 'configure' as const }] : []),
+    { icon: Info, label: 'About', fn: () => useStore.getState().set({ about: 'about' }), group: 'help' },
   ]
-  return items
 }
+
+const SIDEBAR_KEY = 'fulato.sidebar.collapsed'
 
 function Sidebar(p: NavProps) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const brand = useStore((s) => s.site.brand)
   const items = useNav(p)
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(SIDEBAR_KEY)
+      if (saved === '1') return true
+      if (saved === '0') return false
+    } catch {}
+    return typeof window !== 'undefined' && window.innerWidth < 1280
+  })
+
+  useEffect(() => {
+    const onResize = () => {
+      try {
+        if (!localStorage.getItem(SIDEBAR_KEY)) {
+          setCollapsed(window.innerWidth < 1280)
+        }
+      } catch {}
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const toggle = () => {
+    const next = !collapsed
+    setCollapsed(next)
+    try { localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0') } catch {}
+  }
+
   return (
-    <aside className="hidden lg:flex flex-col w-[64px] xl:w-[210px] shrink-0 glass p-2 xl:p-3">
-      <nav className="flex flex-col gap-1">
-        {items.map(([Icon, label, fn, active]) => (
-          <button key={label} onClick={fn} title={label}
-            className={`flex items-center gap-3 h-11 rounded-xl px-0 xl:px-3.5 justify-center xl:justify-start text-[15px] transition ${
-              active ? 'bg-gradient-to-r from-[#2f8cff] to-[#1f6fe5] text-white shadow-[0_8px_20px_-10px_#2f8cff]' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
-            <Icon size={19} /><span className="hidden xl:inline">{label}</span>
-          </button>
-        ))}
+    <aside className={`hidden lg:flex flex-col shrink-0 surface-glass rounded-2xl p-3 overflow-hidden ${collapsed ? 'w-[72px]' : 'w-[256px]'}`}>
+      <div className={`flex items-center gap-3 pb-3 mb-2 border-b border-[var(--border-1)] ${collapsed ? 'justify-center' : 'justify-between'}`}>
+        {!collapsed && (
+          <div className="flex items-center gap-3 min-w-0">
+            <Logo size={26} />
+            <div className="min-w-0 leading-tight">
+              <div className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</div>
+              <div className="text-[12px] text-[var(--text-3)] truncate">Personal AI assistant</div>
+            </div>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="w-8 h-8 shrink-0 grid place-items-center rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]"
+        >
+          {collapsed ? <PanelLeftOpen size={16} strokeWidth={1.5} /> : <PanelLeftClose size={16} strokeWidth={1.5} />}
+        </button>
+      </div>
+
+      <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-thin flex flex-col py-1" aria-label="Main navigation">
+        {NAV_GROUP_LABELS.map((grp, gi) => {
+          const groupItems = items.filter((i) => i.group === grp.id)
+          if (!groupItems.length) return null
+          return (
+            <div key={grp.id} className={gi > 0 ? 'mt-5' : ''}>
+              {!collapsed ? (
+                <div className="nav-section-label px-3 mb-2">{grp.label}</div>
+              ) : gi > 0 ? (
+                <div className="my-2 border-t border-[var(--border-1)]" />
+              ) : null}
+              <div className="flex flex-col gap-1">
+                {groupItems.map((it) => (
+                  <button
+                    key={it.label}
+                    type="button"
+                    onClick={it.fn}
+                    title={it.label}
+                    aria-label={it.label}
+                    aria-current={it.active ? 'page' : undefined}
+                    className={`nav-item w-full ${collapsed ? 'justify-center !px-0' : ''}`}
+                  >
+                    <it.icon size={16} strokeWidth={1.5} />
+                    {!collapsed && <span className="flex-1 truncate">{it.label}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
+        })}
       </nav>
-      <div className="flex-1" />
-      <button onClick={() => { if (confirm('Sign out?')) signOut() }} title="Sign out"
-        className="flex items-center gap-3 h-10 rounded-xl xl:px-3.5 justify-center xl:justify-start text-[14px] text-slate-400 hover:bg-white/5 hover:text-white mb-2">
-        <LogOut size={17} /><span className="hidden xl:inline">Sign out</span>
-      </button>
-      {isAdmin ? <OwnerCard /> : <AccountCard onOpen={p.onOpen} />}
+
+      <div className="pt-3 mt-2 border-t border-[var(--border-1)] flex flex-col gap-1 shrink-0">
+        {isAdmin ? <OwnerCard compact={collapsed} /> : <AccountCard onOpen={p.onOpen} compact={collapsed} />}
+        <button
+          type="button"
+          onClick={() => { if (confirm('Sign out?')) signOut() }}
+          title="Sign out"
+          aria-label="Sign out"
+          className={`nav-item w-full ${collapsed ? 'justify-center !px-0' : ''}`}
+        >
+          <LogOut size={16} strokeWidth={1.5} />
+          {!collapsed && <span className="truncate">Sign out</span>}
+        </button>
+      </div>
     </aside>
   )
 }
 
-const MOBILE_TOOLS: { id: WsId; label: string; desc: string; icon: any; color: string }[] = [
-  { id: 'write', label: 'Write & Create', desc: 'Draft, rewrite & polish', icon: PenLine, color: 'text-[#4aa8ff]' },
-  { id: 'docs', label: 'PDF & Docs', desc: 'Read & summarize files', icon: FileText, color: 'text-rose-400' },
-  { id: 'code', label: 'Code & Debug', desc: 'Generate & fix code', icon: Code2, color: 'text-amber-400' },
-  { id: 'research', label: 'Research', desc: 'Structured topic reports', icon: Search, color: 'text-sky-400' },
-  { id: 'visual', label: 'Analyze Image', desc: 'Ask about a picture', icon: ImageIcon, color: 'text-pink-400' },
-]
-
-/** Phones and small windows: the same sections in a slide-in menu. */
+/** Phones and small windows: essential destinations in a clean drawer (no duplicate tools). */
 function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const items = useNav(p)
@@ -493,40 +582,52 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
     return () => window.removeEventListener('keydown', k)
   }, [onClose])
   return (
-    <motion.div className="fixed inset-0 z-[60] bg-black/60 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
+    <motion.div className="fixed inset-0 z-[60] bg-black/50 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }} onClick={onClose}>
       <motion.nav role="dialog" aria-label="Menu" onClick={(e) => e.stopPropagation()}
-        className="absolute inset-y-0 left-0 w-[min(84vw,300px)] bg-[#0a1220] border-r border-[var(--color-line)] flex flex-col pt-safe pb-safe"
-        initial={{ x: -320 }} animate={{ x: 0 }} exit={{ x: -320 }} transition={{ type: 'spring', stiffness: 380, damping: 36 }}>
-        <div className="flex items-center gap-2 px-4 h-14 border-b border-[var(--color-line)]">
-          <Logo size={24} /><span className="font-semibold tracking-[0.14em] text-white flex-1">{useStore.getState().site.brand}</span>
-          <button className="p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onClose} aria-label="Close menu"><X size={18} /></button>
+        className="absolute inset-y-0 left-0 w-[min(86vw,320px)] surface-solid !border-y-0 !border-l-0 border-r border-[var(--border-1)] flex flex-col pt-safe pb-safe"
+        initial={{ x: -320 }} animate={{ x: 0 }} exit={{ x: -320 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
+        <div className="flex items-center gap-3 px-4 h-14 border-b border-[var(--border-1)] shrink-0">
+          <Logo size={24} />
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{useStore.getState().site.brand}</div>
+            <div className="text-[12px] text-[var(--text-3)] truncate">Personal AI assistant</div>
+          </div>
+          <button className="w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-3)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onClose} aria-label="Close menu"><X size={18} strokeWidth={1.5} /></button>
         </div>
-        <div className="flex-1 overflow-y-auto scroll-thin p-2.5 flex flex-col gap-0.5">
-          <div className="px-3 pt-0.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-slate-500">Workspace</div>
-          {items.map(([Icon, label, fn, active]) => (
-            <button key={label} onClick={() => { onClose(); fn() }}
-              className={`flex items-center gap-3 h-10 rounded-xl px-3 text-[14px] font-medium text-left transition ${
-                active ? 'bg-gradient-to-r from-[#287df0] to-[#1e64cf] text-white shadow-[0_6px_18px_-8px_rgba(40,125,240,0.8)]'
-                  : label === 'API Keys' ? 'text-sky-200 hover:bg-sky-400/10'
-                  : 'text-slate-200 hover:bg-white/[0.06]'}`}>
-              <Icon size={17} className={active ? 'text-white' : label === 'API Keys' ? 'text-sky-400' : 'text-slate-400'} />
-              <span className="flex-1 truncate">{label}</span>
-              {label === 'API Keys' && <span className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-sky-400/15 text-sky-300">Setup</span>}
-            </button>
-          ))}
-          <div className="mt-3 mb-1 px-3 pt-2.5 border-t border-white/[.06] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-slate-500">Tools</div>
-          {MOBILE_TOOLS.map((t) => (
-            <button key={t.id} onClick={() => { onClose(); openWorkspace(t.id) }}
-              className="flex items-center gap-3 h-9 rounded-xl px-3 text-[13.5px] text-slate-200 hover:bg-white/[0.06] text-left transition">
-              <t.icon size={16} className={t.color} />
-              <span className="truncate">{t.label}</span>
-            </button>
-          ))}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-thin p-4 flex flex-col">
+          {NAV_GROUP_LABELS.map((grp, gi) => {
+            const groupItems = items.filter((i) => i.group === grp.id)
+            if (!groupItems.length) return null
+            return (
+              <div key={grp.id} className={gi > 0 ? 'mt-5' : ''}>
+                <div className="nav-section-label px-3 mb-2">{grp.label}</div>
+                <div className="flex flex-col gap-1">
+                  {groupItems.map((it) => (
+                    <button
+                      key={it.label}
+                      type="button"
+                      onClick={() => { onClose(); it.fn() }}
+                      aria-current={it.active ? 'page' : undefined}
+                      className="nav-item w-full"
+                    >
+                      <it.icon size={16} strokeWidth={1.5} />
+                      <span className="flex-1 truncate">{it.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )
+          })}
         </div>
-        <div className="p-2.5 border-t border-[var(--color-line)] grid gap-2">
+        <div className="p-3 border-t border-[var(--border-1)] grid gap-2 shrink-0">
           {isAdmin ? <OwnerCard wide /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide />}
-          <button onClick={() => { if (confirm('Sign out?')) signOut() }}
-            className="flex items-center gap-3 min-h-10 rounded-xl px-3.5 text-[14px] text-slate-300 hover:bg-white/5"><LogOut size={17} />Sign out</button>
+          <button
+            type="button"
+            onClick={() => { if (confirm('Sign out?')) signOut() }}
+            className="nav-item w-full"
+          >
+            <LogOut size={16} strokeWidth={1.5} /><span>Sign out</span>
+          </button>
         </div>
       </motion.nav>
     </motion.div>
@@ -534,37 +635,45 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
 }
 
 /** A member's own account: their name, photo and role. Opens their profile settings. */
-function AccountCard({ onOpen, wide = false }: { onOpen: (t: string) => void; wide?: boolean }) {
+function AccountCard({ onOpen, wide = false, compact = false }: { onOpen: (t: string) => void; wide?: boolean; compact?: boolean }) {
   const user = useStore((s) => s.user)
   if (!user) return null
   const name = `${user.first} ${user.last}`.trim()
+  const showDetails = wide || !compact
   return (
     <button onClick={() => onOpen('general')} title={`${name}: your profile`}
-      className={`${wide ? 'card p-3' : 'xl:card xl:p-3'} flex items-center gap-3 ${wide ? '' : 'justify-center xl:justify-start'} text-left w-full hover:ring-1 hover:ring-[#2f8cff]/40 transition rounded-xl`}>
+      className={`${showDetails ? 'p-2.5 bg-[var(--surface-2)] border border-[var(--border-1)]' : 'p-1.5 justify-center'} flex items-center gap-3 text-left w-full hover:border-[var(--accent)]/50 transition rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]`}>
       {user.photo_v
-        ? <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className="w-10 h-10 rounded-full object-cover ring-2 ring-[#2f8cff]/60 shrink-0" />
-        : <span className="w-10 h-10 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-sm font-semibold shrink-0">
+        ? <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className="w-9 h-9 rounded-full object-cover ring-2 ring-[#2f8cff]/60 shrink-0" />
+        : <span className="w-9 h-9 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-xs font-semibold shrink-0">
             {((user.first[0] || '') + (user.last[0] || '')).toUpperCase() || '?'}</span>}
-      <div className={`${wide ? 'block' : 'hidden xl:block'} min-w-0 flex-1`}>
-        <div className="text-sm font-semibold text-white truncate">{name}</div>
-        <div className="text-[11px] text-slate-400">Member</div>
-      </div>
+      {showDetails && (
+        <div className="min-w-0 flex-1">
+          <div className="text-[13.5px] font-semibold text-[var(--text-1)] truncate">{name}</div>
+          <div className="text-[11px] text-[var(--text-3)]">Member</div>
+        </div>
+      )}
     </button>
   )
 }
 
 /** The owner's card. Locked: only an admin can change it (Admin > Content). Tap it for the owner's profile. */
-function OwnerCard({ wide = false }: { wide?: boolean }) {
+function OwnerCard({ wide = false, compact = false }: { wide?: boolean; compact?: boolean }) {
   const { site, photo } = useBrand()
+  const showDetails = wide || !compact
   return (
     <button onClick={() => useStore.getState().set({ about: 'profile' })} title={`${site.owner_name} (${site.owner_role}): view profile`}
-      className={`${wide ? 'card p-3' : 'xl:card xl:p-3 justify-center xl:justify-start'} flex items-center gap-3 text-left w-full hover:ring-1 hover:ring-[#facc15]/40 transition rounded-xl`}>
-      <img src={photo} alt="" draggable={false} className="w-10 h-10 rounded-full object-cover ring-2 ring-[#2f8cff]/60 shrink-0" />
-      <div className={`${wide ? 'block' : 'hidden xl:block'} min-w-0 flex-1`}>
-        <div className="text-sm font-semibold text-white truncate">{site.owner_name}</div>
-        <div className="text-[11px] text-slate-400 flex items-center gap-1"><ShieldCheck size={11} className="text-emerald-400" />{site.owner_role}</div>
-      </div>
-      <Lock size={13} className={`${wide ? 'block' : 'hidden xl:block'} text-slate-500`} />
+      className={`${showDetails ? 'p-2.5 bg-[var(--surface-2)] border border-[var(--border-1)]' : 'p-1.5 justify-center'} flex items-center gap-3 text-left w-full hover:border-amber-400/40 transition rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]`}>
+      <img src={photo} alt="" draggable={false} className="w-9 h-9 rounded-full object-cover ring-2 ring-[#2f8cff]/60 shrink-0" />
+      {showDetails && (
+        <>
+          <div className="min-w-0 flex-1">
+            <div className="text-[13.5px] font-semibold text-[var(--text-1)] truncate">{site.owner_name}</div>
+            <div className="text-[11px] text-[var(--text-3)] flex items-center gap-1"><ShieldCheck size={11} className="text-emerald-400" />{site.owner_role}</div>
+          </div>
+          <Lock size={13} className="text-[var(--text-4)] shrink-0" />
+        </>
+      )}
     </button>
   )
 }
@@ -617,7 +726,7 @@ function HeroChip({ icon: Icon, children, onClick, title }: { icon: any; childre
   const C: any = onClick ? 'button' : 'div'
   return (
     <C onClick={onClick} title={title}
-      className={`flex items-center gap-2 h-9 px-3 rounded-lg bg-[#0b0f17]/60 ring-1 ring-white/12 text-[13px] text-slate-100 whitespace-nowrap ${onClick ? 'hover:bg-[#0b0f17]/80 hover:ring-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] transition-colors duration-150' : ''}`}>
+      className={`hero-pill flex items-center gap-2 h-9 px-3 rounded-lg bg-[#0b0f17]/60 ring-1 ring-white/12 text-[13px] text-slate-100 whitespace-nowrap ${onClick ? 'hover:bg-[#0b0f17]/80 hover:ring-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] transition-colors duration-150' : ''}`}>
       <Icon size={17} className="text-white/85 shrink-0" />{children}
     </C>
   )
@@ -658,7 +767,7 @@ function Hero() {
   const forced = new URLSearchParams(location.search).get('sky') as any  // ?sky=morning to preview a scene
   const phase = ['morning', 'noon', 'afternoon', 'evening', 'night'].includes(forced) ? forced : phaseOf(now.getHours() + now.getMinutes() / 60)
   return (
-    <div className="relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[196px] lg:min-h-[240px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
+    <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[196px] lg:min-h-[240px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
       <AnimatePresence initial={false}>
         <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 1 }}>
           <Scenery phase={phase} className="saturate-[.8]" />
@@ -668,10 +777,10 @@ function Hero() {
       <div className="relative h-full flex flex-col justify-between gap-5 p-5 lg:p-7">
         <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
           <div className="mb-3"><StatusPill /></div>
-          <h1 className="text-[32px] lg:text-[42px] 2xl:text-[48px] font-semibold tracking-[-0.025em] text-white leading-[1.06] drop-shadow-[0_2px_10px_rgba(0,0,0,.3)]">
-            {greeting(now)}, {user?.first || 'there'}.
+          <h1 className="hero-title text-[32px] lg:text-[42px] 2xl:text-[48px] font-medium tracking-[-0.02em] leading-[1.06]">
+            {greeting(now)}, {user?.first || 'there'}
           </h1>
-          <p dir="auto" className="bn mt-2 text-[15px] lg:text-[17px] text-slate-200/90">{site.headline || 'What would you like to work on today?'}</p>
+          <p dir="auto" className="hero-sub bn mt-2 text-[15px] lg:text-[17px]">{site.headline || 'What would you like to work on today?'}</p>
         </motion.div>
         <div className="flex flex-wrap gap-2">
           <WeatherChip />
@@ -756,7 +865,7 @@ function StatusPill() {
   const [label, dot] = look[s]
   const live = s === 'listening' || s === 'processing' || s === 'speaking'
   return (
-    <span role="status" aria-live="polite" className="inline-flex items-center gap-2 h-7 px-2.5 rounded-full bg-[#0b0f17]/70 ring-1 ring-white/12 text-[12px] font-medium text-slate-200 whitespace-nowrap">
+    <span role="status" aria-live="polite" className="hero-pill inline-flex items-center gap-2 h-7 px-2.5 rounded-full bg-[#0b0f17]/70 ring-1 ring-white/12 text-[12px] font-medium text-slate-200 whitespace-nowrap">
       <span className="relative flex w-2 h-2">
         {live && <span className={`absolute inset-0 rounded-full ${dot} opacity-60 motion-safe:animate-ping`} />}
         <span className={`relative w-2 h-2 rounded-full ${dot}`} />
@@ -803,10 +912,6 @@ export function Presence({ size = 88, bare = false }: { size?: number; bare?: bo
   )
 }
 
-const TASK_LOOK: [any, string][] = [
-  [PenLine, '#4aa8ff'], [FileText, '#f87171'], [Film, '#a78bfa'], [Code2, '#fb923c'], [Search, '#38bdf8'], [Plug, '#34d399'],
-  [ImageIcon, '#f472b6'], [Sparkles, '#facc15'],
-]
 const DEFAULT_TASKS = [
   { label: 'Write & Create', short: 'Write', prompt: 'Write a ' },
   { label: 'PDF & Documents', short: 'PDF & Docs', prompt: 'Fix this PDF: ' },
@@ -839,27 +944,40 @@ function envFor(t: { label: string; prompt: string; apps: boolean; image: boolea
   return null
 }
 
+function taskLook(text: string, apps: boolean, image: boolean): [any, string] {
+  if (image || /image|picture|photo|visual/i.test(text)) return [ImageIcon, '#f472b6']
+  if (apps) return [Plug, '#34d399']
+  if (/video/i.test(text)) return [Film, '#a78bfa']
+  if (/pdf|doc|file/i.test(text)) return [FileText, '#f87171']
+  if (/code|develop|program|build/i.test(text)) return [Code2, '#f59e0b']
+  if (/research|search|news/i.test(text)) return [Search, '#38bdf8']
+  if (/writ|creat|draft|email/i.test(text)) return [PenLine, '#3b82f6']
+  return [Sparkles, '#eab308']
+}
+
 function TaskCards({ onApps, className = '' }: { onApps: () => void; className?: string }) {
   const draft = (t: string) => useStore.getState().set({ draft: { text: t, n: Date.now() } })
   const list = useStore((s) => s.site.tasks)
   const canVideo = useStore((s) => videoOn(s.site, s.user))
   const isAdmin = useStore((s) => s.user?.role === 'admin')  // the Apps card opens the owner's PC apps
   const base = (list.length ? list : DEFAULT_TASKS).filter((t) => (canVideo || !/video/i.test(t.label + t.prompt)) && (isAdmin || !!t.prompt.trim()))
-  const tasks = [...base.map((t, i) => {
+  const tasks = [...base.map((t) => {
     const apps = !t.prompt.trim()
-    const [icon, color] = apps ? [Plug, '#34d399'] : TASK_LOOK[i % TASK_LOOK.length]
+    const [icon, color] = taskLook(`${t.label} ${t.prompt}`, apps, false)
     return { ...t, icon, color, apps, image: false, desc: describe(t.label + ' ' + t.prompt, apps) }
   }), ...(base.some((t) => /image|picture|photo/i.test(t.label)) ? [] : [
     { label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#f472b6', apps: false, image: true, desc: 'Upload a picture and ask about it' }])]
   return (
     <div className={className}>
       {tasks.map((t) => (
-        <button key={t.label} className="card group flex items-center gap-3 p-3 lg:p-3.5 text-left min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff]"
+        <button key={t.label} className="task-card group flex items-center gap-3 p-3 text-left min-w-0"
           onClick={() => { const w = envFor(t, isAdmin); return w ? openWorkspace(w) : draft(t.prompt) }}>
-          <span className="w-10 h-10 rounded-lg grid place-items-center shrink-0 bg-white/[0.05] ring-1 ring-white/10 text-slate-300 transition-colors duration-150 group-hover:text-[#8ab8ff] group-hover:ring-[#5b9dff]/40"><t.icon size={19} /></span>
-          <span className="min-w-0">
-            <span className="block text-[14.5px] font-semibold text-slate-50 truncate">{t.label}</span>
-            <span className="block text-[12.5px] text-slate-400 truncate mt-0.5">{t.desc}</span>
+          <span className="w-9 h-9 rounded-lg grid place-items-center shrink-0 border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)] group-hover:text-[var(--text-1)] transition-colors">
+            <t.icon size={16} strokeWidth={1.5} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[14px] font-medium text-[var(--text-1)] leading-snug">{t.label}</span>
+            <span className="block text-[12px] text-[var(--text-3)] truncate mt-0.5">{t.desc}</span>
           </span>
         </button>
       ))}
@@ -1030,7 +1148,7 @@ function shrink(file: File): Promise<string> {
 }
 
 function Composer({ big = false }: { big?: boolean }) {
-  const { conn, local, state, set, listenUntil, mic: micOn, draft } = useStore()
+  const { conn, local, state, set, listenUntil, mic: micOn, draft, toolsOpen: storeToolsOpen } = useStore()
   const standalone = isStandaloneConn(conn)
   const [text, setText] = useState('')
   const [pics, setPics] = useState<string[]>([])
@@ -1038,19 +1156,16 @@ function Composer({ big = false }: { big?: boolean }) {
   const [speechRec, setSpeechRec] = useState<any>(null)
   const [busy, setBusy] = useState(false)
   const [drag, setDrag] = useState(false)
-  const [toolsOpen, setToolsOpen] = useState(false)
+  const [toolsOpen, setLocalToolsOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const toolsRef = useRef<HTMLDivElement>(null)
+  const plusRef = useRef<HTMLButtonElement>(null)
   const listening = local && listenUntil > Date.now()
+  const setToolsOpen = (v: boolean) => { setLocalToolsOpen(v); set({ toolsOpen: v }) }
 
   useEffect(() => {
-    if (!toolsOpen) return
-    const out = (e: MouseEvent) => { if (!toolsRef.current?.contains(e.target as Node)) setToolsOpen(false) }
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setToolsOpen(false)
-    addEventListener('mousedown', out); addEventListener('keydown', esc)
-    return () => { removeEventListener('mousedown', out); removeEventListener('keydown', esc) }
-  }, [toolsOpen])
+    if (!storeToolsOpen && toolsOpen) setLocalToolsOpen(false)
+  }, [storeToolsOpen, toolsOpen])
 
   useEffect(() => { if (draft.n) { setText(draft.text); setTimeout(() => inputRef.current?.focus(), 30) } }, [draft.n])
   useEffect(() => {
@@ -1184,41 +1299,30 @@ function Composer({ big = false }: { big?: boolean }) {
           ))}
         </div>
       )}
-      <div className={`flex items-center gap-1.5 ${big ? 'p-2.5 pl-3' : 'p-1.5 pl-2'}`}>
-        {big ? (
-          <button className={`${h} shrink-0 rounded-full grid place-items-center text-slate-400 hover:text-white hover:bg-white/5`}
-            onClick={() => fileRef.current?.click()} title="Attach a picture"><Paperclip size={19} /></button>
-        ) : (
-          <div ref={toolsRef} className="relative shrink-0">
-            <button type="button" onClick={() => setToolsOpen(!toolsOpen)} title="Tools & attach" aria-label="Tools and attach"
-              className={`${h} rounded-full grid place-items-center transition-colors ${toolsOpen ? 'bg-[#2f8cff]/20 text-[#8ab8ff]' : 'bg-white/[0.06] text-slate-300 hover:text-white'}`}>
-              <Plus size={18} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
-            </button>
-            {toolsOpen && (
-              <div className="absolute bottom-full left-0 mb-2.5 z-50 w-[230px] rounded-2xl border border-white/12 bg-[#0d131c] shadow-2xl p-1.5">
-                <button type="button" onClick={() => { setToolsOpen(false); fileRef.current?.click() }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] text-slate-100 hover:bg-white/5 text-left">
-                  <Paperclip size={15} className="text-slate-400 shrink-0" />
-                  <span>Attach photo</span>
-                </button>
-                <div className="my-1 border-t border-white/[.07]" />
-                {MOBILE_TOOLS.map((t) => (
-                  <button key={t.id} type="button" onClick={() => { setToolsOpen(false); openWorkspace(t.id) }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left hover:bg-white/5">
-                    <t.icon size={15} className={`${t.color} shrink-0`} />
-                    <span className="min-w-0">
-                      <span className="block text-[13px] font-medium text-slate-100 leading-tight">{t.label}</span>
-                      <span className="block text-[11px] text-slate-400 truncate">{t.desc}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+      <div className={`flex items-center ${big ? 'gap-1.5 p-2.5 pl-3' : 'gap-1.5 max-[359px]:gap-1 p-1.5 pl-2 max-[359px]:pl-1.5'}`}>
+        <div className="relative shrink-0">
+          <button
+            ref={plusRef}
+            type="button"
+            onClick={() => setToolsOpen(!toolsOpen)}
+            title="Tools & attach"
+            aria-label="Tools and attach"
+            aria-expanded={toolsOpen}
+            aria-haspopup="menu"
+            className={`${h} rounded-full grid place-items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${toolsOpen ? 'bg-[var(--accent-soft)] text-[var(--accent-hi)]' : 'bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)]'}`}
+          >
+            <Plus size={18} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
+          </button>
+          <ToolsMenu
+            open={toolsOpen}
+            onClose={() => setToolsOpen(false)}
+            onAttach={() => fileRef.current?.click()}
+            anchorRef={plusRef}
+          />
+        </div>
         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
-        <input ref={inputRef} className={`bn min-w-0 flex-1 bg-transparent outline-none text-slate-100 placeholder:text-slate-500 ${big ? 'text-[16px] px-1' : 'text-[14.5px] px-1'}`}
-          placeholder={pics.length ? 'Ask about the picture…' : big ? 'Type your message here…' : 'Message FULATO…'} value={text}
+        <input ref={inputRef} className={`bn min-w-0 flex-1 bg-transparent outline-none text-[var(--text-1)] placeholder:text-[var(--text-4)] ${big ? 'text-[15.5px] px-1' : 'text-[14.5px] px-1'}`}
+          placeholder={pics.length ? 'Ask about this image' : 'Message FULATO'} value={text}
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files) } }} />
         <ModelPicker compact={!big} />

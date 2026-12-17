@@ -156,6 +156,7 @@ type Store = {
   scheduleTick: number
   video: VideoJob | null
   studio: boolean
+  toolsOpen: boolean
   about: '' | 'about' | 'profile'
   studioEvt: { project: string; export: any; t: number } | null
   halted: boolean
@@ -194,6 +195,7 @@ export const useStore = create<Store>((set) => ({
   scheduleTick: 0,
   video: null,
   studio: false,
+  toolsOpen: false,
   about: '',
   studioEvt: null,
   halted: false,

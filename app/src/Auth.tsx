@@ -1,9 +1,19 @@
 import { motion } from 'framer-motion'
-import { Eye, EyeOff, Loader2, Mail } from 'lucide-react'
+import { AlertCircle, Check, CheckCircle2, Eye, EyeOff, Globe, Layers, Loader2, Mail, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, isNative, isStandaloneConn, loadSite, photoUrl, post, setSession, useStore } from './api'
 import { Logo } from './brand'
 import { cloudGoogleAuthUrl, cloudResetPassword, cloudSignUp } from './cloudAuth'
+
+function passwordStats(pw: string) {
+  const len = pw.length >= 8
+  const letter = /[A-Za-z]/.test(pw)
+  const num = /\d/.test(pw)
+  const extra = /[^A-Za-z0-9]/.test(pw) || /[A-Z]/.test(pw)
+  const score = [len, letter, num, extra].filter(Boolean).length
+  const label = !pw ? '' : score <= 1 ? 'Weak' : score === 2 ? 'Fair' : score === 3 ? 'Good' : 'Strong'
+  return { len, letter, num, extra, score, label }
+}
 
 /** Sign in, or create an account (first name, last name, email, password). */
 export default function AuthScreen() {
@@ -106,104 +116,192 @@ export default function AuthScreen() {
   }
 
   const providers = isNative ? [] : site.sign_in_with
+  const pw = passwordStats(f.password)
+  const switchMode = (next: 'in' | 'up' | 'forgot') => { setMode(next); setErr(''); setInfo('') }
+
   return (
-    <div className="h-full overflow-y-auto scroll-thin pt-safe pb-safe">
+    <div className="h-full overflow-y-auto scroll-thin pt-safe pb-safe bg-[var(--bg)]">
       <div className="min-h-full grid lg:grid-cols-[1.05fr_1fr]">
-        <aside className="hidden lg:flex flex-col justify-between p-10 xl:p-14 border-r border-[var(--color-line)] bg-gradient-to-b from-[#0a1324] to-[#060a12]">
-          <div className="flex items-center gap-3"><Logo size={34} /><span className="font-semibold tracking-[0.16em] text-white text-lg">{site.brand}</span></div>
-          <div className="max-w-md">
-            <h1 dir="auto" className="bn text-[40px] xl:text-[46px] font-bold text-white leading-[1.1] tracking-tight">{site.headline}</h1>
-            <p dir="auto" className="bn mt-4 text-slate-400 text-[16px] leading-relaxed">{site.subline}</p>
+        <aside className="hero-banner hidden lg:flex flex-col justify-between p-12 border-r border-[var(--border-1)] bg-[#0b0d12]">
+          <div className="flex items-center gap-3">
+            <Logo size={32} />
+            <span className="hero-title font-semibold tracking-[0.12em] text-[17px]">{site.brand}</span>
+          </div>
+          <div className="max-w-md space-y-6">
+            <div>
+              <h1 dir="auto" className="hero-title bn text-[36px] xl:text-[42px] font-medium leading-[1.1] tracking-[-0.02em]">{site.headline}</h1>
+              <p dir="auto" className="hero-sub bn mt-3 text-[15px] leading-relaxed">{site.subline}</p>
+            </div>
+            <ul className="space-y-3 text-[13.5px]">
+              <li className="flex items-center gap-3">
+                <span className="hero-pill w-8 h-8 rounded-lg grid place-items-center shrink-0 border border-white/15"><Layers size={15} strokeWidth={1.5} /></span>
+                <span className="hero-sub">One account across web, Windows and Android</span>
+              </li>
+              <li className="flex items-center gap-3">
+                <span className="hero-pill w-8 h-8 rounded-lg grid place-items-center shrink-0 border border-white/15"><ShieldCheck size={15} strokeWidth={1.5} /></span>
+                <span className="hero-sub">Your private AI workspace</span>
+              </li>
+              <li className="flex items-center gap-3">
+                <span className="hero-pill w-8 h-8 rounded-lg grid place-items-center shrink-0 border border-white/15"><Globe size={15} strokeWidth={1.5} /></span>
+                <span className="hero-sub">Works with every language and voice</span>
+              </li>
+            </ul>
           </div>
           <div className="flex items-center gap-3">
-            <img src={photoUrl(site, conn)} alt="" className="w-11 h-11 rounded-full object-cover ring-2 ring-[#2f8cff]/50" />
-            <div><div className="text-white text-sm font-medium">{site.owner_name}</div><div className="text-xs text-slate-500">{site.owner_role}</div></div>
+            <img src={photoUrl(site, conn)} alt="" className="w-10 h-10 rounded-full object-cover border border-white/20" />
+            <div><div className="hero-title text-sm font-medium">{site.owner_name}</div><div className="hero-sub text-xs opacity-75">{site.owner_role}</div></div>
           </div>
         </aside>
 
-        <main className="flex items-center justify-center p-5 sm:p-8">
-          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-[400px]">
-            <div className="lg:hidden flex flex-col items-center mb-7">
-              <Logo size={48} />
-              <div className="mt-2 font-semibold tracking-[0.16em] text-white">{site.brand}</div>
+        <main className="flex items-center justify-center p-4 sm:p-8">
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="surface-solid w-full max-w-[440px] rounded-2xl p-6"
+          >
+            <div className="lg:hidden flex flex-col items-center mb-6">
+              <Logo size={40} />
+              <div className="mt-2 font-semibold tracking-[0.12em] text-[15px] text-[var(--text-1)]">{site.brand}</div>
             </div>
-            <h2 className="text-2xl font-semibold text-white">
-              {mode === 'in' ? 'Welcome back' : mode === 'up' ? 'Create your account' : 'Reset your password'}
+
+            {mode !== 'forgot' && (
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[var(--surface-2)] border border-[var(--border-1)] mb-6" role="tablist" aria-label="Authentication mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'in'}
+                  onClick={() => switchMode('in')}
+                  className={`h-9 rounded-md text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${
+                    mode === 'in' ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-3)] hover:text-[var(--text-1)]'
+                  }`}
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'up'}
+                  onClick={() => switchMode('up')}
+                  className={`h-9 rounded-md text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${
+                    mode === 'up' ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-3)] hover:text-[var(--text-1)]'
+                  }`}
+                >
+                  Create account
+                </button>
+              </div>
+            )}
+
+            <h2 className="text-[22px] font-medium text-[var(--text-1)]">
+              {mode === 'in' ? 'Sign in' : mode === 'up' ? 'Create account' : 'Reset password'}
             </h2>
-            <p className="mt-1 text-sm text-slate-400">
+            <p className="mt-1 text-[13.5px] text-[var(--text-3)]">
               {mode === 'in'
-                ? 'Sign in to continue.'
+                ? 'Continue to your FULATO workspace'
                 : mode === 'up'
-                  ? 'It takes less than a minute.'
-                  : 'Enter your email address and we will send a password reset link from noreply@fulato.com.'}
+                  ? 'Takes less than a minute'
+                  : 'Enter your email to receive a reset link from noreply@fulato.com'}
             </p>
 
             {mode !== 'forgot' && providers.length === 0 && (
-              <div className="mt-6 grid gap-2.5">
+              <div className="mt-5 grid gap-2.5">
                 <a className="btn h-11 w-full justify-center" href={cloudGoogleAuthUrl()} target="_blank" rel="noreferrer">
                   <GoogleMark />Continue with Google
                 </a>
-                <div className="flex items-center gap-3 my-1 text-[11px] text-slate-500"><span className="h-px flex-1 bg-[var(--color-line)]" />OR<span className="h-px flex-1 bg-[var(--color-line)]" /></div>
+                <div className="flex items-center gap-3 my-1 text-[11px] text-[var(--text-4)]"><span className="h-px flex-1 bg-[var(--border-1)]" />OR<span className="h-px flex-1 bg-[var(--border-1)]" /></div>
               </div>
             )}
             {mode !== 'forgot' && providers.length > 0 && (
-              <div className="mt-6 grid gap-2.5">
+              <div className="mt-5 grid gap-2.5">
                 {providers.map((p) => (
                   <button key={p} type="button" className="btn h-11 w-full justify-center" disabled={!!busy} onClick={() => oauth(p)}>
                     {busy === p ? <Loader2 size={16} className="animate-spin" /> : p === 'google' ? <GoogleMark /> : <FacebookMark />}
                     {busy === p ? 'Waiting for your browser…' : `Continue with ${p === 'google' ? 'Google' : 'Facebook'}`}
                   </button>
                 ))}
-                <div className="flex items-center gap-3 my-1 text-[11px] text-slate-500"><span className="h-px flex-1 bg-[var(--color-line)]" />OR<span className="h-px flex-1 bg-[var(--color-line)]" /></div>
+                <div className="flex items-center gap-3 my-1 text-[11px] text-[var(--text-4)]"><span className="h-px flex-1 bg-[var(--border-1)]" />OR<span className="h-px flex-1 bg-[var(--border-1)]" /></div>
               </div>
             )}
 
-            <form onSubmit={submit} className={`grid gap-3 ${mode === 'forgot' ? 'mt-6' : ''}`}>
+            <form onSubmit={submit} className={`grid gap-3.5 ${mode === 'forgot' ? 'mt-5' : ''}`}>
               {mode === 'up' && (
-                <div className="grid grid-cols-2 gap-3">
-                  <Field label="First name"><input className="field" autoComplete="given-name" required maxLength={40} value={f.first} onChange={up('first')} /></Field>
-                  <Field label="Last name"><input className="field" autoComplete="family-name" required maxLength={40} value={f.last} onChange={up('last')} /></Field>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Field label="First name"><input className="field min-h-12" autoComplete="given-name" required maxLength={40} value={f.first} onChange={up('first')} /></Field>
+                  <Field label="Last name"><input className="field min-h-12" autoComplete="family-name" required maxLength={40} value={f.last} onChange={up('last')} /></Field>
                 </div>
               )}
               <Field label="Email">
-                <input className="field" type="email" autoComplete="email" required maxLength={254} value={f.email} onChange={up('email')} inputMode="email" placeholder="you@example.com" />
+                <input className="field min-h-12" type="email" autoComplete="email" required maxLength={254} value={f.email} onChange={up('email')} inputMode="email" placeholder="you@example.com" />
               </Field>
               {mode !== 'forgot' && (
                 <Field label="Password">
                   <div className="relative">
-                    <input className="field !pr-11" type={show ? 'text' : 'password'} required maxLength={128}
+                    <input className="field min-h-12 !pr-11" type={show ? 'text' : 'password'} required maxLength={128}
                       autoComplete={mode === 'in' ? 'current-password' : 'new-password'} value={f.password} onChange={up('password')} />
-                    <button type="button" onClick={() => setShow(!show)} title={show ? 'Hide password' : 'Show password'}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-white">{show ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+                    <button type="button" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'} title={show ? 'Hide password' : 'Show password'}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]">
+                      {show ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
                   </div>
-                  {mode === 'up' && <span className="text-[11px] text-slate-500">At least 8 characters, letters and numbers.</span>}
+                  {mode === 'up' && (
+                    <div className="mt-1.5 space-y-1.5">
+                      {f.password.length > 0 && (
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 grid grid-cols-4 gap-1">
+                            {[1, 2, 3, 4].map((n) => (
+                              <span key={n} className={`h-1 rounded-full transition-colors ${
+                                pw.score >= n ? (pw.score <= 1 ? 'bg-rose-400' : pw.score === 2 ? 'bg-amber-400' : 'bg-emerald-400') : 'bg-[var(--border-1)]'
+                              }`} />
+                            ))}
+                          </div>
+                          <span className="text-[11px] font-medium text-[var(--text-3)]">{pw.label}</span>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-3)]">
+                        <span className={`inline-flex items-center gap-1 ${pw.len ? 'text-emerald-400' : ''}`}><Check size={11} />8+ characters</span>
+                        <span className={`inline-flex items-center gap-1 ${pw.letter ? 'text-emerald-400' : ''}`}><Check size={11} />Letters (rec.)</span>
+                        <span className={`inline-flex items-center gap-1 ${pw.num ? 'text-emerald-400' : ''}`}><Check size={11} />Numbers (rec.)</span>
+                        <span className={`inline-flex items-center gap-1 ${pw.extra ? 'text-emerald-400' : ''}`}><Check size={11} />Symbol / upper (rec.)</span>
+                      </div>
+                    </div>
+                  )}
                 </Field>
               )}
-              {err && <p role="alert" className="text-sm text-rose-300">{err}</p>}
-              {info && <p role="status" className="text-sm text-emerald-300 bg-emerald-400/10 ring-1 ring-emerald-400/30 rounded-lg px-3 py-2">{info}</p>}
-              <button className="btn btn-primary h-11 w-full justify-center mt-1" disabled={!!busy}>
+              {err && (
+                <div role="alert" className="flex items-start gap-2 text-[13px] text-rose-300 bg-rose-500/10 border border-rose-400/30 rounded-xl px-3 py-2.5">
+                  <AlertCircle size={15} className="shrink-0 mt-0.5" /><span className="min-w-0 break-words">{err}</span>
+                </div>
+              )}
+              {info && (
+                <div role="status" className="flex items-start gap-2 text-[13px] text-emerald-300 bg-emerald-400/10 border border-emerald-400/30 rounded-xl px-3 py-2.5">
+                  <CheckCircle2 size={15} className="shrink-0 mt-0.5" /><span className="min-w-0 break-words">{info}</span>
+                </div>
+              )}
+              <button type="submit" className="btn btn-primary h-12 w-full justify-center mt-0.5" disabled={!!busy}>
                 {busy === 'form' || busy === 'forgot' ? <Loader2 size={16} className="animate-spin" /> : <Mail size={16} />}
                 {mode === 'in' ? 'Sign in' : mode === 'up' ? 'Create account' : busy === 'forgot' ? 'Sending reset link…' : 'Send reset email'}
               </button>
             </form>
 
-            <p className="mt-5 text-sm text-slate-400 text-center">
-              {mode === 'in' ? 'New here? ' : mode === 'up' ? 'Already have an account? ' : 'Remembered your password? '}
-              <button type="button" className="text-[#4aa8ff] hover:underline" onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setErr(''); setInfo('') }}>
-                {mode === 'in' ? 'Create an account' : 'Back to Sign in'}
-              </button>
-            </p>
             {mode === 'in' && (
-              <p className="mt-3 text-[12px] text-slate-500 text-center">
-                <button type="button" className="text-[#4aa8ff] hover:underline" disabled={!!busy} onClick={() => { setMode('forgot'); setErr(''); setInfo('') }}>
+              <p className="mt-3.5 text-[12.5px] text-[var(--text-3)] text-center">
+                <button type="button" className="text-[var(--accent-hi)] hover:underline" disabled={!!busy} onClick={() => switchMode('forgot')}>
                   Forgot password?
                 </button>
               </p>
             )}
+            {mode === 'forgot' && (
+              <p className="mt-4 text-sm text-[var(--text-3)] text-center">
+                Remembered your password?{' '}
+                <button type="button" className="text-[var(--accent-hi)] hover:underline" onClick={() => switchMode('in')}>
+                  Back to sign in
+                </button>
+              </p>
+            )}
             {isStandaloneConn(conn) && (
-              <p className="mt-4 text-[12px] text-slate-400 text-center">
+              <p className="mt-4 text-[12px] text-[var(--text-3)] text-center">
                 Have FULATO on your Windows PC?{' '}
-                <button type="button" className="text-[#4aa8ff] hover:underline" onClick={() => useStore.getState().set({ needPair: true })}>
+                <button type="button" className="text-[var(--accent-hi)] hover:underline" onClick={() => useStore.getState().set({ needPair: true })}>
                   Connect to PC
                 </button>
               </p>
@@ -216,7 +314,7 @@ export default function AuthScreen() {
 }
 
 function Field({ label, children }: { label: string; children: any }) {
-  return <label className="grid gap-1.5"><span className="text-[13px] text-slate-300">{label}</span>{children}</label>
+  return <label className="grid gap-1.5"><span className="text-[13px] font-medium text-[var(--text-2)]">{label}</span>{children}</label>
 }
 
 const GoogleMark = () => (
