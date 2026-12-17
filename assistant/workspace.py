@@ -123,6 +123,22 @@ def record(model: str, ok: bool, error: str = "") -> None:
         pass
 
 
+def clear_failed_health() -> None:
+    """Clear previously failed model records so a manual refresh can re-check them."""
+    dead = [k for k, v in _health.items() if not v.get("ok")]
+    if not dead:
+        return
+    for k in dead:
+        _health.pop(k, None)
+    try:
+        HEALTH_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = HEALTH_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_health), encoding="utf-8")
+        os.replace(tmp, HEALTH_FILE)
+    except OSError:
+        pass
+
+
 def readable(e: Exception) -> str:
     """A provider error in plain words: its own "message", not its raw JSON."""
     raw = " ".join(str(e).split())
@@ -171,13 +187,34 @@ def check_model(asst, model: str) -> dict:
         return {"ok": False, "error": msg}
 
 
-def models(main: str) -> list[dict]:
-    """The models the signed-in account may use: this PC's local models, plus online models through that account's
-    own API keys. Ollama cloud models run on the PC owner's Ollama sign-in, so only the owner gets those."""
+def best_auto_model(main: str, online: bool = True, images: bool = False) -> str:
+    """Pick the strongest healthy free API model when online, falling back to the local main model."""
+    if online:
+        try:
+            from . import providers
+            for m in providers.all_models():
+                if not m.get("free"):
+                    continue
+                if images and not m.get("vision"):
+                    continue
+                h = _health.get(m["value"])
+                if h and not h.get("ok"):
+                    continue
+                return m["value"]
+        except Exception:
+            pass
+    return main
+
+
+def models(main: str, online: bool = True) -> list[dict]:
+    """The models the signed-in account may use: this PC's local models, plus working online models through that account's
+    own API keys. Broken/404 models are omitted so only usable models show."""
     from . import providers
     owner = providers.account() == ""
+    auto_target = best_auto_model(main, online=online)
+    short_target = auto_target.split("/", 1)[-1] if auto_target.startswith("api:") else auto_target
     out = [{"value": "auto", "label": "Auto", "group": "Recommended", "vision": True,
-            "note": f"Picks a fitting model (now {main})"}]
+            "note": f"Best available (now {short_target})" if short_target else "Picks a fitting model"}]
     try:
         for m in _ollama("/api/tags").get("models", []):
             n = m["name"]
@@ -189,12 +226,18 @@ def models(main: str) -> list[dict]:
             cloud = n.endswith(":cloud") or "-cloud" in n
             if cloud and not owner:
                 continue
+            h = _health.get(n)
+            if h and not h.get("ok"):
+                continue
             out.append({"value": n, "label": n, "group": "Online (Ollama cloud)" if cloud else "On this PC",
                         "vision": "vision" in c, "online": cloud})
     except Exception as e:
         log.warning("model list failed: %s", e)
     try:
         for m in providers.all_models():  # this account's own API connections only
+            h = _health.get(m["value"])
+            if h and not h.get("ok"):
+                continue
             out.append({**m, "vision": bool(m.get("vision", False)), "online": True, "label": m["label"],
                         "provider": m.get("provider") or m["group"], "free": bool(m.get("free", False))})
     except Exception:
@@ -208,10 +251,10 @@ def models(main: str) -> list[dict]:
 
 
 def pick_model(choice: str, main: str, images: bool, online: bool) -> tuple[str, str]:
-    """Returns (model, note). Manual choices are used exactly; Auto keeps the main model, which has vision."""
+    """Returns (model, note). Auto picks the best healthy free online model or main; manual choices are exact."""
     if not choice or choice == "auto":
-        return main, ""
-    valid = {m["value"]: m for m in models(main)}
+        return best_auto_model(main, online=online, images=images), ""
+    valid = {m["value"]: m for m in models(main, online=online)}
     if choice not in valid:
         raise ValueError(f"The model {choice} is not available on this PC.")
     if valid[choice].get("online") and not online:

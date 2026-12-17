@@ -1258,11 +1258,14 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return JSONResponse({"error": f"Something went wrong: {wsp.safe_error(e)}"}, status_code=500)
 
     @app.get("/api/ws/info")
-    async def ws_info(request: Request):
+    async def ws_info(request: Request, refresh: int = 0):
+        if refresh:
+            await asyncio.to_thread(wsp.clear_failed_health)
         admin = request.state.user.get("role") == "admin"
         online = await asyncio.to_thread(asst.online)
         main = asst.brain.model if asst.brain else ""
-        return {"capabilities": wsp.capabilities(admin, online), "models": await asyncio.to_thread(wsp.models, main),
+        return {"capabilities": wsp.capabilities(admin, online),
+                "models": await asyncio.to_thread(wsp.models, main, online),
                 "online": online, "main": main}
 
     @app.post("/api/ws/ai")

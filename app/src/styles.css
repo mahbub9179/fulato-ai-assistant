@@ -490,3 +490,61 @@ html[data-theme="light"] .settings [class*="text-cyan-"] { color: #1d4ed8 !impor
 html[data-theme="light"] .settings .text-slate-500 { color: #64748b !important; }
 html[data-theme="light"] [data-toast="ok"] { background: #ecfdf5 !important; border-color: #a7f3d0 !important; color: #065f46 !important; }
 html[data-theme="light"] [data-toast="error"] { background: #fff1f2 !important; border-color: #fecdd3 !important; color: #9f1239 !important; }
+
+/* ModelPicker trigger & popover: crisp contrast in both Dark and Light themes */
+.model-pill {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-2);
+}
+.model-pill:hover {
+  background: var(--surface-3);
+  color: var(--text-1);
+}
+.model-pill.is-active {
+  border-color: rgba(59, 130, 246, 0.45);
+  background: rgba(59, 130, 246, 0.14);
+  color: #93c5fd;
+}
+html[data-theme="light"] .model-pill {
+  border-color: rgba(17, 24, 39, 0.14);
+  background: #ffffff;
+  color: #374151;
+}
+html[data-theme="light"] .model-pill:hover {
+  background: #f3f4f6;
+  color: #111827;
+}
+html[data-theme="light"] .model-pill.is-active {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.model-popover {
+  background: var(--surface-solid, #11141b);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-1);
+}
+.model-search {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-1);
+}
+.model-search::placeholder { color: var(--text-3); }
+.model-row { color: var(--text-2); }
+.model-row:hover:not(:disabled) { background: var(--surface-3); color: var(--text-1); }
+.model-row.is-selected { background: var(--surface-3); color: var(--text-1); }
+html[data-theme="light"] .model-popover {
+  background: #ffffff;
+  border-color: rgba(17, 24, 39, 0.12);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+html[data-theme="light"] .model-search {
+  background: #f8fafc;
+  border-color: rgba(17, 24, 39, 0.12);
+  color: #111827;
+}
+html[data-theme="light"] .model-row { color: #374151; }
+html[data-theme="light"] .model-row:hover:not(:disabled),
+html[data-theme="light"] .model-row.is-selected { background: #f3f4f6; color: #111827; }

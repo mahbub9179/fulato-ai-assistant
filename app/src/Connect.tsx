@@ -139,7 +139,7 @@ export default function ConnectScreen() {
         {tab === 'api' ? (
           !picked ? (
             <div className="space-y-3 max-h-[55vh] overflow-y-auto scroll-thin pr-0.5">
-              {([['free', 'Free API', 'Free tier — no card needed for most'], ['paid', 'Paid API', 'Claude, OpenAI, DeepSeek, Grok & more']] as const).map(([tier, title, sub]) => (
+              {([['free', 'Free API', 'Free tier — no card required'], ['paid', 'Paid API', 'Pay as you go or trial credits']] as const).map(([tier, title, sub]) => (
                 <div key={tier} className={`rounded-xl p-2.5 ring-1 ${tier === 'free' ? 'ring-emerald-400/30 bg-emerald-400/[0.04]' : 'ring-amber-300/30 bg-amber-300/[0.04]'}`}>
                   <div className="flex items-baseline gap-2 mb-1.5">
                     <span className={`text-xs font-semibold ${tier === 'free' ? 'text-emerald-200' : 'text-amber-200'}`}>{title}</span>

@@ -485,7 +485,7 @@ function OfflineModelsCard({ goKeys, say }: { goKeys: () => void; say: (t: strin
       </span>
     }>
       <p className="text-[12.5px] text-slate-400 leading-relaxed">
-        Not required if you use a Free or Paid API key (NVIDIA NIM, Gemini, Groq, OpenRouter, Claude, OpenAI).
+        Not required if you use a Free or Paid API key (Gemini, Groq, OpenRouter, GitHub Models, Cerebras, Claude, OpenAI).
         Download these packs anytime if you want 100% internet-free AI on this PC.
       </p>
       {job.running && (
@@ -727,7 +727,7 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
           {!s.choices.api_models.length && (
             <div className="flex items-center gap-3 rounded-lg bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/30 p-3">
               <KeyRound size={18} className="text-sky-300 shrink-0" />
-              <span className="text-[13px] text-slate-200 flex-1">No API key yet. Add a free NVIDIA NIM, Gemini, Groq, or OpenRouter key — no 25 GB download needed.</span>
+              <span className="text-[13px] text-slate-200 flex-1">No API key yet. Add a free Gemini, Groq, OpenRouter, GitHub Models, or Cerebras key — no 25 GB download needed.</span>
               <button className="btn btn-primary !h-9 !px-3 text-sm shrink-0" onClick={goKeys}>Add API key</button>
             </div>
           )}
@@ -1152,7 +1152,7 @@ function Apis({ say }: { say: (t: string) => void }) {
         <p className="text-[11.5px] text-slate-500 leading-snug">Private per account. Tap <b>Get key</b> to copy a key, then tap <b>Add key</b>.</p>
         {!f ? (<>
           <div className="grid gap-4 min-w-0">
-            {([['free', 'Free API', 'Free tier available'], ['paid', 'Paid API', 'Pay as you go']] as const).map(([tier, title, sub]) => (
+            {([['free', 'Free API', 'Free tier (no card required)'], ['paid', 'Paid API', 'Pay as you go or trial credits']] as const).map(([tier, title, sub]) => (
               <div key={tier} className="min-w-0">
                 <div className="flex items-baseline justify-between gap-2 px-0.5 pb-1.5"><h4 className="text-[13px] font-semibold text-slate-200">{title}</h4>
                   <span className="text-[12px] text-slate-500">{sub}</span></div>

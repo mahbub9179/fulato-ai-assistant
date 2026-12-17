@@ -29,35 +29,35 @@ from . import secure
 log = logging.getLogger(__name__)
 FILE = DATA / "providers.json"
 
-# tier: "free" = has a free tier (a key is still needed), "paid" = pay as you go, "local" = no key, your own machine.
+# tier: "free" = recurring free tier (no credit card required), "paid" = pay-as-you-go or one-time trial credits, "local" = no key, your own machine.
 PRESETS = {
-    "nvidia": {"name": "NVIDIA NIM", "base_url": "https://integrate.api.nvidia.com/v1",
-               "key_url": "https://build.nvidia.com/settings/api-keys", "tier": "free",
-               "note": "Free credits: DeepSeek, Llama, Qwen, Nemotron & Mistral models"},
     "gemini": {"name": "Google Gemini (AI Studio)", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                "key_url": "https://aistudio.google.com/apikey", "tier": "free",
-               "note": "Free tier: Gemini Flash & Pro models (with vision)"},
+               "note": "Free tier: Gemini Flash, Flash-Lite & Gemma (no card)"},
     "groq": {"name": "Groq", "base_url": "https://api.groq.com/openai/v1",
              "key_url": "https://console.groq.com/keys", "tier": "free",
-             "note": "Free tier: ultra-fast Llama, Qwen & Gemma models"},
+             "note": "Free tier: fast Llama, Qwen & Gemma (no card)"},
     "openrouter": {"name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1",
                    "key_url": "https://openrouter.ai/keys", "tier": "free",
-                   "note": "Many free models (:free) plus Claude, GPT & Gemini"},
+                   "note": "Free tier: :free models only (paid models hidden)"},
     "github": {"name": "GitHub Models", "base_url": "https://models.inference.ai.azure.com",
                "key_url": "https://github.com/settings/tokens", "tier": "free",
                "note": "Free with GitHub account: GPT-4o, Llama, DeepSeek & Phi"},
-    "sambanova": {"name": "SambaNova Cloud", "base_url": "https://api.sambanova.ai/v1",
-                  "key_url": "https://cloud.sambanova.ai/apis", "tier": "free",
-                  "note": "Free tier: fast DeepSeek & Llama models"},
     "cerebras": {"name": "Cerebras", "base_url": "https://api.cerebras.ai/v1",
                  "key_url": "https://cloud.cerebras.ai/platform", "tier": "free",
-                 "note": "Free tier: ultra-fast Llama & Qwen models"},
+                 "note": "Free tier: ultra-fast Llama & Qwen (no card)"},
+    "nvidia": {"name": "NVIDIA NIM", "base_url": "https://integrate.api.nvidia.com/v1",
+               "key_url": "https://build.nvidia.com/settings/api-keys", "tier": "paid",
+               "note": "Limited free trial credits; phone/card may be required"},
+    "sambanova": {"name": "SambaNova Cloud", "base_url": "https://api.sambanova.ai/v1",
+                  "key_url": "https://cloud.sambanova.ai/apis", "tier": "paid",
+                  "note": "Limited free trial credits; pay as you go"},
     "mistral": {"name": "Mistral", "base_url": "https://api.mistral.ai/v1",
-                "key_url": "https://console.mistral.ai/api-keys", "tier": "free",
-                "note": "Free experiment plan: Mistral & Codestral models"},
+                "key_url": "https://console.mistral.ai/api-keys", "tier": "paid",
+                "note": "Phone verification for Experiment plan; pay as you go"},
     "huggingface": {"name": "Hugging Face", "base_url": "https://router.huggingface.co/v1",
-                    "key_url": "https://huggingface.co/settings/tokens", "tier": "free",
-                    "note": "Free tier: open-source Llama, Qwen & Gemma models"},
+                    "key_url": "https://huggingface.co/settings/tokens", "tier": "paid",
+                    "note": "Small monthly credit ($0.10/mo); mostly pay as you go"},
     "anthropic": {"name": "Anthropic Claude", "base_url": "https://api.anthropic.com/v1",
                   "key_url": "https://console.anthropic.com/settings/keys", "tier": "paid",
                   "note": "Claude Sonnet, Opus & Haiku (native Messages API)"},
@@ -224,11 +224,22 @@ NON_CHAT_HINTS = (
     "sora", "playai", "compound", "live-", "image-gen", "image-preview", "preview-tts",
     "native-audio", "flux", "stable-diffusion", "sdxl", "bge-", "nomic-embed", "voyage-",
     "text-moderation", "nvclip", "deplot", "kosmos", "paligemma",
+    "-image", "flash-image", "pro-image", "nano-banana", "deep-research", "prompt-guard",
+    "image-generation", "exp-0",
 )
+GEMINI_PAID_OR_RETIRED_HINTS = (
+    "gemini-2.5-pro", "gemini-2.0-pro", "gemini-1.5-pro", "gemini-1.0",
+    "gemini-ultra", "gemini-3-pro", "gemini-3.1-pro",
+)
+GITHUB_PAID_HINTS = ("o1-pro", "o3-pro", "gpt-5-pro")
 PREFERRED_CHAT_PREFIXES = (
-    "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro", "gemini-1.5-flash", "gemini-1.5-pro",
-    "llama-3.3-70b-versatile", "llama-3.1-8b-instant", "meta/llama-3.3-70b-instruct", "llama-3.3-70b",
-    "gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1",
+    "gemini-3-flash-preview", "gemini-3-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite",
+    "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash",
+    "llama-3.3-70b-versatile", "meta-llama/llama-4-maverick", "meta-llama/llama-4-scout",
+    "qwen/qwen3-32b", "llama-3.3-70b", "llama-3.1-8b-instant",
+    "deepseek/deepseek-r1:free", "deepseek/deepseek-chat-v3-0324:free",
+    "meta-llama/llama-3.3-70b-instruct:free", "google/gemini-2.0-flash-exp:free",
+    "gpt-4.1", "gpt-4o", "gpt-4.1-mini", "gpt-4o-mini",
     "claude-sonnet-4", "claude-3-7-sonnet", "claude-3-5-sonnet",
     "deepseek-chat", "deepseek-v3", "qwen2.5-72b", "qwen3-32b", "mistral-small-latest",
     "mistral-large-latest", "grok-3-mini", "grok-3", "sonar",
@@ -240,9 +251,30 @@ def _is_chat_model(model_id: str) -> bool:
     return not any(h in low for h in NON_CHAT_HINTS)
 
 
-def _rank_models(models: list[str]) -> list[str]:
+def _is_free_model(kind: str, model_id: str) -> bool:
+    low = model_id.lower()
+    if not _is_chat_model(model_id):
+        return False
+    preset = PRESETS.get(kind, {})
+    if kind == "openrouter":
+        return ":free" in low
+    if kind == "gemini":
+        return low.startswith(("gemini-", "gemma-")) and not any(h in low for h in GEMINI_PAID_OR_RETIRED_HINTS)
+    if kind == "github":
+        return not any(h in low for h in GITHUB_PAID_HINTS)
+    return preset.get("tier") == "free"
+
+
+def filter_models_for_kind(kind: str, models: list[str]) -> list[str]:
+    """Keep working chat models only; for free-tier providers, hide paid/retired models."""
     chat = [m for m in models if _is_chat_model(m)]
-    base = chat or models
+    if PRESETS.get(kind, {}).get("tier") == "free":
+        return [m for m in chat if _is_free_model(kind, m)]
+    return chat
+
+
+def _rank_models(models: list[str], kind: str = "") -> list[str]:
+    base = filter_models_for_kind(kind, models) if kind else [m for m in models if _is_chat_model(m)]
 
     def score(m: str) -> tuple[int, str]:
         low = m.lower()
@@ -265,14 +297,14 @@ def test_provider(pid: str) -> dict:
         return {"ok": False, "error": "The API key was rejected (401/403)."}
     if not r.ok:
         if p.get("kind") in FALLBACK_MODELS and r.status_code in (404, 405):
-            models = list(FALLBACK_MODELS[p["kind"]])
+            models = _rank_models(list(FALLBACK_MODELS[p["kind"]]), p.get("kind", ""))
         else:
             return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:200]}"}
     else:
         data = r.json()
         items = data.get("data") if isinstance(data, dict) else data
         raw = sorted({str(m.get("id") or m.get("name", "")).removeprefix("models/") for m in (items or []) if isinstance(m, dict)} - {""})
-        models = _rank_models(raw)
+        models = _rank_models(raw, p.get("kind", ""))
     d = _load()
     for x in d["providers"]:
         if x["id"] == pid:
@@ -286,13 +318,6 @@ VISION_HINTS = ("claude-3", "claude-sonnet", "claude-opus", "claude-haiku", "gpt
                 "gemini-", "llama-4", "qwen2.5-vl", "qwen3-vl", "grok-2-vision", "grok-4", "pixtral")
 
 
-def _is_free_model(kind: str, model_id: str) -> bool:
-    preset = PRESETS.get(kind, {})
-    if kind == "openrouter":
-        return ":free" in model_id.lower()
-    return preset.get("tier") == "free"
-
-
 def _is_vision_model(model_id: str) -> bool:
     low = model_id.lower()
     return any(h in low for h in VISION_HINTS)
@@ -300,21 +325,23 @@ def _is_vision_model(model_id: str) -> bool:
 
 def all_models() -> list[dict]:
     """Models from every API connection, as choices for the brain: value 'api:<id>/<model>'."""
-    out = []
+    free_out, paid_out = [], []
     for p in _load()["providers"]:
         if p.get("enabled", True):
             kind = p.get("kind", "")
-            for m in p.get("models", []):
+            filtered = _rank_models(list(p.get("models", [])), kind)
+            for m in filtered:
                 free = _is_free_model(kind, m)
-                out.append({
+                item = {
                     "value": f"api:{p['id']}/{m}",
                     "label": m,
                     "group": "Free Models" if free else p["name"],
                     "provider": p["name"],
                     "free": free,
                     "vision": _is_vision_model(m),
-                })
-    return out
+                }
+                (free_out if free else paid_out).append(item)
+    return free_out + paid_out
 
 
 def is_api_model(model: str) -> bool:
