@@ -1669,6 +1669,38 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except Exception as e:
             return wsfail(e)
 
+    @app.get("/api/translate/packs")
+    async def translate_packs_list():
+        return await asyncio.to_thread(trlib.list_packs)
+
+    @app.post("/api/translate/packs/download")
+    async def translate_packs_download(body: dict, request: Request):
+        try:
+            need_admin(request)
+            return await asyncio.to_thread(
+                trlib.start_pack_download,
+                str(body.get("kind") or ""),
+                str(body.get("id") or ""),
+            )
+        except Exception as e:
+            return wsfail(e)
+
+    @app.delete("/api/translate/packs/{kind}/{pack_id}")
+    async def translate_packs_delete(kind: str, pack_id: str, request: Request):
+        try:
+            need_admin(request)
+            return await asyncio.to_thread(trlib.delete_pack, kind, pack_id)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/translate/ocr/install-engine")
+    async def translate_ocr_install(request: Request):
+        try:
+            need_admin(request)
+            return await asyncio.to_thread(trlib.install_tesseract_engine)
+        except Exception as e:
+            return wsfail(e)
+
     @app.get("/api/offline-models/status")
     async def offline_models_status():
         from . import offline_models

@@ -5,14 +5,18 @@ import {
   ArrowLeftRight,
   Camera,
   Check,
+  CheckCircle2,
   ChevronDown,
   ClipboardPaste,
   Copy,
+  Download,
   History as HistoryIcon,
   Image as ImageIcon,
   Loader2,
   Mic,
+  Package,
   Search,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -51,6 +55,29 @@ type HistoryEntry = {
   kind: ModeTab
   at: number
 }
+
+type PackItem = {
+  id: string
+  name: string
+  size_bytes: number
+  sha256: string
+  license: string
+  installed: boolean
+  downloading: boolean
+  done_bytes: number
+  total_bytes: number
+  error: string
+}
+
+type PacksState = {
+  ocr_engine: { installed: boolean; path: string; winget: boolean }
+  argos_runtime: { ready: boolean }
+  ocr: PackItem[]
+  translate: PackItem[]
+  standalone?: boolean
+}
+
+const fmtMb = (b: number) => `${(b / (1024 * 1024)).toFixed(b < 5 * 1024 * 1024 ? 1 : 0)} MB`
 
 const DEFAULT_PREFS: Prefs = {
   source: 'auto',
@@ -130,6 +157,11 @@ export function Translate() {
   const [langModal, setLangModal] = useState<'source' | 'target' | null>(null)
   const [langQuery, setLangQuery] = useState('')
   const [swapping, setSwapping] = useState(false)
+  const [packsOpen, setPacksOpen] = useState(false)
+  const [packsTab, setPacksTab] = useState<'translate' | 'ocr'>('translate')
+  const [packsState, setPacksState] = useState<PacksState | null>(null)
+  const [installingEngine, setInstallingEngine] = useState(false)
+  const isAdmin = user?.role === 'admin'
 
   // Voice recording state
   const [listeningMic, setListeningMic] = useState(false)
@@ -182,6 +214,18 @@ export function Translate() {
     }
   }, [langModal])
 
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (packsOpen) { setPacksOpen(false); return }
+      if (langModal) { setLangModal(null); return }
+      if (historyOpen) { setHistoryOpen(false); return }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, packsOpen, langModal, historyOpen])
+
   // Stop active audio or microphone cleanly if panel closes
   useEffect(() => {
     if (open) return
@@ -192,6 +236,30 @@ export function Translate() {
     setListeningMic(false)
     setSpeakingState('')
   }, [open])
+
+  const loadPacks = async () => {
+    try {
+      const res = await api<PacksState>('/api/translate/packs')
+      setPacksState(res)
+    } catch {}
+  }
+
+  useEffect(() => {
+    if (!packsOpen) return
+    void loadPacks()
+  }, [packsOpen])
+
+  const anyPackDownloading = Boolean(
+    packsState && [...packsState.ocr, ...packsState.translate].some((p) => p.downloading),
+  )
+
+  useEffect(() => {
+    if (!packsOpen || !anyPackDownloading) return
+    const tm = window.setInterval(() => {
+      void loadPacks()
+    }, 1000)
+    return () => clearInterval(tm)
+  }, [packsOpen, anyPackDownloading])
 
   if (!open) return null
 
@@ -654,6 +722,15 @@ export function Translate() {
           </div>
           <button
             type="button"
+            onClick={() => setPacksOpen(true)}
+            className="tr-chip-btn h-9 px-2.5 sm:px-3 rounded-xl flex items-center gap-1.5 text-[13px] font-medium"
+            aria-label="Offline packs"
+          >
+            <Package size={16} strokeWidth={1.7} />
+            <span className="hidden md:inline">Offline packs</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setHistoryOpen(true)}
             className="tr-chip-btn h-9 px-2.5 sm:px-3 rounded-xl flex items-center gap-1.5 text-[13px] font-medium relative"
             aria-label="Translation history"
@@ -763,7 +840,7 @@ export function Translate() {
                   value={sourceText}
                   onChange={(e) => setSourceText(e.target.value)}
                   onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault()
                       void runTranslateText()
                     }
@@ -866,7 +943,7 @@ export function Translate() {
                 ) : (
                   <div className="flex-1 flex flex-col justify-center items-start text-[14.5px] text-[var(--text-3)]">
                     <span>Translation appears here</span>
-                    <span className="hidden md:inline text-[12px] mt-1 opacity-75">Tip: press Ctrl+Enter to translate quickly</span>
+                    <span className="hidden md:inline text-[12px] mt-1 opacity-75">Tip: press Enter to translate · Shift+Enter for new line</span>
                   </div>
                 )}
 
@@ -1383,6 +1460,208 @@ export function Translate() {
               )}
             </div>
           </aside>
+        </div>
+      )}
+
+      {/* ── Offline OCR & Translation Packs Modal ── */}
+      {packsOpen && (
+        <div
+          data-ws-modal="packs"
+          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setPacksOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-label="Offline OCR and translation packs"
+            onClick={(e) => e.stopPropagation()}
+            className="tr-sheet w-full sm:max-w-xl h-[84dvh] sm:h-[610px] rounded-t-3xl sm:rounded-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b border-[var(--border-1)] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Package size={17} className="text-[var(--accent-hi)] shrink-0" />
+                <span className="text-[15px] font-semibold truncate">Offline Packs (OCR &amp; Translation)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPacksOpen(false)}
+                aria-label="Close offline packs"
+                className="tr-chip-btn h-8 w-8 rounded-lg grid place-items-center"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="px-4 pt-3 pb-2 border-b border-[var(--border-1)] flex items-center gap-2">
+              <div className="flex items-center gap-1 p-1 rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)]">
+                <button
+                  type="button"
+                  onClick={() => setPacksTab('translate')}
+                  className={`tr-tab h-8 px-3 rounded-lg text-[12.5px] font-medium ${packsTab === 'translate' ? 'is-active' : ''}`}
+                >
+                  Translation Packs ({packsState?.translate.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPacksTab('ocr')}
+                  className={`tr-tab h-8 px-3 rounded-lg text-[12.5px] font-medium ${packsTab === 'ocr' ? 'is-active' : ''}`}
+                >
+                  OCR Packs ({packsState?.ocr.length ?? 0})
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto scroll-thin p-4 space-y-3">
+              {!packsState ? (
+                <div className="h-full grid place-items-center text-[13px] text-[var(--text-3)]">
+                  <span className="flex items-center gap-2"><Loader2 size={15} className="animate-spin" />Loading packs…</span>
+                </div>
+              ) : packsState.standalone ? (
+                <div className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] p-4 text-[13px] text-[var(--text-2)] leading-relaxed">
+                  Downloadable PC OCR and translation packs are managed when connected to your Windows FULATO engine. For Android on-device offline AI, open <strong className="text-[var(--text-1)]">Settings → Local AI</strong>.
+                </div>
+              ) : (
+                <>
+                  {packsTab === 'ocr' && (
+                    <div className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] p-3 flex items-center justify-between gap-3 flex-wrap">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium text-[var(--text-1)]">
+                          Tesseract OCR Engine:{' '}
+                          <span className={packsState.ocr_engine.installed ? 'text-emerald-500' : 'text-amber-500'}>
+                            {packsState.ocr_engine.installed ? 'Installed' : 'Not installed'}
+                          </span>
+                        </div>
+                        <div className="text-[11.5px] text-[var(--text-3)] mt-0.5">
+                          {packsState.ocr_engine.installed
+                            ? 'Downloaded OCR packs below are used automatically when offline.'
+                            : 'Install Tesseract OCR to read text from images offline (or use a local vision model).'}
+                        </div>
+                      </div>
+                      {!packsState.ocr_engine.installed && packsState.ocr_engine.winget && isAdmin && (
+                        <button
+                          type="button"
+                          disabled={installingEngine}
+                          onClick={async () => {
+                            setInstallingEngine(true)
+                            try {
+                              const r = (await post('/api/translate/ocr/install-engine', {})) as { message?: string }
+                              toast(r.message || 'Tesseract OCR installed')
+                              await loadPacks()
+                            } catch (e: any) {
+                              toast(String(e?.message || e), false)
+                            } finally {
+                              setInstallingEngine(false)
+                            }
+                          }}
+                          className="tr-primary-btn h-8 px-3 rounded-lg text-[12px] font-medium flex items-center gap-1.5"
+                        >
+                          {installingEngine ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                          <span>{installingEngine ? 'Installing…' : 'Install OCR Engine'}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {packsTab === 'translate' && (
+                    <div className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] p-3 text-[12px] text-[var(--text-2)] flex items-center justify-between gap-2 flex-wrap">
+                      <span>
+                        Argos / Opus-MT packs run locally on CPU with SHA-256 verification (MIT / CC-BY-4.0).
+                      </span>
+                      <span className={`font-medium ${packsState.argos_runtime.ready ? 'text-emerald-500' : 'text-amber-500'}`}>
+                        {packsState.argos_runtime.ready ? 'Runtime Ready' : 'Runtime Missing'}
+                      </span>
+                    </div>
+                  )}
+
+                  {!isAdmin && (
+                    <div className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] px-3 py-2 text-[12px] text-[var(--text-3)]">
+                      Only the PC owner (Admin) can download or delete packs on this PC.
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    {(packsTab === 'translate' ? packsState.translate : packsState.ocr).map((p) => {
+                      const pct = p.total_bytes > 0 ? Math.min(100, Math.round((p.done_bytes / p.total_bytes) * 100)) : 0
+                      return (
+                        <div key={p.id} className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] p-3 flex items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[13.5px] font-semibold text-[var(--text-1)]">{p.name}</span>
+                              {p.installed && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-500/12 text-emerald-500">
+                                  <CheckCircle2 size={10} />Installed
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 text-[11.5px] text-[var(--text-3)] mt-0.5 flex-wrap">
+                              <span>{fmtMb(p.size_bytes)}</span>
+                              <span>· {p.license}</span>
+                              <span className="inline-flex items-center gap-1" title={`SHA-256: ${p.sha256}`}>
+                                <ShieldCheck size={11} />SHA-256 verified
+                              </span>
+                            </div>
+                            {p.downloading && (
+                              <div className="mt-2">
+                                <div className="h-1.5 w-full rounded-full bg-black/20 overflow-hidden">
+                                  <div className="h-full bg-[var(--accent)] transition-all" style={{ width: `${pct}%` }} />
+                                </div>
+                                <div className="text-[11px] text-[var(--text-3)] mt-1">
+                                  Downloading {fmtMb(p.done_bytes)} / {fmtMb(p.total_bytes)} ({pct}%)
+                                </div>
+                              </div>
+                            )}
+                            {p.error && (
+                              <div className="text-[11.5px] text-rose-400 mt-1">{p.error}</div>
+                            )}
+                          </div>
+
+                          <div className="shrink-0">
+                            {p.downloading ? (
+                              <span className="tr-chip-btn h-8 px-3 rounded-lg text-[12px] inline-flex items-center gap-1.5">
+                                <Loader2 size={13} className="animate-spin" />{pct}%
+                              </span>
+                            ) : p.installed ? (
+                              <button
+                                type="button"
+                                disabled={!isAdmin}
+                                onClick={async () => {
+                                  try {
+                                    const next = await api<PacksState>(`/api/translate/packs/${packsTab}/${p.id}`, { method: 'DELETE' })
+                                    setPacksState(next)
+                                    toast(`Removed ${p.name}`)
+                                  } catch (e: any) {
+                                    toast(String(e?.message || e), false)
+                                  }
+                                }}
+                                className="tr-chip-btn h-8 px-3 rounded-lg text-[12px] font-medium flex items-center gap-1.5 text-rose-400 disabled:opacity-40"
+                              >
+                                <Trash2 size={13} /><span>Delete</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!isAdmin}
+                                onClick={async () => {
+                                  try {
+                                    const next = (await post('/api/translate/packs/download', { kind: packsTab, id: p.id })) as PacksState
+                                    setPacksState(next)
+                                  } catch (e: any) {
+                                    toast(String(e?.message || e), false)
+                                  }
+                                }}
+                                className="tr-primary-btn h-8 px-3 rounded-lg text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+                              >
+                                <Download size={13} /><span>Download</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -923,7 +923,7 @@ function OfficeDialog({ mode, file, defaultKind = 'xlsx', onClose, onDone }: { m
         <div className="flex items-center gap-2"><div className="font-semibold text-[15px] flex-1 truncate">{mode === 'new' ? 'Create a new file' : `Change ${file?.name}`}</div><button className="ws-icon" onClick={onClose} aria-label="Close"><X size={15} /></button></div>
         {mode === 'new' && <div className="flex gap-1.5 flex-wrap">{OFFICE_KINDS.map(([k, l]) => <button key={k} className={`ws-chip ${kind === k ? '!border-[var(--accent)] font-semibold' : ''}`} onClick={() => setKind(k)}>{l}</button>)}</div>}
         <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={4} dir="auto" placeholder={hint}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go() }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go() } }}
           className="bn studio-input w-full resize-none px-3 py-2 text-[14px] outline-none" />
         {mode === 'new' && file && !file.error && <p className="text-[11.5px] text-[var(--text-3)]">The open file ({file.name}) is given to the AI as material.</p>}
         {mode === 'edit' && <p className="text-[11.5px] text-[var(--text-3)]">The changes are saved as a new file; the original stays as it is.</p>}

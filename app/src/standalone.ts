@@ -1357,6 +1357,15 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
     return { ...cur, ocr: { tesseract: false, tesseract_langs: [] }, online: typeof navigator !== 'undefined' ? navigator.onLine : true } as T
   }
+  if (pathname === '/api/translate/packs') {
+    return {
+      ocr_engine: { installed: false, path: '', winget: false },
+      argos_runtime: { ready: false },
+      ocr: [],
+      translate: [],
+      standalone: true,
+    } as T
+  }
   if (pathname === '/api/translate' && method === 'POST') {
     const t0 = performance.now()
     const text = String(body.text || '').trim()
