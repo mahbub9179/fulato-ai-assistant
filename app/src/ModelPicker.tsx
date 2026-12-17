@@ -23,7 +23,7 @@ const load = (fresh = false) => {
 }
 
 /** The model chooser beside the chat box. Auto is the default; a working free model is preferred. */
-export function ModelPicker({ compact = false }: { compact?: boolean }) {
+export function ModelPicker({ compact = false, placement = 'up' }: { compact?: boolean; placement?: 'up' | 'down' }) {
   const [st, setSt] = useState<State | null>(null)
   const [err, setErr] = useState('')
   const [skipNote, setSkipNote] = useState('')
@@ -99,7 +99,7 @@ export function ModelPicker({ compact = false }: { compact?: boolean }) {
         <>
           <div className="sm:hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px]" onClick={() => setOpen(false)} />
           <div role="listbox" aria-label="Choose a model"
-            className="model-popover fixed inset-x-3 bottom-[72px] z-50 sm:absolute sm:inset-x-auto sm:bottom-full sm:right-0 sm:mb-2 sm:w-[316px] max-h-[min(56dvh,420px)] flex flex-col overflow-hidden rounded-[14px]">
+            className={`model-popover fixed inset-x-3 bottom-[72px] z-50 sm:absolute sm:inset-x-auto sm:right-0 sm:w-[316px] max-h-[min(56dvh,420px)] flex flex-col overflow-hidden rounded-[14px] ${placement === 'down' ? 'sm:top-full sm:mt-2' : 'sm:bottom-full sm:mb-2'}`}>
             <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-[var(--line)]">
               <span className="text-[12px] font-medium text-[var(--text-2)]">Model{st && !st.online ? ' · offline' : ''}</span>
               <div className="flex items-center gap-1">

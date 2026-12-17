@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
+  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Languages, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
   Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
   Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, Wifi, WifiOff, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
@@ -18,6 +18,7 @@ import AdminPanel from './Admin'
 import Studio from './Studio'
 import { ModelPicker, chatModel } from './ModelPicker'
 import { Autopilot, openAutopilot, useAutopilot } from './Autopilot'
+import { Translate, openTranslate, useTranslate } from './Translate'
 import { Workspace, openWorkspace, useWs, type WsId } from './Workspace'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
@@ -153,6 +154,7 @@ export default function App() {
       const st = useStore.getState()
       const ws = useWs.getState()
       const ap = useAutopilot.getState()
+      const tr = useTranslate.getState()
 
       // 1. Inner workspace modal (e.g., export/file dialog) or tools bottom sheet/popover
       if (document.querySelector('[data-ws-modal]')) {
@@ -168,7 +170,8 @@ export default function App() {
       if (cur.menu) { setMenu(false); return true }
       if (st.about) { st.set({ about: '' }); return true }
       if (st.studio) { st.set({ studio: false }); return true }
-      // 3. Full-screen secondary views (Workspace & Autopilot)
+      // 3. Full-screen secondary views (Translate, Workspace & Autopilot)
+      if (tr.open) { useTranslate.setState({ open: false }); return true }
       if (ws.open) { ws.set({ open: null }); return true }
       if (ap.open) { useAutopilot.setState({ open: false }); return true }
 
@@ -240,6 +243,7 @@ export default function App() {
       </AnimatePresence>
       <Workspace />
       <Autopilot />
+      <Translate />
       <AnimatePresence>
         {menu && <MobileNav key="nav" onClose={() => setMenu(false)} onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />}
       </AnimatePresence>
@@ -452,6 +456,7 @@ function useNav({ onOpen, onApps, onAdmin }: NavProps): NavEntry[] {
   const canVideo = useStore((s) => videoOn(s.site, s.user))
   return [
     { icon: MessageSquare, label: 'Chat', fn: () => {}, active: true, group: 'workspace' },
+    { icon: Languages, label: 'Translate', fn: openTranslate, group: 'workspace' },
     ...(isAdmin ? [{ icon: LayoutGrid, label: 'Apps', fn: onApps, group: 'workspace' as const }] : []),
     { icon: Bot, label: 'Agents', fn: () => onOpen('agents'), group: 'workspace' },
     { icon: Rocket, label: 'Autopilot', fn: openAutopilot, group: 'workspace' },
@@ -964,14 +969,15 @@ function TaskCards({ onApps, className = '' }: { onApps: () => void; className?:
   const tasks = [...base.map((t) => {
     const apps = !t.prompt.trim()
     const [icon, color] = taskLook(`${t.label} ${t.prompt}`, apps, false)
-    return { ...t, icon, color, apps, image: false, desc: describe(t.label + ' ' + t.prompt, apps) }
+    return { ...t, icon, color, apps, image: false, translate: false, desc: describe(t.label + ' ' + t.prompt, apps) }
   }), ...(base.some((t) => /image|picture|photo/i.test(t.label)) ? [] : [
-    { label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#f472b6', apps: false, image: true, desc: 'Upload a picture and ask about it' }])]
+    { label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#f472b6', apps: false, image: true, translate: false, desc: 'Upload a picture and ask about it' }]),
+    { label: 'Translate', short: 'Translate', prompt: '', icon: Languages, color: '#2f8cff', apps: false, image: false, translate: true, desc: '100+ languages — text, voice & camera' }]
   return (
     <div className={className}>
       {tasks.map((t) => (
         <button key={t.label} className="task-card group flex items-center gap-3 p-3 text-left min-w-0"
-          onClick={() => { const w = envFor(t, isAdmin); return w ? openWorkspace(w) : draft(t.prompt) }}>
+          onClick={() => { if (t.translate) return openTranslate(); const w = envFor(t, isAdmin); return w ? openWorkspace(w) : draft(t.prompt) }}>
           <span className="w-9 h-9 rounded-lg grid place-items-center shrink-0 border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)] group-hover:text-[var(--text-1)] transition-colors">
             <t.icon size={16} strokeWidth={1.5} />
           </span>

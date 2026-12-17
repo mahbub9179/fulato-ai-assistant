@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, Bot, Check, ChevronLeft, Copy, Cpu, Download, ExternalLink, Info, Lock, LogOut, Moon, Shield, Sun, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { AlarmClock, Bot, Check, ChevronLeft, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Moon, Shield, Sun, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
+import { openTranslate } from './Translate'
 import { useMedia } from './hooks'
 import { applyTheme, getTheme, ThemeMode } from './theme'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, UpdateInfo } from './updater'
@@ -39,7 +40,7 @@ const REPLY_LANGUAGES: [string, string][] = [
   ['Malay', 'Malay (Bahasa Melayu)'],
 ]
 
-function ReplyLanguageCard({ value, onChange, say }: { value: string; onChange: (v: string) => void; say: (t: string) => void }) {
+function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: string; onChange: (v: string) => void; say: (t: string) => void; onOpenTranslate: () => void }) {
   const [busy, setBusy] = useState(false)
   const pick = async (lang: string) => {
     onChange(lang)
@@ -59,6 +60,11 @@ function ReplyLanguageCard({ value, onChange, say }: { value: string; onChange: 
         <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
           {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
         </select>
+      </Row>
+      <Row label="Translate" hint="Translate text, voice, and images in 100+ languages.">
+        <button type="button" onClick={onOpenTranslate} className="btn !h-8 !px-3 text-xs">
+          <Languages size={13} />Open Translate
+        </button>
       </Row>
       <div className="pt-0.5">
         <button type="button" onClick={() => window.dispatchEvent(new Event('fulato:open-setup'))} className="btn !h-8 !px-3 text-xs">
@@ -168,7 +174,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
 
   const body = (
     <>
-      {tab === 'general' && <><AppearanceCard say={say} /><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} /></>}
+      {tab === 'general' && <><AppearanceCard say={say} /><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} onOpenTranslate={() => { onClose(); openTranslate() }} /></>}
       {tab === 'skills' && <Skills say={say} />}
       {tab === 'agents' && <Agents say={say} />}
       {tab === 'apis' && <Apis say={say} />}
@@ -625,7 +631,7 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
   )
 }
 
-function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void }) {
+function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; goKeys: () => void; onOpenTranslate: () => void }) {
   const local = useStore((s) => s.local)
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const [s, setS] = useState<S | null>(null)
@@ -689,7 +695,7 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
     <div className="space-y-4">
       <MyPhoto />
       <MyName />
-      <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} />
+      <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
       <SoftwareUpdateCard say={say} />
       <p className="text-[11.5px] text-slate-400 leading-snug rounded-xl bg-white/[0.03] ring-1 ring-white/[0.07] p-2.5">
         {isStandaloneConn(useStore.getState().conn)
@@ -703,7 +709,7 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
     <div className="space-y-4">
       <MyPhoto />
       <MyName />
-      <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} />
+      <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
       {<Section title="AI brain">
         <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Mode">
           {([['auto', 'Auto', 'Online when there is internet'], ['online', 'Online', 'Always use the online model'], ['offline', 'Offline', 'Only this PC, no internet']] as const).map(([m, l, d]) => (

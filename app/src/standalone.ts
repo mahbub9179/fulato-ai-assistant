@@ -736,8 +736,11 @@ async function callProviderChat(
   images: string[],
   systemPrompt?: string,
   signal?: AbortSignal,
+  skipLangInstruction = false,
 ): Promise<string> {
-  const effectiveSystem = `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'} ${languageInstruction()}`
+  const effectiveSystem = skipLangInstruction
+    ? (systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.')
+    : `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'} ${languageInstruction()}`
   const recent = history.slice(-16).filter((m) => m.text && !m.text.startsWith('Error:'))
   const normImages = images.filter(Boolean).map(stripDataUrl)
   if (p.kind === 'gemini' && p.api_key) {
@@ -1327,6 +1330,161 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     await saveStandaloneHistory([])
     st.set({ msgs: [] })
     return { ok: true } as T
+  }
+  if (pathname === '/api/translate/prefs') {
+    const uid = _vault?.activeUserId || 'default'
+    const key = `fulato.translate.prefs.v1.${uid}`
+    const def = { source: 'auto', target: 'en', recent: ['en', 'bn', 'ar', 'es', 'fr'] }
+    let cur = { ...def }
+    try {
+      const raw = JSON.parse(localStorage.getItem(key) || 'null')
+      if (raw && typeof raw === 'object') {
+        cur = {
+          source: typeof raw.source === 'string' && raw.source ? raw.source : 'auto',
+          target: typeof raw.target === 'string' && raw.target && raw.target !== 'auto' ? raw.target : 'en',
+          recent: Array.isArray(raw.recent) && raw.recent.length ? raw.recent.slice(0, 8) : def.recent,
+        }
+      }
+    } catch {}
+    if (method === 'POST') {
+      const src = typeof body.source === 'string' && body.source ? body.source : cur.source
+      const tgt = typeof body.target === 'string' && body.target && body.target !== 'auto' ? body.target : cur.target
+      const recIn: string[] = Array.isArray(body.recent) ? body.recent : cur.recent
+      const recent = [tgt, ...(src !== 'auto' ? [src] : []), ...recIn].filter((v, i, a) => v && v !== 'auto' && a.indexOf(v) === i).slice(0, 8)
+      cur = { source: src, target: tgt, recent: recent.length ? recent : def.recent }
+      try { localStorage.setItem(key, JSON.stringify(cur)) } catch {}
+      return cur as T
+    }
+    return { ...cur, ocr: { tesseract: false, tesseract_langs: [] }, online: typeof navigator !== 'undefined' ? navigator.onLine : true } as T
+  }
+  if (pathname === '/api/translate' && method === 'POST') {
+    const t0 = performance.now()
+    const text = String(body.text || '').trim()
+    if (!text) throw new Error('Enter text to translate.')
+    const src = String(body.source || 'auto').trim() || 'auto'
+    const tgt = String(body.target || 'en').trim()
+    if (!tgt || tgt === 'auto') throw new Error('Select a valid target language.')
+    if (src !== 'auto' && src.toLowerCase() === tgt.toLowerCase()) {
+      return { translation: text, detected: src, mode: 'online', model: 'same', ms: 0 } as T
+    }
+    const tLabel = String(body.target_name || tgt)
+    const sLabel = src === 'auto' ? 'the detected source language' : String(body.source_name || src)
+    const sys = 'You are a precise translator. Translate the text faithfully preserving meaning and line breaks. Reply ONLY with valid JSON: {"translation":"<translated text>","detected":"<ISO 639-1 source code>"}'
+    const prompt = `Source language: ${sLabel} (${src})\nTarget language: ${tLabel} (${tgt})\n\nTEXT TO TRANSLATE:\n${text.slice(0, 12000)}`
+    const parseJson = (raw: string) => {
+      const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/g, '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+      try {
+        const j = JSON.parse(cleaned)
+        if (j && typeof j === 'object') return j
+      } catch {
+        const m = cleaned.match(/\{[\s\S]*\}/)
+        if (m) {
+          try { return JSON.parse(m[0]) } catch {}
+        }
+      }
+      return { translation: cleaned }
+    }
+    const hasCloud = loadStandaloneProviders().some((p) => p.enabled && p.models.length)
+    const requestedLocalId = typeof body.model === 'string' && body.model.startsWith('local:') ? body.model.slice(6) : ''
+    if (isNative && (requestedLocalId || isOfflineLocalMode() || !hasCloud)) {
+      const localRes = await runLocalOfflineInference(prompt, [], sys, requestedLocalId || undefined)
+      const parsed = parseJson(localRes.text)
+      const translation = String(parsed.translation || '').trim()
+      if (!translation) throw new Error(`Offline model could not translate to ${tLabel}. Try connecting online or another local model.`)
+      return {
+        translation,
+        detected: String(parsed.detected || (src !== 'auto' ? src : '')),
+        mode: 'offline',
+        model: localRes.model,
+        ms: Math.round(performance.now() - t0),
+      } as T
+    }
+    const { candidates } = resolveModel(body.model)
+    let rawReply = ''
+    let usedModel = candidates[0]?.model || ''
+    let lastErr: any = null
+    for (const c of candidates) {
+      try {
+        rawReply = await callProviderChat(c.provider, c.model, [], prompt, [], sys, opts.signal || undefined, true)
+        usedModel = c.model
+        lastErr = null
+        break
+      } catch (err: any) {
+        lastErr = err
+        const msg = String(err?.message || '')
+        if (/400|403|404|not enabled|not supported|not found|not available|billing|credit/i.test(msg)) {
+          markModelFailed(c.provider.id, c.model)
+          notifyModelsChanged()
+        }
+        if (!/400|404|429|503|not enabled|not supported|not found/i.test(msg)) break
+      }
+    }
+    if (lastErr) throw lastErr
+    const parsed = parseJson(rawReply)
+    const translation = String(parsed.translation || '').trim()
+    if (!translation) throw new Error('The AI model returned an empty translation.')
+    return {
+      translation,
+      detected: String(parsed.detected || (src !== 'auto' ? src : '')),
+      mode: 'online',
+      model: usedModel,
+      ms: Math.round(performance.now() - t0),
+    } as T
+  }
+  if (pathname === '/api/translate/image' && method === 'POST') {
+    const t0 = performance.now()
+    const image = String(body.image || '').trim()
+    if (!image) throw new Error('No image was provided.')
+    const dataUrl = image.startsWith('data:') ? image : `data:image/jpeg;base64,${image}`
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Offline image OCR is not available on this device alone. Connect online or pair with your FULATO PC engine.')
+    }
+    const hasCloud = loadStandaloneProviders().some((p) => p.enabled && p.models.length)
+    if (!hasCloud) {
+      throw new Error('Image translation needs a vision-capable online API key in Settings -> API Keys.')
+    }
+    const src = String(body.source || 'auto').trim() || 'auto'
+    const tgt = String(body.target || 'en').trim()
+    const tLabel = String(body.target_name || tgt)
+    const sLabel = src === 'auto' ? 'the detected language' : String(body.source_name || src)
+    const sys = 'You are an exact OCR and translation assistant. Copy all visible text faithfully without inventing words, and translate it. Reply ONLY with valid JSON: {"original":"<extracted text>","translation":"<translated text>","detected":"<ISO 639-1 code>"}'
+    const prompt = `Source language hint: ${sLabel} (${src})\nTarget language: ${tLabel} (${tgt})\nExtract text from this image and translate it.`
+    const { candidates } = resolveModel(body.model)
+    const visionSet = new Set(allStandaloneModels().filter((m) => m.vision).map((m) => m.value.slice(4)))
+    const ordered = [...candidates].sort((a, b) => Number(visionSet.has(`${b.provider.id}/${b.model}`)) - Number(visionSet.has(`${a.provider.id}/${a.model}`)))
+    let rawReply = ''
+    let usedModel = ordered[0]?.model || ''
+    let lastErr: any = null
+    for (const c of ordered) {
+      try {
+        rawReply = await callProviderChat(c.provider, c.model, [], prompt, [dataUrl], sys, opts.signal || undefined, true)
+        usedModel = c.model
+        lastErr = null
+        break
+      } catch (err: any) {
+        lastErr = err
+        if (!/400|404|429|503|not enabled|not supported|not found/i.test(String(err?.message || ''))) break
+      }
+    }
+    if (lastErr) throw lastErr
+    const cleaned = rawReply.replace(/<think>[\s\S]*?<\/think>/g, '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+    let parsed: any = { translation: cleaned }
+    try { parsed = JSON.parse(cleaned) } catch {
+      const m = cleaned.match(/\{[\s\S]*\}/)
+      if (m) try { parsed = JSON.parse(m[0]) } catch {}
+    }
+    const original = String(parsed.original || '').trim()
+    const translation = String(parsed.translation || '').trim()
+    if (!original && !translation) throw new Error('No readable text was found in this image.')
+    return {
+      original,
+      translation: translation || original,
+      detected: String(parsed.detected || (src !== 'auto' ? src : '')),
+      mode: 'online',
+      model: usedModel,
+      ocr_engine: 'vision',
+      ms: Math.round(performance.now() - t0),
+    } as T
   }
   if (path === '/api/schedule' && method === 'GET') {
     return { items: [], notes: [], telegram: { ready: false, chats: [], default: '' } } as T

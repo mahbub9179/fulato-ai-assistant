@@ -1611,6 +1611,64 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return JSONResponse({"error": "no icon"}, status_code=404)
         return FileResponse(p, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
+    # ── Translate workspace (per-account language prefs, text & image translation) ──────────────────
+    from . import translate as trlib
+
+    @app.get("/api/translate/prefs")
+    async def translate_prefs_get(request: Request):
+        try:
+            prefs = trlib.get_prefs(uid_of(request))
+            ocr = await asyncio.to_thread(trlib.ocr_capabilities)
+            online = await asyncio.to_thread(asst.online)
+            return {**prefs, "ocr": ocr, "online": online}
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/translate/prefs")
+    async def translate_prefs_save(body: dict, request: Request):
+        try:
+            return trlib.save_prefs(uid_of(request), body)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/translate")
+    async def translate_run(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            accounts.count_command(uid_of(request))
+            return await asyncio.to_thread(
+                trlib.translate_text,
+                asst,
+                str(body.get("text") or ""),
+                str(body.get("source") or "auto"),
+                str(body.get("target") or "en"),
+                str(body.get("source_name") or ""),
+                str(body.get("target_name") or ""),
+                str(body.get("model") or "auto"),
+            )
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/translate/image")
+    async def translate_img_run(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            accounts.count_command(uid_of(request))
+            return await asyncio.to_thread(
+                trlib.translate_image,
+                asst,
+                str(body.get("image") or ""),
+                str(body.get("source") or "auto"),
+                str(body.get("target") or "en"),
+                str(body.get("source_name") or ""),
+                str(body.get("target_name") or ""),
+                str(body.get("model") or "auto"),
+            )
+        except Exception as e:
+            return wsfail(e)
+
     @app.get("/api/offline-models/status")
     async def offline_models_status():
         from . import offline_models
