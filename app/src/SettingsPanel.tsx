@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, Bot, Check, Copy, Cpu, Download, ExternalLink, Info, Lock, LogOut, Moon, Shield, Sun, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { AlarmClock, Bot, Check, ChevronLeft, Copy, Cpu, Download, ExternalLink, Info, Lock, LogOut, Moon, Shield, Sun, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
+import { useMedia } from './hooks'
 import { applyTheme, getTheme, ThemeMode } from './theme'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
@@ -144,36 +145,153 @@ const Toggle = ({ on, set, label }: { on: boolean; set: (v: boolean) => void; la
 )
 
 export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }: { onClose: () => void; onAdmin: () => void; initial?: string }) {
+  const desktopView = useMedia('(min-width: 1024px)')
   const conn = useStore((s) => s.conn)
   const standalone = isStandaloneConn(conn)
   const tabs = standalone ? TABS.filter((t) => t.id === 'general' || t.id === 'apis' || t.id === 'local') : TABS
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>((tabs.some((t) => t.id === initial) ? initial : 'general') as any)
   const [msg, setMsg] = useState('')
+  const chipRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   const say = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 4000) }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  useEffect(() => {
+    if (!desktopView) {
+      chipRefs.current[tab]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    }
+  }, [tab, desktopView])
+
+  const body = (
+    <>
+      {tab === 'general' && <><AppearanceCard say={say} /><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} /></>}
+      {tab === 'skills' && <Skills say={say} />}
+      {tab === 'agents' && <Agents say={say} />}
+      {tab === 'apis' && <Apis say={say} />}
+      {tab === 'local' && <LocalModelsPanel say={say} />}
+      {tab === 'tasks' && <TasksTab say={say} />}
+    </>
+  )
+
+  if (!desktopView) {
+    return (
+      <motion.div
+        className="fixed inset-0 z-50 flex flex-col bg-[var(--surface-solid)]"
+        initial={{ opacity: 0, x: 24 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: 24 }}
+        transition={{ duration: 0.18 }}
+      >
+        <div role="dialog" aria-modal="true" aria-label="Settings" className="settings h-full flex flex-col pt-safe pb-safe">
+          <div className="flex items-center gap-2 px-3 h-14 border-b border-[var(--border-1)] shrink-0">
+            <button
+              type="button"
+              aria-label="Back"
+              data-hit
+              onClick={onClose}
+              className="w-9 h-9 shrink-0 grid place-items-center rounded-lg text-[var(--text-2)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]"
+            >
+              <ChevronLeft size={18} strokeWidth={1.5} />
+            </button>
+            <h2 className="text-[17px] font-medium text-[var(--text-1)]">Settings</h2>
+            <span role="status" className="text-[12px] text-[var(--text-3)] ml-2 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
+          </div>
+          <div
+            className="shrink-0 sticky top-0 z-10 flex gap-2 px-3 py-2 border-b border-[var(--border-1)] bg-[var(--surface-solid)] overflow-x-auto no-scrollbar snap-x"
+            role="tablist"
+            aria-label="Settings categories"
+          >
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                ref={(el) => { chipRefs.current[t.id] = el }}
+                type="button"
+                onClick={() => setTab(t.id)}
+                role="tab"
+                aria-selected={tab === t.id}
+                className="chip snap-center"
+              >
+                <t.icon size={14} strokeWidth={1.5} />
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-thin p-4 pb-6 space-y-4">
+            {body}
+          </div>
+        </div>
+      </motion.div>
+    )
+  }
+
   return (
-    <motion.div className="fixed inset-0 z-50 flex justify-end bg-black/50" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
-      <motion.div role="dialog" aria-modal="true" aria-label="Settings" className="settings w-full sm:max-w-xl h-full flex flex-col pt-safe pb-safe bg-[#0d121b] border-l border-white/[0.08] shadow-[-30px_0_80px_-20px_rgba(0,0,0,.7)]" onClick={(e) => e.stopPropagation()}
-        initial={{ x: 40, opacity: 0.6 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 40, opacity: 0 }} transition={{ duration: 0.2 }}>
-        <div className="flex items-center px-4 h-12 border-b border-[var(--color-line)] shrink-0">
-          <h2 className="text-[17px] font-semibold text-white tracking-[-0.01em]">Settings</h2>
-          <span role="status" className="text-[12px] text-slate-400 mr-2 ml-3 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
-          <button aria-label="Close settings" data-hit className="w-8 h-8 shrink-0 grid place-items-center rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff]" onClick={onClose}><X size={16} /></button>
+    <motion.div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      onClick={onClose}
+    >
+      <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        className="settings surface-solid w-[min(980px,94vw)] h-[min(760px,90dvh)] rounded-2xl flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+        initial={{ opacity: 0, scale: 0.98, y: 6 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.98, y: 6 }}
+        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <div className="flex items-center px-6 h-14 border-b border-[var(--border-1)] shrink-0">
+          <h2 className="text-[18px] font-medium text-[var(--text-1)]">Settings</h2>
+          <span role="status" className="text-[12.5px] text-[var(--text-3)] mr-3 ml-4 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
+          <button
+            type="button"
+            aria-label="Close settings"
+            data-hit
+            onClick={onClose}
+            className="w-8 h-8 shrink-0 grid place-items-center rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]"
+          >
+            <X size={16} strokeWidth={1.5} />
+          </button>
         </div>
-        <div className="shrink-0 sticky top-0 z-10 flex gap-0.5 px-1.5 min-[360px]:px-2.5 border-b border-[var(--color-line)] overflow-x-auto no-scrollbar" role="tablist">
-          {tabs.map((t) => (
-            <button key={t.id} onClick={() => setTab(t.id)} role="tab" aria-selected={tab === t.id}
-              className={`relative h-11 px-2.5 shrink-0 inline-flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#5b9dff] rounded-t-md ${tab === t.id ? 'text-white' : 'text-slate-400 hover:text-slate-200'}`}>
-              <t.icon size={14} /><span>{t.label}</span>
-              {tab === t.id && <span className="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-[#2563eb]" />}</button>
-          ))}
-        </div>
-        <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-thin p-3.5 sm:p-4 pb-5 space-y-4">
-          {tab === 'general' && <><AppearanceCard say={say} /><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} /></>}
-          {tab === 'skills' && <Skills say={say} />}
-          {tab === 'agents' && <Agents say={say} />}
-          {tab === 'apis' && <Apis say={say} />}
-          {tab === 'local' && <LocalModelsPanel say={say} />}
-        {tab === 'tasks' && <TasksTab say={say} />}
+        <div className="flex-1 min-h-0 flex">
+          <div
+            className="w-[220px] shrink-0 border-r border-[var(--border-1)] p-3 flex flex-col gap-1 overflow-y-auto scroll-thin"
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label="Settings categories"
+            onKeyDown={(e) => {
+              const idx = tabs.findIndex((t) => t.id === tab)
+              if (e.key === 'ArrowDown') { e.preventDefault(); setTab(tabs[(idx + 1) % tabs.length].id) }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); setTab(tabs[(idx - 1 + tabs.length) % tabs.length].id) }
+            }}
+          >
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                onClick={() => setTab(t.id)}
+                className="nav-item w-full"
+              >
+                <t.icon size={16} strokeWidth={1.5} />
+                <span className="truncate">{t.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden scroll-thin p-6">
+            <div className="max-w-[680px] mx-auto space-y-5">
+              {body}
+            </div>
+          </div>
         </div>
       </motion.div>
     </motion.div>

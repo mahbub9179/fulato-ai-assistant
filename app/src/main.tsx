@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import { MotionConfig } from 'framer-motion'
 import '@fontsource-variable/inter'
 import '@fontsource/rajdhani/500.css'
 import '@fontsource/rajdhani/600.css'
@@ -9,4 +10,8 @@ import { initTheme } from './theme'
 import App from './App'
 
 initTheme()
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <MotionConfig reducedMotion="user">
+    <App />
+  </MotionConfig>,
+)

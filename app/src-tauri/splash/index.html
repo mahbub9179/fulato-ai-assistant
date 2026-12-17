@@ -8,13 +8,19 @@
     * { box-sizing: border-box; user-select: none; }
     html, body {
       margin: 0;
-      height: 100vh;
-      display: grid;
-      place-items: center;
-      background: radial-gradient(ellipse at center, #0b1a2e, #05070d 70%);
-      color: #a5f3fc;
-      font: 600 15px "Segoe UI", system-ui, sans-serif;
+      width: 100%;
+      height: 100%;
+      min-height: 100vh;
       overflow: hidden;
+      font-family: "Inter Variable", "Segoe UI", system-ui, sans-serif;
+      color: #eef0f5;
+      background: #0b0d12;
+    }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
     }
     .drag-bar {
       position: fixed;
@@ -50,20 +56,59 @@
     .dot.min { background: #FEBC2E; }
     .dot.max { background: #28C840; }
     .dot.close { background: #FF5F57; }
-    .wrap { text-align: center; }
+    .wrap {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
     .orb {
-      width: 104px;
-      height: 104px;
-      margin: 0 auto 20px;
+      width: 88px;
+      height: 88px;
+      margin-bottom: 20px;
       display: grid;
       place-items: center;
-      filter: drop-shadow(0 0 28px rgba(56, 146, 246, 0.55));
-      animation: pulse 2.2s ease-in-out infinite;
     }
-    #title { letter-spacing: 0.3em; }
-    #sub { opacity: 0.65; font-size: 12px; margin-top: 6px; font-weight: 500; }
-    @keyframes pulse {
-      50% { transform: scale(0.92); opacity: 0.85; }
+    #title {
+      font-size: 16px;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+      color: #eef0f5;
+    }
+    #sub {
+      color: #7a8296;
+      font-size: 13px;
+      margin-top: 8px;
+      font-weight: 400;
+      line-height: 1.4;
+    }
+    .bar {
+      width: 160px;
+      height: 2px;
+      margin-top: 16px;
+      border-radius: 999px;
+      background: rgba(238, 240, 245, 0.12);
+      overflow: hidden;
+      position: relative;
+    }
+    .bar::after {
+      content: "";
+      position: absolute;
+      inset: 0 auto 0 -45%;
+      width: 45%;
+      border-radius: 999px;
+      background: #2f7cf6;
+      animation: sweep 1.3s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+    @keyframes sweep {
+      0% { left: -45%; }
+      100% { left: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bar::after { animation: none !important; left: 25%; width: 50%; }
     }
   </style>
 </head>
@@ -77,7 +122,7 @@
   </div>
   <div class="wrap">
     <div class="orb">
-      <svg width="96" height="96" viewBox="0 0 64 64" aria-label="FULATO">
+      <svg width="88" height="88" viewBox="0 0 64 64" aria-label="FULATO">
         <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#58e0c8" fill-opacity="0.92" />
         <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#2ccdb2" fill-opacity="0.92" transform="rotate(72 32 32)" />
         <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#38b6f6" fill-opacity="0.92" transform="rotate(144 32 32)" />
@@ -86,8 +131,9 @@
         <circle cx="32" cy="32" r="4.6" fill="#ffffff" />
       </svg>
     </div>
-    <div id="title">STARTING</div>
+    <div id="title">Starting FULATO</div>
     <div id="sub">Loading voice and AI models…</div>
+    <div class="bar" aria-hidden="true"></div>
   </div>
   <script>
     window.__setSplash = function (title, sub) {
