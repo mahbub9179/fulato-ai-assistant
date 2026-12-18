@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  ArrowLeft, ArrowUp, Clapperboard, Columns2, Film, FolderOpen, Loader2, Plus, RotateCcw, Scissors, Trash2, UploadCloud, X, XCircle,
+  ArrowLeft, AudioLines, Captions, Clapperboard, Columns2, Crop, Film, FolderOpen, Home, LayoutGrid, List, Activity, Monitor, Plus,
+  RectangleVertical, Scissors, Search, Smartphone, Sparkles, Square, Trash2, UploadCloud, Wand2, XCircle, Folder,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, getSession, mediaUrl, post, toast, useStore, videoUrl, type VideoJob } from './api'
@@ -18,23 +19,52 @@ const ago = (t?: number) => {
   const d = Date.now() / 1000 - t
   return d < 60 ? 'just now' : d < 3600 ? `${Math.floor(d / 60)} min ago` : d < 86400 ? `${Math.floor(d / 3600)} h ago` : `${Math.floor(d / 86400)} d ago`
 }
-const EXAMPLES = [
-  'Cut the silences and add captions',
-  'Make a 9:16 reel with big captions and light music',
-  'Warm cinematic colour, no music, title: Dhaka trip',
-  'Remove the pauses, keep it calm, black and white',
-  'Fast cuts for TikTok, captions in the middle',
+const ratio = (w?: number, h?: number) => (!w || !h ? '' : w === h ? '1:1' : w > h ? '16:9' : w * 5 === h * 4 ? '4:5' : '9:16')
+const SHAPES: [string, string, React.ReactNode][] = [
+  ['9:16', 'Reels / Shorts', <Smartphone size={22} key="a" />], ['16:9', 'YouTube', <Monitor size={22} key="b" />],
+  ['1:1', 'Square post', <Square size={22} key="c" />], ['4:5', 'Portrait', <RectangleVertical size={22} key="d" />],
 ]
+const QUICK: [string, string, string, React.ReactNode, 'smart'][] = [
+  ['Auto captions', 'Any language', 'Listens to the speech and writes timed captions', <Captions size={18} key="a" />, 'smart'],
+  ['Clean voice', 'Remove noise', 'Removes hum, hiss and background noise', <AudioLines size={18} key="b" />, 'smart'],
+  ['Auto reframe', 'Change the shape', 'Keeps the subject in the picture in any shape', <Crop size={18} key="c" />, 'smart'],
+  ['Cut to the beat', 'Music sync', 'Moves every cut onto the beat of your music', <Activity size={18} key="d" />, 'smart'],
+]
+type View = 'home' | 'projects' | 'ai'
 
-/** Video Studio: say what you want, give a video, get an edit. Then change it with words or by hand. */
+/** Upload one file to the editor's media library on the PC. */
+async function uploadMedia(f: File, onPct?: (n: number) => void): Promise<string> {
+  const conn = useStore.getState().conn
+  if (!conn) throw new Error('Not connected to FULATO on the PC.')
+  const r: any = await new Promise((ok, no) => {
+    const x = new XMLHttpRequest()
+    x.open('POST', conn.base + '/api/video/studio/upload')
+    x.setRequestHeader('X-Token', conn.token); x.setRequestHeader('X-Session', getSession())
+    x.setRequestHeader('X-Filename', encodeURIComponent(f.name)); x.setRequestHeader('Content-Type', 'application/octet-stream')
+    x.upload.onprogress = (e) => e.lengthComputable && onPct?.((e.loaded / e.total) * 100)
+    x.onload = () => { try { const j = JSON.parse(x.responseText); x.status < 300 ? ok(j) : no(new Error(j.error || 'Upload failed')) } catch { no(new Error('Upload failed')) } }
+    x.onerror = () => no(new Error('Upload failed'))
+    x.send(f)
+  })
+  return r.media.id
+}
+
+/** Video Studio home: start a manual edit (timeline editor). Automatic editing is switched off for now. */
 export default function Studio({ onClose }: { onClose: () => void }) {
   const live = useStore((s) => s.video)
   const [jobs, setJobs] = useState<VideoJob[]>([])
   const [open, setOpen] = useState('')
   const [editing, setEditing] = useState('')
+  const [startTab, setStartTab] = useState<'media' | 'smart'>('media')
   const [projects, setProjects] = useState<Proj[]>([])
+  const [view, setView] = useState<View>('home')
+  const [q, setQ] = useState('')
+  const [up, setUp] = useState<{ name: string; pct: number } | null>(null)
+  const pick = useRef<HTMLInputElement>(null)
+  const pickFor = useRef<'media' | 'smart'>('media')
   const loadProjects = () => api('/api/video/studio/projects').then((r) => setProjects(r.projects)).catch(() => {})
-  const newProject = (body: Record<string, any>) => post('/api/video/studio/projects', body).then((r) => { setEditing(r.project.id); loadProjects() }).catch(err)
+  const newProject = (body: Record<string, any>, tab: 'media' | 'smart' = 'media') =>
+    post('/api/video/studio/projects', body).then((r) => { setStartTab(tab); setEditing(r.project.id); loadProjects() }).catch(err)
 
   useEffect(() => {
     api('/api/video/jobs').then((r) => setJobs(r.jobs)).catch(err); loadProjects()
@@ -51,208 +81,226 @@ export default function Studio({ onClose }: { onClose: () => void }) {
 The edited video goes to the Recycle Bin. Your original video is not touched.`)) return
     api(`/api/video/${j.id}`, { method: 'DELETE' }).then(() => { setJobs((js) => js.filter((x) => x.id !== j.id)); setOpen((o) => (o === j.id ? '' : o)); toast('Edit deleted') }).catch(err)
   }
-  const started = (j: VideoJob) => { setJobs((js) => [j, ...js.filter((x) => x.id !== j.id)]); setOpen(j.id) }
+  const removeProject = (pr: Proj) => confirm(`Delete the project "${pr.name}"? Your video files are not deleted.`) && api(`/api/video/studio/projects/${pr.id}`, { method: 'DELETE' }).then(loadProjects).catch(err)
+  /** Manual edit from a file: upload it, make a project with it, open the editor. */
+  const startWith = async (f: File | undefined, tab: 'media' | 'smart' = 'media') => {
+    if (!f) return
+    if (!/^(video|image|audio)\//.test(f.type)) return toast('Please choose a video, picture or sound file.', false)
+    setUp({ name: f.name, pct: 0 })
+    try {
+      const mid = await uploadMedia(f, (pct) => setUp({ name: f.name, pct }))
+      const base = f.name.replace(/\.[^.]+$/, '')
+      await newProject({ name: base, aspect: '9:16', media: [mid] }, tab)
+    } catch (e) { err(e) } finally { setUp(null) }
+  }
   const job = jobs.find((j) => j.id === open)
+  const s = q.trim().toLowerCase()
+  const projs = projects.filter((p) => !s || p.name.toLowerCase().includes(s))
+  const edits = jobs.filter((j) => !s || (j.name || '').toLowerCase().includes(s) || (j.request || '').toLowerCase().includes(s))
+  const nav: [View, string, React.ReactNode][] = [['home', 'Home', <Home size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />]]
 
   return (
-    <motion.div className="fixed inset-0 z-50 bg-[#04070e] flex flex-col pt-safe pb-safe"
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-[420px] opacity-60"
-        style={{ background: 'radial-gradient(600px 260px at 30% 0%, rgba(34,211,238,.14), transparent 70%), radial-gradient(520px 240px at 75% 10%, rgba(167,139,250,.12), transparent 70%)' }} />
-      <header className="relative flex items-center gap-3 px-4 sm:px-8 h-16 shrink-0">
-        {job
-          ? <button className="p-2 -ml-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={() => setOpen('')} title="Back"><ArrowLeft size={19} /></button>
-          : <div className="w-9 h-9 rounded-xl grid place-items-center bg-gradient-to-br from-cyan-400 to-violet-500 shadow-lg shadow-cyan-500/20"><Clapperboard size={18} className="text-white" /></div>}
-        <div className="leading-tight">
-          <div className="font-semibold text-white tracking-tight">Video Studio</div>
-          <div className="text-[11px] text-slate-500">{job ? job.name : 'Edit with words. Finish by hand.'}</div>
+    <motion.div className="nle fixed inset-0 z-50 flex flex-col pt-safe pb-safe" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <input ref={pick} type="file" accept="video/*,image/*,audio/*" className="hidden" onChange={(e) => { startWith(e.target.files?.[0], pickFor.current); e.target.value = '' }} />
+      <header className="flex items-center gap-3 px-4 h-16 border-b border-[var(--nle-line)] shrink-0">
+        <button className="btn !h-9 !px-3 text-[13px]" onClick={() => (job ? setOpen('') : onClose())} title={job ? 'Back' : 'Close Video Studio (Esc)'}><ArrowLeft size={15} />{job ? 'Back' : 'Home'}</button>
+        <div className="w-px h-6 bg-[var(--nle-line)] hidden sm:block" />
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl grid place-items-center bg-gradient-to-br from-indigo-500 to-fuchsia-500"><Clapperboard size={18} className="text-white" /></div>
+          <span className="font-semibold tracking-wide text-[15px] hidden sm:inline">FULATO EDITOR</span>
         </div>
-        <div className="flex-1" />
-        <button className="p-2 rounded-lg hover:bg-white/5 text-slate-400" onClick={onClose} title="Close (Esc)"><X size={19} /></button>
+        <div className="flex-1 flex justify-center px-2">
+          {!job && <div className="relative w-full max-w-xl">
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--nle-t3)]" />
+            <input className="field !h-10 !pl-10 !rounded-xl" placeholder="Search projects and edits…" value={q} onChange={(e) => { setQ(e.target.value); if (e.target.value && view === 'home') setView('projects') }} aria-label="Search projects" />
+          </div>}
+        </div>
+        <div className="w-24 hidden sm:block" />
       </header>
 
-      <main className="relative flex-1 min-h-0 overflow-y-auto scroll-thin">
-        <AnimatePresence mode="wait">
-          {job
-            ? <motion.div key="job" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="px-4 sm:px-8 pb-10">
-              <JobView job={job} onStarted={started} onHand={() => newProject({ job: job.id })} onDelete={() => removeJob(job)} />
-            </motion.div>
-            : <motion.div key="home" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="px-4 sm:px-8 pb-12">
-              <Composer onStarted={started} />
-              <Section title="Your projects" note="Timeline edits">
-                <button onClick={() => newProject({})}
-                  className="group aspect-video rounded-xl border border-dashed border-white/15 hover:border-cyan-400/60 hover:bg-cyan-400/[.04] grid place-items-center transition">
-                  <div className="text-center">
-                    <div className="mx-auto w-10 h-10 rounded-full grid place-items-center bg-white/5 group-hover:bg-cyan-400/15 transition"><Plus size={18} className="text-slate-300 group-hover:text-cyan-200" /></div>
-                    <div className="text-sm text-slate-300 mt-2">Blank project</div>
-                  </div>
-                </button>
-                {projects.map((pr) => <ProjectCard key={pr.id} pr={pr} onOpen={() => setEditing(pr.id)}
-                  onDelete={() => confirm(`Delete the project "${pr.name}"? Your video files are not deleted.`) && api(`/api/video/studio/projects/${pr.id}`, { method: 'DELETE' }).then(loadProjects).catch(err)} />)}
-              </Section>
-              {jobs.length > 0 && <Section title="Recent edits" note="Made from your words">
-                {jobs.slice(0, 24).map((j) => <JobCard key={j.id} j={j} onOpen={() => setOpen(j.id)} onDelete={() => removeJob(j)} />)}
-              </Section>}
-            </motion.div>}
-        </AnimatePresence>
-      </main>
-      {editing && <div data-editor><Editor pid={editing} onClose={() => { setEditing(''); loadProjects() }} /></div>}
+      <div className="flex-1 min-h-0 flex">
+        <aside className="hidden lg:flex w-[260px] shrink-0 border-r border-[var(--nle-line)] flex-col p-5 gap-2">
+          <button className="btn btn-primary !h-11 !rounded-xl text-[14px] justify-center mb-3" onClick={() => newProject({ aspect: '9:16' })}><Plus size={17} />New project</button>
+          {nav.map(([k, l, ic]) => (
+            <button key={k} onClick={() => { setOpen(''); setView(k) }} aria-current={!job && view === k ? 'page' : undefined}
+              className={`h-11 px-3.5 rounded-xl flex items-center gap-3 text-[14px] transition ${!job && view === k ? 'bg-[var(--nle-acc)] text-white' : 'text-[var(--nle-t2)] hover:bg-[var(--nle-card)] hover:text-white'}`}>
+              {ic}{l}{k === 'ai' && jobs.length > 0 && <span className="ml-auto text-[11px] opacity-70">{jobs.length}</span>}{k === 'projects' && projects.length > 0 && <span className="ml-auto text-[11px] opacity-70">{projects.length}</span>}
+            </button>))}
+        </aside>
+
+        <main className="flex-1 min-w-0 overflow-y-auto scroll-thin">
+          <AnimatePresence mode="wait">
+            {job ? (
+              <motion.div key="job" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="p-4 sm:p-8">
+                <JobView job={job} onHand={() => newProject({ job: job.id })} onDelete={() => removeJob(job)} />
+              </motion.div>
+            ) : view === 'home' ? (
+              <motion.div key="home" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="p-4 sm:p-8 space-y-9 max-w-[1500px] mx-auto">
+                <div className="grid xl:grid-cols-[1fr_400px] gap-6">
+                  <ManualStart up={up} onPick={() => { pickFor.current = 'media'; pick.current?.click() }} onDrop={(f) => startWith(f)} />
+                  <section className="nle-panel !rounded-2xl p-6">
+                    <h2 className="text-[18px] font-semibold mb-4">Start a blank project</h2>
+                    <div className="grid grid-cols-2 gap-3">{SHAPES.map(([k, l, ic]) => (
+                      <button key={k} onClick={() => newProject({ aspect: k })}
+                        className="h-[108px] rounded-xl bg-[var(--nle-card)] border border-[var(--nle-line)] hover:border-[var(--nle-acc-hi)] hover:bg-[color:#22253a] transition flex flex-col items-center justify-center gap-1.5">
+                        <span className="text-[var(--nle-t2)]">{ic}</span><span className="text-[15px] font-semibold">{k}</span><span className="text-[12px] text-[var(--nle-t3)]">{l}</span>
+                      </button>))}</div>
+                  </section>
+                </div>
+                <section>
+                  <h2 className="text-[12px] font-semibold tracking-[.12em] text-[var(--nle-t3)] uppercase mb-3">Smart tools</h2>
+                  <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">{QUICK.map(([t, sub, note, ic, tab]) => (
+                    <button key={t} onClick={() => { pickFor.current = tab; pick.current?.click() }} disabled={!!up}
+                      className="text-left rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[color:#3a3f55] hover:bg-[color:#181b25] p-5 transition disabled:opacity-50">
+                      <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-lg grid place-items-center bg-[var(--nle-card)] border border-[var(--nle-line)] text-[var(--nle-t2)] shrink-0">{ic}</div>
+                        <div className="min-w-0"><div className="text-[15px] font-semibold">{t}</div><div className="text-[12px] text-[var(--nle-t3)]">{sub}</div></div>
+                      </div>
+                      <div className="text-[13px] text-[var(--nle-t2)] mt-3">{note}</div>
+                    </button>))}</div>
+                  <div className="text-[11px] text-[var(--nle-t3)] mt-2">Pick a video; it opens in the editor with Smart Tools ready.</div>
+                </section>
+                <Recent projects={projs} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob} />
+              </motion.div>
+            ) : (
+              <motion.div key={view} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="p-4 sm:p-8 max-w-[1500px] mx-auto">
+                <Recent only={view === 'ai' ? 'ai' : 'timeline'} projects={projs} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob}
+                  onNew={() => newProject({ aspect: '9:16' })} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </main>
+      </div>
+      {editing && <div data-editor><Editor pid={editing} startTab={startTab} onClose={() => { setEditing(''); loadProjects() }} /></div>}
     </motion.div>
   )
 }
 
-function Section({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
+function ManualStart({ up, onPick, onDrop }: { up: { name: string; pct: number } | null; onPick: () => void; onDrop: (f: File) => void }) {
+  const [drag, setDrag] = useState(false)
   return (
-    <section className="max-w-6xl mx-auto mt-10">
-      <div className="flex items-baseline gap-2 mb-3"><h2 className="text-sm font-semibold text-white">{title}</h2>{note && <span className="text-xs text-slate-500">{note}</span>}</div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">{children}</div>
+    <section className="rounded-2xl p-6 border border-[var(--nle-acc)]/60 bg-[var(--nle-panel)] shadow-[0_0_0_1px_rgba(79,70,229,.15),0_20px_60px_-20px_rgba(79,70,229,.35)]">
+      <h1 className="text-[26px] font-semibold tracking-tight">What should we make <span className="text-indigo-300">today?</span></h1>
+      <div className="mt-5">
+        {up ? <Working compact title={`Uploading ${up.name}`} step="Sending the video to the editor on this PC" pct={up.pct} /> : (
+          <button onClick={onPick}
+            onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
+            onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) onDrop(f) }}
+            className={`w-full rounded-xl border-2 border-dashed py-10 grid place-items-center transition ${drag ? 'border-indigo-400 bg-indigo-500/10' : 'border-[color:#30354a] hover:border-indigo-400/60 bg-[color:#111319]'}`}>
+            <UploadCloud size={30} className="text-[var(--nle-t2)]" />
+            <div className="text-[15px] mt-3">Drop a video here or <span className="text-sky-400">browse</span></div>
+            <div className="text-[12px] text-[var(--nle-t3)] mt-1">MP4, MOV, MKV, WebM up to 4 GB · opens in the timeline editor</div>
+          </button>)}
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3 mt-4">
+        <button onClick={onPick} disabled={!!up} className="h-12 rounded-xl bg-[var(--nle-acc)] hover:bg-[var(--nle-acc-hi)] text-white text-[14px] font-medium flex items-center justify-center gap-2 disabled:opacity-50">
+          <Scissors size={17} />Manual edit</button>
+        <button disabled title="Automatic editing is coming soon" className="h-12 rounded-xl bg-[var(--nle-card)] border border-[var(--nle-line)] text-[var(--nle-t3)] text-[14px] flex items-center justify-center gap-2 cursor-not-allowed">
+          <Sparkles size={17} />Auto edit<span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/5">Coming soon</span></button>
+      </div>
     </section>
   )
 }
 
-// ── the prompt box ───────────────────────────────────────────────────────────
-function Composer({ onStarted }: { onStarted: (j: VideoJob) => void }) {
-  const conn = useStore((s) => s.conn)
-  const [file, setFile] = useState<File | null>(null)
-  const [path, setPath] = useState('')
-  const [typing, setTyping] = useState(false)
-  const [wish, setWish] = useState('')
-  const [drag, setDrag] = useState(false)
-  const [up, setUp] = useState(-1)
-  const [ex, setEx] = useState(0)
-  const pick = useRef<HTMLInputElement>(null)
-  useEffect(() => { const h = setInterval(() => setEx((x) => (x + 1) % EXAMPLES.length), 3500); return () => clearInterval(h) }, [])
-  const ready = !!file || !!path.trim()
-
-  const start = async (p: string) => {
-    try { onStarted((await post('/api/video/edit', { path: p, request: wish.trim() })).job); setFile(null); setPath(''); setWish('') }
-    catch (e) { err(e) }
-  }
-  const go = async () => {
-    if (!ready || up >= 0) return
-    if (!file) return start(path.trim())
-    if (!conn) return
-    setUp(0)
-    try {  // XHR so the upload can show its progress
-      const res: any = await new Promise((ok, no) => {
-        const x = new XMLHttpRequest()
-        x.open('POST', conn.base + '/api/video/upload')
-        x.setRequestHeader('X-Token', conn.token); x.setRequestHeader('X-Session', getSession())
-        x.setRequestHeader('X-Filename', encodeURIComponent(file.name)); x.setRequestHeader('Content-Type', 'application/octet-stream')
-        x.upload.onprogress = (e) => e.lengthComputable && setUp((e.loaded / e.total) * 100)
-        x.onload = () => { try { const j = JSON.parse(x.responseText); x.status < 300 ? ok(j) : no(new Error(j.error || 'Upload failed')) } catch { no(new Error('Upload failed')) } }
-        x.onerror = () => no(new Error('Upload failed'))
-        x.send(file)
-      })
-      await start(res.path)
-    } catch (e) { err(e) } finally { setUp(-1) }
-  }
-
+function Recent({ projects, jobs, onOpenProject, onDeleteProject, onOpenJob, onDeleteJob, only, onNew }: {
+  projects: Proj[]; jobs: VideoJob[]; onOpenProject: (id: string) => void; onDeleteProject: (p: Proj) => void
+  onOpenJob: (id: string) => void; onDeleteJob: (j: VideoJob) => void; only?: 'timeline' | 'ai'; onNew?: () => void
+}) {
+  const [f, setF] = useState<'all' | 'timeline' | 'ai'>(only || 'all')
+  const [grid, setGrid] = useState(true)
+  useEffect(() => { if (only) setF(only) }, [only])
+  const items = [
+    ...(f !== 'ai' ? projects.map((p) => ({ k: 'p' + p.id, t: p.updated, el: <ProjectCard key={'p' + p.id} pr={p} list={!grid} onOpen={() => onOpenProject(p.id)} onDelete={() => onDeleteProject(p)} /> })) : []),
+    ...(f !== 'timeline' ? jobs.map((j) => ({ k: 'j' + j.id, t: j.finished || j.created, el: <JobCard key={'j' + j.id} j={j} list={!grid} onOpen={() => onOpenJob(j.id)} onDelete={() => onDeleteJob(j)} /> })) : []),
+  ].sort((a, b) => (b.t || 0) - (a.t || 0))
   return (
-    <div className="max-w-3xl mx-auto pt-6 sm:pt-12 text-center">
-      <motion.h1 initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="text-3xl sm:text-4xl font-semibold tracking-tight text-white">
-        What should we make <span className="bg-gradient-to-r from-cyan-300 to-violet-300 bg-clip-text text-transparent">today?</span>
-      </motion.h1>
-      <p className="text-sm text-slate-400 mt-2">Drop a video, say what you want in your own words. Then fine-tune it on the timeline.</p>
-
-      <div className={`mt-7 text-left rounded-2xl p-[1px] transition ${drag ? 'bg-gradient-to-r from-cyan-400 to-violet-400' : 'bg-white/10'}`}
-        onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
-        onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f && f.type.startsWith('video')) { setFile(f); setPath('') } else if (f) toast('Please drop a video file.', false) }}>
-        <div className="rounded-2xl bg-[#0a101c] shadow-2xl shadow-black/40">
-          {up >= 0 ? <div className="p-3"><Working compact title={`Uploading ${file?.name}`} step="Sending the video to the editor on this PC" pct={up} /></div> : <>
-            <div className="p-3 pb-0">
-              {file || path.trim() && !typing ? (
-                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white/[.04] ring-1 ring-white/10">
-                  <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-cyan-500/30 to-violet-500/30 grid place-items-center"><Film size={18} className="text-cyan-100" /></div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm text-white truncate">{file?.name || path}</div>
-                    <div className="text-[11px] text-slate-500">{file ? `${(file.size / 1048576).toFixed(1)} MB` : 'On this PC'}</div>
-                  </div>
-                  <button className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/5" onClick={() => { setFile(null); setPath('') }} title="Remove"><X size={15} /></button>
-                </div>
-              ) : typing ? (
-                <input autoFocus className="w-full h-11 px-3 rounded-xl bg-white/[.04] ring-1 ring-white/10 text-sm text-white outline-none focus:ring-cyan-400/50"
-                  placeholder="File name or full path on this PC, e.g. TOMA.mp4" value={path} onChange={(e) => setPath(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && setTyping(false)} onBlur={() => setTyping(false)} />
-              ) : (
-                <button onClick={() => pick.current?.click()}
-                  className="w-full group rounded-xl border border-dashed border-white/15 hover:border-cyan-400/50 hover:bg-cyan-400/[.03] py-6 grid place-items-center transition">
-                  <div className="w-11 h-11 rounded-full grid place-items-center bg-white/5 group-hover:bg-cyan-400/15 transition" style={{ animation: 'vs-float 3s ease-in-out infinite' }}>
-                    <UploadCloud size={20} className="text-slate-300 group-hover:text-cyan-200" /></div>
-                  <div className="text-sm text-slate-200 mt-2">Drop a video here or <span className="text-cyan-300">browse</span></div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">MP4, MOV, MKV, WebM · up to 4 GB</div>
-                </button>
-              )}
-              <input ref={pick} type="file" accept="video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setPath('') } e.target.value = '' }} />
-            </div>
-            <div className="relative">
-              <textarea rows={2} value={wish} onChange={(e) => setWish(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go() } }}
-                className="w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] text-white outline-none placeholder:text-transparent" />
-              {!wish && <div className="absolute left-4 top-3.5 text-[15px] text-slate-500 pointer-events-none">
-                <AnimatePresence mode="wait"><motion.span key={ex} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="inline-block">
-                  Describe the edit… “{EXAMPLES[ex]}”</motion.span></AnimatePresence>
-              </div>}
-            </div>
-            <div className="flex items-center gap-2 px-3 pb-3">
-              {!file && !path.trim() && <button className="text-xs text-slate-400 hover:text-white px-2 h-8 rounded-lg hover:bg-white/5" onClick={() => setTyping(true)}>Use a file on this PC</button>}
-              <div className="flex-1" />
-              <span className="hidden sm:inline text-[11px] text-slate-600">Enter to start</span>
-              <button onClick={go} disabled={!ready}
-                className="h-9 pl-4 pr-3 rounded-xl text-sm font-medium flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed bg-gradient-to-r from-cyan-400 to-violet-400 text-black hover:brightness-110 shadow-lg shadow-cyan-500/20">
-                Create edit<ArrowUp size={16} /></button>
-            </div>
-          </>}
+    <section>
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        <h2 className="text-[20px] font-semibold mr-2">{only === 'ai' ? 'AI edits' : only === 'timeline' ? 'All projects' : 'Recent projects'}</h2>
+        {!only && ([['all', 'All'], ['timeline', 'Timeline edits'], ['ai', 'AI edits']] as const).map(([k, l]) => (
+          <button key={k} onClick={() => setF(k)} className={`h-8 px-3.5 rounded-full text-[13px] border transition ${f === k ? 'bg-[var(--nle-acc)] border-transparent text-white' : 'border-[var(--nle-line)] text-[var(--nle-t2)] hover:text-white'}`}>{l}</button>))}
+        <div className="flex-1" />
+        {onNew && <button className="btn !h-8 text-[13px]" onClick={onNew}><Plus size={15} />New project</button>}
+        <div className="flex rounded-lg border border-[var(--nle-line)] p-0.5">
+          <button className="nle-icon" aria-pressed={grid} title="Grid" onClick={() => setGrid(true)}><LayoutGrid size={15} /></button>
+          <button className="nle-icon" aria-pressed={!grid} title="List" onClick={() => setGrid(false)}><List size={15} /></button>
         </div>
       </div>
-    </div>
+      {!items.length ? <div className="rounded-xl border border-dashed border-[var(--nle-line)] p-10 text-center text-[13px] text-[var(--nle-t3)]">
+        {f === 'ai' ? 'No AI edits yet.' : 'No projects yet. Drop a video above or start a blank project.'}</div>
+        : <div className={grid ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-5' : 'grid gap-2'}>{items.map((x) => x.el)}</div>}
+    </section>
   )
 }
 
 // ── cards ────────────────────────────────────────────────────────────────────
-function ProjectCard({ pr, onOpen, onDelete }: { pr: Proj; onOpen: () => void; onDelete: () => void }) {
-  return (
-    <div className="group relative">
-      <button onClick={onOpen} className="w-full text-left">
-        <div className="aspect-video rounded-xl overflow-hidden bg-[#0b1220] ring-1 ring-white/10 group-hover:ring-cyan-400/50 transition relative">
-          {pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-500" />
-            : <div className="w-full h-full grid place-items-center vs-grid"><Scissors size={20} className="text-slate-600" /></div>}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent" />
-          <span className="absolute bottom-2 right-2 text-[10px] text-white bg-black/60 rounded px-1.5 py-0.5 tabular-nums">{secs(pr.duration)}</span>
-        </div>
-        <div className="mt-2 text-sm text-white truncate">{pr.name}</div>
-        <div className="text-[11px] text-slate-500">{pr.clips || 0} {pr.clips === 1 ? 'clip' : 'clips'} · edited {ago(pr.updated)}</div>
+function ProjectCard({ pr, onOpen, onDelete, list }: { pr: Proj; onOpen: () => void; onDelete: () => void; list?: boolean }) {
+  const r = ratio(pr.w, pr.h)
+  const img = pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-500" loading="lazy" />
+    : <div className="w-full h-full grid place-items-center"><Scissors size={20} className="text-[var(--nle-t3)]" /></div>
+  const meta = `${pr.w && pr.h ? `${Math.min(pr.w, pr.h)}p` : ''}${pr.w ? ' · ' : ''}${pr.clips || 0} ${pr.clips === 1 ? 'clip' : 'clips'} · Edited ${ago(pr.updated)}`
+  if (list) return (
+    <div className="group flex items-center gap-3 p-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[color:#3a3f55]">
+      <button onClick={onOpen} className="flex items-center gap-3 flex-1 min-w-0 text-left">
+        <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0">{img}</div>
+        <div className="min-w-0"><div className="text-[14px] truncate">{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)]">{secs(pr.duration)} · {r} · {meta}</div></div>
       </button>
-      <button className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-slate-300 hover:text-rose-300 opacity-0 group-hover:opacity-100 transition" title="Delete project (your video files stay)" onClick={onDelete}><Trash2 size={13} /></button>
+      <button className="nle-icon hover:!text-rose-300" title="Delete project (your video files stay)" onClick={onDelete}><Trash2 size={15} /></button>
+    </div>)
+  return (
+    <div className="group relative rounded-xl overflow-hidden bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[color:#3a3f55] transition">
+      <button onClick={onOpen} className="w-full text-left">
+        <div className="aspect-video bg-black relative overflow-hidden">
+          {img}
+          <span className="absolute bottom-2 left-2 text-[11px] tc text-white bg-black/70 rounded px-1.5 py-0.5">{secs(pr.duration)}</span>
+          {r && <span className="absolute bottom-2 right-2 text-[11px] text-white bg-black/70 rounded px-1.5 py-0.5">{r}</span>}
+        </div>
+        <div className="p-3.5"><div className="text-[15px] font-medium truncate">{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{meta}</div></div>
+      </button>
+      <button className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/70 text-slate-300 hover:text-rose-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition" title="Delete project (your video files stay)" onClick={onDelete}><Trash2 size={13} /></button>
     </div>
   )
 }
 
-function JobCard({ j, onOpen, onDelete }: { j: VideoJob; onOpen: () => void; onDelete: () => void }) {
+function JobCard({ j, onOpen, onDelete, list }: { j: VideoJob; onOpen: () => void; onDelete: () => void; list?: boolean }) {
   const busy = j.status === 'running' || j.status === 'queued'
   const [broken, setBroken] = useState(false)
+  const sub = busy ? (j.status === 'queued' ? 'Waiting…' : clean(j.step) || 'Editing…') : `AI edit · ${j.request || ago(j.finished || j.created)}`
+  const pic = (
+    <>
+      {broken && <div className="absolute inset-0 grid place-items-center"><Film size={20} className="text-[var(--nle-t3)]" /></div>}
+      <video onError={() => setBroken(true)} src={videoUrl(j.id, j.status === 'done' ? 'file' : 'source', Math.round(j.finished || 0)) + '#t=1'} preload="metadata" muted playsInline
+        className={`w-full h-full object-cover transition duration-500 group-hover:scale-[1.03] ${busy ? 'blur-[2px] brightness-50' : ''}`} />
+      {busy && <><Scan /><div className="absolute inset-0 grid place-items-center"><Wave size={34} /></div></>}
+      {j.status === 'error' && <div className="absolute inset-0 bg-rose-950/50 grid place-items-center text-xs text-rose-200">Failed</div>}
+    </>
+  )
+  if (list) return (
+    <div className="group flex items-center gap-3 p-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[color:#3a3f55]">
+      <button onClick={onOpen} className="flex items-center gap-3 flex-1 min-w-0 text-left">
+        <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0 relative">{pic}</div>
+        <div className="min-w-0"><div className="text-[14px] truncate">{j.name}</div><div className="text-[12px] text-[var(--nle-t3)] truncate">{sub}</div></div>
+      </button>
+      {!busy && <button className="nle-icon hover:!text-rose-300" title="Delete this edit" onClick={onDelete}><Trash2 size={15} /></button>}
+    </div>)
   return (
-    <div className="group relative">
-    <button onClick={onOpen} className="w-full text-left">
-      <div className="aspect-video rounded-xl overflow-hidden bg-[#0b1220] ring-1 ring-white/10 group-hover:ring-cyan-400/50 transition relative">
-        {broken && <div className="absolute inset-0 grid place-items-center vs-grid"><Film size={20} className="text-slate-600" /></div>}
-        <video onError={() => setBroken(true)} src={videoUrl(j.id, j.status === 'done' ? 'file' : 'source', Math.round(j.finished || 0)) + '#t=1'} preload="metadata" muted playsInline
-          className={`w-full h-full object-cover transition duration-500 group-hover:scale-[1.03] ${busy ? 'blur-[2px] brightness-50' : ''}`} />
-        {busy && <><Scan /><div className="absolute inset-0 grid place-items-center"><Wave size={34} /></div></>}
-        {j.status === 'error' && <div className="absolute inset-0 bg-rose-950/50 grid place-items-center text-xs text-rose-200">Failed</div>}
-        {!busy && j.status === 'done' && <span className="absolute bottom-2 right-2 text-[10px] text-white bg-black/60 rounded px-1.5 py-0.5 tabular-nums">{secs(j.duration_out)}</span>}
-        {busy && <div className="absolute bottom-0 inset-x-0 h-1 bg-white/10"><div className="h-full bg-gradient-to-r from-cyan-400 to-violet-400 vs-bar transition-all" style={{ width: `${PCT(j.step) >= 0 ? PCT(j.step) : STEP(j.step) * 30}%` }} /></div>}
-      </div>
-      <div className="mt-2 text-sm text-white truncate">{j.name}{(j.version || 1) > 1 && <span className="text-slate-500"> · v{j.version}</span>}</div>
-      <div className="text-[11px] text-slate-500 truncate">{busy ? (j.status === 'queued' ? 'Waiting…' : clean(j.step) || 'Editing…') : j.request || ago(j.finished || j.created)}</div>
-    </button>
-    {!busy && <button className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-slate-300 hover:text-rose-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition" title="Delete this edit" onClick={onDelete}><Trash2 size={13} /></button>}
+    <div className="group relative rounded-xl overflow-hidden bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[color:#3a3f55] transition">
+      <button onClick={onOpen} className="w-full text-left">
+        <div className="aspect-video bg-black relative overflow-hidden">
+          {pic}
+          {!busy && j.status === 'done' && <span className="absolute bottom-2 left-2 text-[11px] tc text-white bg-black/70 rounded px-1.5 py-0.5">{secs(j.duration_out)}</span>}
+          <span className="absolute top-2 left-2 text-[10px] text-white bg-indigo-500/80 rounded px-1.5 py-0.5 flex items-center gap-1"><Wand2 size={10} />AI</span>
+          {busy && <div className="absolute bottom-0 inset-x-0 h-1 bg-white/10"><div className="h-full bg-indigo-400 vs-bar transition-all" style={{ width: `${PCT(j.step) >= 0 ? PCT(j.step) : STEP(j.step) * 30}%` }} /></div>}
+        </div>
+        <div className="p-3.5"><div className="text-[15px] font-medium truncate">{j.name}{(j.version || 1) > 1 && <span className="text-[var(--nle-t3)]"> · v{j.version}</span>}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{sub}</div></div>
+      </button>
+      {!busy && <button className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/70 text-slate-300 hover:text-rose-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition" title="Delete this edit" onClick={onDelete}><Trash2 size={13} /></button>}
     </div>
   )
 }
 
 // ── one edit ─────────────────────────────────────────────────────────────────
-function JobView({ job, onStarted, onHand, onDelete }: { job: VideoJob; onStarted: (j: VideoJob) => void; onHand: () => void; onDelete: () => void }) {
+function JobView({ job, onHand, onDelete }: { job: VideoJob; onHand: () => void; onDelete: () => void }) {
   const [view, setView] = useState<'after' | 'before' | 'both'>('after')
   const busy = job.status === 'running' || job.status === 'queued'
   return (
@@ -278,7 +326,6 @@ function JobView({ job, onStarted, onHand, onDelete }: { job: VideoJob; onStarte
             <div className="text-rose-200 font-medium">{job.status === 'cancelled' ? 'Stopped' : 'This edit did not finish'}</div>
             <div className="text-sm text-slate-400 mt-1 break-words">{job.error || 'It was stopped before the end.'}</div>
           </div>}
-      {(job.status === 'done' || job.status === 'error' || job.status === 'cancelled') && <Changes job={job} onStarted={onStarted} />}
     </div>
   )
 }
@@ -287,7 +334,7 @@ function Making({ job }: { job: VideoJob }) {
   const n = STEP(job.step || ''), pct = PCT(job.step || '')
   return (
     <div className="space-y-4">
-      <div className="relative aspect-video max-h-[52vh] mx-auto rounded-2xl overflow-hidden ring-1 ring-white/10 bg-black">
+      <div className="relative aspect-video max-h-[52vh] mx-auto rounded-2xl overflow-hidden ring-1 ring-[color:rgba(255,255,255,0.1)] bg-black">
         <video src={videoUrl(job.id, 'source')} autoPlay muted loop playsInline className="w-full h-full object-contain blur-[3px] brightness-[.45] scale-105" />
         <Scan label={job.status === 'queued' ? 'Waiting for the edit before this one' : clean(job.step) || 'Getting ready'} />
       </div>
@@ -314,7 +361,7 @@ function Seg({ v, set }: { v: string; set: (x: any) => void }) {
 
 function Player({ job, view }: { job: VideoJob; view: string }) {
   const v = Math.round(job.finished || 0)
-  const cls = `w-full rounded-2xl bg-black ring-1 ring-white/10 object-contain shadow-2xl shadow-black/50 ${view === 'both' ? 'max-h-[56vh]' : 'max-h-[60vh]'}`
+  const cls = `w-full rounded-2xl bg-black ring-1 ring-[color:rgba(255,255,255,0.1)] object-contain shadow-2xl shadow-black/50 ${view === 'both' ? 'max-h-[56vh]' : 'max-h-[60vh]'}`
   if (view === 'both') return (
     <div className="grid grid-cols-2 gap-3">
       <div><div className="text-xs text-slate-500 mb-1.5">Original</div><video className={cls} src={videoUrl(job.id, 'source', v)} controls /></div>
@@ -322,26 +369,4 @@ function Player({ job, view }: { job: VideoJob; view: string }) {
     </div>
   )
   return <motion.video key={view + job.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className={cls} controls autoPlay src={videoUrl(job.id, view === 'before' ? 'source' : 'file', v)} />
-}
-
-function Changes({ job, onStarted }: { job: VideoJob; onStarted: (j: VideoJob) => void }) {
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const send = async () => {
-    if (!text.trim()) return
-    setBusy(true)
-    try { onStarted((await post('/api/video/edit', { job: job.id, request: text.trim() })).job); setText('') }
-    catch (e) { err(e) } finally { setBusy(false) }
-  }
-  return (
-    <div className="rounded-2xl bg-white/10 p-[1px]">
-      <form className="rounded-2xl bg-[#0a101c] flex items-center gap-2 p-2 pl-4" onSubmit={(e) => { e.preventDefault(); send() }}>
-        {job.status !== 'done' && <RotateCcw size={15} className="text-slate-500 shrink-0" />}
-        <input className="flex-1 bg-transparent text-[15px] text-white outline-none placeholder:text-slate-500 h-10" value={text} onChange={(e) => setText(e.target.value)}
-          placeholder={job.status === 'done' ? 'Ask for a change… “no music, bigger captions, title: Dhaka trip”' : 'Try again with different words…'} />
-        <button disabled={busy || !text.trim()} className="h-9 w-9 rounded-xl grid place-items-center bg-gradient-to-r from-cyan-400 to-violet-400 text-black disabled:opacity-40">
-          {busy ? <Loader2 size={16} className="animate-spin" /> : <ArrowUp size={17} />}</button>
-      </form>
-    </div>
-  )
 }

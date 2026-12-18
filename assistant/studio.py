@@ -22,6 +22,7 @@ from pathlib import Path
 from .config import ROOT
 
 DATA = ROOT / "data" / "studio"
+DERIVED = DATA / "derived"  # reversed / stabilised copies and still frames
 KEYED = DATA / "keyed"  # green-screen versions of overlay videos, made once
 PROJECTS = DATA / "projects"
 RENDERS = DATA / "render"
@@ -49,6 +50,8 @@ ADJUST = {"exposure": (-2, 2), "contrast": (-1, 1), "highlights": (-1, 1), "shad
 DETAILS = {"vignette": (0, 1), "grain": (0, 1)}
 EFFECTS = {"blur": (0, 1), "pixelate": (0, 1), "bloom": (0, 3)}
 MOTIONS = ("none", "zoom-in", "zoom-out", "pan-left", "pan-right")
+BLENDS = ("normal", "multiply", "screen", "overlay")
+KF_PROPS = {"s": (0.1, 4), "x": (-1, 1), "y": (-1, 1), "r": (-360, 360), "op": (0, 1)}
 TRANS = ("none", "fade", "black", "white", "slide-left", "slide-up", "zoom", "wipe")
 OVERLAP = ("fade", "slide-left", "slide-up", "zoom", "wipe")  # these play both clips at once
 
@@ -222,7 +225,7 @@ def get(pid: str, uid: str, admin: bool) -> dict:
 
 def create(uid: str, name: str = "", aspect: str = "9:16", mids: list[str] | None = None, from_job: dict | None = None) -> dict:
     w, h = SIZES.get(aspect, SIZES["9:16"])
-    pr = {"id": secrets.token_hex(5), "owner": uid, "name": (name or "Untitled video").strip()[:60], "w": w, "h": h,
+    pr = {"id": secrets.token_hex(5), "owner": uid, "name": (name or "Untitled project").strip()[:60], "w": w, "h": h,
           "fps": 30, "bg": "#000000", "clips": [], "texts": [], "audio": [], "overlays": [], "created": time.time(),
           "updated": time.time(), "export": {}}
     if from_job:
@@ -328,13 +331,42 @@ def _num(v, lo, hi, d):
         return d
 
 
+def _tf(v) -> dict:
+    """Clip transform: scale, position (share of the frame), rotation, flips, opacity, blend, crop / mask, colour key."""
+    v = v if isinstance(v, dict) else {}
+    crop = v.get("crop") if isinstance(v.get("crop"), dict) else {}
+    return {"s": _num(v.get("s"), 0.1, 4, 1), "x": _num(v.get("x"), -1, 1, 0), "y": _num(v.get("y"), -1, 1, 0),
+            "r": _num(v.get("r"), -360, 360, 0), "fh": bool(v.get("fh")), "fv": bool(v.get("fv")), "op": _num(v.get("op"), 0, 1, 1),
+            "blend": v.get("blend") if v.get("blend") in BLENDS else "normal",
+            "crop": {k: _num(crop.get(k), 0, 0.45, 0) for k in "ltrb"}, "mask": "ellipse" if v.get("mask") == "ellipse" else "rect",
+            "key": v.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(v.get("key", ""))) else "",
+            "keyStrength": _num(v.get("keyStrength"), 0.02, 0.6, 0.15), "auto": bool(v.get("auto"))}
+
+
+def _kf(v, d: float) -> dict:
+    """Keyframes per property: [[time in the clip (s), value], ...] sorted by time."""
+    out = {}
+    if isinstance(v, dict):
+        for k, (lo, hi) in KF_PROPS.items():
+            pts = v.get(k)
+            if not isinstance(pts, list):
+                continue
+            ok = {}
+            for q in pts[:200]:
+                if isinstance(q, (list, tuple)) and len(q) == 2:
+                    ok[round(_num(q[0], 0, d, 0), 3)] = _num(q[1], lo, hi, lo)
+            if ok:
+                out[k] = [[t, ok[t]] for t in sorted(ok)]
+    return out
+
+
 def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
     """Store an edited project after checking every value."""
     with _lock:
         pr = get(pid, uid, admin)
         used = _used(pr)
         m = {k: v for k, v in media().items() if admin or v.get("owner") == uid or k in used}  # never another account's files
-        pr["name"] = str(body.get("name") or pr["name"]).strip()[:60] or "Untitled video"
+        pr["name"] = str(body.get("name") or pr["name"]).strip()[:60] or "Untitled project"
         if body.get("aspect") in SIZES:
             pr["w"], pr["h"] = SIZES[body["aspect"]]
         pr["bg"] = body.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(body.get("bg", ""))) else pr.get("bg", "#000000")
@@ -351,7 +383,9 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "fit": "contain" if c.get("fit") == "contain" else "cover", "look": _look(c.get("look")),
                           "motion": c.get("motion") if c.get("motion") in MOTIONS else "none", "bgblur": bool(c.get("bgblur")),
                           "trans": _trans(c.get("trans")), "fx": _num(c.get("fx"), 0, 1, 0.5), "fy": _num(c.get("fy"), 0, 1, 0.5),
-                          "denoise": bool(c.get("denoise")) and it["kind"] == "video" and bool(it.get("has_audio"))})
+                          "denoise": bool(c.get("denoise")) and it["kind"] == "video" and bool(it.get("has_audio")),
+                          "tf": _tf(c.get("tf")), "kf": _kf(c.get("kf"), (b - a) / _num(c.get("speed"), 0.25, 4, 1)),
+                          "orig": str(c.get("orig")) if str(c.get("orig", "")) in m else ""})
         for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
             tr = clips[i]["trans"]
             room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
@@ -455,6 +489,85 @@ def _keyed(src: Path, mid: str, color: str, strength: float, kind: str) -> Path:
     return out
 
 
+def _ff(args: list, out: Path, what: str) -> Path:
+    tmp = out.with_name(out.stem + ".part" + out.suffix)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", *args, str(tmp)], capture_output=True, text=True, creationflags=NO_WINDOW)
+    if r.returncode or not tmp.exists():
+        tmp.unlink(missing_ok=True)
+        raise Problem(f"Could not {what}: " + (r.stderr.strip()[-200:] or "ffmpeg failed"))
+    os.replace(tmp, out)
+    return out
+
+
+def derive(mid: str, op: str, at: float, uid: str, admin: bool) -> dict:
+    """Make a new media item from one the user owns: reversed or stabilised video, or a still frame.
+    Made once and kept; the original file is never changed."""
+    if not may_use(mid, uid, admin):
+        raise Problem("Media not found.")
+    it = media().get(mid)
+    if not it:
+        raise Problem("Media not found.")
+    src, stem = Path(it["path"]), Path(it["name"]).stem[:60]
+    folder = DERIVED / mid
+    folder.mkdir(parents=True, exist_ok=True)
+    enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
+    snd = ["-c:a", "aac", "-b:a", "192k"] if it.get("has_audio") else ["-an"]
+    if op == "freeze":
+        if it["kind"] == "image":
+            return {"id": mid, **it}
+        if it["kind"] != "video":
+            raise Problem("Pick a video clip.")
+        t = max(0.0, min(float(at), max(0.0, it["duration"] - 0.05)))
+        out = folder / f"{stem} frame {t:.2f}s.png"
+        if not out.exists():
+            _ff(["-ss", f"{t:.3f}", "-i", str(src), "-frames:v", "1"], out, "grab the frame")
+    elif op == "reverse":
+        if it["kind"] != "video":
+            raise Problem("Only videos can be reversed.")
+        out = folder / f"{stem} reversed.mp4"
+        if not out.exists():
+            # reverse in 4-second pieces so long clips do not fill the memory, then join them last-first
+            parts, k, dur = [], 0, it["duration"]
+            while k * 4 < dur:
+                pp = folder / f"rev{k:04d}.mp4"
+                _ff(["-ss", str(k * 4), "-t", "4", "-i", str(src), "-vf", "reverse",
+                     *(["-af", "areverse"] if it.get("has_audio") else []), *enc, *snd], pp, "reverse the video")
+                parts.append(pp)
+                k += 1
+            lst = folder / "rev.txt"
+            lst.write_text("".join(f"file '{p.name}'\n" for p in reversed(parts)), encoding="utf-8")
+            try:
+                _ff(["-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy"], out, "reverse the video")
+            finally:
+                for p in parts:
+                    p.unlink(missing_ok=True)
+                lst.unlink(missing_ok=True)
+    elif op == "stabilize":
+        if it["kind"] != "video":
+            raise Problem("Only videos can be stabilised.")
+        out = folder / f"{stem} stabilized.mp4"
+        if not out.exists():
+            _ff(["-i", str(src), "-vf", "deshake=rx=48:ry=48:edge=mirror,scale=trunc(iw/2)*2:trunc(ih/2)*2", *enc, *snd], out, "stabilise the video")
+    elif op == "cutout":
+        from . import cutout
+        if it["kind"] not in ("video", "image"):
+            raise Problem("Pick a video or picture clip.")
+        out = folder / f"{stem} cutout.{'png' if it['kind'] == 'image' else 'webm'}"
+        if not out.exists():
+            try:
+                if it["kind"] == "image":
+                    cutout.cut_image(src, out)
+                else:
+                    cutout.cut_video(src, out, float(it.get("duration") or 0), bool(it.get("has_audio")))
+            except Problem:
+                raise
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                raise Problem(str(e)[:300] or "Could not remove the background.")
+    else:
+        raise Problem("Unknown tool.")
+    return add_media(out, uid)
+
+
 def _clean(mid: str) -> Path:
     from . import studio_ai
     return studio_ai.clean(mid)
@@ -508,9 +621,13 @@ def composition(pr: dict, folder: Path) -> Path:
             if c.get("bgblur") and fit == "contain":
                 inner.append(f'<img id="v{i}b" class="clip media" src="{asset(c["media"])}" {timing} alt="" style="object-fit:cover"'
                              f' data-color-grading=\'{{"effects":{{"blur":0.85}}}}\'>')
-            inner.append(f'<img id="v{i}" class="clip media" src="{asset(c["media"])}" {timing} alt="" style="object-fit:{fit};{pos}"{grade(c.get("look"))}>')
+            key = (c.get("tf") or {}).get("key")
+            isrc = asset(c["media"], _keyed(Path(it["path"]), c["media"], key, c["tf"].get("keyStrength", 0.15), "image")) if key else asset(c["media"])
+            inner.append(f'<img id="v{i}" class="clip media" src="{isrc}" {timing} alt="" style="object-fit:{fit};{pos}"{grade(c.get("look"))}>')
         else:
-            src = asset(c["media"], _clean(c["media"])) if c.get("denoise") else asset(c["media"])
+            key = (c.get("tf") or {}).get("key")
+            src = (asset(c["media"], _keyed(Path(it["path"]), c["media"], key, c["tf"].get("keyStrength", 0.15), "video")) if key
+                   else asset(c["media"], _clean(c["media"])) if c.get("denoise") else asset(c["media"]))
             media_t = f'data-media-start="{c["in"]}" data-playback-rate="{c["speed"]}"'
             if c.get("bgblur") and fit == "contain":
                 inner.append(f'<video id="v{i}b" class="clip media" src="{src}" {timing} {media_t} muted playsinline style="object-fit:cover"'
@@ -518,7 +635,40 @@ def composition(pr: dict, folder: Path) -> Path:
             sound = 'data-has-audio="true"' if it["has_audio"] and c["volume"] > 0 else "muted"
             inner.append(f'<video id="v{i}" class="clip media" src="{src}" {timing} {media_t} data-volume="{c["volume"]}" {sound} '
                          f'playsinline style="object-fit:{fit};{pos}"{grade(c.get("look"))}></video>')
-        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}"><div class="mo" id="m{i}">{"".join(inner)}</div></div>')
+        tf = _tf(c.get("tf"))
+        cr = tf["crop"]
+        clip_path = (f'clip-path:ellipse({round(50 - (cr["l"] + cr["r"]) * 50, 2)}% {round(50 - (cr["t"] + cr["b"]) * 50, 2)}% at '
+                     f'{round(50 + (cr["l"] - cr["r"]) * 50, 2)}% {round(50 + (cr["t"] - cr["b"]) * 50, 2)}%);' if tf["mask"] == "ellipse"
+                     else f'clip-path:inset({cr["t"] * 100}% {cr["r"] * 100}% {cr["b"] * 100}% {cr["l"] * 100}%);' if any(cr.values()) else "")
+        kf = c.get("kf") or {}
+
+        def at(k, t, d0):
+            pts = kf.get(k)
+            if not pts:
+                return d0
+            if t <= pts[0][0]:
+                return pts[0][1]
+            for (t1, v1), (t2, v2) in zip(pts, pts[1:]):
+                if t <= t2:
+                    return v1 + (v2 - v1) * ((t - t1) / (t2 - t1) if t2 > t1 else 1)
+            return pts[-1][1]
+
+        def tfv(t):
+            sc = at("s", t, tf["s"])
+            return {"xPercent": round(at("x", t, tf["x"]) * 100, 3), "yPercent": round(at("y", t, tf["y"]) * 100, 3),
+                    "rotation": round(at("r", t, tf["r"]), 3), "scaleX": round(sc * (-1 if tf["fh"] else 1), 4),
+                    "scaleY": round(sc * (-1 if tf["fv"] else 1), 4), "opacity": round(at("op", t, tf["op"]), 4)}
+        v0 = tfv(0)
+        tf_css = (f'transform:translate({v0["xPercent"]}%,{v0["yPercent"]}%) rotate({v0["rotation"]}deg) scale({v0["scaleX"]},{v0["scaleY"]});'
+                  f'opacity:{v0["opacity"]};{clip_path}')
+        times = sorted({t for pts in kf.values() for t, _ in pts if 0 < t <= d})
+        prev = 0.0
+        for t in times:  # move between keyframes in straight lines
+            tl.append(f'tl.fromTo("#x{i}",{json.dumps(tfv(prev))},{{...{json.dumps(tfv(t))},duration:{round(t - prev, 4)},ease:"none"}},{round(t0 + prev, 4)});')
+            prev = t
+        blend = f';mix-blend-mode:{tf["blend"]}' if tf["blend"] != "normal" else ""
+        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}{blend}"><div class="mo" id="m{i}"><div class="tf" id="x{i}" style="{tf_css}">'
+                   f'{"".join(inner)}</div></div></div>')
         # slow camera move over the whole clip
         mo = c.get("motion", "none")
         if mo == "zoom-in":
@@ -617,7 +767,7 @@ def composition(pr: dict, folder: Path) -> Path:
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg"]}; }}
 #root {{ position: relative; width: 100%; height: 100%; overflow: hidden; background: {pr["bg"]}; }}
-.wr, .mo {{ position: absolute; inset: 0; }}
+.wr, .mo, .tf {{ position: absolute; inset: 0; }}
 .mo {{ transform-origin: 50% 40%; }}
 .media {{ position: absolute; inset: 0; width: 100%; height: 100%; }}
 .ov {{ position: absolute; transform: translate(-50%, -50%); }}

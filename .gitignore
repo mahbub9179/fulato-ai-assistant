@@ -29,3 +29,7 @@ app/android/app/build/
 app/android/build/
 app/android/local.properties
 app/android/app/src/main/assets/public/
+
+# editor audit screenshots show personal footage: keep them local
+docs/audit/*.jpg
+docs/audit/*.png

@@ -916,6 +916,29 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return {"media": studio.add_media(video.find_video(str(body.get("path", ""))), uid)}
         return await asyncio.to_thread(_sp, add)
 
+    @app.post("/api/video/studio/derive")
+    async def studio_derive(body: dict, request: Request):
+        """Reverse, stabilise or grab a still frame: a new media item."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio.derive(
+            str(body.get("media", "")), str(body.get("op", "")), float(body.get("at") or 0), uid, admin)})
+
+    @app.get("/api/video/studio/cutout")
+    async def studio_cutout_status():
+        """Is the on-device background-removal model downloaded?"""
+        from . import cutout
+        return await asyncio.to_thread(cutout.status)
+
+    @app.post("/api/video/studio/cutout/install")
+    async def studio_cutout_install(request: Request):
+        """Download the background-removal model (pinned, SHA-256 checked). Admins only."""
+        from . import cutout
+        try:
+            need_admin(request)
+            return await asyncio.to_thread(cutout.start_install)
+        except Exception as e:
+            return wsfail(e)
+
     @app.post("/api/video/studio/upload")
     async def studio_upload(request: Request):
         from urllib.parse import unquote
