@@ -122,7 +122,7 @@ function DesktopWindowControls() {
 }
 
 export default function App() {
-  const { conn, needPair, connected, needSignin, user, studio, set } = useStore()
+  const { conn, needPair, connected, needSignin, user, studio, about, set } = useStore()
   const canVideo = useStore((s) => videoOn(s.site, s.user))
   useEffect(() => { if (!canVideo && studio) set({ studio: false }) }, [canVideo, studio])
   const brand = useStore((s) => s.site.brand)
@@ -131,6 +131,10 @@ export default function App() {
   const [admin, setAdmin] = useState(false)
   const [menu, setMenu] = useState(false)
   const [wizard, setWizard] = useState(() => !isSetupWizardDone())
+  const wsOpen = useWs((s) => Boolean(s.open))
+  const apOpen = useAutopilot((s) => s.open)
+  const trOpen = useTranslate((s) => s.open)
+  const overlayOpen = Boolean(wizard || panel || admin || apps || menu || studio || about || wsOpen || apOpen || trOpen)
   const wide = useMedia('(min-width: 768px)')
 
   useEffect(() => {
@@ -141,12 +145,32 @@ export default function App() {
 
   // Native Android hardware/gesture Back button: close active modal/settings/drawer/workspace
   // consistently with X buttons; only exit from Home on double-press confirmation.
-  const navRef = useRef({ wizard, panel, admin, apps, menu, lastHomeBackMs: 0 })
+  const navRef = useRef({ wizard, panel, admin, apps, menu, overlayOpen, lastHomeBackMs: 0 })
   navRef.current.wizard = wizard
   navRef.current.panel = panel
   navRef.current.admin = admin
   navRef.current.apps = apps
   navRef.current.menu = menu
+  navRef.current.overlayOpen = overlayOpen
+
+  const pushedHistoryRef = useRef(false)
+  const skipNextPopRef = useRef(false)
+
+  useEffect(() => {
+    if (isNative) return
+    if (overlayOpen && !pushedHistoryRef.current) {
+      if (window.history.state?.fulatoOverlay !== 1) {
+        window.history.pushState({ fulatoOverlay: 1 }, '', window.location.href)
+      }
+      pushedHistoryRef.current = true
+    } else if (!overlayOpen && pushedHistoryRef.current) {
+      pushedHistoryRef.current = false
+      if (window.history.state?.fulatoOverlay === 1) {
+        skipNextPopRef.current = true
+        window.history.back()
+      }
+    }
+  }, [overlayOpen])
 
   useEffect(() => {
     const handleBack = (): boolean => {
@@ -175,7 +199,9 @@ export default function App() {
       if (ws.open) { ws.set({ open: null }); return true }
       if (ap.open) { useAutopilot.setState({ open: false }); return true }
 
-      // 4. Home screen: require second press within 2 seconds to avoid accidental exit
+      if (!isNative) return false
+
+      // 4. Android Home screen: require second press within 2 seconds to avoid accidental exit
       const now = Date.now()
       if (now - cur.lastHomeBackMs > 2000) {
         cur.lastHomeBackMs = now
@@ -187,7 +213,22 @@ export default function App() {
     }
 
     ;(window as any).__fulatoHandleBack = handleBack
-    const onPopState = () => { handleBack() }
+    const onPopState = () => {
+      if (skipNextPopRef.current) {
+        skipNextPopRef.current = false
+        return
+      }
+      pushedHistoryRef.current = false
+      const handled = handleBack()
+      if (!isNative && handled) {
+        window.setTimeout(() => {
+          if (navRef.current.overlayOpen && !pushedHistoryRef.current) {
+            window.history.pushState({ fulatoOverlay: 1 }, '', window.location.href)
+            pushedHistoryRef.current = true
+          }
+        }, 0)
+      }
+    }
     window.addEventListener('popstate', onPopState)
     return () => {
       delete (window as any).__fulatoHandleBack

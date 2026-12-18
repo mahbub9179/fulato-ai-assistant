@@ -21,18 +21,18 @@ type AnyCompat = CompatibilityState | 'Requires More VRAM' | 'Ollama Required'
 
 function CompatBadge({ status, label }: { status: AnyCompat; label?: string }) {
   const styles: Record<AnyCompat, string> = {
-    Recommended: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/35',
-    Compatible: 'bg-sky-500/15 text-sky-300 ring-sky-400/35',
-    'Limited Performance': 'bg-amber-500/15 text-amber-200 ring-amber-400/35',
-    'Not Recommended': 'bg-orange-500/15 text-orange-200 ring-orange-400/35',
-    Unsupported: 'bg-rose-500/15 text-rose-300 ring-rose-400/35',
-    'Requires More Storage': 'bg-rose-500/15 text-rose-300 ring-rose-400/35',
-    'Requires More RAM': 'bg-rose-500/15 text-rose-300 ring-rose-400/35',
-    'Requires More VRAM': 'bg-rose-500/15 text-rose-300 ring-rose-400/35',
-    'Ollama Required': 'bg-amber-500/15 text-amber-200 ring-amber-400/35',
+    Recommended: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35',
+    Compatible: 'bg-sky-500/15 text-sky-300 ring-sky-500/35',
+    'Limited Performance': 'bg-amber-500/15 text-amber-300 ring-amber-500/35',
+    'Not Recommended': 'bg-amber-500/15 text-amber-300 ring-amber-500/35',
+    Unsupported: 'bg-rose-500/15 text-rose-300 ring-rose-500/35',
+    'Requires More Storage': 'bg-rose-500/15 text-rose-300 ring-rose-500/35',
+    'Requires More RAM': 'bg-rose-500/15 text-rose-300 ring-rose-500/35',
+    'Requires More VRAM': 'bg-rose-500/15 text-rose-300 ring-rose-500/35',
+    'Ollama Required': 'bg-amber-500/15 text-amber-300 ring-amber-500/35',
   }
   return (
-    <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ring-1 whitespace-nowrap shrink-0 ${styles[status] || styles.Compatible}`}>
+    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ring-1 whitespace-nowrap shrink-0 ${styles[status] || styles.Compatible}`}>
       {label || status}
     </span>
   )
@@ -51,22 +51,22 @@ type ModelState =
   | 'Incompatible'
 
 const STATE_TONE: Record<ModelState, string> = {
-  'Not downloaded': 'text-slate-400',
+  'Not downloaded': 'text-[var(--text-3)]',
   Downloading: 'text-sky-300',
   Verifying: 'text-sky-300',
   Paused: 'text-amber-300',
-  Downloaded: 'text-slate-200',
+  Downloaded: 'text-[var(--text-2)]',
   Loading: 'text-sky-300',
   Active: 'text-emerald-300',
-  Unloaded: 'text-slate-200',
+  Unloaded: 'text-[var(--text-2)]',
   Failed: 'text-rose-300',
   Incompatible: 'text-rose-300',
 }
 
 const Fact = ({ label, children }: { label: string; children: any }) => (
   <div className="min-w-0">
-    <dt className="text-[11.5px] text-slate-400 leading-tight">{label}</dt>
-    <dd className="text-[13px] text-white font-medium leading-snug break-words">{children}</dd>
+    <dt className="text-[11.5px] text-[var(--text-3)] leading-tight">{label}</dt>
+    <dd className="text-[13px] text-[var(--text-1)] font-semibold leading-snug break-words">{children}</dd>
   </div>
 )
 
@@ -245,7 +245,7 @@ function PcModelsView({ say }: { say: (t: string) => void }) {
 
   if (loading) {
     return (
-      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-4 flex items-center gap-2 text-xs text-slate-400">
+      <div className="stg-card p-4 flex items-center gap-2 text-xs text-[var(--text-3)]">
         <Loader2 size={14} className="animate-spin" />Inspecting PC GPU, RAM, storage &amp; Ollama runtime…
       </div>
     )
@@ -253,9 +253,9 @@ function PcModelsView({ say }: { say: (t: string) => void }) {
 
   if (err || !data) {
     return (
-      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-4 space-y-2">
-        <div className="text-[13.5px] font-semibold text-white">Desktop Engine Required</div>
-        <p className="text-[12.5px] text-slate-400 leading-relaxed">
+      <div className="stg-card p-4 space-y-2">
+        <div className="text-[13.5px] font-semibold text-[var(--text-1)]">Desktop Engine Required</div>
+        <p className="text-[12.5px] text-[var(--text-3)] leading-relaxed">
           {err || 'Connect to your FULATO PC engine to manage local Ollama models and inspect GPU/CPU compatibility.'}
         </p>
       </div>
@@ -275,54 +275,54 @@ function PcModelsView({ say }: { say: (t: string) => void }) {
 
   return (
     <div className="space-y-3.5 pb-6">
-      <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/25 px-3 py-2 text-[12px] text-emerald-200 flex items-center gap-2">
+      <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2.5 text-[12px] text-emerald-300 flex items-center gap-2">
         <WifiOff size={14} className="shrink-0" />
         <span>Once downloaded and activated, this model runs locally on your device. No AI API key or cloud inference is required.</span>
       </div>
 
       {/* Hardware & Runtime */}
-      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2">
+      <div className="stg-card p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-[14px] font-semibold text-white flex items-center gap-2">
-            <Monitor size={15} className="text-[#5b9dff]" />PC Hardware &amp; Compatibility
+          <span className="text-[14px] font-semibold text-[var(--text-1)] flex items-center gap-2">
+            <Monitor size={15} className="text-[#3b82f6]" />PC Hardware &amp; Compatibility
           </span>
-          <button type="button" data-hit onClick={refresh} className="w-7 h-7 grid place-items-center text-slate-400 hover:text-white rounded-md" aria-label="Refresh hardware">
+          <button type="button" data-hit onClick={refresh} className="w-7 h-7 grid place-items-center text-[var(--text-3)] hover:text-[var(--text-1)] rounded-md" aria-label="Refresh hardware">
             <RefreshCw size={14} />
           </button>
         </div>
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
           <Fact label="Processor / GPU">{hw.gpu_name}</Fact>
           <Fact label="Acceleration">{hw.acceleration || (hw.cuda ? 'CUDA GPU' : 'CPU')}{hw.vram_total_gb > 0 ? ` · ${hw.vram_total_gb} GB VRAM` : ''}</Fact>
           <Fact label="System RAM">{hw.ram_total_gb} GB ({hw.ram_free_gb} GB free)</Fact>
           <Fact label="Free storage">{hw.disk_free_gb} GB · Ollama {hw.ollama_online ? 'Online' : 'Offline'}</Fact>
         </dl>
         {!hw.ollama_online && (
-          <div className="rounded-lg bg-amber-500/10 border border-amber-400/30 px-2.5 py-1.5 text-[12px] text-amber-200">
+          <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-2.5 py-1.5 text-[12px] text-amber-300">
             Ollama is not reachable on localhost:11434. Install/start Ollama to pull and run PC local models.
           </div>
         )}
       </div>
 
       {/* Filters */}
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[14px] font-semibold text-white">PC Model Catalog</span>
-          <label className="flex items-center gap-1.5 min-h-8 text-[12px] text-slate-400 cursor-pointer">
-            <input type="checkbox" checked={compatibleOnly} onChange={(e) => setCompatibleOnly(e.target.checked)} />
+          <span className="text-[14px] font-semibold text-[var(--text-1)]">PC Model Catalog</span>
+          <label className="flex items-center gap-1.5 min-h-8 text-[12px] text-[var(--text-2)] cursor-pointer">
+            <input type="checkbox" className="accent-[#2563eb]" checked={compatibleOnly} onChange={(e) => setCompatibleOnly(e.target.checked)} />
             Compatible only
           </label>
         </div>
         <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-0.5 pb-0.5" role="group" aria-label="PC model size">
           {([['all', 'All'], ['lightweight', 'Lightweight'], ['standard', 'Standard'], ['advanced', 'Advanced']] as const).map(([id, label]) => (
             <button key={id} type="button" data-hit aria-pressed={tier === id} onClick={() => setTier(id)}
-              className={`h-8 px-3 rounded-full text-[12.5px] font-medium whitespace-nowrap border transition ${
-                tier === id ? 'border-[#2563eb] bg-[#2563eb]/15 text-white' : 'border-white/10 bg-white/[0.03] text-slate-400'
+              className={`h-8 px-3.5 rounded-full text-[12.5px] font-medium whitespace-nowrap border transition ${
+                tier === id ? 'border-[#2563eb] bg-[#2563eb] !text-white shadow-sm' : 'border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)]'
               }`}>{label}</button>
           ))}
         </div>
 
-        <div className="space-y-2">
-          {!visible.length && <p className="text-[13px] text-slate-400 py-2">No models match this filter. Uncheck “Compatible only” to inspect larger models.</p>}
+        <div className="space-y-2.5">
+          {!visible.length && <p className="text-[13px] text-[var(--text-3)] py-2">No models match this filter. Uncheck “Compatible only” to inspect larger models.</p>}
           {visible.map((m) => {
             const pullingThis = pull.running && pull.model_id === m.ollama_tag
             const compat = m.compatibility
@@ -334,20 +334,20 @@ function PcModelsView({ say }: { say: (t: string) => void }) {
               : 'Not downloaded'
 
             return (
-              <div key={m.id} className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-1.5">
+              <div key={m.id} className="stg-card p-3.5 space-y-2">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="text-[14px] leading-snug font-semibold text-white min-w-0 break-words">
+                  <div className="text-[14px] leading-snug font-semibold text-[var(--text-1)] min-w-0 break-words">
                     {m.name}
                     {m.recommended_for_device && (
-                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#2563eb]/20 text-sky-300 text-[10.5px] font-medium align-middle">Best for this PC</span>
+                      <span className="ml-2 px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 text-[10.5px] font-medium align-middle">Best for this PC</span>
                     )}
                   </div>
                   <CompatBadge status={compat.status} />
                 </div>
-                <div className="text-[12px] text-slate-400 leading-snug">
+                <div className="text-[12px] text-[var(--text-3)] leading-snug">
                   {m.publisher} · {m.parameters} · {m.architecture} · {m.quantization} · {m.license}
                 </div>
-                <div className="text-[12px] text-slate-300 leading-snug">
+                <div className="text-[12px] text-[var(--text-2)] leading-snug">
                   {m.installed_size_gb || m.download_size_gb} GB · ~{m.estimated_ram_gb} GB RAM
                   {m.min_vram_gb > 0 ? ` · ${m.recommended_vram_gb} GB rec. VRAM` : ' · Runs on CPU or GPU'} · {m.runtime}
                 </div>
@@ -362,7 +362,7 @@ function PcModelsView({ say }: { say: (t: string) => void }) {
                       <span>{pull.status} · {pull.percent}%</span>
                       {pull.total_bytes > 0 && <span>{formatBytes(pull.completed_bytes)} / {formatBytes(pull.total_bytes)}</span>}
                     </div>
-                    <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-slate-500/20 overflow-hidden">
                       <div className="h-full bg-[#2563eb] transition-all duration-300" style={{ width: `${pull.percent}%` }} />
                     </div>
                   </div>
@@ -372,19 +372,19 @@ function PcModelsView({ say }: { say: (t: string) => void }) {
                   <div className="text-[11.5px] text-rose-300">{pull.error}</div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   {m.installed ? (
                     <>
                       <button type="button" disabled={!!busyId || m.active || !isAdmin} onClick={() => activate(m)}
-                        className={`btn !h-8 !px-2.5 text-xs ${m.active ? '' : 'btn-primary'}`}>
+                        className={`btn !h-8 !px-3 text-xs ${m.active ? '' : 'btn-primary'}`}>
                         {busyId === m.id ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} />}
                         {m.active ? 'Active' : 'Activate'}
                       </button>
                       {m.loaded_in_vram && isAdmin && (
-                        <button type="button" disabled={!!busyId} onClick={() => unload(m)} className="btn !h-8 !px-2 text-xs">Unload</button>
+                        <button type="button" disabled={!!busyId} onClick={() => unload(m)} className="btn !h-8 !px-2.5 text-xs">Unload</button>
                       )}
                       {isAdmin && !m.active && (
-                        <button type="button" disabled={!!busyId} onClick={() => remove(m)} className="btn !h-8 !px-2 text-xs text-rose-300">
+                        <button type="button" disabled={!!busyId} onClick={() => remove(m)} className="btn !h-8 !px-2.5 text-xs text-rose-300">
                           <Trash2 size={12} />Delete
                         </button>
                       )}
@@ -402,13 +402,13 @@ function PcModelsView({ say }: { say: (t: string) => void }) {
                     </button>
                   )}
                   <button type="button" aria-expanded={detailId === m.id} onClick={() => setDetailId(detailId === m.id ? null : m.id)}
-                    className="btn !h-8 !px-2 text-xs ml-auto">
+                    className="btn !h-8 !px-2.5 text-xs ml-auto">
                     <Info size={12} />Details
                   </button>
                 </div>
 
                 {detailId === m.id && (
-                  <div className="rounded-lg bg-black/30 border border-white/[.07] p-2.5 text-[12px] leading-snug text-slate-300 space-y-1 break-words">
+                  <div className="rounded-lg bg-[var(--surface-2)] border border-[var(--border-1)] p-2.5 text-[12px] leading-snug text-[var(--text-2)] space-y-1 break-words">
                     <div><strong>Context:</strong> {m.context_length.toLocaleString()} default ({m.max_context_length.toLocaleString()} max)</div>
                     <div><strong>Modalities:</strong> {m.modalities.join(', ')}</div>
                     <div><strong>Languages:</strong> {m.languages}</div>
@@ -421,7 +421,7 @@ function PcModelsView({ say }: { say: (t: string) => void }) {
                       </a>
                     </div>
                     {m.benchmark && (
-                      <div className="pt-1 border-t border-white/10 text-emerald-200">
+                      <div className="pt-1 border-t border-[var(--border-1)] text-emerald-300">
                         <strong>Measured Local Benchmark:</strong>{' '}
                         {m.benchmark.tokens_per_sec?.toFixed(1)} tok/s · TTFT {m.benchmark.ttft_s?.toFixed(2)}s ·
                         Load {m.benchmark.load_time_s?.toFixed(2)}s
@@ -429,7 +429,7 @@ function PcModelsView({ say }: { say: (t: string) => void }) {
                         {typeof m.benchmark.passed_prompts === 'number' ? ` · ${m.benchmark.passed_prompts}/${m.benchmark.total_prompts} prompts` : ''}
                       </div>
                     )}
-                    <div className="text-slate-400">{m.notes}</div>
+                    <div className="text-[var(--text-3)]">{m.notes}</div>
                   </div>
                 )}
               </div>
@@ -517,28 +517,28 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
   if (!isNative) {
     return (
       <div className="space-y-3">
-        <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-1.5">
-          <div className="flex items-center gap-2 text-white font-semibold text-[14px]">
-            <Smartphone size={16} className="text-[#5b9dff]" />
+        <div className="stg-card p-3.5 space-y-1.5">
+          <div className="flex items-center gap-2 text-[var(--text-1)] font-semibold text-[14px]">
+            <Smartphone size={16} className="text-[#3b82f6]" />
             <span>Android On-Device Catalog (Google LiteRT-LM)</span>
           </div>
-          <p className="text-[12.5px] text-slate-400 leading-relaxed">
+          <p className="text-[12.5px] text-[var(--text-3)] leading-relaxed">
             Open FULATO on any ARM64 Android phone (4 GB+ RAM) to download and run these verified offline models directly on the device without cloud APIs.
           </p>
         </div>
         {LOCAL_MODEL_REGISTRY.map((m) => (
-          <div key={m.id} className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-1">
+          <div key={m.id} className="stg-card p-3.5 space-y-1">
             <div className="flex items-start justify-between gap-2">
-              <div className="text-[13.5px] font-semibold text-white">{m.name}</div>
+              <div className="text-[13.5px] font-semibold text-[var(--text-1)]">{m.name}</div>
               {m.badges?.[0] && <CompatBadge status="Compatible" label={m.badges[0]} />}
             </div>
-            <div className="text-[12px] text-slate-400">
+            <div className="text-[12px] text-[var(--text-3)]">
               {m.developer} · {m.parameters} · {m.quantization} · {m.license}
             </div>
-            <div className="text-[12px] text-slate-300">
+            <div className="text-[12px] text-[var(--text-2)]">
               {m.downloadSizeMb} MB · {m.minRamGb} GB+ RAM ({m.recommendedRamGb} GB rec.) · {m.minStorageGb} GB+ free storage · {m.runtime}
             </div>
-            <div className="text-[11.5px] text-slate-400">{m.notes}</div>
+            <div className="text-[11.5px] text-[var(--text-3)]">{m.notes}</div>
           </div>
         ))}
       </div>
@@ -685,17 +685,17 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
       )}
 
       {/* 1. Offline AI Status */}
-      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2">
+      <div className="stg-card p-3.5 space-y-2">
         <div className="flex items-center gap-2">
-          <WifiOff size={15} className={offlineMode ? 'text-emerald-300 shrink-0' : 'text-slate-400 shrink-0'} />
+          <WifiOff size={15} className={offlineMode ? 'text-emerald-300 shrink-0' : 'text-[var(--text-3)] shrink-0'} />
           <div className="min-w-0 flex-1">
-            <div className="text-[14px] font-semibold text-white leading-tight">Offline AI Mode</div>
-            <div className="text-[12px] text-slate-400 leading-snug">
+            <div className="text-[14px] font-semibold text-[var(--text-1)] leading-tight">Offline AI Mode</div>
+            <div className="text-[12px] text-[var(--text-3)] leading-snug">
               Once downloaded and activated, this model runs locally on your device. No AI API key or cloud inference is required.
             </div>
           </div>
           <button type="button" role="switch" aria-checked={offlineMode} aria-label="Offline AI Mode" data-hit onClick={toggleOffline}
-            className={`shrink-0 h-6 w-11 rounded-full relative transition-colors duration-150 ${offlineMode ? 'bg-[#3b82f6]' : 'bg-white/[0.12]'}`}>
+            className={`shrink-0 h-6 w-11 rounded-full relative transition-colors duration-150 ${offlineMode ? 'bg-[#2563eb]' : 'bg-slate-500/35'}`}>
             <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-150 ${offlineMode ? 'left-[22px]' : 'left-0.5'}`} />
           </button>
         </div>
@@ -703,14 +703,14 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
           <Fact label="Active model">{LOCAL_MODEL_REGISTRY.find((m) => loadedFile && m.filename === loadedFile)?.name || loadedFile || 'None loaded'}</Fact>
           <Fact label="Runtime">Google LiteRT-LM</Fact>
         </dl>
-        {!loadedFile && <p className="text-[12px] text-slate-400 leading-snug">{downloaded.length ? 'Tap Load & Activate on a model below to chat offline.' : 'Download a model below, then tap Load & Activate to chat offline.'}</p>}
+        {!loadedFile && <p className="text-[12px] text-[var(--text-3)] leading-snug">{downloaded.length ? 'Tap Load & Activate on a model below to chat offline.' : 'Download a model below, then tap Load & Activate to chat offline.'}</p>}
       </div>
 
       {/* 2. Device Compatibility & Storage */}
-      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-2">
+      <div className="stg-card p-3.5 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[14px] font-semibold text-white flex items-center gap-2"><Cpu size={15} className="text-[#5b9dff]" />Device Compatibility</span>
-          <button type="button" data-hit onClick={refresh} className="w-7 h-7 grid place-items-center text-slate-400 hover:text-white rounded-md" aria-label="Refresh hardware info" title="Refresh hardware info">
+          <span className="text-[14px] font-semibold text-[var(--text-1)] flex items-center gap-2"><Cpu size={15} className="text-[#3b82f6]" />Device Compatibility</span>
+          <button type="button" data-hit onClick={refresh} className="w-7 h-7 grid place-items-center text-[var(--text-3)] hover:text-[var(--text-1)] rounded-md" aria-label="Refresh hardware info" title="Refresh hardware info">
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
@@ -722,36 +722,36 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
               <Fact label="CPU">{device.primaryAbi}, {device.cpuCores} cores</Fact>
               <Fact label="Used by models">{formatBytes(usedBytes)}</Fact>
             </dl>
-            <p className="text-[12px] text-slate-400 leading-snug">Works on any ARM64 phone with 4 GB+ RAM (6–8 GB+ RAM &amp; 12–16 GB+ free storage recommended for larger models).</p>
+            <p className="text-[12px] text-[var(--text-3)] leading-snug">Works on any ARM64 phone with 4 GB+ RAM (6–8 GB+ RAM &amp; 12–16 GB+ free storage recommended for larger models).</p>
             {eligibility && !eligibility.eligible ? (
-              <div className="rounded-lg bg-rose-500/10 border border-rose-400/30 px-2.5 py-1.5 text-[12px] text-rose-200 space-y-1">
+              <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-2.5 py-1.5 text-[12px] text-rose-300 space-y-1">
                 {eligibility.reasons.map((r) => (
                   <div key={r} className="flex items-start gap-1.5"><AlertTriangle size={13} className="shrink-0 mt-0.5" /><span>{r}</span></div>
                 ))}
               </div>
             ) : (
-              <div className="rounded-lg bg-emerald-500/10 border border-emerald-400/25 px-2.5 py-1.5 text-[12px] text-emerald-200 flex items-center gap-1.5">
+              <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5 text-[12px] text-emerald-300 flex items-center gap-1.5">
                 <CheckCircle2 size={13} className="shrink-0" />
                 <span className="truncate">Eligible · {device.deviceModel.trim()} (Android {device.androidRelease})</span>
               </div>
             )}
           </>
         ) : (
-          <div className="flex items-center gap-2 text-xs text-slate-400"><Loader2 size={13} className="animate-spin" />Inspecting device hardware…</div>
+          <div className="flex items-center gap-2 text-xs text-[var(--text-3)]"><Loader2 size={13} className="animate-spin" />Inspecting device hardware…</div>
         )}
       </div>
 
       {/* Gated Hugging Face Token Prompt (in memory only) */}
       {tokenPromptFor && (
-        <div className="rounded-xl bg-[#11192b] border border-sky-400/35 p-3 space-y-2.5">
+        <div className="stg-card border-sky-500/35 p-3.5 space-y-2.5">
           <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-white">
-              <KeyRound size={15} className="text-[#5b9dff]" />
+            <div className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[var(--text-1)]">
+              <KeyRound size={15} className="text-[#3b82f6]" />
               <span>Authorize {tokenPromptFor.name}</span>
             </div>
-            <button type="button" onClick={() => { setTokenPromptFor(null); setHfToken('') }} className="text-slate-400 hover:text-white"><X size={15} /></button>
+            <button type="button" onClick={() => { setTokenPromptFor(null); setHfToken('') }} className="text-[var(--text-3)] hover:text-[var(--text-1)]"><X size={15} /></button>
           </div>
-          <p className="text-[12px] text-slate-300 leading-snug">
+          <p className="text-[12px] text-[var(--text-2)] leading-snug">
             Google’s Gemma 3n repository requires accepting the{' '}
             <a href={tokenPromptFor.repoUrl} target="_blank" rel="noreferrer" className="text-sky-300 underline">
               Gemma Terms of Use
@@ -778,13 +778,13 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
       {/* 3. Model Store Controls */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[14px] font-semibold text-white">Model Store <span className="text-[11.5px] font-normal text-slate-500">v{REGISTRY_VERSION}</span></span>
+          <span className="text-[14px] font-semibold text-[var(--text-1)]">Model Store <span className="text-[11.5px] font-normal text-[var(--text-3)]">v{REGISTRY_VERSION}</span></span>
           <div className="flex items-center gap-3">
-            <label className="flex items-center gap-1.5 min-h-8 text-[12px] text-slate-400 cursor-pointer">
-              <input type="checkbox" checked={compatibleOnly} onChange={(e) => setCompatibleOnly(e.target.checked)} />Compatible only
+            <label className="flex items-center gap-1.5 min-h-8 text-[12px] text-[var(--text-2)] cursor-pointer">
+              <input type="checkbox" className="accent-[#2563eb]" checked={compatibleOnly} onChange={(e) => setCompatibleOnly(e.target.checked)} />Compatible only
             </label>
-            <label className="flex items-center gap-1.5 min-h-8 text-[12px] text-slate-400 cursor-pointer">
-              <input type="checkbox" checked={wifiOnly} onChange={(e) => setWifiOnly(e.target.checked)} />Wi-Fi preferred
+            <label className="flex items-center gap-1.5 min-h-8 text-[12px] text-[var(--text-2)] cursor-pointer">
+              <input type="checkbox" className="accent-[#2563eb]" checked={wifiOnly} onChange={(e) => setWifiOnly(e.target.checked)} />Wi-Fi preferred
             </label>
           </div>
         </div>
@@ -792,14 +792,14 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
         <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mt-1 pt-1 pb-0.5" role="group" aria-label="Model size">
           {([['all', 'All'], ['lightweight', 'Lightweight'], ['standard', 'Standard'], ['advanced', 'Advanced']] as const).map(([id, label]) => (
             <button key={id} type="button" data-hit aria-pressed={tier === id} onClick={() => setTier(id)}
-              className={`h-8 px-3 rounded-full text-[12.5px] font-medium whitespace-nowrap border transition ${
-                tier === id ? 'border-[#2563eb] bg-[#2563eb]/15 text-white' : 'border-white/10 bg-white/[0.03] text-slate-400'
+              className={`h-8 px-3.5 rounded-full text-[12.5px] font-medium whitespace-nowrap border transition ${
+                tier === id ? 'border-[#2563eb] bg-[#2563eb] !text-white shadow-sm' : 'border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)]'
               }`}>{label}</button>
           ))}
         </div>
 
-        <div className="space-y-2">
-          {!visible.length && <p className="text-[13px] text-slate-400 py-2">No compatible models match this filter. Uncheck “Compatible only” to view all entries.</p>}
+        <div className="space-y-2.5">
+          {!visible.length && <p className="text-[13px] text-[var(--text-3)] py-2">No compatible models match this filter. Uncheck “Compatible only” to view all entries.</p>}
           {visible.map((m) => {
             const installed = isInstalled(m)
             const ev = progress[m.id]
@@ -814,13 +814,13 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
               : device && blocked ? 'Incompatible' : 'Not downloaded'
 
             return (
-              <div key={m.id} className="rounded-xl bg-white/[0.03] border border-white/10 p-3 space-y-1.5">
+              <div key={m.id} className="stg-card p-3.5 space-y-1.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="text-[14px] leading-snug font-semibold text-white min-w-0 break-words">{m.name}</div>
+                  <div className="text-[14px] leading-snug font-semibold text-[var(--text-1)] min-w-0 break-words">{m.name}</div>
                   {compat && <CompatBadge status={compat.status} />}
                 </div>
-                <div className="text-[12px] text-slate-400 leading-snug">{m.developer} · {m.parameters} · {m.architecture} · {m.quantization} · {m.license}</div>
-                <div className="text-[12px] text-slate-300 leading-snug">{m.downloadSizeMb} MB download · ~{m.estimatedRamGb} GB RAM · {m.runtime}</div>
+                <div className="text-[12px] text-[var(--text-3)] leading-snug">{m.developer} · {m.parameters} · {m.architecture} · {m.quantization} · {m.license}</div>
+                <div className="text-[12px] text-[var(--text-2)] leading-snug">{m.downloadSizeMb} MB download · ~{m.estimatedRamGb} GB RAM · {m.runtime}</div>
                 <div role="status" className={`flex items-center gap-1.5 text-[12px] font-medium ${STATE_TONE[state]}`}>
                   <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" aria-hidden />{state}
                   {state === 'Failed' && ev?.message && <span className="font-normal min-w-0 break-words">{ev.message}</span>}
@@ -832,7 +832,7 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
                       <span>{ev.state === 'verifying' ? 'Verifying SHA-256…' : `${pct}% · ${formatBytes(ev.downloadedBytes)} / ${formatBytes(ev.totalBytes)}`}</span>
                       {ev.speedBps > 0 && <span>{formatBytes(ev.speedBps)}/s</span>}
                     </div>
-                    <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-slate-500/20 overflow-hidden">
                       <div className="h-full bg-[#2563eb] transition-all duration-300" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
@@ -871,7 +871,7 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
                 </div>
 
                 {detail?.id === m.id && compat && (
-                  <div className="rounded-lg bg-black/30 border border-white/[.07] p-2.5 text-[12px] leading-snug text-slate-300 space-y-1 break-words">
+                  <div className="rounded-lg bg-[var(--surface-2)] border border-[var(--border-1)] p-2.5 text-[12px] leading-snug text-[var(--text-2)] space-y-1 break-words">
                     <div><strong>Runtime:</strong> {m.runtime} ({m.format})</div>
                     <div><strong>Modalities:</strong> {m.modalities.join(', ')}</div>
                     <div><strong>Languages:</strong> {m.languages}</div>
@@ -885,7 +885,7 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
                         {m.repoUrl}<ExternalLink size={11} />
                       </a>
                     </div>
-                    <div className="text-slate-400">{m.notes}</div>
+                    <div className="text-[var(--text-3)]">{m.notes}</div>
                   </div>
                 )}
               </div>
@@ -902,17 +902,13 @@ export default function LocalModelsPanel({ say }: { say: (t: string) => void }) 
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/[0.03] border border-white/10" role="tablist" aria-label="Local model platform">
+      <div className="stg-seg grid grid-cols-2 gap-1" role="tablist" aria-label="Local model platform">
         <button type="button" role="tab" aria-selected={platformTab === 'pc'} onClick={() => setPlatformTab('pc')}
-          className={`h-8 rounded-lg text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition ${
-            platformTab === 'pc' ? 'bg-[#2563eb] text-white' : 'text-slate-400 hover:text-white'
-          }`}>
+          className={`stg-seg-btn flex items-center justify-center gap-1.5 ${platformTab === 'pc' ? 'is-active' : ''}`}>
           <Monitor size={14} />Windows PC
         </button>
         <button type="button" role="tab" aria-selected={platformTab === 'android'} onClick={() => setPlatformTab('android')}
-          className={`h-8 rounded-lg text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition ${
-            platformTab === 'android' ? 'bg-[#2563eb] text-white' : 'text-slate-400 hover:text-white'
-          }`}>
+          className={`stg-seg-btn flex items-center justify-center gap-1.5 ${platformTab === 'android' ? 'is-active' : ''}`}>
           <Smartphone size={14} />Android Phone
         </button>
       </div>
