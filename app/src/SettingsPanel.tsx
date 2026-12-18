@@ -2,12 +2,14 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { AlarmClock, Bot, Check, ChevronLeft, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
-import { openTranslate } from './Translate'
+import { openTranslate } from './overlays'
 import { useMedia } from './hooks'
 import { applyTheme, getTheme, ThemeMode } from './theme'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
+import { ProviderLogo } from './ProviderLogos'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -1137,80 +1139,6 @@ function Agents({ say }: { say: (t: string) => void }) {
   )
 }
 
-function ProviderLogo({ kind }: { kind: string }) {
-  const box = 'w-8 h-8 rounded-lg grid place-items-center shrink-0 border border-[var(--border-1)] bg-[var(--surface-2)]'
-  switch (kind) {
-    case 'gemini':
-      return (
-        <span className={`${box} bg-blue-500/10`} aria-hidden>
-          <svg viewBox="0 0 24 24" className="w-4 h-4"><path fill="#4285F4" d="M12 2c.7 4.9 4.5 8.7 9.4 9.4-4.9.7-8.7 4.5-9.4 9.4-.7-4.9-4.5-8.7-9.4-9.4C7.5 10.7 11.3 6.9 12 2Z" /></svg>
-        </span>
-      )
-    case 'groq':
-      return <span className={`${box} bg-orange-500/12 text-orange-500 font-bold text-[15px] leading-none`} aria-hidden>g</span>
-    case 'openrouter':
-      return (
-        <span className={box} aria-hidden>
-          <svg viewBox="0 0 24 24" className="w-4 h-4 text-[var(--text-1)]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 7h6l4 10h6" /><path d="m17 14 3 3-3 3" /><path d="M4 17h6l2-5" /><path d="m17 4 3 3-3 3" />
-          </svg>
-        </span>
-      )
-    case 'github':
-      return (
-        <span className={box} aria-hidden>
-          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-[var(--text-1)]">
-            <path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.18-3.37-1.18-.45-1.15-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z" />
-          </svg>
-        </span>
-      )
-    case 'cerebras':
-      return <span className={`${box} bg-orange-500/12 text-[#ea580c] font-bold text-[14px]`} aria-hidden>C</span>
-    case 'nvidia':
-      return (
-        <span className={`${box} bg-lime-500/15`} aria-hidden>
-          <svg viewBox="0 0 24 24" className="w-4 h-4"><path fill="#76b900" d="M3 7h8v10H3V7Zm10 0h8v4h-4v2h4v4h-8V7Z" /></svg>
-        </span>
-      )
-    case 'sambanova':
-      return <span className={`${box} bg-amber-500/12 text-[#f97316] font-bold text-[13px]`} aria-hidden>SN</span>
-    case 'mistral':
-      return (
-        <span className={`${box} bg-amber-500/12`} aria-hidden>
-          <svg viewBox="0 0 24 24" className="w-4 h-4">
-            <rect x="4" y="5" width="4" height="4" fill="#f97316" /><rect x="16" y="5" width="4" height="4" fill="#f97316" />
-            <rect x="4" y="9" width="8" height="4" fill="#fb923c" /><rect x="12" y="9" width="8" height="4" fill="#fb923c" />
-            <rect x="4" y="13" width="4" height="6" fill="#eab308" /><rect x="10" y="13" width="4" height="6" fill="#eab308" /><rect x="16" y="13" width="4" height="6" fill="#eab308" />
-          </svg>
-        </span>
-      )
-    case 'huggingface':
-      return <span className={`${box} bg-yellow-400/15 text-[15px] leading-none`} aria-hidden>🤗</span>
-    case 'anthropic':
-      return <span className={`${box} text-[var(--text-1)] font-bold text-[13px] tracking-tight`} aria-hidden>A\</span>
-    case 'openai':
-      return (
-        <span className={box} aria-hidden>
-          <svg viewBox="0 0 24 24" className="w-4 h-4 stroke-[var(--text-1)]" fill="none" strokeWidth="1.9">
-            <circle cx="12" cy="12" r="4" /><path d="M12 3v5m0 8v5M4.2 7.5l4.3 2.5m7 4 4.3 2.5M4.2 16.5l4.3-2.5m7-4 4.3-2.5" />
-          </svg>
-        </span>
-      )
-    case 'deepseek':
-      return <span className={`${box} bg-blue-500/12 text-[#3b82f6] font-bold text-[13px]`} aria-hidden>DS</span>
-    case 'xai':
-      return <span className={`${box} text-[var(--text-1)] font-bold text-[14px]`} aria-hidden>𝕏</span>
-    case 'perplexity':
-      return <span className={`${box} bg-teal-500/12 text-[#14b8a6] font-bold text-[13px]`} aria-hidden>P</span>
-    case 'together':
-      return <span className={`${box} bg-indigo-500/12 text-[#6366f1] font-bold text-[13px]`} aria-hidden>T</span>
-    case 'fireworks':
-      return <span className={`${box} bg-purple-500/12 text-[#a855f7] font-bold text-[13px]`} aria-hidden>FW</span>
-    default:
-      return <span className={box} aria-hidden><KeyRound size={14} className="text-[var(--text-3)]" /></span>
-  }
-}
-
 // ── APIs ─────────────────────────────────────────────────────────────────────
 function Apis({ say }: { say: (t: string) => void }) {
   const [d, setD] = useState<Provs | null>(null)
@@ -1375,7 +1303,7 @@ function Apis({ say }: { say: (t: string) => void }) {
 
 /** The PC microphone: on = hears its name and everything after; off = hears nothing at all. Applies at once. */
 function MicToggle() {
-  const { micOn, mic, set } = useStore()
+  const { micOn, mic, set } = useStore(useShallow((s) => ({ micOn: s.micOn, mic: s.mic, set: s.set })))
   if (!mic) return null
   const flip = async (on: boolean) => {
     set({ micOn: on })

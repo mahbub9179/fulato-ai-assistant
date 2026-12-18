@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { create } from 'zustand'
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -30,10 +29,39 @@ import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { Logo } from './brand'
 import { DETECT_LANG, LANGUAGES, langByCode, searchLanguages, type Language } from './languages'
 import { ModelPicker, chatModel } from './ModelPicker'
+import { useTranslate, openTranslate } from './overlays'
 import { speakable } from './voice'
 
-export const useTranslate = create<{ open: boolean }>(() => ({ open: false }))
-export const openTranslate = () => useTranslate.setState({ open: true })
+export { useTranslate, openTranslate }
+
+function LangBadge({ code }: { code: string }) {
+  const c = (code || 'auto').toLowerCase()
+  if (c === 'bn') {
+    return (
+      <svg viewBox="0 0 24 16" className="w-5 h-3.5 rounded-[3px] shrink-0 ring-1 ring-black/10" aria-hidden="true">
+        <rect width="24" height="16" fill="#006A4E" />
+        <circle cx="10.5" cy="8" r="4.5" fill="#F42A41" />
+      </svg>
+    )
+  }
+  if (c === 'en') {
+    return (
+      <svg viewBox="0 0 24 16" className="w-5 h-3.5 rounded-[3px] shrink-0 ring-1 ring-black/10" aria-hidden="true">
+        <rect width="24" height="16" fill="#FFFFFF" />
+        <rect width="24" height="2.4" y="0" fill="#B22234" />
+        <rect width="24" height="2.4" y="4.5" fill="#B22234" />
+        <rect width="24" height="2.4" y="9" fill="#B22234" />
+        <rect width="24" height="2.5" y="13.5" fill="#B22234" />
+        <rect width="11" height="9" fill="#3C3B6E" />
+      </svg>
+    )
+  }
+  return (
+    <span className="px-1.5 py-0.5 rounded bg-[var(--surface-2)] border border-[var(--border-1)] text-[10px] font-semibold uppercase tracking-wide text-[var(--text-3)] shrink-0">
+      {c === 'auto' ? 'AUTO' : c.slice(0, 3)}
+    </span>
+  )
+}
 
 type ModeTab = 'text' | 'voice' | 'camera'
 
@@ -747,8 +775,8 @@ export function Translate() {
       </header>
 
       {/* ── Main Content ── */}
-      <main className="flex-1 min-h-0 overflow-y-auto scroll-thin px-3.5 sm:px-6 pt-3 pb-[calc(88px+env(safe-area-inset-bottom))] md:pb-8">
-        <div className="max-w-5xl mx-auto flex flex-col gap-3.5">
+      <main className="flex-1 min-h-0 overflow-y-auto scroll-thin px-3.5 sm:px-6 pt-4 pb-[calc(88px+env(safe-area-inset-bottom))] md:pb-8">
+        <div className="max-w-[1160px] mx-auto flex flex-col gap-4">
           {/* Compact status strip on mobile */}
           <div className="flex sm:hidden items-center justify-between gap-2 px-0.5">
             <span
@@ -813,27 +841,30 @@ export function Translate() {
 
           {/* ── TEXT MODE ── */}
           {tab === 'text' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4 items-stretch">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
               {/* Source panel */}
-              <section className="tr-card flex flex-col min-h-[230px] sm:min-h-[300px] p-4 sm:p-5">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[12px] font-medium text-[var(--text-3)]">
+              <section className="tr-card flex flex-col min-h-[240px] sm:min-h-[340px] p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-[12.5px] font-medium text-[var(--text-3)]">
                     {prefs.source === 'auto'
                       ? detectedLangObj
                         ? `Detected: ${detectedLangObj.name}`
                         : 'Detect language'
                       : srcLang.name}
                   </span>
-                  {sourceText && (
-                    <button
-                      type="button"
-                      onClick={clearAllText}
-                      className="text-[12px] text-[var(--text-3)] hover:text-[var(--text-1)] px-2 py-0.5 rounded-lg"
-                      aria-label="Clear source text"
-                    >
-                      Clear
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {sourceText && (
+                      <button
+                        type="button"
+                        onClick={clearAllText}
+                        className="text-[12px] text-[var(--text-3)] hover:text-[var(--text-1)] px-2 py-0.5 rounded-lg"
+                        aria-label="Clear source text"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <LangBadge code={detectedLangObj?.code || prefs.source} />
+                  </div>
                 </div>
 
                 <textarea
@@ -908,18 +939,21 @@ export function Translate() {
               </section>
 
               {/* Result panel */}
-              <section className="tr-card-result flex flex-col min-h-[190px] sm:min-h-[300px] p-4 sm:p-5">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[12px] font-medium text-[var(--text-3)]">
+              <section className="tr-card-result flex flex-col min-h-[200px] sm:min-h-[340px] p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-[12.5px] font-medium text-[var(--text-3)]">
                     {tgtLang.name}
                     {detectedLangObj && prefs.source === 'auto' ? ` · from ${detectedLangObj.name}` : ''}
                   </span>
-                  {lastMeta && (
-                    <span className="text-[11px] text-[var(--text-3)]">
-                      {lastMeta.mode === 'online' ? 'Online' : 'Offline'} · {shortModelName(lastMeta.model)}
-                      {lastMeta.ms ? ` · ${lastMeta.ms} ms` : ''}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {lastMeta && (
+                      <span className="text-[11px] text-[var(--text-3)]">
+                        {lastMeta.mode === 'online' ? 'Online' : 'Offline'} · {shortModelName(lastMeta.model)}
+                        {lastMeta.ms ? ` · ${lastMeta.ms} ms` : ''}
+                      </span>
+                    )}
+                    <LangBadge code={tgtLang.code} />
+                  </div>
                 </div>
 
                 {err ? (

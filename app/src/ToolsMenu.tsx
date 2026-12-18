@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Paperclip, X } from 'lucide-react'
 import { useMedia } from './hooks'
 import { TOOL_GROUPS } from './tools'
-import { openWorkspace } from './Workspace'
+import { openWorkspace } from './overlays'
 
 type Props = {
   open: boolean

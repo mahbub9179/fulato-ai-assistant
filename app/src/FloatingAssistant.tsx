@@ -2,11 +2,12 @@
  *  Hidden during normal in-app typing/processing so it never overlaps the composer.
  *  Only renders a compact glowing FULATO flower orb when hands-free wake listening is active. */
 import { AnimatePresence, motion } from 'framer-motion'
+import { useShallow } from 'zustand/react/shallow'
 import { post, useStore } from './api'
 import { Logo } from './brand'
 
 export default function FloatingAssistant() {
-  const { state, listenUntil, set } = useStore()
+  const { state, listenUntil, set } = useStore(useShallow((s) => ({ state: s.state, listenUntil: s.listenUntil, set: s.set })))
   const listening = state === 'listening' && listenUntil > Date.now()
 
   if (!listening) return null

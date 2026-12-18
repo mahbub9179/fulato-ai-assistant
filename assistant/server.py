@@ -138,23 +138,46 @@ def lan_ips() -> list[str]:
     return ips
 
 
-_stats = {"t": 0.0, "v": {}}
+_stats_lock = threading.Lock()
+_stats = {"t": 0.0, "v": {}, "gpu_t": 0.0, "gpu": {}}
 
 
 def stats() -> dict:
-    if time.time() - _stats["t"] < 1.5:
+    """Return cached system CPU/RAM/disk and throttled GPU metrics."""
+    now = time.time()
+    if now - _stats["t"] < 6.0 and _stats["v"]:
         return _stats["v"]
-    v = {"cpu": psutil.cpu_percent(None), "ram": psutil.virtual_memory().percent,
-         "disk": psutil.disk_usage("C:/").percent}
-    try:
-        g = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
-                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=3,
-                           creationflags=0x08000000).stdout.strip().split(", ")
-        v.update(gpu=float(g[0]), vram=round(float(g[1]) / float(g[2]) * 100, 1), gpu_temp=float(g[3]))
-    except Exception:
-        pass
-    _stats.update(t=time.time(), v=v)
-    return v
+    with _stats_lock:
+        now = time.time()
+        if now - _stats["t"] < 6.0 and _stats["v"]:
+            return _stats["v"]
+        v = {
+            "cpu": psutil.cpu_percent(None),
+            "ram": psutil.virtual_memory().percent,
+            "disk": psutil.disk_usage("C:/").percent,
+        }
+        if now - _stats["gpu_t"] >= 15.0:
+            gpu_data: dict = {}
+            try:
+                g = subprocess.run(
+                    ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+                     "--format=csv,noheader,nounits"],
+                    capture_output=True, text=True, timeout=3, creationflags=0x08000000,
+                ).stdout.strip().split(", ")
+                gpu_data = {
+                    "gpu": float(g[0]),
+                    "vram": round(float(g[1]) / float(g[2]) * 100, 1),
+                    "gpu_temp": float(g[3]),
+                }
+            except Exception:
+                pass
+            _stats["gpu"] = gpu_data
+            _stats["gpu_t"] = now
+        if _stats["gpu"]:
+            v.update(_stats["gpu"])
+        _stats["t"] = now
+        _stats["v"] = v
+        return v
 
 
 class Text(BaseModel):

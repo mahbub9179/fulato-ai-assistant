@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { create } from 'zustand'
 import {
   AlertTriangle, AppWindow, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
   ExternalLink, FilePlus2, FileSpreadsheet, FileText, Folder, FolderOpen, GitCompare, Globe, Heading1, Heading2,
@@ -12,27 +11,10 @@ import { Logo } from './brand'
 import { chatModel } from './ModelPicker'
 import { highlight, langOf, MAX_HIGHLIGHT } from './highlight'
 import { MicButton, SpeakButton } from './voice'
+import { useWs, openWorkspace, type WsId, type WsTurn as Turn, type WsInfo as Info, type WsModel as Model } from './overlays'
+export { useWs, openWorkspace, type WsId }
 
 // ── shared state: one store for all six environments, kept while the app is open ─────────────
-export type WsId = 'write' | 'docs' | 'code' | 'research' | 'apps' | 'visual'
-type Turn = { role: 'user' | 'ai' | 'error'; text: string; model?: string; ms?: number }
-type Info = { capabilities: Record<string, string>; models: Model[]; online: boolean; main: string }
-type Model = { value: string; label: string; group: string; vision?: boolean; online?: boolean; note?: string }
-
-type WsState = {
-  open: WsId | null
-  info: Info | null
-  model: string
-  chats: Partial<Record<WsId, Turn[]>>
-  set: (p: Partial<WsState>) => void
-  say: (id: WsId, t: Turn) => void
-}
-export const useWs = create<WsState>((set) => ({
-  open: null, info: null, model: 'auto', chats: {},
-  set: (p) => set(p),
-  say: (id, t) => set((s) => ({ chats: { ...s.chats, [id]: [...(s.chats[id] || []).slice(-40), t] } })),
-}))
-export const openWorkspace = (id: WsId) => useWs.getState().set({ open: id })
 
 const ENVS: { id: WsId; label: string; short: string; icon: any; admin?: boolean; hint: string }[] = [
   { id: 'write', label: 'Writing Studio', short: 'Writing', icon: PenLine, hint: 'Write, edit and polish documents' },
