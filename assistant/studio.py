@@ -46,8 +46,9 @@ PRESETS = ("neutral", "warm-daylight", "clean-studio", "skin-soft", "food-pop", 
            "vintage-wash", "mono-clean", "mono-fade", "soft-boost", "bright-pop", "deep-contrast", "creator-camcorder",
            "vhs-playback", "home-movie-8mm", "editorial-halftone", "two-ink-print")  # HyperFrames' tested looks
 ADJUST = {"exposure": (-2, 2), "contrast": (-1, 1), "highlights": (-1, 1), "shadows": (-1, 1), "temperature": (-1, 1),
-          "tint": (-1, 1), "vibrance": (-1, 1), "saturation": (-1, 1)}
-DETAILS = {"vignette": (0, 1), "grain": (0, 1)}
+          "tint": (-1, 1), "vibrance": (-1, 1), "saturation": (-1, 1), "whites": (-1, 1), "blacks": (-1, 1)}
+DETAILS = {"vignette": (0, 1), "grain": (0, 1), "vignetteMidpoint": (0, 1), "vignetteRoundness": (-1, 1), "vignetteFeather": (0, 1),
+           "grainSize": (0, 1), "grainRoughness": (0, 1)}
 EFFECTS = {"blur": (0, 1), "pixelate": (0, 1), "bloom": (0, 3)}
 MOTIONS = ("none", "zoom-in", "zoom-out", "pan-left", "pan-right")
 BLENDS = ("normal", "multiply", "screen", "overlay")
@@ -321,6 +322,38 @@ def _look(v) -> dict:
              if _num((v.get(group) or {}).get(k), lo, hi, 0)}
         if g:
             out[group] = g
+    if "intensity" not in out and v.get("intensity") is not None:
+        out["intensity"] = _num(v.get("intensity"), 0, 1, 1)
+    wheels = {}
+    for z in ("shadows", "midtones", "highlights"):
+        w = (v.get("wheels") or {}).get(z) if isinstance(v.get("wheels"), dict) else None
+        if isinstance(w, dict):
+            q = {"hue": round(_num(w.get("hue"), 0, 359.99, 0), 2), "amount": round(_num(w.get("amount"), 0, 1, 0), 3),
+                 "level": round(_num(w.get("level"), -1, 1, 0), 3)}
+            if q["amount"] or q["level"]:
+                wheels[z] = q
+    if wheels:
+        out["wheels"] = wheels
+    curves = {}
+    for ch in ("master", "red", "green", "blue"):
+        pts = (v.get("curves") or {}).get(ch) if isinstance(v.get("curves"), dict) else None
+        if isinstance(pts, list) and 2 <= len(pts) <= 16:
+            ok = sorted({round(_num(q[0], 0, 1, 0), 4): round(_num(q[1], 0, 1, 0), 4) for q in pts
+                         if isinstance(q, (list, tuple)) and len(q) == 2}.items())
+            if len(ok) >= 2 and ok[0][0] == 0 and ok[-1][0] == 1:
+                curves[ch] = [list(q) for q in ok]
+    if curves:
+        out["curves"] = curves
+    hue = {}
+    for ch, lim in (("hueVsHue", 180), ("hueVsSaturation", 1), ("hueVsLuma", 1)):
+        pts = (v.get("hueCurves") or {}).get(ch) if isinstance(v.get("hueCurves"), dict) else None
+        if isinstance(pts, list) and 3 <= len(pts) <= 16:
+            ok = sorted({round(_num(q[0], 0, 359.99, 0), 2): round(_num(q[1], -lim, lim, 0), 4) for q in pts
+                         if isinstance(q, (list, tuple)) and len(q) == 2}.items())
+            if len(ok) >= 3:
+                hue[ch] = [list(q) for q in ok]
+    if hue:
+        out["hueCurves"] = hue
     return out
 
 

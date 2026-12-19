@@ -9,9 +9,12 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
 import { Scan, Working } from './Working'
+import { ColorPanel, type CTab } from './ColorPanel'
+import { COLOR_PRESETS, Grader, isGraded, type Grade } from './grade'
+import { Slider } from './ui'
 
 // ── types ────────────────────────────────────────────────────────────────────
-type Look = { preset?: string; intensity?: number; adjust?: Record<string, number>; details?: Record<string, number>; effects?: Record<string, number> }
+type Look = Grade
 type Trans = { kind: string; dur: number }
 type Clip = {
   id: string; media: string; in: number; out: number; speed: number; volume: number; fit: 'cover' | 'contain'
@@ -115,6 +118,8 @@ const PRESETS: [string, string][] = [
   ['soft-boost', 'Soft boost'], ['bright-pop', 'Bright pop'], ['deep-contrast', 'Contrast'], ['creator-camcorder', 'Camcorder'],
   ['vhs-playback', 'VHS'], ['home-movie-8mm', '8mm film'], ['editorial-halftone', 'Halftone'], ['two-ink-print', 'Two ink'],
 ]
+/** Stylised HyperFrames looks (texture and print effects); colour looks live in the Color panel. */
+const FILM_LOOKS: [string, string][] = [['vintage-wash', 'Vintage'], ['creator-camcorder', 'Camcorder'], ['vhs-playback', 'VHS'], ['home-movie-8mm', '8mm film'], ['editorial-halftone', 'Halftone'], ['two-ink-print', 'Two ink']]
 /** Close CSS stand-ins for the HyperFrames looks, for the live preview only (the export uses the real shader). */
 const PRESET_CSS: Record<string, string> = {
   'warm-daylight': 'sepia(.18) saturate(1.15) brightness(1.03)', 'clean-studio': 'contrast(1.05) brightness(1.04)',
@@ -126,18 +131,15 @@ const PRESET_CSS: Record<string, string> = {
   'creator-camcorder': 'saturate(1.2) contrast(1.1) sepia(.1)', 'vhs-playback': 'saturate(1.3) contrast(1.2) hue-rotate(-6deg) blur(.6px)',
   'home-movie-8mm': 'sepia(.45) contrast(1.1) saturate(1.1)', 'editorial-halftone': 'grayscale(.6) contrast(1.4)', 'two-ink-print': 'grayscale(1) contrast(1.8) sepia(.5)',
 }
-const ADJ: [string, string, number, number][] = [
-  ['exposure', 'Brightness', -1, 1], ['contrast', 'Contrast', -1, 1], ['saturation', 'Saturation', -1, 1], ['temperature', 'Warmth', -1, 1],
-  ['vibrance', 'Vibrance', -1, 1], ['highlights', 'Highlights', -1, 1], ['shadows', 'Shadows', -1, 1],
-]
 const FX: [string, string, string, number][] = [['details', 'vignette', 'Vignette', 1], ['details', 'grain', 'Film grain', 1], ['effects', 'blur', 'Blur', 1], ['effects', 'pixelate', 'Pixelate', 1], ['effects', 'bloom', 'Glow', 3]]
 const MOTIONS: [string, string][] = [['none', 'None'], ['zoom-in', 'Zoom in'], ['zoom-out', 'Zoom out'], ['pan-left', 'Pan left'], ['pan-right', 'Pan right']]
 const TRANS: [string, string][] = [['none', 'Cut'], ['fade', 'Crossfade'], ['black', 'Dip to black'], ['white', 'Flash'], ['slide-left', 'Slide'], ['slide-up', 'Slide up'], ['zoom', 'Zoom'], ['wipe', 'Wipe']]
 const OVERLAP = ['fade', 'slide-left', 'slide-up', 'zoom', 'wipe']
-function lookCss(l: Look | undefined, sc = 1) {
+function lookCss(l: Look | undefined, sc = 1, fxOnly = false) {
   if (!l) return ''
   const a = l.adjust || {}, e = l.effects || {}, f: string[] = []
-  if (l.preset && (l.intensity ?? 1) > 0.25) f.push(PRESET_CSS[l.preset] || '')
+  if (l.preset && (l.intensity ?? 1) > 0.25 && !(fxOnly && COLOR_PRESETS.some(([id]) => id === l.preset))) f.push(PRESET_CSS[l.preset] || '')
+  if (fxOnly) { if (e.blur) f.push(`blur(${e.blur * 14 * sc}px)`); if (e.bloom) f.push(`brightness(${1 + e.bloom * 0.08})`); return f.join(' ') }
   if (a.exposure) f.push(`brightness(${1 + a.exposure * 0.45})`)
   if (a.contrast) f.push(`contrast(${1 + a.contrast})`)
   if (a.saturation || a.vibrance) f.push(`saturate(${Math.max(0, 1 + (a.saturation || 0) + (a.vibrance || 0) * 0.5)})`)
@@ -367,6 +369,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   const [loop, setLoop] = useState(false)
   const loopRef = useRef(false); loopRef.current = loop
   const [grid, setGrid] = useState(false)
+  const [compare, setCompare] = useState(false)
   const [tlH, setTlH] = useState(() => Math.max(200, Math.min(640, +(localStorage.getItem('fulato.tlH') || 300))))
   const resizeTl = (e: React.PointerEvent) => {
     e.preventDefault(); const y0 = e.clientY, h0 = tlH
@@ -550,6 +553,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       else if (e.key === 'Delete' || e.key === 'Backspace') remove()
       else if (e.key === 'ArrowLeft') seek(tRef.current - (e.shiftKey ? 1 : 1 / FPS))
       else if (e.key === 'ArrowRight') seek(tRef.current + (e.shiftKey ? 1 : 1 / FPS))
+      else if (e.key === '\\') setCompare((x) => !x)
       else if (e.key === 'Escape') setSel(null)
     }
     window.addEventListener('keydown', k)
@@ -800,13 +804,15 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
               <Grid3x3 size={13} />Grid</button>
             <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={safe} onClick={() => setSafe(!safe)} title="Show safe areas: titles inside the yellow line; on phones keep clear of the red app-button area">
               <ScanIcon size={13} />Safe Zone</button>
+            <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={compare} onClick={() => setCompare(!compare)} title="Before / after the colour grade, split down the middle (\\)">
+              <Blend size={13} />Before/After</button>
             <select aria-label="Preview zoom" className="field !h-7 !min-h-0 !py-0 !w-20 !text-xs" value={String(pz)} onChange={(e) => setPz(e.target.value === 'fit' ? 'fit' : (+e.target.value as 0.5 | 1))}>
               <option value="fit">Fit</option><option value="0.5">50%</option><option value="1">100%</option>
             </select>
             <span className="tc text-[12px] text-[var(--nle-t2)] pl-1 whitespace-nowrap">{tc(t)} <span className="text-[var(--nle-t3)]">/ {tc(dur)}</span></span>
           </div>
           <div className="flex-1 min-h-0 flex">
-            <Stage p={p} media={media} t={t} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} grid={grid} pz={pz} flags={vflags} safe={safe}
+            <Stage p={p} media={media} t={t} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} grid={grid} pz={pz} flags={vflags} safe={safe} compare={compare}
               scan={ai?.status === 'running' ? ai.step || 'Working…' : ''} />
             <VuMeter on={playing} />
           </div>
@@ -1183,6 +1189,8 @@ function FxPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p: Project)
   const first = one || p.clips[0]
   const each = (f: (c: Clip) => Clip) => commit({ ...p, clips: p.clips.map((c) => (!one || c.id === one.id ? f(c) : c)) })
   const amount = (c: Clip | undefined, g: string, k: string) => ((c?.look as any)?.[g]?.[k] as number) || 0
+  const [draft, setDraft] = useState<Record<string, number>>({})
+  const setFx = (c: Clip, g: string, k: string, v: number): Clip => ({ ...c, look: { ...(c.look || {}), [g]: { ...(((c.look as any) || {})[g] || {}), [k]: v } } })
   return (
     <div className="space-y-3">
       <div className={paneNote}>{one ? 'Applies to the selected clip.' : 'Applies to every clip. Select a clip to change only that one.'}</div>
@@ -1193,10 +1201,19 @@ function FxPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p: Project)
           return <button key={k} className="nle-chip !h-11" aria-pressed={on}
             onClick={() => each((c) => ({ ...c, look: { ...(c.look || {}), [g]: { ...(((c.look as any) || {})[g] || {}), [k]: on ? 0 : max * 0.5 } } }))}>{l}</button>
         })}</div>
+        {FX.filter(([g, k]) => amount(first, g, k) > 0).map(([g, k, l, max]) => (
+          <Slider key={k} label={l} value={draft[k] ?? amount(first, g, k)} min={0} max={max} step={max / 100} mul={100 / max} unit="%"
+            onChange={(v) => setDraft({ ...draft, [k]: v })} onCommit={() => { const v = draft[k]; if (v != null) each((c) => setFx(c, g, k, v)); setDraft({}) }} />))}
+        <div className="text-[13px] font-semibold pt-1">Film looks</div>
+        <div className="grid grid-cols-3 gap-2">{FILM_LOOKS.map(([k, n]) => {
+          const on = first.look?.preset === k
+          return <button key={k} className="nle-chip !h-10" aria-pressed={on}
+            onClick={() => each((c) => ({ ...c, look: { ...(c.look || {}), preset: on ? undefined : k, intensity: c.look?.intensity ?? 1 } }))}>{n}</button>
+        })}</div>
         <div className="text-[13px] font-semibold pt-1">Camera movement</div>
         <div className="grid grid-cols-2 gap-2">{MOTIONS.map(([k, n]) => (
           <button key={k} className="nle-chip !h-10" aria-pressed={(first.motion || 'none') === k} onClick={() => each((c) => ({ ...c, motion: k }))}>{n}</button>))}</div>
-        <div className={paneNote}>Fine-tune the strength in Color on the right.</div>
+        <div className={paneNote}>Colour, light, vignette and grain are in the Color tab on the right.</div>
       </>}
     </div>
   )
@@ -1422,6 +1439,13 @@ function motionOf(c: Clip, u: number) {
   if (c.motion === 'pan-right') return `scale(1.15) translateX(${-4 + 8 * u}%)`
   return undefined
 }
+/** The grade the WebGL preview draws: a colour preset's values with the clip's own values on top. Null when nothing to grade. */
+function gradeOf(l?: Look): Grade | null {
+  if (!l) return null
+  const pre = COLOR_PRESETS.find(([id]) => id === l.preset)
+  const g: Grade = pre ? { ...l, adjust: { ...pre[2], ...(l.adjust || {}) }, details: { ...(pre[3] || {}), ...(l.details || {}) } } : l
+  return isGraded(g) ? g : null
+}
 const vignette = (l?: Look) => {
   const v = l?.details?.vignette || 0
   return v > 0 ? <div className="absolute inset-0 pointer-events-none" style={{ background: `radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,${Math.min(0.9, v * 0.85)}) 100%)` }} /> : null
@@ -1429,10 +1453,32 @@ const vignette = (l?: Look) => {
 
 /** One layer of the main track. Two of these take turns (odd / even clips), so a transition can show both
  *  clips and the next clip is already loaded before the cut. */
-function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted }: {
-  c: Clip | null; m?: Media; start: number; t: number; playing: boolean; sc: number; show: boolean; style: React.CSSProperties; z: number; muted?: boolean
+function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split = 0 }: {
+  c: Clip | null; m?: Media; start: number; t: number; playing: boolean; sc: number; show: boolean; style: React.CSSProperties; z: number; muted?: boolean; split?: number
 }) {
-  const v = useRef<HTMLVideoElement>(null), b = useRef<HTMLVideoElement>(null)
+  const v = useRef<HTMLVideoElement>(null), b = useRef<HTMLVideoElement>(null), im = useRef<HTMLImageElement>(null), cv = useRef<HTMLCanvasElement>(null)
+  const [glFail, setGlFail] = useState(false)
+  const g = gradeOf(c?.look), gl = !!g && !glFail && !!c && (m?.kind === 'video' || m?.kind === 'image')
+  const live = useRef({ g, c, split }); live.current = { g, c, split }
+  // colour grade on the GPU: the same maths as the export, redrawn every frame while visible
+  useEffect(() => {
+    if (!gl || !show) return
+    let raf = 0, alive = true, grader: Grader | null = null
+    const loop = () => {
+      if (!alive) return
+      const L = live.current, el = m?.kind === 'video' ? v.current : im.current, canvas = cv.current
+      if (el && canvas && L.g && L.c) {
+        const d = Math.min(2, window.devicePixelRatio || 1), w = Math.max(1, Math.round(canvas.clientWidth * d)), h = Math.max(1, Math.round(canvas.clientHeight * d))
+        if (canvas.width !== w) canvas.width = w
+        if (canvas.height !== h) canvas.height = h
+        try { grader = grader || new Grader(canvas); grader.draw(el, L.g, { fit: L.c.fit, fx: L.c.fx, fy: L.c.fy, split: L.split, seed: Math.floor(performance.now() / 42) % 997 }) }
+        catch { alive = false; setGlFail(true); return }
+      }
+      raf = requestAnimationFrame(loop)
+    }
+    loop()
+    return () => { alive = false; cancelAnimationFrame(raf) }
+  }, [gl, show, m?.kind, c?.media])
   const isVid = !!c && m?.kind === 'video'
   const blur = !!c && !!c.bgblur && c.fit === 'contain'
   useEffect(() => {
@@ -1453,7 +1499,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted }: {
     }
   }, [t, playing, show, muted, c?.id, c?.media, c?.in, c?.out, c?.speed, c?.volume, c?.denoise, c?.tf?.key, c?.tf?.keyStrength, blur])
   const u = c ? Math.max(0, Math.min(1, (t - start) / clipLen(c))) : 0
-  const filter = lookCss(c?.look, sc)
+  const filter = lookCss(c?.look, sc, gl)
   const op = `${(c?.fx ?? 0.5) * 100}% ${(c?.fy ?? 0.5) * 100}%`
   return (
     <div className="absolute inset-0" style={{ visibility: show ? 'visible' : 'hidden', zIndex: z, mixBlendMode: c && tfOf(c).blend !== 'normal' ? (tfOf(c).blend as any) : undefined, ...style }}>
@@ -1462,11 +1508,17 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted }: {
         {blur && (isVid
           ? <video ref={b} playsInline muted preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />
           : <img src={file(c!.media)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />)}
-        <video ref={v} playsInline preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: c?.fit || 'cover', objectPosition: op, filter, display: isVid ? 'block' : 'none' }} />
-        {c && m?.kind === 'image' && <img src={tfOf(c).key ? keyedUrl(c.media, tfOf(c).key, tfOf(c).keyStrength) : file(c.media)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: c.fit, objectPosition: op, filter }} />}
+        <video ref={v} playsInline preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: c?.fit || 'cover', objectPosition: op, filter: gl ? undefined : filter, display: isVid ? 'block' : 'none', opacity: gl ? 0 : 1 }} />
+        {c && m?.kind === 'image' && <img ref={im} src={tfOf(c).key ? keyedUrl(c.media, tfOf(c).key, tfOf(c).keyStrength) : file(c.media)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: c.fit, objectPosition: op, filter: gl ? undefined : filter, opacity: gl ? 0 : 1 }} />}
+        {gl && <canvas ref={cv} aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" style={{ filter: filter || undefined }} />}
        </div>
       </div>
-      {vignette(c?.look)}
+      {!gl && vignette(c?.look)}
+      {split > 0 && show && <div className="absolute inset-y-0 pointer-events-none" style={{ left: `${split * 100}%`, zIndex: 6 }}>
+        <div className="absolute inset-y-0 -translate-x-1/2 w-px bg-white/80" />
+        <span className="absolute top-2 right-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-black/70 text-white whitespace-nowrap">Before</span>
+        <span className="absolute top-2 left-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-black/70 text-white whitespace-nowrap">After</span>
+      </div>}
     </div>
   )
 }
@@ -1510,9 +1562,9 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted }: {
   )
 }
 
-function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz, flags, safe }: {
+function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz, flags, safe, compare }: {
   p: Project; media: Record<string, Media>; t: number; playing: boolean; sel: Sel; setSel: (s: Sel) => void
-  setP: (p: Project) => void; commit: (p: Project, before?: Project) => void; scan?: string; grid?: boolean; pz: 'fit' | 0.5 | 1; flags: Flags; safe?: boolean
+  setP: (p: Project) => void; commit: (p: Project, before?: Project) => void; scan?: string; grid?: boolean; pz: 'fit' | 0.5 | 1; flags: Flags; safe?: boolean; compare?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const auds = useRef<Record<string, HTMLAudioElement | null>>({})
@@ -1605,7 +1657,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
         {slots.map((k, s) => {
           const c = k >= 0 ? p.clips[k] : null
           return <ClipLayer key={s} c={c} m={c ? media[c.media] : undefined} start={k >= 0 ? st[k] : 0} t={t} playing={playing} sc={sc}
-            show={k >= 0 && act.includes(k) && !flags.V.hide} muted={flags.V.mute} style={k >= 0 && act.includes(k) ? transStyle(p, st, k, t) : {}} z={k >= 0 ? 1 + (k % 1000) : 0} />
+            show={k >= 0 && act.includes(k) && !flags.V.hide} muted={flags.V.mute} split={compare ? 0.5 : 0} style={k >= 0 && act.includes(k) ? transStyle(p, st, k, t) : {}} z={k >= 0 ? 1 + (k % 1000) : 0} />
         })}
         {flash > 0 && <div className="absolute inset-0 bg-white pointer-events-none" style={{ opacity: flash, zIndex: 5 }} />}
         {!flags.O.hide && (p.overlays || []).map((o) => (
@@ -1650,33 +1702,8 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 const chip = (on: boolean) => `px-2 h-7 rounded-md text-xs border ${on ? 'bg-[color:#2a2d45] text-white border-[var(--nle-acc-hi)]' : 'bg-[var(--nle-card)] text-[var(--nle-t2)] border-[var(--nle-line)] hover:text-white'}`
 
 /** Colour grade + effects. `live` while a slider moves, `done` when it is let go, `now` for one-click changes. */
-function LookEditor({ look, live, done, now, full = true }: {
-  look: Look | undefined; live: (l: Look) => void; done: () => void; now: (l: Look) => void; full?: boolean
-}) {
-  const l = look || {}
-  const set = (group: 'adjust' | 'details' | 'effects', k: string, v: number) => ({ ...l, [group]: { ...(l[group] || {}), [k]: v } })
-  return <>
-    <Field label="Colour look">
-      <div className="grid grid-cols-3 gap-1">{PRESETS.map(([k, n]) => (
-        <button key={k || 'none'} onClick={() => now({ ...l, preset: k, intensity: l.intensity ?? 1 })} className={`${chip((l.preset || '') === k)} truncate`}>{n}</button>))}</div>
-    </Field>
-    {l.preset && <Field label={`Strength ${Math.round((l.intensity ?? 1) * 100)}%`}>
-      <input type="range" min={0} max={1} step={0.05} value={l.intensity ?? 1} onChange={(e) => live({ ...l, intensity: +e.target.value })} onPointerUp={done} onKeyUp={done} />
-    </Field>}
-    {full && ADJ.map(([k, n, lo, hi]) => (
-      <Field key={k} label={`${n} ${Math.round((l.adjust?.[k] || 0) * 100)}`}>
-        <input type="range" min={lo} max={hi} step={0.05} value={l.adjust?.[k] || 0} onChange={(e) => live(set('adjust', k, +e.target.value))} onPointerUp={done} onKeyUp={done}
-          onDoubleClick={() => now(set('adjust', k, 0))} />
-      </Field>))}
-    {full && FX.map(([g, k, n, hi]) => (
-      <Field key={k} label={`${n} ${Math.round(((l as any)[g]?.[k] || 0) / hi * 100)}%`}>
-        <input type="range" min={0} max={hi} step={hi / 20} value={(l as any)[g]?.[k] || 0} onChange={(e) => live(set(g as any, k, +e.target.value))} onPointerUp={done} onKeyUp={done} />
-      </Field>))}
-    {(l.preset || Object.values(l.adjust || {}).some(Boolean) || Object.values(l.details || {}).some(Boolean) || Object.values(l.effects || {}).some(Boolean)) &&
-      <button className="hud-btn w-full justify-center text-xs" onClick={() => now({})}>Reset look</button>}
-    {full && <div className="text-[10px] text-slate-500 leading-snug">The picture here is a close guess. Grain, pixelate and the exact colours show in the HyperFrames preview and the export.</div>}
-  </>
-}
+/** The Color panel remembers its last tab for each clip. */
+const CTABS = new Map<string, CTab>()
 
 function TransEditor({ p, c, onNow, onLive, done }: { p: Project; c: Clip; onNow: (tr: Trans) => void; onLive: (tr: Trans) => void; done: () => void }) {
   const i = p.clips.findIndex((x) => x.id === c.id)
@@ -1698,6 +1725,9 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
   t: number; vsub: VSub; setVsub: (v: VSub) => void; busy: string; onStab: (c: Clip, on: boolean) => void; onAuto: (c: Clip, on: boolean) => void; onCut: (c: Clip, on: boolean) => void
 }) {
   const before = useRef<Project | null>(null)
+  const selId = sel?.id || ''
+  const [ctab, setCtab] = useState<CTab>(() => CTABS.get(selId) || 'light')
+  useEffect(() => setCtab(CTABS.get(selId) || 'light'), [selId])
   // live change while dragging a slider or typing; one undo step when it ends
   const live = (next: Project) => { if (!before.current) before.current = p; setP(next) }
   const done = () => { if (before.current) { commit(p, before.current); before.current = null } }
@@ -1860,8 +1890,12 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       <H>Audio</H>
       {slider('Volume', c.volume, `${Math.round(c.volume * 100)}%`, 0, 2, 0.05, (v) => upd('clips', c.id, { volume: v }), 1)}
       {cm?.has_audio && <Switch on={!!c.denoise} set={(v) => upd('clips', c.id, { denoise: v }, true)} label="Clean voice" note="Removes background noise from the sound." />}
-    </> : cur === 'color' ? <>{head}<H>Color / LUT</H>
-      <LookEditor look={c.look} live={(l) => upd('clips', c.id, { look: l })} done={done} now={(l) => upd('clips', c.id, { look: l }, true)} />
+    </> : cur === 'color' ? <>{head}
+      <ColorPanel look={c.look} live={(l) => upd('clips', c.id, { look: l })} done={done} now={(l) => upd('clips', c.id, { look: l }, true)}
+        thumb={thumb(c.media)} tab={ctab} setTab={(x) => { CTABS.set(c.id, x); setCtab(x) }}
+        others={p.clips.filter((x) => x.id !== c.id).map((x, i) => [x.id, `${i + 1}. ${media[x.media]?.name || 'Clip'}`] as [string, string])}
+        thumbOf={(id) => thumb(p.clips.find((x) => x.id === id)?.media || c.media)}
+        onAll={(g) => commit({ ...p, clips: p.clips.map((x) => ({ ...x, look: { ...g, effects: x.look?.effects } })) })} />
     </> : cur === 'speed' ? <>{head}<H>Speed</H>
       <div className="flex flex-wrap gap-1">{SPEEDS.map((s) => (
         <button key={s} onClick={() => upd('clips', c.id, { speed: s }, true)} className="nle-chip" aria-pressed={c.speed === s}>{s}×</button>))}</div>
@@ -1882,8 +1916,9 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     </>
   } else if (o) {
     const top = cm?.kind === 'video' ? cm.duration - o.in : 36000
-    body = cur === 'color' ? <><H>Color</H>
-      <LookEditor full={false} look={o.look} live={(l) => upd('overlays', o.id, { look: l })} done={done} now={(l) => upd('overlays', o.id, { look: l }, true)} />
+    body = cur === 'color' ? <>
+      <ColorPanel look={o.look} live={(l) => upd('overlays', o.id, { look: l })} done={done} now={(l) => upd('overlays', o.id, { look: l }, true)}
+        thumb={thumb(o.media)} tab={ctab} setTab={(x) => { CTABS.set(o.id, x); setCtab(x) }} others={[]} thumbOf={() => thumb(o.media)} />
     </> : cur === 'audio' ? <><H>Audio</H>
       {o.key ? <div className="text-[11px] text-[var(--nle-t3)]">Sound is off while the background is removed.</div>
         : slider('Volume', o.volume, `${Math.round(o.volume * 100)}%`, 0, 2, 0.05, (v) => upd('overlays', o.id, { volume: v }), 1)}
