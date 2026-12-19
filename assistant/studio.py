@@ -51,10 +51,30 @@ DETAILS = {"vignette": (0, 1), "grain": (0, 1), "vignetteMidpoint": (0, 1), "vig
            "grainSize": (0, 1), "grainRoughness": (0, 1)}
 EFFECTS = {"blur": (0, 1), "pixelate": (0, 1), "bloom": (0, 3)}
 MOTIONS = ("none", "zoom-in", "zoom-out", "pan-left", "pan-right")
+FILTERS = {k: v for k, v in json.loads((Path(__file__).with_name("filters.json")).read_text(encoding="utf-8")).items()
+           if not k.startswith("_")}  # Fulato filter recipes, shared with the editor preview
 BLENDS = ("normal", "multiply", "screen", "overlay")
 KF_PROPS = {"s": (0.1, 4), "x": (-1, 1), "y": (-1, 1), "r": (-360, 360), "op": (0, 1)}
-TRANS = ("none", "fade", "black", "white", "slide-left", "slide-up", "zoom", "wipe")
-OVERLAP = ("fade", "slide-left", "slide-up", "zoom", "wipe")  # these play both clips at once
+TRANS = ("none", "fade", "black", "white", "slide-left", "slide-up", "zoom", "wipe", "slide-right", "slide-down", "wipe-right", "wipe-up", "wipe-down", "split-v", "split-h", "iris", "diagonal", "zoom-out", "spin", "blur", "drop", "pop", "whip-left", "whip-right")
+TRANS_TWEENS = {  # extra transitions: GSAP from / to / ease on the incoming clip (same as transStyle in Editor.tsx)
+    "slide-right": ('{xPercent:-100}', '{xPercent:0}', "power3.inOut"),
+    "slide-down": ('{yPercent:-100}', '{yPercent:0}', "power3.inOut"),
+    "wipe-right": ('{clipPath:"inset(0% 0% 0% 100%)"}', '{clipPath:"inset(0% 0% 0% 0%)"}', "power2.inOut"),
+    "wipe-up": ('{clipPath:"inset(100% 0% 0% 0%)"}', '{clipPath:"inset(0% 0% 0% 0%)"}', "power2.inOut"),
+    "wipe-down": ('{clipPath:"inset(0% 0% 100% 0%)"}', '{clipPath:"inset(0% 0% 0% 0%)"}', "power2.inOut"),
+    "split-v": ('{clipPath:"inset(0% 50% 0% 50%)"}', '{clipPath:"inset(0% 0% 0% 0%)"}', "power2.inOut"),
+    "split-h": ('{clipPath:"inset(50% 0% 50% 0%)"}', '{clipPath:"inset(0% 0% 0% 0%)"}', "power2.inOut"),
+    "iris": ('{clipPath:"circle(0% at 50% 50%)"}', '{clipPath:"circle(75% at 50% 50%)"}', "power2.inOut"),
+    "diagonal": ('{clipPath:"polygon(0% 0%, 0% 0%, 0% 0%)"}', '{clipPath:"polygon(0% 0%, 200% 0%, 0% 200%)"}', "power2.inOut"),
+    "zoom-out": ('{opacity:0,scale:0.6}', '{opacity:1,scale:1}', "power3.out"),
+    "spin": ('{opacity:0,rotation:-90,scale:0.5}', '{opacity:1,rotation:0,scale:1}', "power3.out"),
+    "blur": ('{opacity:0,filter:"blur(24px)"}', '{opacity:1,filter:"blur(0px)"}', "power3.out"),
+    "drop": ('{yPercent:-100}', '{yPercent:0}', "bounce.out"),
+    "pop": ('{opacity:0,scale:0.3}', '{opacity:1,scale:1}', "back.out(1.7)"),
+    "whip-left": ('{xPercent:100,filter:"blur(16px)"}', '{xPercent:0,filter:"blur(0px)"}', "power4.out"),
+    "whip-right": ('{xPercent:-100,filter:"blur(16px)"}', '{xPercent:0,filter:"blur(0px)"}', "power4.out"),
+}
+OVERLAP = ("fade", "slide-left", "slide-up", "zoom", "wipe", *TRANS_TWEENS)  # these play both clips at once
 
 _lock = threading.RLock()
 _hub = None
@@ -310,6 +330,26 @@ def duration(pr: dict) -> float:
     return round(max(ends), 3)
 
 
+def _with_filter(lk: dict) -> dict:
+    """Add the look's filter recipe on top of its own values (same maths as grade.ts withFilter) and drop the filter keys."""
+    lk = dict(lk)
+    r, k = FILTERS.get(lk.pop("filter", None) or ""), _num(lk.pop("famt", 1), 0, 1, 1)
+    if not r:
+        return lk
+    adj = dict(lk.get("adjust") or {})
+    for a, v in (r.get("adjust") or {}).items():
+        lo, hi = ADJUST[a]
+        adj[a] = round(max(lo, min(hi, adj.get(a, 0) + v * k)), 3)
+    wh = dict(lk.get("wheels") or {})
+    for z, (hue, amt) in (r.get("wheels") or {}).items():
+        if not (wh.get(z) or {}).get("amount"):
+            wh[z] = {"hue": hue, "amount": round(amt * k, 3), "level": (wh.get(z) or {}).get("level", 0)}
+    det = dict(lk.get("details") or {})
+    for d, v in (r.get("details") or {}).items():
+        det[d] = round(max(det.get(d, 0), v * k), 3)
+    return {**lk, **({"adjust": adj} if adj else {}), **({"wheels": wh} if wh else {}), **({"details": det} if det else {})}
+
+
 def _look(v) -> dict:
     """Keep only HyperFrames grading keys with legal values."""
     v = v if isinstance(v, dict) else {}
@@ -322,6 +362,9 @@ def _look(v) -> dict:
              if _num((v.get(group) or {}).get(k), lo, hi, 0)}
         if g:
             out[group] = g
+    if v.get("filter") in FILTERS:
+        out["filter"] = v["filter"]
+        out["famt"] = round(_num(v.get("famt"), 0, 1, 1), 3)
     if "intensity" not in out and v.get("intensity") is not None:
         out["intensity"] = _num(v.get("intensity"), 0, 1, 1)
     wheels = {}
@@ -709,7 +752,7 @@ def composition(pr: dict, folder: Path) -> Path:
         return f"assets/{name}"
 
     def grade(look: dict) -> str:
-        lk = _look(look)
+        lk = _with_filter(_look(look))
         return f" data-color-grading='{html.escape(json.dumps(lk), quote=False)}'" if lk else ""
 
     els, tl = [], []
@@ -799,6 +842,9 @@ def composition(pr: dict, folder: Path) -> Path:
                 tl.append(f'tl.fromTo("#w{i}",{{opacity:0,scale:1.35}},{{opacity:1,scale:1,duration:{td},ease:"power2.out"}},{t0});')
             elif k == "wipe":
                 tl.append(f'tl.fromTo("#w{i}",{{clipPath:"inset(0% 100% 0% 0%)"}},{{clipPath:"inset(0% 0% 0% 0%)",duration:{td},ease:"power2.inOut"}},{t0});')
+            elif k in TRANS_TWEENS:
+                a, b, ease = TRANS_TWEENS[k]
+                tl.append(f'tl.fromTo("#w{i}",{a},{{{b[1:-1]},duration:{td},ease:"{ease}"}},{t0});')
             elif k in ("black", "white"):
                 half = round(td / 2, 3)
                 if k == "black":

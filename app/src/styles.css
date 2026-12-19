@@ -1567,3 +1567,38 @@ html body .nle input[type=range][aria-label="Timeline zoom"] { accent-color: #9a
 @keyframes tr-zm { 0%, 15% { opacity: 0; transform: scale(1.6) } 60%, 100% { opacity: 1; transform: none } }
 @keyframes tr-wp { 0%, 15% { opacity: 1; clip-path: inset(0 100% 0 0) } 60%, 100% { opacity: 1; clip-path: inset(0 0 0 0) } }
 @media (prefers-reduced-motion: reduce) { .nle .nle-lib:hover * { animation: none !important; } }
+/* extra transition tiles (same moves as the preview / export) */
+.nle .nle-lib:hover .nle-tr .b { animation-duration: 1.6s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+.nle .nle-lib:hover .tr-slide-right .b { animation-name: tr-sr; } .nle .nle-lib:hover .tr-slide-down .b { animation-name: tr-sd; }
+.nle .nle-lib:hover .tr-wipe-right .b { animation-name: tr-wr; } .nle .nle-lib:hover .tr-wipe-up .b { animation-name: tr-wu; } .nle .nle-lib:hover .tr-wipe-down .b { animation-name: tr-wd; }
+.nle .nle-lib:hover .tr-split-v .b { animation-name: tr-spv; } .nle .nle-lib:hover .tr-split-h .b { animation-name: tr-sph; }
+.nle .nle-lib:hover .tr-iris .b { animation-name: tr-iris; } .nle .nle-lib:hover .tr-diagonal .b { animation-name: tr-diag; }
+.nle .nle-lib:hover .tr-zoom-out .b { animation-name: tr-zo; } .nle .nle-lib:hover .tr-spin .b { animation-name: tr-spin; }
+.nle .nle-lib:hover .tr-blur .b { animation-name: tr-blur; } .nle .nle-lib:hover .tr-drop .b { animation-name: tr-drop; } .nle .nle-lib:hover .tr-pop .b { animation-name: tr-pop; }
+.nle .nle-lib:hover .tr-whip-left .b { animation-name: tr-whl; } .nle .nle-lib:hover .tr-whip-right .b { animation-name: tr-whr; }
+@keyframes tr-sr { 0%, 15% { opacity: 1; transform: translateX(-100%) } 60%, 100% { opacity: 1; transform: none } }
+@keyframes tr-sd { 0%, 15% { opacity: 1; transform: translateY(-100%) } 60%, 100% { opacity: 1; transform: none } }
+@keyframes tr-wr { 0%, 15% { opacity: 1; clip-path: inset(0 0 0 100%) } 60%, 100% { opacity: 1; clip-path: inset(0) } }
+@keyframes tr-wu { 0%, 15% { opacity: 1; clip-path: inset(100% 0 0 0) } 60%, 100% { opacity: 1; clip-path: inset(0) } }
+@keyframes tr-wd { 0%, 15% { opacity: 1; clip-path: inset(0 0 100% 0) } 60%, 100% { opacity: 1; clip-path: inset(0) } }
+@keyframes tr-spv { 0%, 15% { opacity: 1; clip-path: inset(0 50% 0 50%) } 60%, 100% { opacity: 1; clip-path: inset(0) } }
+@keyframes tr-sph { 0%, 15% { opacity: 1; clip-path: inset(50% 0 50% 0) } 60%, 100% { opacity: 1; clip-path: inset(0) } }
+@keyframes tr-iris { 0%, 15% { opacity: 1; clip-path: circle(0% at 50% 50%) } 60%, 100% { opacity: 1; clip-path: circle(75% at 50% 50%) } }
+@keyframes tr-diag { 0%, 15% { opacity: 1; clip-path: polygon(0 0, 0 0, 0 0) } 60%, 100% { opacity: 1; clip-path: polygon(0 0, 200% 0, 0 200%) } }
+@keyframes tr-zo { 0%, 15% { opacity: 0; transform: scale(.6) } 60%, 100% { opacity: 1; transform: none } }
+@keyframes tr-spin { 0%, 15% { opacity: 0; transform: rotate(-90deg) scale(.5) } 60%, 100% { opacity: 1; transform: none } }
+@keyframes tr-blur { 0%, 15% { opacity: 0; filter: blur(8px) } 60%, 100% { opacity: 1; filter: none } }
+@keyframes tr-drop { 0%, 15% { opacity: 1; transform: translateY(-100%) } 45% { transform: none } 52% { transform: translateY(-12%) } 60%, 100% { opacity: 1; transform: none } }
+@keyframes tr-pop { 0%, 15% { opacity: 0; transform: scale(.3) } 45% { opacity: 1; transform: scale(1.1) } 60%, 100% { opacity: 1; transform: none } }
+@keyframes tr-whl { 0%, 15% { opacity: 1; transform: translateX(100%); filter: blur(6px) } 45%, 100% { opacity: 1; transform: none; filter: none } }
+@keyframes tr-whr { 0%, 15% { opacity: 1; transform: translateX(-100%); filter: blur(6px) } 45%, 100% { opacity: 1; transform: none; filter: none } }
+/* movement effect tiles */
+.nle .nle-lib:hover .mo-shake img { animation: mo-shake .16s steps(2) infinite; }
+.nle .nle-lib:hover .mo-heartbeat img { animation: mo-beat .8s ease-in-out infinite; }
+.nle .nle-lib:hover .mo-wobble img { animation: mo-wob 1s ease-in-out infinite alternate; }
+.nle .nle-lib:hover .mo-float img { animation: mo-float 1.5s ease-in-out infinite alternate; }
+.nle .nle-lib:hover .mo-slow-zoom img { animation: mo-zi 3s linear infinite; }
+@keyframes mo-shake { 0% { transform: scale(1.05) translateX(-3%) } 100% { transform: scale(1.05) translateX(3%) } }
+@keyframes mo-beat { 0%, 100% { transform: scale(1) } 50% { transform: scale(1.1) } }
+@keyframes mo-wob { from { transform: scale(1.08) rotate(-3deg) } to { transform: scale(1.08) rotate(3deg) } }
+@keyframes mo-float { from { transform: scale(1.08) translateY(3%) } to { transform: scale(1.08) translateY(-3%) } }

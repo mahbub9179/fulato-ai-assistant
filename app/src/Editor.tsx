@@ -10,7 +10,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api, mediaUrl, post, toast, useStore } from './api'
 import { Scan, Working } from './Working'
 import { ColorPanel, type CTab } from './ColorPanel'
-import { COLOR_PRESETS, Grader, isGraded, type Grade } from './grade'
+import { COLOR_PRESETS, FILTERS, Grader, gradeThumb, isGraded, withFilter, type Grade } from './grade'
 import { Progress, Section, Seg, Slider } from './ui'
 
 // ── types ────────────────────────────────────────────────────────────────────
@@ -134,8 +134,26 @@ const PRESET_CSS: Record<string, string> = {
 }
 const FX: [string, string, string, number][] = [['details', 'vignette', 'Vignette', 1], ['details', 'grain', 'Film grain', 1], ['effects', 'blur', 'Blur', 1], ['effects', 'pixelate', 'Pixelate', 1], ['effects', 'bloom', 'Glow', 3]]
 const MOTIONS: [string, string][] = [['none', 'None'], ['zoom-in', 'Zoom in'], ['zoom-out', 'Zoom out'], ['pan-left', 'Pan left'], ['pan-right', 'Pan right']]
-const TRANS: [string, string][] = [['none', 'Cut'], ['fade', 'Crossfade'], ['black', 'Dip to black'], ['white', 'Flash'], ['slide-left', 'Slide'], ['slide-up', 'Slide up'], ['zoom', 'Zoom'], ['wipe', 'Wipe']]
-const OVERLAP = ['fade', 'slide-left', 'slide-up', 'zoom', 'wipe']
+const TRANS: [string, string][] = [['none', 'Cut'], ['fade', 'Crossfade'], ['black', 'Dip to black'], ['white', 'Flash'], ['slide-left', 'Slide left'], ['slide-up', 'Slide up'], ['zoom', 'Zoom in'], ['wipe', 'Wipe left'],
+  ['slide-right', 'Slide right'], ['slide-down', 'Slide down'], ['wipe-right', 'Wipe right'], ['wipe-up', 'Wipe up'], ['wipe-down', 'Wipe down'], ['split-v', 'Open doors'], ['split-h', 'Open blinds'],
+  ['iris', 'Iris'], ['diagonal', 'Diagonal'], ['zoom-out', 'Zoom out'], ['spin', 'Spin'], ['blur', 'Blur'], ['drop', 'Drop'], ['pop', 'Pop'], ['whip-left', 'Whip left'], ['whip-right', 'Whip right']]
+const OVERLAP = ['fade', 'slide-left', 'slide-up', 'zoom', 'wipe', 'slide-right', 'slide-down', 'wipe-right', 'wipe-up', 'wipe-down', 'split-v', 'split-h', 'iris', 'diagonal', 'zoom-out', 'spin', 'blur', 'drop', 'pop', 'whip-left', 'whip-right']
+const backOut = (k: number) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2) }
+const bounceOut = (k: number) => { const n = 7.5625, d = 2.75; return k < 1 / d ? n * k * k : k < 2 / d ? n * (k -= 1.5 / d) * k + 0.75 : k < 2.5 / d ? n * (k -= 2.25 / d) * k + 0.9375 : n * (k -= 2.625 / d) * k + 0.984375 }
+/** Preview of the extra transitions; the export has the same tweens in studio.TRANS_TWEENS. k = 0..1 through the transition. */
+const TRANS_FX: Record<string, (k: number) => React.CSSProperties> = {
+  'slide-right': (k) => ({ transform: `translateX(${-(1 - easeIO(k)) * 100}%)` }), 'slide-down': (k) => ({ transform: `translateY(${-(1 - easeIO(k)) * 100}%)` }),
+  'wipe-right': (k) => ({ clipPath: `inset(0% 0% 0% ${(1 - easeIO(k)) * 100}%)` }), 'wipe-up': (k) => ({ clipPath: `inset(${(1 - easeIO(k)) * 100}% 0% 0% 0%)` }),
+  'wipe-down': (k) => ({ clipPath: `inset(0% 0% ${(1 - easeIO(k)) * 100}% 0%)` }),
+  'split-v': (k) => ({ clipPath: `inset(0% ${(1 - easeIO(k)) * 50}% 0% ${(1 - easeIO(k)) * 50}%)` }), 'split-h': (k) => ({ clipPath: `inset(${(1 - easeIO(k)) * 50}% 0% ${(1 - easeIO(k)) * 50}% 0%)` }),
+  iris: (k) => ({ clipPath: `circle(${easeIO(k) * 75}% at 50% 50%)` }), diagonal: (k) => ({ clipPath: `polygon(0% 0%, ${easeIO(k) * 200}% 0%, 0% ${easeIO(k) * 200}%)` }),
+  'zoom-out': (k) => ({ opacity: ease3(k), transform: `scale(${0.6 + 0.4 * ease3(k)})` }),
+  spin: (k) => ({ opacity: ease3(k), transform: `rotate(${-90 * (1 - ease3(k))}deg) scale(${0.5 + 0.5 * ease3(k)})` }),
+  blur: (k) => ({ opacity: ease3(k), filter: `blur(${24 * (1 - ease3(k))}px)` }), drop: (k) => ({ transform: `translateY(${-(1 - bounceOut(k)) * 100}%)` }),
+  pop: (k) => ({ opacity: Math.min(1, ease3(k)), transform: `scale(${0.3 + 0.7 * backOut(k)})` }),
+  'whip-left': (k) => { const e = 1 - Math.pow(1 - k, 5); return { transform: `translateX(${(1 - e) * 100}%)`, filter: `blur(${16 * (1 - e)}px)` } },
+  'whip-right': (k) => { const e = 1 - Math.pow(1 - k, 5); return { transform: `translateX(${-(1 - e) * 100}%)`, filter: `blur(${16 * (1 - e)}px)` } },
+}
 function lookCss(l: Look | undefined, sc = 1, fxOnly = false) {
   if (!l) return ''
   const a = l.adjust || {}, e = l.effects || {}, f: string[] = []
@@ -1279,14 +1297,31 @@ function PixPic({ mid }: { mid?: string }) {
   }, [mid])
   return <span className="nle-pic"><canvas ref={cv} style={{ imageRendering: 'pixelated' }} /></span>
 }
-const FILTER_CATS: [string, string][] = [['portrait', 'Portrait'], ['life', 'Life'], ['night', 'Night'], ['mono', 'Mono'], ['film', 'Film'], ['editorial', 'Editorial']]
+/** A frame of the user's clip drawn through the real colour engine (same as the preview and export). */
+const GRADE_THUMBS = new Map<string, string>()
+function GradePic({ mid, g, id }: { mid?: string; g: Grade; id: string }) {
+  const key = `${mid}|${id}`
+  const [src, setSrc] = useState(() => GRADE_THUMBS.get(key) || '')
+  useEffect(() => {
+    if (!mid || GRADE_THUMBS.has(key)) { setSrc(GRADE_THUMBS.get(key) || ''); return }
+    let live = true
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = thumb(mid)
+    im.onload = () => { const u = gradeThumb(im, withFilter(g), 120, 120); if (u) GRADE_THUMBS.set(key, u); if (live) setSrc(u) }
+    return () => { live = false }
+  }, [key])
+  return <span className="nle-pic">{src ? <img src={src} alt="" /> : mid ? <img src={thumb(mid)} alt="" loading="lazy" /> : <i className="nle-pic-ph" />}</span>
+}
+const FILTER_CATS: [string, string][] = [['portrait', 'Portrait'], ['life', 'Life'], ['landscape', 'Landscape'], ['night', 'Night'], ['mono', 'Mono'], ['movies', 'Movies'], ['film', 'Film'], ['retro', 'Retro'], ['editorial', 'Editorial']]
 const FILTER_CAT: Record<string, string[]> = {
   '': ['portrait', 'life', 'night', 'mono', 'film', 'editorial'], 'warm-daylight': ['portrait', 'life'], 'clean-studio': ['portrait'], 'skin-soft': ['portrait'], 'food-pop': ['life'],
   'night-lift': ['night'], 'muted-editorial': ['editorial'], 'vintage-wash': ['film'], 'mono-clean': ['mono'], 'mono-fade': ['mono', 'film'], 'soft-boost': ['life', 'portrait'],
   'bright-pop': ['life'], 'deep-contrast': ['editorial', 'night'], 'creator-camcorder': ['film'], 'vhs-playback': ['film'], 'home-movie-8mm': ['film'], 'editorial-halftone': ['editorial'], 'two-ink-print': ['editorial', 'mono'],
 }
-const TRANS_CAT: Record<string, string[]> = { none: ['basic'], fade: ['basic'], black: ['light'], white: ['light'], 'slide-left': ['slide'], 'slide-up': ['slide'], wipe: ['slide'], zoom: ['camera'] }
-const EMOJI_CAT: Record<string, string> = { '🔥': 'react', '❤️': 'react', '😂': 'react', '😍': 'react', '👍': 'react', '👏': 'react', '🎉': 'react', '👀': 'react', '😮': 'react', '🤯': 'react', '😎': 'react', '🙌': 'react' }
+const TRANS_CAT: Record<string, string[]> = {
+  none: ['basic'], fade: ['basic'], black: ['basic', 'light'], white: ['light'], blur: ['light', 'camera'], 'slide-left': ['slide'], 'slide-up': ['slide'], 'slide-right': ['slide'], 'slide-down': ['slide'],
+  'whip-left': ['slide', 'camera'], 'whip-right': ['slide', 'camera'], drop: ['slide'], wipe: ['wipe'], 'wipe-right': ['wipe'], 'wipe-up': ['wipe'], 'wipe-down': ['wipe'], 'split-v': ['wipe', 'shape'], 'split-h': ['wipe', 'shape'],
+  iris: ['shape'], diagonal: ['shape', 'wipe'], zoom: ['camera'], 'zoom-out': ['camera'], spin: ['camera'], pop: ['camera', 'basic'],
+}
 function newText(p: Project, commit: (p: Project) => void, at: number, setSel: (s: Sel) => void, ch: Partial<Txt>) {
   const x: Txt = { id: uid(), text: 'Your text', start: at, dur: 3, x: 0.5, y: 0.3, size: 80, color: '#ffffff', bg: '', font: 'bold', anim: 'pop', stroke: true, ...ch }
   commit({ ...p, texts: [...p.texts, x] }); setSel({ kind: 'text', id: x.id })
@@ -1300,22 +1335,50 @@ const TEXT_PRESETS: [string, Partial<Txt>][] = [
   ['Word by word', { text: 'One word at a time', size: 72, font: 'bold', y: 0.6, stroke: true, anim: 'words' }],
   ['Serif quote', { text: '“A quote”', size: 84, font: 'serif', y: 0.45, stroke: false, anim: 'blur' }],
   ['Code label', { text: 'npm run dev', size: 56, font: 'mono', y: 0.2, bg: '#111827', stroke: false, anim: 'fade' }],
+  ['Big headline', { text: 'BIG NEWS', size: 170, font: 'bold', y: 0.35, color: '#ffffff', stroke: true, anim: 'zoom' }],
+  ['Red alert', { text: 'BREAKING', size: 96, font: 'bold', y: 0.2, color: '#ffffff', bg: '#dc2626', stroke: false, anim: 'slide' }],
+  ['Neon pink', { text: 'Tonight', size: 110, font: 'serif', y: 0.4, color: '#f472b6', stroke: true, anim: 'blur' }],
+  ['Mint label', { text: 'New', size: 70, font: 'bold', y: 0.15, color: '#052e16', bg: '#6ee7b7', stroke: false, anim: 'pop' }],
+  ['Sky title', { text: 'Travel diary', size: 100, font: 'serif', y: 0.3, color: '#7dd3fc', stroke: true, anim: 'fade' }],
+  ['Orange punch', { text: 'SALE', size: 160, font: 'bold', y: 0.5, color: '#fb923c', stroke: true, anim: 'bounce' }],
+  ['Clean caption', { text: 'Clean caption', size: 58, font: 'sans', y: 0.78, color: '#ffffff', stroke: true, anim: 'fade' }],
+  ['Yellow words', { text: 'Every word pops', size: 70, font: 'bold', y: 0.72, color: '#fde047', stroke: true, anim: 'words' }],
+  ['Boxed caption', { text: 'Boxed caption', size: 56, font: 'sans', y: 0.8, color: '#ffffff', bg: '#000000', stroke: false, anim: 'pop' }],
+  ['Purple box', { text: 'Subscribe', size: 64, font: 'bold', y: 0.85, color: '#ffffff', bg: '#7c3aed', stroke: false, anim: 'slide' }],
+  ['Mono tag', { text: '#tag', size: 60, font: 'mono', y: 0.1, color: '#a3e635', stroke: false, anim: 'words' }],
+  ['Quiet note', { text: 'a quiet note', size: 50, font: 'serif', y: 0.88, color: '#e5e7eb', stroke: false, anim: 'blur' }],
+  ['Indic title', { text: 'শিরোনাম', size: 110, font: 'bangla', y: 0.3, color: '#ffffff', stroke: true, anim: 'pop' }],
+  ['Countdown', { text: '3 · 2 · 1', size: 130, font: 'bold', y: 0.5, color: '#ffffff', stroke: true, anim: 'zoom' }],
 ]
-const TEXT_CAT: Record<string, string[]> = { Title: ['titles'], Subtitle: ['titles'], 'Lower third': ['labels', 'captions'], 'Caption box': ['captions'], 'Yellow pop': ['titles'], 'Word by word': ['captions'], 'Serif quote': ['titles'], 'Code label': ['labels'] }
+const TEXT_CAT: Record<string, string[]> = {
+  Title: ['titles'], Subtitle: ['titles'], 'Lower third': ['labels', 'captions'], 'Caption box': ['captions'], 'Yellow pop': ['titles', 'bold'], 'Word by word': ['captions'], 'Serif quote': ['titles', 'elegant'], 'Code label': ['labels'],
+  'Big headline': ['titles', 'bold'], 'Red alert': ['labels', 'bold'], 'Neon pink': ['titles', 'elegant'], 'Mint label': ['labels'], 'Sky title': ['titles', 'elegant'], 'Orange punch': ['bold'],
+  'Clean caption': ['captions'], 'Yellow words': ['captions', 'bold'], 'Boxed caption': ['captions'], 'Purple box': ['labels'], 'Mono tag': ['labels'], 'Quiet note': ['elegant', 'captions'], 'Indic title': ['titles'], Countdown: ['bold', 'titles'],
+}
 function TextPane({ p, commit, at, setSel }: { p: Project; commit: (p: Project) => void; at: number; setSel: (s: Sel) => void }) {
-  return <Library store="text" cols={2} cats={[['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels']]}
+  return <Library store="text" cols={2} cats={[['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels'], ['bold', 'Bold'], ['elegant', 'Elegant']]}
     top={<button className="btn btn-primary w-full justify-center !h-8 text-[12.5px]" onClick={() => newText(p, commit, at, setSel, {})}><Plus size={14} />Add text</button>}
     items={TEXT_PRESETS.map(([n, ch]) => ({
       id: n, name: n, cats: TEXT_CAT[n] || [], title: `Add “${n}” at the playhead`, apply: () => newText(p, commit, at, setSel, ch),
       art: <span className="nle-pic nle-pic-text"><span className={`nle-an-${ch.anim}`} style={{ fontFamily: FONT_CSS[ch.font || 'bold'], color: ch.color || '#fff', background: ch.bg || undefined, WebkitTextStroke: ch.stroke ? '0.6px #000' : undefined }}>{(ch.text || n).slice(0, 14)}</span></span>,
     }))} />
 }
-const EMOJI = ['🔥', '❤️', '😂', '😍', '👍', '👏', '🎉', '✨', '💯', '⭐', '⚡', '🚀', '👀', '😮', '🤯', '😎', '🙌', '💡', '✅', '❌', '➡️', '📌', '🎵', '📢']
+const STICKERS: [string, string][] = [
+  ['react', '🔥 ❤️ 😂 😍 👍 👏 🎉 👀 😮 🤯 😎 🙌 🥹 😭 🤣 😅 🤔 🙄 😴 🥳 🤩 😱 🫶 💀'],
+  ['love', '💖 💕 💘 💝 💞 💓 💗 💜 💙 💚 💛 🧡 🤍 🖤 💋 🌹'],
+  ['party', '🎈 🎂 🎁 🎊 🪅 🥂 🍾 🎆 🎇 🕺 💃 🎤 🎧 🎶'],
+  ['nature', '🌸 🌺 🌻 🌼 🍀 🌿 🌈 ☀️ 🌙 ⭐ 🌊 ❄️ 🔆 🌴 🦋 🐝'],
+  ['food', '🍕 🍔 🍟 🌮 🍩 🍪 🍰 🧁 🍫 🍿 ☕ 🧋 🍓 🍉 🥭 🍋'],
+  ['symbols', '✨ 💯 ⚡ 🚀 💡 ✅ ❌ ⚠️ 📌 📢 🔔 💬 🔒 🏆 🥇 💰 📈 🎯 🔴 🟢'],
+  ['arrows', '➡️ ⬅️ ⬆️ ⬇️ ↗️ ↘️ 🔄 🔁 ▶️ ⏸️ ⏩ 👉 👈 👆 👇 ☝️'],
+]
+const EMOJI = STICKERS.flatMap(([, l]) => l.split(' '))
+const EMOJI_CAT: Record<string, string> = Object.fromEntries(STICKERS.flatMap(([c, l]) => l.split(' ').map((e) => [e, c])))
 function StickersPane({ p, commit, at, setSel, media, onOverlay }: {
   p: Project; commit: (p: Project) => void; at: number; setSel: (s: Sel) => void; media: Record<string, Media>; onOverlay: (mid: string, m: Media) => void
 }) {
   const pics = Object.entries(media).filter(([, m]) => m.kind === 'image')
-  return <Library store="stickers" cols={4} cats={[['react', 'Reactions'], ['symbols', 'Symbols'], ['yours', 'Your pictures']]}
+  return <Library store="stickers" cols={4} cats={[['react', 'Reactions'], ['love', 'Love'], ['party', 'Party'], ['nature', 'Nature'], ['food', 'Food'], ['symbols', 'Symbols'], ['arrows', 'Arrows'], ['yours', 'Your pictures']]}
     empty="Import a PNG (for example a logo) in Media to use it here."
     items={[...EMOJI.map((e) => ({
       id: e, name: e, cats: [EMOJI_CAT[e] || 'symbols'], title: 'Add at the playhead',
@@ -1324,6 +1387,29 @@ function StickersPane({ p, commit, at, setSel, media, onOverlay }: {
     })), ...pics.map(([mid, m]) => ({ id: mid, name: m.name, cats: ['yours'], title: `Add ${m.name} on top`, art: <span className="nle-pic nle-pic-emoji"><img src={thumb(mid)} alt="" className="!object-contain" loading="lazy" /></span>, apply: () => onOverlay(mid, m) }))]} />
 }
 const FX_CAT: Record<string, string> = { vignette: 'lens', blur: 'lens', bloom: 'lens', grain: 'texture', pixelate: 'texture' }
+/** Effect mixes: several export-supported settings at once (details = vignette / grain, effects = blur / pixelate / bloom). */
+const FX_MIX: [string, string, string, { details?: Record<string, number>; effects?: Record<string, number> }][] = [
+  ['dreamy', 'Dreamy', 'lens', { effects: { bloom: 1.2, blur: 0.06 }, details: { vignette: 0.2 } }],
+  ['soft-focus', 'Soft focus', 'lens', { effects: { blur: 0.1, bloom: 0.6 } }],
+  ['haze', 'Haze', 'lens', { effects: { bloom: 1.8 } }],
+  ['lens-blur', 'Lens blur', 'lens', { effects: { blur: 0.3 }, details: { vignette: 0.3 } }],
+  ['spotlight', 'Spotlight', 'lens', { details: { vignette: 0.75, vignetteMidpoint: 0.3, vignetteFeather: 0.4 } }],
+  ['dark-edges', 'Dark edges', 'lens', { details: { vignette: 0.55 } }],
+  ['retro-tv', 'Retro TV', 'texture', { effects: { pixelate: 0.15 }, details: { grain: 0.4, vignette: 0.3 } }],
+  ['film-dust', 'Film dust', 'texture', { details: { grain: 0.55, grainSize: 0.5, vignette: 0.2 } }],
+  ['fine-grain', 'Fine grain', 'texture', { details: { grain: 0.3, grainSize: 0.1 } }],
+  ['mosaic', 'Mosaic', 'texture', { effects: { pixelate: 0.55 } }],
+  ['8-bit', '8-bit', 'texture', { effects: { pixelate: 0.8 } }],
+  ['old-memory', 'Old memory', 'texture', { effects: { blur: 0.05 }, details: { grain: 0.45, vignette: 0.45 } }],
+]
+/** Movement effects: keyframes on the clip (replaces its keyframes), so the export renders them too. */
+const FX_MOVE: [string, string, (len: number) => KF][] = [
+  ['shake', 'Shake', (l) => ({ x: Array.from({ length: Math.min(60, Math.ceil(l * 12)) + 1 }, (_, i) => [+(i / 12).toFixed(3), i % 2 ? 0.012 : -0.012] as [number, number]).filter(([t]) => t <= l), s: [[0, 1.05]] })],
+  ['heartbeat', 'Heartbeat', (l) => ({ s: Array.from({ length: Math.min(40, Math.ceil(l / 0.8) * 2) + 1 }, (_, i) => [+(i * 0.4).toFixed(3), i % 2 ? 1.08 : 1] as [number, number]).filter(([t]) => t <= l) })],
+  ['wobble', 'Wobble', (l) => ({ r: Array.from({ length: Math.min(40, Math.ceil(l / 0.5)) + 1 }, (_, i) => [+(i * 0.5).toFixed(3), i % 2 ? 2 : -2] as [number, number]).filter(([t]) => t <= l), s: [[0, 1.06]] })],
+  ['float', 'Float', (l) => ({ y: Array.from({ length: Math.min(20, Math.ceil(l / 1.5)) + 1 }, (_, i) => [+(i * 1.5).toFixed(3), i % 2 ? -0.02 : 0.02] as [number, number]).filter(([t]) => t <= l), s: [[0, 1.06]] })],
+  ['slow-zoom', 'Slow zoom', (l) => ({ s: [[0, 1], [l, 1.2]] })],
+]
 const FX_ART: Record<string, string> = { vignette: 'fx-vig', blur: '', bloom: 'fx-glow', grain: 'fx-grain' }
 function FxPane({ p, sel, commit, setPeek }: { p: Project; sel: Sel; commit: (p: Project) => void; setPeek: (p: Peek) => void }) {
   const one = sel?.kind === 'clip' ? p.clips.find((c) => c.id === sel.id) : undefined
@@ -1346,6 +1432,20 @@ function FxPane({ p, sel, commit, setPeek }: { p: Project; sel: Sel; commit: (p:
       const put = (c: Clip, v?: string): Clip => ({ ...c, look: { ...(c.look || {}), preset: v, intensity: c.look?.intensity ?? 1 } })
       return { id: k, name: n, cats: ['film'], on, art: <Pic mid={mid} filter={PRESET_CSS[k]} />, peek: (c: Clip) => (mine(c) ? put(c, k) : c), apply: () => each((c) => put(c, on ? undefined : k)) }
     }),
+    ...FX_MIX.map(([id, n, cat, mix]) => {
+      const lk = (first.look || {}) as any
+      const on = [...Object.entries(mix.details || {}).map(([k, v]) => lk.details?.[k] === v), ...Object.entries(mix.effects || {}).map(([k, v]) => lk.effects?.[k] === v)].every(Boolean)
+      const put = (c: Clip, off: boolean): Clip => {
+        const l = (c.look || {}) as any, d = { ...(l.details || {}) }, e = { ...(l.effects || {}) }
+        for (const [k, v] of Object.entries(mix.details || {})) d[k] = off ? 0 : v
+        for (const [k, v] of Object.entries(mix.effects || {})) e[k] = off ? 0 : v
+        return { ...c, look: { ...l, details: d, effects: e } }
+      }
+      return { id, name: n, cats: [cat], on, title: on ? `Turn ${n} off` : `Add ${n}`,
+        art: <GradePic mid={mid} g={{ ...mix }} id={'mix-' + id} />, peek: (c: Clip) => (mine(c) ? put(c, false) : c), apply: () => each((c) => put(c, on)) }
+    }),
+    ...FX_MOVE.map(([id, n, mk]) => ({ id: 'kf-' + id, name: n, cats: ['motion'], title: `${n} (replaces this clip's keyframes)`, art: <Pic mid={mid} cls={`mo-${id}`} />,
+      apply: () => each((c) => ({ ...c, kf: mk(clipLen(c)) })) })),
     ...MOTIONS.map(([k, n]) => ({ id: 'm-' + k, name: n, cats: ['motion'], on: (first.motion || 'none') === k, art: <Pic mid={mid} cls={`mo-${k}`} />,
       apply: () => each((c) => ({ ...c, motion: k })) })),
   ]
@@ -1436,15 +1536,27 @@ function EffectsPane({ p, sel, commit, openTemplates, setPeek }: { p: Project; s
   const one = sel?.kind === 'clip' ? p.clips.find((c) => c.id === sel.id) : undefined
   const first = one || p.clips[0]
   const mine = (c: Clip) => !one || c.id === one.id
-  const put = (c: Clip, preset: string): Clip => ({ ...c, look: { ...(c.look || {}), preset: preset || undefined, intensity: c.look?.intensity ?? 1 } })
+  const put = (c: Clip, preset: string): Clip => ({ ...c, look: { ...(c.look || {}), preset: preset || undefined, filter: undefined, famt: undefined, intensity: c.look?.intensity ?? 1 } })
+  const putF = (c: Clip, id: string, amt = 1): Clip => ({ ...c, look: { ...(c.look || {}), preset: undefined, filter: id, famt: amt } })
+  const each = (f: (c: Clip) => Clip) => commit({ ...p, clips: p.clips.map((c) => (mine(c) ? f(c) : c)) })
+  const [amt, setAmt] = useState<number | null>(null)
+  const cur = first?.look?.filter
   return <Library store="filters" setPeek={setPeek} cats={FILTER_CATS} empty="Add a video first."
     top={<div className="flex items-center gap-2"><span className="flex-1 text-[11px] text-[var(--nle-t3)] leading-snug">{one ? 'Selected clip.' : 'Every clip.'} Point to preview.</span>
       <button className="hud-btn !h-7" onClick={openTemplates}><Palette size={13} />Templates</button></div>}
-    items={!first ? [] : PRESETS.map(([k, n]) => ({
-      id: k || 'none', name: n, cats: FILTER_CAT[k] || [], on: (first.look?.preset || '') === k,
-      art: <Pic mid={first.media} filter={PRESET_CSS[k]} />, peek: (c: Clip) => (mine(c) ? put(c, k) : c),
-      apply: () => commit({ ...p, clips: p.clips.map((c) => (mine(c) ? put(c, k) : c)) }),
-    }))} />
+    foot={cur && <div className="pt-3 mt-2 border-t border-[var(--nle-line)]">
+      <Slider label={`${FILTERS.find(([k]) => k === cur)?.[1].name || 'Filter'} strength`} value={amt ?? first?.look?.famt ?? 1} def={1} min={0} max={1} step={0.01} unit="%"
+        onChange={setAmt} onCommit={() => { if (amt != null) each((c) => (c.look?.filter === cur ? { ...c, look: { ...c.look, famt: amt } } : c)); setAmt(null) }} /></div>}
+    items={!first ? [] : [
+      ...PRESETS.map(([k, n]) => ({
+        id: k || 'none', name: n, cats: FILTER_CAT[k] || [], on: !cur && (first.look?.preset || '') === k,
+        art: <Pic mid={first.media} filter={PRESET_CSS[k]} />, peek: (c: Clip) => (mine(c) ? put(c, k) : c), apply: () => each((c) => put(c, k)),
+      })),
+      ...FILTERS.map(([k, r]) => ({
+        id: 'f-' + k, name: r.name, cats: r.cats, on: cur === k,
+        art: <GradePic mid={first.media} g={{ filter: k, famt: 1 }} id={k} />, peek: (c: Clip) => (mine(c) ? putF(c, k) : c), apply: () => each((c) => putF(c, k)),
+      })),
+    ]} />
 }
 
 function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p: Project) => void; setPeek?: (p: Peek) => void }) {
@@ -1460,7 +1572,7 @@ function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p:
   })
   const cur = target?.trans?.kind || 'none'
   const a = p.clips[Math.max(0, i - 1)]?.media || p.clips[0]?.media, b = target?.media || p.clips[1]?.media || a
-  return <Library store="trans" cats={[['basic', 'Basic'], ['light', 'Light'], ['slide', 'Slide'], ['camera', 'Camera']]}
+  return <Library store="trans" cats={[['basic', 'Basic'], ['light', 'Light'], ['slide', 'Slide'], ['wipe', 'Wipe'], ['shape', 'Shape'], ['camera', 'Camera']]}
     top={<div className="text-[11px] text-[var(--nle-t3)] leading-snug">{target ? 'Sets the transition into the selected clip.' : p.clips.length > 1 ? 'Sets the transition on every cut. Point at one to see it move.' : 'Split the video or add another clip to use transitions.'}</div>}
     items={TRANS.map(([k, n]) => ({
       id: k, name: n, cats: TRANS_CAT[k] || [], on: !!target && cur === k, disabled: p.clips.length < 2, apply: () => apply(k),
@@ -1561,6 +1673,7 @@ function transStyle(p: Project, st: number[], k: number, t: number): React.CSSPr
       if (tr.kind === 'zoom') { const z = ease3(Math.max(0, lt / d)); out.opacity = z; out.transform = `scale(${1.35 - 0.35 * z})` }
       if (tr.kind === 'wipe') out.clipPath = `inset(0% ${(1 - e) * 100}% 0% 0%)`
       if (tr.kind === 'black' && lt < d / 2) out.opacity = lt / (d / 2)
+      if (TRANS_FX[tr.kind]) Object.assign(out, TRANS_FX[tr.kind](Math.max(0, lt / d)))
     }
   }
   const nx = p.clips[k + 1]
@@ -1587,6 +1700,7 @@ function fadeGain(u: number, len: number, fi = 0, fo = 0) {
 }
 function gradeOf(l?: Look): Grade | null {
   if (!l) return null
+  l = withFilter(l)
   const pre = COLOR_PRESETS.find(([id]) => id === l.preset)
   const g: Grade = pre ? { ...l, adjust: { ...pre[2], ...(l.adjust || {}) }, details: { ...(pre[3] || {}), ...(l.details || {}) } } : l
   return isGraded(g) ? g : null

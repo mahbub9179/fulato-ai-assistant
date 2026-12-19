@@ -16,12 +16,30 @@ export type CurveCh = 'master' | 'red' | 'green' | 'blue'
 export type HueCh = 'hueVsHue' | 'hueVsSaturation' | 'hueVsLuma'
 export type Grade = {
   preset?: string; intensity?: number
+  /** A Fulato filter recipe (assistant/filters.json) and its strength 0..1. */
+  filter?: string; famt?: number
   adjust?: Partial<Record<AdjKey, number>>
   wheels?: Partial<Record<Zone, WheelV>>
   curves?: Partial<Record<CurveCh, Pt[]>>
   hueCurves?: Partial<Record<HueCh, Pt[]>>
   details?: Record<string, number>
   effects?: Record<string, number>
+}
+import FILTER_DATA from '../../assistant/filters.json'
+export type FilterRecipe = { name: string; cats: string[]; adjust?: Partial<Record<AdjKey, number>>; wheels?: Partial<Record<Zone, [number, number]>>; details?: Record<string, number> }
+export const FILTERS: [string, FilterRecipe][] = Object.entries(FILTER_DATA as Record<string, any>).filter(([k]) => !k.startsWith('_')) as [string, FilterRecipe][]
+const ADJ_LIM: Record<string, number> = { exposure: 2 }
+/** The clip's look with its filter recipe added on top (same maths as studio._with_filter for the export). */
+export function withFilter(g: Grade): Grade {
+  const r = g.filter ? FILTERS.find(([id]) => id === g.filter)?.[1] : undefined
+  if (!r) return g
+  const k = Math.max(0, Math.min(1, g.famt ?? 1)), adjust: Partial<Record<AdjKey, number>> = { ...(g.adjust || {}) }
+  for (const [a, v] of Object.entries(r.adjust || {}) as [AdjKey, number][]) { const lim = ADJ_LIM[a] || 1; adjust[a] = Math.max(-lim, Math.min(lim, (adjust[a] || 0) + v * k)) }
+  const wheels = { ...(g.wheels || {}) }
+  for (const [z, [hue, amt]] of Object.entries(r.wheels || {}) as [Zone, [number, number]][]) if (!wheels[z]?.amount) wheels[z] = { hue, amount: amt * k, level: wheels[z]?.level || 0 }
+  const details = { ...(g.details || {}) }
+  for (const [d, v] of Object.entries(r.details || {})) details[d] = Math.max(details[d] || 0, v * k)
+  return { ...g, adjust, wheels, details }
 }
 export const DETAIL_ID: Record<string, number> = { vignette: 0, vignetteMidpoint: 0.5, vignetteRoundness: 0, vignetteFeather: 0.65, grain: 0, grainSize: 0.25, grainRoughness: 0.5 }
 
