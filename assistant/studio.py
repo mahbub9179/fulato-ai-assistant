@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import os
 import re
 import secrets
@@ -17,6 +18,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 from .config import ROOT
@@ -45,6 +47,56 @@ FONTS = {"sans": "'Segoe UI', 'Nirmala UI', Arial, sans-serif", "bold": "'Arial 
 MOTION = json.loads((Path(__file__).with_name("motion.json")).read_text(encoding="utf-8"))
 # text effect styles (glow, metal, gradient, 3D, outline...): CSS in em units, the same in the preview and the export
 TEXTFX = {k: v for k, v in json.loads((Path(__file__).with_name("textfx.json")).read_text(encoding="utf-8")).items() if not k.startswith("_")}
+
+
+MASKS = ("line", "mirror", "circle", "rect", "star", "heart")
+_STAR = " ".join(f"{round(math.sin(i * math.pi / 5) * (0.5 if i % 2 == 0 else 0.2), 4)},{round(-math.cos(i * math.pi / 5) * (0.5 if i % 2 == 0 else 0.2), 4)}" for i in range(10))
+_HEART = "M0 .38C-.12 .27-.5 .06-.5-.16-.5-.4-.22-.52 0-.3 .22-.52 .5-.4 .5-.16 .5 .06 .12 .27 0 .38Z"
+
+
+def _mk(v) -> dict:
+    """Shape mask on a clip: shape, centre x/y (share of the frame), width/height (share of the frame width), rotation, feather, invert."""
+    if not isinstance(v, dict) or v.get("s") not in MASKS:
+        return {}
+    return {"s": v["s"], "x": _num(v.get("x"), -0.5, 1.5, 0.5), "y": _num(v.get("y"), -0.5, 1.5, 0.5), "w": _num(v.get("w"), 0.02, 3, 0.6),
+            "h": _num(v.get("h"), 0.02, 3, 0.6), "r": _num(v.get("r"), -360, 360, 0), "f": _num(v.get("f"), 0, 1, 0), "inv": bool(v.get("inv"))}
+
+
+def mask_svg(mk: dict, aspect: float) -> str:
+    """The mask as an SVG picture (white = shown). The editor builds the same picture (Editor.tsx maskSvg)."""
+    W, H = 1000, round(1000 * aspect)
+    f1 = lambda n: f"{round(n, 1):g}"
+    sw, sh = mk["w"] * W, mk["h"] * W
+    s = mk["s"]
+    if s == "line":
+        shape = f'<rect x="-{3 * W}" y="0" width="{6 * W}" height="{3 * W}"/>'
+    elif s == "mirror":
+        shape = f'<rect x="-{3 * W}" y="{f1(-sh / 2)}" width="{6 * W}" height="{f1(sh)}"/>'
+    elif s == "circle":
+        shape = f'<ellipse rx="{f1(sw / 2)}" ry="{f1(sh / 2)}"/>'
+    elif s == "rect":
+        shape = f'<rect x="{f1(-sw / 2)}" y="{f1(-sh / 2)}" width="{f1(sw)}" height="{f1(sh)}" rx="{f1(min(sw, sh) * 0.04)}"/>'
+    elif s == "star":
+        shape = f'<polygon transform="scale({f1(sw)} {f1(sh)})" points="{_STAR}"/>'
+    else:
+        shape = f'<path transform="scale({f1(sw)} {f1(sh)})" d="{_HEART}"/>'
+    sd = mk["f"] * 80
+    flt = f'<filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="{f1(sd)}"/></filter>' if sd > 0 else ""
+    fa = ' filter="url(#b)"' if sd > 0 else ""
+    g = f'<g transform="translate({f1(mk["x"] * W)} {f1(mk["y"] * H)}) rotate({f1(mk["r"])})">{shape}</g>'
+    if mk["inv"]:
+        body = (f'<defs>{flt}<mask id="m"><rect x="-20" y="-20" width="{W + 40}" height="{H + 40}" fill="#fff"/><g fill="#000"{fa}>{g}</g></mask></defs>'
+                f'<rect x="-20" y="-20" width="{W + 40}" height="{H + 40}" fill="#fff" mask="url(#m)"/>')
+    else:
+        body = f'<defs>{flt}</defs><g fill="#fff"{fa}>{g}</g>'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" preserveAspectRatio="none">{body}</svg>'
+
+
+def mask_css(mk: dict, aspect: float) -> str:
+    if not mk:
+        return ""
+    u = "url('data:image/svg+xml;charset=utf-8," + urllib.parse.quote(mask_svg(mk, aspect)) + "')"  # single quotes: it sits in a style="..." attribute
+    return f"-webkit-mask-image:{u};mask-image:{u};-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;"
 
 
 def _tfx_css(k: str, color: str) -> str:
@@ -508,6 +560,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "ca": {k: v for k, v in (("in", (c.get("ca") or {}).get("in")), ("out", (c.get("ca") or {}).get("out")),
                                                        ("loop", (c.get("ca") or {}).get("loop")))
                                  if v and v in {"in": MOTION["in"], "out": MOTION["out"], "loop": MOTION["loop"]}[k]} if isinstance(c.get("ca"), dict) else {},
+                          "mk": _mk(c.get("mk")),
                           "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
                           "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx"))})
         for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
@@ -1023,7 +1076,7 @@ def composition(pr: dict, folder: Path) -> Path:
                     "scaleY": round(sc * (-1 if tf["fv"] else 1), 4), "opacity": round(at("op", t, tf["op"]), 4)}
         v0 = tfv(0)
         tf_css = (f'transform:translate({v0["xPercent"]}%,{v0["yPercent"]}%) rotate({v0["rotation"]}deg) scale({v0["scaleX"]},{v0["scaleY"]});'
-                  f'opacity:{v0["opacity"]};{clip_path}')
+                  f'opacity:{v0["opacity"]};{clip_path}{mask_css(c.get("mk") or {}, h / w)}')
         times = sorted({t for pts in kf.values() for t, _ in pts if 0 < t <= d})
         prev = 0.0
         for t in times:  # move between keyframes in straight lines

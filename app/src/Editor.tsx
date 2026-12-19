@@ -21,7 +21,7 @@ type Look = Grade
 type Trans = { kind: string; dur: number }
 type Clip = {
   id: string; media: string; in: number; out: number; speed: number; volume: number; fit: 'cover' | 'contain'
-  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut; efx?: Efx[]; ca?: { in?: string; out?: string; loop?: string }
+  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut; efx?: Efx[]; mk?: Mk; ca?: { in?: string; out?: string; loop?: string }
   tf?: TF; kf?: KF; orig?: string; off?: boolean; fadeIn?: number; fadeOut?: number
   ramp?: { name: string; in: number; out: number } | null
 }
@@ -83,15 +83,43 @@ function kfCut(kf: KF | undefined, at: number, first: boolean): KF | undefined {
   }
   return o
 }
+// ── shape masks: the same SVG picture as studio.mask_svg (white = shown) ──
+type Mk = { s: 'line' | 'mirror' | 'circle' | 'rect' | 'star' | 'heart'; x: number; y: number; w: number; h: number; r: number; f: number; inv: boolean }
+const MASK_KINDS: [Mk['s'], string, Partial<Mk>][] = [['line', 'Line', {}], ['mirror', 'Mirror', { h: 0.35 }], ['circle', 'Circle', { w: 0.6, h: 0.6 }],
+  ['rect', 'Rectangle', { w: 0.7, h: 0.5 }], ['star', 'Star', { w: 0.8, h: 0.8 }], ['heart', 'Heart', { w: 0.8, h: 0.75 }]]
+const STAR_PTS = Array.from({ length: 10 }, (_, i) => { const r = i % 2 === 0 ? 0.5 : 0.2; return `${+(Math.sin((i * Math.PI) / 5) * r).toFixed(4)},${+(-Math.cos((i * Math.PI) / 5) * r).toFixed(4)}` }).join(' ')
+const HEART_D = 'M0 .38C-.12 .27-.5 .06-.5-.16-.5-.4-.22-.52 0-.3 .22-.52 .5-.4 .5-.16 .5 .06 .12 .27 0 .38Z'
+function maskSvg(mk: Mk, aspect: number): string {
+  const W = 1000, H = Math.round(1000 * aspect), f1 = (n: number) => String(+n.toFixed(1))
+  const sw = mk.w * W, sh = mk.h * W
+  const shape = mk.s === 'line' ? `<rect x="-${3 * W}" y="0" width="${6 * W}" height="${3 * W}"/>`
+    : mk.s === 'mirror' ? `<rect x="-${3 * W}" y="${f1(-sh / 2)}" width="${6 * W}" height="${f1(sh)}"/>`
+      : mk.s === 'circle' ? `<ellipse rx="${f1(sw / 2)}" ry="${f1(sh / 2)}"/>`
+        : mk.s === 'rect' ? `<rect x="${f1(-sw / 2)}" y="${f1(-sh / 2)}" width="${f1(sw)}" height="${f1(sh)}" rx="${f1(Math.min(sw, sh) * 0.04)}"/>`
+          : mk.s === 'star' ? `<polygon transform="scale(${f1(sw)} ${f1(sh)})" points="${STAR_PTS}"/>`
+            : `<path transform="scale(${f1(sw)} ${f1(sh)})" d="${HEART_D}"/>`
+  const sd = mk.f * 80
+  const flt = sd > 0 ? `<filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="${f1(sd)}"/></filter>` : ''
+  const fa = sd > 0 ? ' filter="url(#b)"' : ''
+  const g = `<g transform="translate(${f1(mk.x * W)} ${f1(mk.y * H)}) rotate(${f1(mk.r)})">${shape}</g>`
+  const body = mk.inv ? `<defs>${flt}<mask id="m"><rect x="-20" y="-20" width="${W + 40}" height="${H + 40}" fill="#fff"/><g fill="#000"${fa}>${g}</g></mask></defs><rect x="-20" y="-20" width="${W + 40}" height="${H + 40}" fill="#fff" mask="url(#m)"/>`
+    : `<defs>${flt}</defs><g fill="#fff"${fa}>${g}</g>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${body}</svg>`
+}
+function maskCss(mk: Mk | undefined, aspect: number): React.CSSProperties {
+  if (!mk) return {}
+  const u = `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(maskSvg(mk, aspect))}")`
+  return { maskImage: u, WebkitMaskImage: u, maskSize: '100% 100%', WebkitMaskSize: '100% 100%', maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat' }
+}
 /** CSS for a clip's transform at `local` seconds into the clip (the export builds the same). */
-function tfCss(c: Clip, local: number): React.CSSProperties {
+function tfCss(c: Clip, local: number, aspect = 16 / 9): React.CSSProperties {
   const tf = tfOf(c), k = c.kf || {}, s = kfAt(k.s, local, tf.s), cr = tf.crop
   const clip = tf.mask === 'ellipse'
     ? `ellipse(${50 - (cr.l + cr.r) * 50}% ${50 - (cr.t + cr.b) * 50}% at ${50 + (cr.l - cr.r) * 50}% ${50 + (cr.t - cr.b) * 50}%)`
     : cr.l || cr.t || cr.r || cr.b ? `inset(${cr.t * 100}% ${cr.r * 100}% ${cr.b * 100}% ${cr.l * 100}%)` : undefined
   return {
     transform: `translate(${kfAt(k.x, local, tf.x) * 100}%, ${kfAt(k.y, local, tf.y) * 100}%) rotate(${kfAt(k.r, local, tf.r)}deg) scale(${s * (tf.fh ? -1 : 1)}, ${s * (tf.fv ? -1 : 1)})`,
-    opacity: kfAt(k.op, local, tf.op), clipPath: clip,
+    opacity: kfAt(k.op, local, tf.op), clipPath: clip, ...maskCss(c.mk, aspect),
   }
 }
 /** Brightness, contrast and colour fixes read from a clip's picture (for Auto color). */
@@ -2108,8 +2136,8 @@ const vignette = (l?: Look) => {
 
 /** One layer of the main track. Two of these take turns (odd / even clips), so a transition can show both
  *  clips and the next clip is already loaded before the cut. */
-function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split = 0 }: {
-  c: Clip | null; m?: Media; start: number; t: number; playing: boolean; sc: number; show: boolean; style: React.CSSProperties; z: number; muted?: boolean; split?: number
+function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split = 0, aspect = 16 / 9 }: {
+  c: Clip | null; m?: Media; start: number; t: number; playing: boolean; sc: number; show: boolean; style: React.CSSProperties; z: number; muted?: boolean; split?: number; aspect?: number
 }) {
   const v = useRef<HTMLVideoElement>(null), b = useRef<HTMLVideoElement>(null), im = useRef<HTMLImageElement>(null), cv = useRef<HTMLCanvasElement>(null)
   const [glFail, setGlFail] = useState(false)
@@ -2161,7 +2189,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
       <ClipAnim c={c || undefined} local={t - start} sc={sc}>
       <div className="absolute inset-0" style={{ transform: c ? motionOf(c, u) : undefined, transformOrigin: '50% 40%' }}>
        <EfxLayers efx={c?.efx} local={t - start} dur={c ? clipLen(c) : 0} sc={sc}>
-       <div className="absolute inset-0" style={c ? tfCss(c, t - start) : undefined}>
+       <div className="absolute inset-0" style={c ? tfCss(c, t - start, aspect) : undefined}>
         {blur && (isVid
           ? <video ref={b} playsInline muted preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />
           : <img src={file(c!.media)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />)}
@@ -2321,7 +2349,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
       <div data-stage className="relative overflow-hidden shadow-2xl ring-1 ring-[color:rgba(255,255,255,0.1)]" style={{ width: size.w, height: size.h, background: p.bg }}>
         {slots.map((k, s) => {
           const c0 = k >= 0 ? p.clips[k] : null, c = c0 && peek ? peek.f(c0) : c0
-          return <ClipLayer key={s} c={c} m={c ? media[c.media] : undefined} start={k >= 0 ? st[k] : 0} t={t} playing={playing} sc={sc}
+          return <ClipLayer key={s} c={c} m={c ? media[c.media] : undefined} start={k >= 0 ? st[k] : 0} t={t} playing={playing} sc={sc} aspect={p.h / p.w}
             show={k >= 0 && act.includes(k) && !flags.V.hide && !p.clips[k]?.off} muted={flags.V.mute} split={compare ? 0.5 : 0} style={k >= 0 && act.includes(k) ? transStyle(p, st, k, t) : {}} z={k >= 0 ? 1 + (k % 1000) : 0} />
         })}
         {flash > 0 && <div className="absolute inset-0 bg-white pointer-events-none" style={{ opacity: flash, zIndex: 5 }} />}
@@ -2583,6 +2611,13 @@ function MotionTile({ k, kind, on, pick, art }: { k: string; kind: 'in' | 'out' 
     <span>{name}</span></button>
 }
 /** Clip animation: moves the whole picture (same values as the export, studio.py #a{i}). */
+function MaskIcon({ s }: { s: string }) {
+  const p = s === 'line' ? <rect x="2" y="12" width="20" height="10" /> : s === 'mirror' ? <rect x="2" y="8" width="20" height="8" />
+    : s === 'circle' ? <circle cx="12" cy="12" r="8" /> : s === 'rect' ? <rect x="4" y="6" width="16" height="12" rx="1" />
+      : s === 'star' ? <polygon transform="translate(12 12.5) scale(20)" points={STAR_PTS} /> : s === 'heart' ? <path transform="translate(12 12) scale(19)" d={HEART_D} />
+        : <path d="M5 5l14 14" stroke="currentColor" strokeWidth="2" fill="none" />
+  return <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="3" fill="none" stroke="currentColor" strokeOpacity=".35" />{p}</svg>
+}
 function ClipAnim({ c, local, sc, children }: { c?: Clip; local: number; sc: number; children: React.ReactNode }) {
   if (!c?.ca || !(c.ca.in || c.ca.out || c.ca.loop)) return <>{children}</>
   const st = motionStyle(clipMo(c), local, clipLen(c), sc)
@@ -2896,6 +2931,23 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     </>)
     const cr = tf.crop
     const setCrop = (k: 'l' | 't' | 'r' | 'b', v: number) => setTf({ crop: { ...cr, [k]: v } })
+    const mk = c.mk
+    const setMk = (ch: Partial<Mk> | null, now = false) => upd('clips', c.id, { mk: ch === null ? undefined : { ...(mk as Mk), ...ch } }, now)
+    const shapes = sec('Mask', <>
+      <NameGrid label="Masks" search={false} value={mk?.s || ''} set={(k) => {
+        const d = MASK_KINDS.find(([s]) => s === k)
+        setMk(d ? { s: d[0], x: 0.5, y: 0.5, w: 0.6, h: 0.6, r: 0, f: mk?.f ?? 0.05, inv: mk?.inv ?? false, ...d[2] } : null, true)
+      }} items={[{ k: '', name: 'None', icon: <MaskIcon s="" /> }, ...MASK_KINDS.map(([k, n]) => ({ k, name: n, icon: <MaskIcon s={k} /> }))]} />
+      {mk && <>
+        {slider('Position X', mk.x, `${Math.round(mk.x * 100)}%`, -0.5, 1.5, 0.005, (v) => setMk({ x: v }), 0.5)}
+        {slider('Position Y', mk.y, `${Math.round(mk.y * 100)}%`, -0.5, 1.5, 0.005, (v) => setMk({ y: v }), 0.5)}
+        {mk.s !== 'line' && mk.s !== 'mirror' && slider('Width', mk.w, `${Math.round(mk.w * 100)}%`, 0.02, 2, 0.005, (v) => setMk({ w: v }), 0.6)}
+        {mk.s !== 'line' && slider(mk.s === 'mirror' ? 'Band size' : 'Height', mk.h, `${Math.round(mk.h * 100)}%`, 0.02, 2, 0.005, (v) => setMk({ h: v }), 0.6)}
+        {slider('Rotation', mk.r, `${Math.round(mk.r)}°`, -180, 180, 1, (v) => setMk({ r: v }), 0)}
+        {slider('Feather', mk.f, `${Math.round(mk.f * 100)}`, 0, 1, 0.01, (v) => setMk({ f: v }), 0)}
+        <Switch on={mk.inv} set={(v) => setMk({ inv: v }, true)} label="Invert" note="Shows the outside of the shape instead." />
+      </>}
+    </>)
     const mask = sec('Mask & Crop', <>
       <div className="flex gap-1">{([['rect', 'Rectangle'], ['ellipse', 'Circle']] as const).map(([k, l]) => (
         <button key={k} className="nle-chip flex-1" aria-pressed={tf.mask === k} onClick={() => setTf({ mask: k }, true)}>{l}</button>))}</div>
@@ -2962,7 +3014,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       <div className="flex gap-1 p-1 rounded-lg bg-[var(--nle-card)] border border-[var(--nle-line)]">{subs.map(([k, l]) => (
         <button key={k} className="nle-seg" aria-pressed={vsub === k} onClick={() => setVsub(k)}>{l}</button>))}</div>
       {head}
-      {vsub === 'basic' ? <>{transform}{blend}{cutout}{canvas}{enhance}</> : vsub === 'cutout' ? cutout : vsub === 'mask' ? mask : enhance}
+      {vsub === 'basic' ? <>{transform}{blend}{cutout}{canvas}{enhance}</> : vsub === 'cutout' ? cutout : vsub === 'mask' ? <>{shapes}{mask}</> : enhance}
       {tools()}
     </>
   } else if (o) {
