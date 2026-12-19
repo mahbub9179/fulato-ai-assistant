@@ -1910,6 +1910,119 @@ function TransEditor({ p, c, onNow, onLive, done }: { p: Project; c: Clip; onNow
   </>
 }
 
+const SWATCHES = ['#ffffff', '#000000', '#facc15', '#f97316', '#ef4444', '#ec4899', '#a855f7', '#3b82f6', '#22c55e']
+const ANIM_NAME: Record<string, string> = { none: 'None', fade: 'Fade', pop: 'Pop', slide: 'Slide', zoom: 'Zoom', bounce: 'Bounce', blur: 'Blur', words: 'Word by word' }
+function Swatches({ value, set, done, label }: { value: string; set: (v: string, now?: boolean) => void; done: () => void; label: string }) {
+  return <div className="flex items-center gap-1.5 flex-wrap" role="radiogroup" aria-label={label}>
+    {SWATCHES.map((k) => <button key={k} role="radio" aria-checked={value.toLowerCase() === k} title={k} className="nle-sw" style={{ background: k }} onClick={() => set(k, true)} />)}
+    <label className="nle-sw nle-sw-pick" title="Any colour"><input type="color" aria-label={`${label}: any colour`} value={value || '#ffffff'} onChange={(e) => set(e.target.value)} onBlur={done} /></label>
+  </div>
+}
+function TextBody({ x, set, done, tools, onAllCaps }: {
+  x: Txt; set: (ch: Partial<Txt>, now?: boolean) => void; done: () => void; tools: React.ReactNode; onAllCaps?: () => void
+}) {
+  const pct = (v: number) => `${Math.round(v * 100)}`
+  return <>
+    <Section title={x.cap ? 'Caption' : 'Text'} badge={x.cap ? <span className="nle-badge">auto</span> : undefined}>
+      <textarea dir="auto" aria-label="Text" className="field bn min-h-[64px]" value={x.text} onChange={(e) => set({ text: e.target.value })} onBlur={done} />
+      {x.cap && onAllCaps && <button className="hud-btn w-full justify-center" onClick={onAllCaps}>Use this style for every caption</button>}
+    </Section>
+    <Section title="Font">
+      <div className="grid grid-cols-3 gap-1.5">{FONTS.map(([f, l]) => (
+        <button key={f} className="nle-tile" aria-pressed={x.font === f} onClick={() => set({ font: f }, true)} title={l}>
+          <b style={{ fontFamily: FONT_CSS[f] }}>{f === 'bangla' ? 'অআ' : 'Aa'}</b><span>{l}</span></button>))}</div>
+      <Slider label="Size" value={x.size} def={80} min={20} max={260} step={1} fmt={(v) => `${Math.round(v)}`} onChange={(v) => set({ size: v })} onCommit={done} />
+    </Section>
+    <Section title="Style" onReset={() => set({ color: '#ffffff', bg: '', stroke: true }, true)}>
+      <div className="text-[11.5px] text-[var(--nle-t3)]">Fill</div>
+      <Swatches value={x.color} set={(v, now) => set({ color: v }, now)} done={done} label="Text colour" />
+      <Switch on={x.stroke} set={(v) => set({ stroke: v }, true)} label="Outline" note="A dark edge so the text reads on any picture." />
+      <Switch on={!!x.bg} set={(v) => set({ bg: v ? '#000000' : '' }, true)} label="Background box" />
+      {x.bg && <Swatches value={x.bg} set={(v, now) => set({ bg: v }, now)} done={done} label="Box colour" />}
+    </Section>
+    <Section title="Position" onReset={() => set({ x: 0.5, y: 0.3 }, true)}>
+      <Seg label="Place" value={x.x === 0.5 && [0.15, 0.5, 0.8].includes(x.y) ? String(x.y) : ''} set={(v) => set({ x: 0.5, y: +v }, true)}
+        items={[['0.15', 'Top'], ['0.5', 'Middle'], ['0.8', 'Bottom']]} />
+      <Slider label="Position X" value={x.x} def={0.5} min={0} max={1} step={0.005} fmt={pct} onChange={(v) => set({ x: v })} onCommit={done} />
+      <Slider label="Position Y" value={x.y} def={0.3} min={0} max={1} step={0.005} fmt={pct} onChange={(v) => set({ y: v })} onCommit={done} />
+    </Section>
+    <Section title="Animation">
+      <div className="grid grid-cols-4 gap-1.5">{ANIMS.map((k) => (
+        <button key={k} className="nle-tile" aria-pressed={x.anim === k} onClick={() => set({ anim: k }, true)} title={ANIM_NAME[k]}>
+          <b className={`nle-an nle-an-${k}`}>Aa</b><span>{k === 'words' ? 'Words' : ANIM_NAME[k]}</span></button>))}</div>
+    </Section>
+    <Section title="Timing">
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Starts at (s)"><input type="number" step={0.1} min={0} className="field" value={+x.start.toFixed(2)} onChange={(e) => set({ start: Math.max(0, +e.target.value) })} onBlur={done} /></Field>
+        <Field label="Length (s)"><input type="number" step={0.1} min={0.2} className="field" value={+x.dur.toFixed(2)} onChange={(e) => set({ dur: Math.max(0.2, +e.target.value) })} onBlur={done} /></Field>
+      </div>
+    </Section>
+    {tools}
+  </>
+}
+
+const KP_INFO: [KP, string, number, number, number, number, string][] = [  // key, label, min, max, default, display mul, unit
+  ['s', 'Scale', 0, 2, 1, 100, '%'], ['x', 'Position X', -1, 1, 0, 100, ''], ['y', 'Position Y', -1, 1, 0, 100, ''],
+  ['r', 'Rotate', -180, 180, 0, 1, '°'], ['op', 'Opacity', 0, 1, 1, 100, '%'],
+]
+const KF_PRESETS: [string, (len: number) => KF][] = [
+  ['Pop in', () => ({ s: [[0, 0.6], [0.3, 1.06], [0.45, 1]], op: [[0, 0], [0.2, 1]] })],
+  ['Slide in', () => ({ x: [[0, -1], [0.45, 0]] })],
+  ['Rise up', () => ({ y: [[0, 0.5], [0.45, 0]], op: [[0, 0], [0.3, 1]] })],
+  ['Punch', () => ({ s: [[0, 1], [0.12, 1.15], [0.4, 1]] })],
+  ['Spin in', () => ({ r: [[0, -90], [0.5, 0]], s: [[0, 0.4], [0.5, 1]] })],
+  ['Slow push', (l) => ({ s: [[0, 1], [l, 1.15]] })],
+  ['Fade out', (l) => ({ op: [[Math.max(0, l - 0.6), 1], [l, 0]] })],
+]
+/** Graph of one keyframed property over the clip: drag points, double-click to add, Delete to remove. */
+function KfGraph({ kf, tf, len, local, set, done }: { kf: KF; tf: TF; len: number; local: number; set: (kf: KF, now?: boolean) => void; done: () => void }) {
+  const [k, setK] = useState<KP>(() => (KP_INFO.find(([q]) => kf[q])?.[0]) || 's')
+  const [pick, setPick] = useState(-1)
+  const svg = useRef<SVGSVGElement>(null), drag = useRef(-1), last = useRef<[number, number][]>([]), fin = useRef(done)
+  fin.current = done
+  const [, label, lo, hi, def, mul, unit] = KP_INFO.find(([q]) => q === k)!
+  const pts = kf[k] || [], W = 300, H = 132, P = 10
+  const L = Math.max(len, 0.1)
+  const X = (t: number) => P + (t / L) * (W - 2 * P), Y = (v: number) => H - P - ((v - lo) / (hi - lo)) * (H - 2 * P)
+  const at = (e: React.PointerEvent | React.MouseEvent): [number, number] => {
+    const b = svg.current!.getBoundingClientRect(), fx = (e.clientX - b.left) / b.width * W, fy = (e.clientY - b.top) / b.height * H
+    const t = Math.max(0, Math.min(L, ((fx - P) / (W - 2 * P)) * L)), v = lo + ((H - P - fy) / (H - 2 * P)) * (hi - lo)
+    return [+t.toFixed(3), Math.max(lo, Math.min(hi, v))]
+  }
+  const put = (next: [number, number][], now = false) => {
+    last.current = next
+    const nk: KF = { ...kf }; if (next.length) nk[k] = next; else delete nk[k]; set(nk, now)
+  }
+  const line = pts.length ? [[0, pts[0][1]], ...pts, [L, pts[pts.length - 1][1]]].map(([t, v]) => `${X(t)},${Y(v)}`).join(' ') : ''
+  const cur = kfAt(pts, local, tf[k] as number)
+  return <div className="space-y-2" onKeyDown={(e) => { if ((e.key === 'Delete' || e.key === 'Backspace') && pick >= 0) { e.preventDefault(); e.stopPropagation(); put(pts.filter((_, j) => j !== pick), true); setPick(-1) } }}>
+    <div className="flex flex-wrap gap-1">{KP_INFO.map(([q, l]) => (
+      <button key={q} className="nle-chip !h-6 !px-2 !text-[11px]" aria-pressed={k === q} onClick={() => { setK(q); setPick(-1) }}>
+        {l}{kf[q] ? <span className="ml-1 text-[var(--nle-acc-hi)]">◆{kf[q]!.length}</span> : null}</button>))}</div>
+    <svg ref={svg} viewBox={`0 0 ${W} ${H}`} tabIndex={0} role="application" aria-label={`${label} keyframes graph`} className="nle-graph"
+      onDoubleClick={(e) => { const [t] = at(e); const v = pts.length ? kfAt(pts, t, def) : (tf[k] as number); const next = [...pts, [t, v] as [number, number]].sort((a, b) => a[0] - b[0]); put(next, true); setPick(next.findIndex((q) => q[0] === t)) }}
+      onPointerMove={(e) => { if (drag.current < 0) return; const [t, v] = at(e); put(pts.map((q, j) => (j === drag.current ? [t, v] : q))) }}
+      onPointerUp={() => { if (drag.current < 0) return; const i = drag.current; drag.current = -1; const now = last.current; const moved = now[i]; const sorted = [...now].sort((a, b) => a[0] - b[0]); put(sorted); setPick(sorted.indexOf(moved)); requestAnimationFrame(() => fin.current()) }}>
+      {[0.25, 0.5, 0.75].map((g) => <line key={g} x1={P} x2={W - P} y1={P + g * (H - 2 * P)} y2={P + g * (H - 2 * P)} className="g" />)}
+      {lo < def && def < hi && <line x1={P} x2={W - P} y1={Y(def)} y2={Y(def)} className="d" />}
+      <line x1={X(Math.min(local, L))} x2={X(Math.min(local, L))} y1={0} y2={H} className="ph" />
+      {line && <polyline points={line} className="c" />}
+      {pts.map(([t, v], i) => <rect key={i} x={X(t) - 5} y={Y(v) - 5} width={10} height={10} transform={`rotate(45 ${X(t)} ${Y(v)})`}
+        className={`k ${pick === i ? 'on' : ''}`} onPointerDown={(e) => { e.stopPropagation(); drag.current = i; last.current = pts; setPick(i); try { svg.current?.setPointerCapture(e.pointerId) } catch { /* not a live pointer */ } }} />)}
+      {!pts.length && <text x={W / 2} y={H / 2 + 4} textAnchor="middle" className="e">Double-click to add a keyframe</text>}
+    </svg>
+    <div className="flex items-center gap-2 text-[11px] text-[var(--nle-t3)] tc">
+      <span>{label} at playhead: <b className="text-[var(--nle-t1)]">{Math.round(cur * mul)}{unit}</b></span>
+      {pick >= 0 && pts[pick] && <span className="ml-auto">{pts[pick][0].toFixed(2)} s · {Math.round(pts[pick][1] * mul)}{unit}</span>}
+    </div>
+    <div className="flex gap-1.5">
+      <button className="hud-btn flex-1 justify-center" onClick={() => { const next = [...pts.filter(([t]) => Math.abs(t - local) > 0.01), [+local.toFixed(3), cur] as [number, number]].sort((a, b) => a[0] - b[0]); put(next, true) }}><Diamond size={13} />Add at playhead</button>
+      <button className="hud-btn" disabled={pick < 0} title="Delete the selected keyframe (Delete key)" onClick={() => { put(pts.filter((_, j) => j !== pick), true); setPick(-1) }}><Trash2 size={13} /></button>
+      <button className="hud-btn" disabled={!pts.length} title={`Remove every ${label} keyframe`} onClick={() => { put([], true); setPick(-1) }}>Clear</button>
+    </div>
+  </div>
+}
+
 function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate, tab, setTab, t, vsub, setVsub, busy, onStab, onAuto, onCut, onRamp }: {
   p: Project; media: Record<string, Media>; sel: Sel; setP: (p: Project) => void; commit: (p: Project, before?: Project) => void
   onSplit: () => void; onDelete: () => void; onDuplicate: () => void; tab: ITab; setTab: (t: ITab) => void
@@ -2078,12 +2191,24 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     </> : cur === 'speed' ? <>{head}
       <SpeedBody c={c} video={cm?.kind === 'video' || !!c.ramp} busy={!!busy} set={(v, now) => upd('clips', c.id, { speed: v }, now)} done={done} onRamp={(n) => onRamp(c, n)} />
     </> : cur === 'anim' ? <>{head}
-      <H>Camera movement</H>
-      <div className="grid grid-cols-3 gap-1">{MOTIONS.map(([k, n]) => (
-        <button key={k} onClick={() => upd('clips', c.id, { motion: k }, true)} className="nle-chip" aria-pressed={(c.motion || 'none') === k}>{n}</button>))}</div>
-      <H>Transition in</H>
-      <TransEditor p={p} c={c} onNow={(tr) => upd('clips', c.id, { trans: tr }, true)} onLive={(tr) => upd('clips', c.id, { trans: tr })} done={done} />
-      <div className="text-[11px] text-[var(--nle-t3)]">For your own animation, use the ◇ keyframe buttons in Video.</div>
+      <Section title="Motion presets" onReset={Object.keys(kf).length ? () => upd('clips', c.id, { kf: {} }, true) : undefined}>
+        <div className="grid grid-cols-3 gap-1.5">{KF_PRESETS.map(([n, mk]) => (
+          <button key={n} className="nle-chip !h-8" onClick={() => {
+            const k2 = mk(len); for (const q of Object.keys(k2) as KP[]) k2[q] = k2[q]!.map(([t, v]) => [Math.min(len, t), v] as [number, number])
+            upd('clips', c.id, { kf: k2 }, true)
+          }}>{n}</button>))}</div>
+        <div className="text-[11px] text-[var(--nle-t3)]">A preset replaces this clip's keyframes. Fine-tune it in the graph below.</div>
+      </Section>
+      <Section title="Keyframes">
+        <KfGraph kf={kf} tf={tf} len={len} local={local} set={(k2, now) => upd('clips', c.id, { kf: k2 }, now)} done={done} />
+      </Section>
+      <Section title="Camera movement">
+        <div className="grid grid-cols-3 gap-1">{MOTIONS.map(([k, n]) => (
+          <button key={k} onClick={() => upd('clips', c.id, { motion: k }, true)} className="nle-chip" aria-pressed={(c.motion || 'none') === k}>{n}</button>))}</div>
+      </Section>
+      <Section title="Transition in" open={false}>
+        <TransEditor p={p} c={c} onNow={(tr) => upd('clips', c.id, { trans: tr }, true)} onLive={(tr) => upd('clips', c.id, { trans: tr })} done={done} />
+      </Section>
     </> : <>
       <div className="flex gap-1 p-1 rounded-lg bg-[var(--nle-card)] border border-[var(--nle-line)]">{subs.map(([k, l]) => (
         <button key={k} className="nle-seg" aria-pressed={vsub === k} onClick={() => setVsub(k)}>{l}</button>))}</div>
@@ -2123,36 +2248,9 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       {tools(false)}
     </>
   } else if (x) {
-    body = <>
-      <Field label="Text"><textarea dir="auto" className="field bn min-h-[70px]" value={x.text} onChange={(e) => upd('texts', x.id, { text: e.target.value })} onBlur={done} /></Field>
-      <H>Transform</H>
-      {slider('Size', x.size, `${Math.round(x.size)}`, 20, 260, 1, (v) => upd('texts', x.id, { size: v }), 80)}
-      {slider('Position X', x.x, `${Math.round(x.x * 100)}`, 0, 1, 0.005, (v) => upd('texts', x.id, { x: v }), 0.5)}
-      {slider('Position Y', x.y, `${Math.round(x.y * 100)}`, 0, 1, 0.005, (v) => upd('texts', x.id, { y: v }), 0.3)}
-      <div className="flex gap-1">{[['Top', 0.15], ['Middle', 0.5], ['Bottom', 0.8]].map(([l, y]) => (
-        <button key={l} className="nle-chip flex-1" onClick={() => upd('texts', x.id, { x: 0.5, y: y as number }, true)}>{l}</button>))}</div>
-      <H>Style</H>
-      <div className="grid grid-cols-2 gap-2">
-        <Field label="Colour"><input type="color" className="w-full h-8 rounded bg-transparent" value={x.color} onChange={(e) => upd('texts', x.id, { color: e.target.value })} onBlur={done} /></Field>
-        <Field label="Box">
-          <div className="flex items-center gap-1.5 h-8">
-            <input type="checkbox" aria-label="Box behind text" checked={!!x.bg} onChange={(e) => upd('texts', x.id, { bg: e.target.checked ? '#000000' : '' }, true)} />
-            {x.bg && <input type="color" className="flex-1 h-8 rounded bg-transparent" value={x.bg} onChange={(e) => upd('texts', x.id, { bg: e.target.value })} onBlur={done} />}
-          </div>
-        </Field>
-      </div>
-      <label className="flex items-center gap-2 text-[12px] text-[var(--nle-t2)]"><input type="checkbox" checked={x.stroke} onChange={(e) => upd('texts', x.id, { stroke: e.target.checked }, true)} />Outline (easy to read on video)</label>
-      <div className="flex flex-wrap gap-1">{FONTS.map(([f, l]) => (
-        <button key={f} onClick={() => upd('texts', x.id, { font: f }, true)} style={{ fontFamily: FONT_CSS[f] }} className="nle-chip" aria-pressed={x.font === f}>{l}</button>))}</div>
-      <H>Animation</H>
-      <div className="flex flex-wrap gap-1">{ANIMS.map((k) => (
-        <button key={k} onClick={() => upd('texts', x.id, { anim: k }, true)} className="nle-chip capitalize" aria-pressed={x.anim === k}>{k === 'words' ? 'Word by word' : k}</button>))}</div>
-      <div className="grid grid-cols-2 gap-2">
-        <Field label="Starts at (s)"><input type="number" step={0.1} min={0} className="field" value={+x.start.toFixed(2)} onChange={(e) => upd('texts', x.id, { start: Math.max(0, +e.target.value) })} onBlur={done} /></Field>
-        <Field label="Length (s)"><input type="number" step={0.1} min={0.2} className="field" value={+x.dur.toFixed(2)} onChange={(e) => upd('texts', x.id, { dur: Math.max(0.2, +e.target.value) })} onBlur={done} /></Field>
-      </div>
-      {tools()}
-    </>
+    const STY = ['color', 'bg', 'stroke', 'font', 'size', 'anim', 'y'] as const
+    body = <TextBody x={x} set={(ch, now) => upd('texts', x.id, ch, now)} done={done} tools={tools()}
+      onAllCaps={() => commit({ ...p, texts: p.texts.map((y) => (y.cap ? { ...y, ...Object.fromEntries(STY.map((q) => [q, x[q]])) } : y)) })} />
   } else if (a) {
     body = <>
       <div className="flex items-center gap-2"><span className="grid place-items-center w-7 h-7 rounded bg-[var(--nle-card)] text-[var(--nle-acc-hi)] shrink-0"><Music size={15} /></span>
