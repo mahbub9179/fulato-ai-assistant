@@ -970,6 +970,12 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.upscale(str(body.get("media", "")), uid, admin)})
 
+    @app.post("/api/video/studio/projects/{pid}/compound")
+    async def studio_compound(pid: str, body: dict, request: Request):
+        """Clips next to each other rendered into one video (compound clip)."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio.compound(pid, list(body.get("ids") or []), uid, admin)})
+
     @app.post("/api/video/studio/tools/speak")
     async def studio_tools_speak(body: dict, request: Request):
         """Text read aloud on this PC (or in a voice copied from a clip): a new sound item."""

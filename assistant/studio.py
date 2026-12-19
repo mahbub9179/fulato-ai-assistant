@@ -561,6 +561,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                                                        ("loop", (c.get("ca") or {}).get("loop")))
                                  if v and v in {"in": MOTION["in"], "out": MOTION["out"], "loop": MOTION["loop"]}[k]} if isinstance(c.get("ca"), dict) else {},
                           "mk": _mk(c.get("mk")),
+                          "sub": _sub(c.get("sub")),
                           "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
                           "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx"))})
         for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
@@ -1250,6 +1251,44 @@ tl.seek(0);
 
 def _hf_env() -> dict:
     return {**os.environ, "HYPERFRAMES_NO_TELEMETRY": "1", "HYPERFRAMES_SKIP_SKILLS": "1", "NO_COLOR": "1"}
+
+
+def _sub(v) -> list:
+    """The clips inside a compound clip, kept only so "Break apart" can put them back (they are checked again when they return)."""
+    if not isinstance(v, list) or not v or len(v) > 60 or not all(isinstance(x, dict) for x in v):
+        return []
+    return v if len(json.dumps(v)) < 400_000 else []
+
+
+def compound(pid: str, ids: list, uid: str, admin: bool) -> dict:
+    """Render clips that sit next to each other into one video (a compound clip), with their effects, masks, transitions and sound."""
+    if not HF_BIN.exists():
+        raise Problem("The HyperFrames renderer is not installed (tools\\hyperframes).")
+    pr = get(pid, uid, admin)
+    want = [str(x) for x in ids][:60]
+    idx = [i for i, c in enumerate(pr["clips"]) if c["id"] in want]
+    if len(idx) < 2:
+        raise Problem("Choose at least two clips.")
+    if idx != list(range(idx[0], idx[0] + len(idx))):
+        raise Problem("The clips must sit next to each other.")
+    clips = json.loads(json.dumps([pr["clips"][i] for i in idx]))
+    clips[0]["trans"] = _trans(None)
+    sub = {**pr, "clips": clips, "texts": [], "audio": [], "overlays": [], "adjust": [], "tracks": None}
+    tag = secrets.token_hex(4)
+    folder = RENDERS / f"compound-{tag}"
+    shutil.rmtree(folder, ignore_errors=True)
+    composition(sub, folder)
+    DERIVED.mkdir(parents=True, exist_ok=True)
+    out = DERIVED / f"compound {tag}.mp4"
+    try:
+        r = subprocess.run([str(HF_BIN), "render", "--quality", "looks", "--gpu", "-o", str(out)], cwd=folder, capture_output=True,
+                           text=True, encoding="utf-8", errors="ignore", env=_hf_env(), creationflags=NO_WINDOW, timeout=3600)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if r.returncode != 0 or not out.is_file():
+        raise Problem("The compound clip could not be made.")
+    m = add_media(out, uid)
+    return {k: v for k, v in m.items() if k != "path"}
 
 
 def export(pid: str, uid: str, admin: bool, quality: str = "looks") -> dict:

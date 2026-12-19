@@ -24,6 +24,8 @@ type Clip = {
   look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut; efx?: Efx[]; mk?: Mk; ca?: { in?: string; out?: string; loop?: string }
   tf?: TF; kf?: KF; orig?: string; off?: boolean; fadeIn?: number; fadeOut?: number
   ramp?: { name: string; in: number; out: number } | null
+  /** compound clip: the clips it was made from (Break apart puts them back) */
+  sub?: Clip[]
 }
 /** Clip transform. x / y are a share of the frame (-1..1), r in degrees, op 0..1, crop insets 0..0.45. */
 type TF = {
@@ -715,6 +717,29 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     commit({ ...cur, clips: cur.clips.map((y) => (!c || y.id === c.id ? put(y) : y)) })
     toast(c ? 'Attributes pasted' : `Attributes pasted to ${cur.clips.length} clips`)
   }
+  /** Compound clip: clips next to each other rendered into one video; the originals are kept for Break apart. */
+  const compound = async (c: Clip, n: number) => {
+    const cur = pRef.current; if (!cur) return
+    const i = cur.clips.findIndex((y) => y.id === c.id), group = cur.clips.slice(i, i + n)
+    if (group.length < 2) return
+    setBusy('Making the compound clip…')
+    try {
+      await post(`/api/video/studio/projects/${pid}`, { ...cur, aspect: aspectOf(cur) })  // the server renders what is saved
+      const r = await post(`/api/video/studio/projects/${pid}/compound`, { ids: group.map((y) => y.id) })
+      const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m }))
+      const now = pRef.current!, j = now.clips.findIndex((y) => y.id === c.id)
+      if (j < 0) return
+      const one: Clip = { id: uid(), media: id, in: 0, out: m.duration, speed: 1, volume: 1, fit: 'cover', trans: group[0].trans, sub: group }
+      commit({ ...now, clips: [...now.clips.slice(0, j), one, ...now.clips.slice(j + group.length)] }); setSel({ kind: 'clip', id: one.id })
+      toast(`${group.length} clips joined into one`)
+    } catch (e) { err(e) } finally { setBusy('') }
+  }
+  const breakApart = (c: Clip) => {
+    const cur = pRef.current; if (!cur || !c.sub?.length) return
+    const j = cur.clips.findIndex((y) => y.id === c.id)
+    commit({ ...cur, clips: [...cur.clips.slice(0, j), ...c.sub.map((y, k) => (k === 0 ? { ...y, trans: c.trans } : y)), ...cur.clips.slice(j + 1)] })
+    toast('Compound clip broken apart')
+  }
   /** Replace clip: new picture or video in the same place, same length and settings (like CapCut). */
   const replaceClip = (c: Clip, mid: string) => {
     const m = media[mid]; if (!m) return
@@ -761,7 +786,13 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         const list = Object.entries(media).filter(([id, x]) => x.kind !== 'audio' && id !== c.media).slice(-24).reverse()
         return list.length ? list.map(([id, x]) => ({ label: `${x.kind === 'image' ? '🖼' : '🎬'} ${x.name.length > 34 ? x.name.slice(0, 33) + '…' : x.name}`, run: () => replaceClip(c, id) }))
           : [{ label: 'Add another picture or video first', dis: true }]
-      })() }, '-',
+      })() },
+      c.sub?.length ? { label: 'Break apart compound clip', run: () => breakApart(c), dis: !!busy }
+        : { label: 'Create compound clip', dis: !!busy || p.clips.indexOf(c) >= p.clips.length - 1, sub: (() => {
+          const left = p.clips.length - 1 - p.clips.indexOf(c)
+          return [...[1, 2, 3, 4].filter((k) => k < left).map((k) => ({ label: `This and the next ${k === 1 ? 'clip' : `${k} clips`}`, run: () => compound(c, k + 1) })),
+            { label: `This and all ${left} clips after it`, run: () => compound(c, left + 1) }]
+        })() }, '-',
       { label: 'Speed', sub: SPEEDS.map((v) => ({ label: `${v}×`, run: () => mapClip(c, (y) => ({ ...y, speed: v })), on: c.speed === v })) },
       { label: 'Freeze frame', run: freeze, dis: !vid }, { label: 'Reverse', run: reverse, dis: !vid },
       { label: 'Mirror', run: mirror }, { label: 'Rotate 90°', run: () => mapClip(c, (y) => ({ ...y, tf: { ...tfOf(y), r: (tfOf(y).r + 90) % 360 } })) },
