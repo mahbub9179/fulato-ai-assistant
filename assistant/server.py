@@ -1016,6 +1016,42 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: (studio_ai.delete_lut(lid, uid, admin), {"ok": True})[1])
 
+    @app.get("/api/video/studio/packs")
+    async def studio_packs(request: Request):
+        from . import asset_packs
+        _who(request)
+        return {"packs": asset_packs.catalog()}
+
+    @app.post("/api/video/studio/packs/{pid}")
+    async def studio_pack_install(pid: str, request: Request):
+        from . import asset_packs
+        _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"pack": asset_packs.install(pid)})
+
+    @app.delete("/api/video/studio/packs/{pid}")
+    async def studio_pack_remove(pid: str, request: Request):
+        from . import asset_packs
+        _, admin = _who(request)
+        if not admin:
+            return fail(Problem("Only the PC owner can remove a pack."))
+        return await asyncio.to_thread(_sp, lambda: {"pack": asset_packs.remove(pid)})
+
+    @app.get("/api/video/studio/packs/{pid}/file/{name}")
+    async def studio_pack_file(pid: str, name: str, request: Request):
+        from . import asset_packs
+        _who(request)
+        f = asset_packs.item_path(pid, name)
+        if not f:
+            raise HTTPException(404, "Not found.")
+        return FileResponse(f)
+
+    @app.post("/api/video/studio/packs/{pid}/use")
+    async def studio_pack_use(pid: str, request: Request):
+        from . import asset_packs
+        uid, _ = _who(request)
+        body = await request.json()
+        return await asyncio.to_thread(_sp, lambda: (lambda m: {"media": m})(asset_packs.use(pid, str(body.get("file", "")), uid)))
+
     @app.post("/api/video/studio/projects/{pid}/ai")
     async def studio_ai_start(pid: str, request: Request):
         from . import studio_ai

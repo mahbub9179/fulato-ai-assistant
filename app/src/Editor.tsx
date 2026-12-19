@@ -1268,7 +1268,7 @@ function LeftPanel(props: LeftProps) {
                     : tab === 'filters' ? <EffectsPane p={props.p} sel={props.sel} commit={props.commit} openTemplates={() => setTab('templates')} setPeek={props.setPeek} />
                       : tab === 'effects' ? <FxPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} at={props.at} setSel={props.setSel} />
                         : tab === 'text' ? <TextPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} />
-                          : tab === 'stickers' ? <StickersPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} media={props.media} onOverlay={props.onOverlay} />
+                          : tab === 'stickers' ? <StickersPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} media={props.media} onOverlay={props.onOverlay} setMedia={props.setMedia} />
                             : <div className="space-y-4"><AiLauncher onOpen={props.onOpenCut} /><div className="border-t border-[var(--nle-line)] pt-3"><SmartTools {...props} part="ai" /></div></div>}
         </div>
       </aside>
@@ -1424,13 +1424,74 @@ const STICKERS: [string, string][] = [
 ]
 const EMOJI = STICKERS.flatMap(([, l]) => l.split(' '))
 const EMOJI_CAT: Record<string, string> = Object.fromEntries(STICKERS.flatMap(([c, l]) => l.split(' ').map((e) => [e, c])))
-function StickersPane({ p, commit, at, setSel, media, onOverlay }: {
+// ── free asset packs: downloaded (checked by SHA-256) or made on this PC only when asked; see assistant/asset_packs.py ──
+type Pack = { id: string; name: string; kind: 'stickers' | 'sounds'; licence: string; credit: string; count: number; installed: boolean; size: number; items: { name: string; file: string }[] }
+const packFile = (pid: string, f: string) => mediaUrl(`/api/video/studio/packs/${pid}/file/${encodeURIComponent(f)}`)
+function usePacks(kind: Pack['kind']) {
+  const [packs, setPacks] = useState<Pack[]>([])
+  const [busy, setBusy] = useState('')
+  useEffect(() => { api('/api/video/studio/packs').then((r: any) => setPacks((r.packs as Pack[]).filter((k) => k.kind === kind))).catch(() => {}) }, [kind])
+  const get = async (id: string) => {
+    setBusy(id)
+    try { const r = await post(`/api/video/studio/packs/${id}`, {}); setPacks((x) => x.map((y) => (y.id === id ? r.pack : y))); toast(`${r.pack.name}: ${r.pack.count} items ready`) }
+    catch (e) { err(e) } finally { setBusy('') }
+  }
+  return { packs, busy, get }
+}
+async function takePack(pid: string, file: string, setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void) {
+  const r = await post(`/api/video/studio/packs/${pid}/use`, { file }); const { id, ...m } = r.media
+  setMedia((x) => ({ ...x, [id]: m })); return [id, m as Media] as [string, Media]
+}
+function PackOffers({ packs, busy, get }: { packs: Pack[]; busy: string; get: (id: string) => void }) {
+  const left = packs.filter((k) => !k.installed)
+  if (!left.length) return null
+  return <div className="space-y-1.5">{left.map((k) => (
+    <div key={k.id} className="flex items-center gap-2 rounded-lg border border-[var(--nle-line)] bg-[var(--nle-card)] px-2.5 py-2">
+      <div className="flex-1 min-w-0">
+        <div className="text-[12px] font-medium truncate">{k.name}</div>
+        <div className="text-[10.5px] text-[var(--nle-t3)] truncate" title={k.credit}>{k.count} free{k.size ? ` · ${Math.round(k.size / 1024)} KB` : ' · made on this PC'} · {k.licence}</div>
+      </div>
+      <button className="hud-btn !h-7 !px-2.5 !text-[11px] shrink-0" disabled={!!busy} onClick={() => get(k.id)} title={k.kind === 'sounds' ? 'Make these sounds on this PC' : `Download from ${k.credit}`}>
+        {busy === k.id ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}{busy === k.id ? (k.kind === 'sounds' ? 'Making…' : 'Downloading…') : k.kind === 'sounds' ? 'Make' : 'Download'}</button>
+    </div>))}</div>
+}
+function SoundPack({ setMedia, onAdd }: { setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd: (mid: string, m: Media) => void }) {
+  const pk = usePacks('sounds'), k = pk.packs[0]
+  const [playing, setPlaying] = useState('')
+  const au = useRef<HTMLAudioElement | null>(null)
+  useEffect(() => () => au.current?.pause(), [])
+  if (!k) return null
+  const hear = (f: string) => { au.current?.pause(); const a = new Audio(packFile(k.id, f)); au.current = a; setPlaying(f); a.onended = () => setPlaying(''); a.play().catch(() => setPlaying('')) }
+  return <div className="space-y-1.5">
+    <div className="text-[12px] font-semibold">Sound effects</div>
+    {!k.installed ? <PackOffers {...pk} /> : <div className="grid grid-cols-2 gap-1.5">{k.items.map((it) => (
+      <div key={it.file} className="flex items-center gap-1 rounded-lg border border-[var(--nle-line)] bg-[var(--nle-card)] pl-1 pr-1 h-8">
+        <button className="w-6 h-6 rounded-md grid place-items-center hover:bg-[var(--nle-line)]" title={`Listen to ${it.name}`} aria-label={`Listen to ${it.name}`} onClick={() => hear(it.file)}>
+          {playing === it.file ? <AudioLines size={13} className="text-teal-300" /> : <Play size={12} />}</button>
+        <span className="text-[12px] flex-1 truncate">{it.name}</span>
+        <button className="w-6 h-6 rounded-md grid place-items-center hover:bg-[var(--nle-line)]" title="Insert at the playhead" aria-label={`Insert ${it.name}`}
+          onClick={async () => { try { const [id, m] = await takePack(k.id, it.file, setMedia); onAdd(id, m) } catch (e) { err(e) } }}><Plus size={13} /></button>
+      </div>))}</div>}
+  </div>
+}
+
+function StickersPane({ p, commit, at, setSel, media, onOverlay, setMedia }: {
   p: Project; commit: (p: Project) => void; at: number; setSel: (s: Sel) => void; media: Record<string, Media>; onOverlay: (mid: string, m: Media) => void
+  setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void
 }) {
-  const pics = Object.entries(media).filter(([, m]) => m.kind === 'image')
-  return <Library store="stickers" cols={4} cats={[['react', 'Reactions'], ['love', 'Love'], ['party', 'Party'], ['nature', 'Nature'], ['food', 'Food'], ['symbols', 'Symbols'], ['arrows', 'Arrows'], ['yours', 'Your pictures']]}
+  const pk = usePacks('stickers'), have = pk.packs.filter((k) => k.installed)
+  const packed = new Set(have.flatMap((k) => k.items.map((it) => it.file)))
+  const pics = Object.entries(media).filter(([, m]) => m.kind === 'image' && !packed.has(m.name))
+  return <Library store="stickers" cols={4} cats={[['react', 'Reactions'], ['love', 'Love'], ['party', 'Party'], ['nature', 'Nature'], ['food', 'Food'], ['symbols', 'Symbols'], ['arrows', 'Arrows'],
+    ...have.map((k) => [k.id, k.name] as [string, string]), ['yours', 'Your pictures']]}
     empty="Import a PNG (for example a logo) in Media to use it here."
-    items={[...EMOJI.map((e) => ({
+    top={<PackOffers {...pk} />}
+    foot={have.length > 0 && <div className="text-[10.5px] text-[var(--nle-t3)] pt-2">3D stickers: {have[0].credit}.</div>}
+    items={[...have.flatMap((k) => k.items.map((it) => ({
+      id: `${k.id}/${it.file}`, name: it.name, cats: [k.id], title: `Add ${it.name} on top`,
+      art: <span className="nle-pic nle-pic-emoji"><img src={packFile(k.id, it.file)} alt="" className="!object-contain" loading="lazy" /></span>,
+      apply: async () => { try { const [id, m] = await takePack(k.id, it.file, setMedia); onOverlay(id, m) } catch (e) { err(e) } },
+    }))), ...EMOJI.map((e) => ({
       id: e, name: e, cats: [EMOJI_CAT[e] || 'symbols'], title: 'Add at the playhead',
       art: <span className="nle-pic nle-pic-emoji">{e}</span>,
       apply: () => newText(p, commit, at, setSel, { text: e, size: 180, font: 'sans', stroke: false, y: 0.45, anim: 'pop', dur: 2.5 }),
@@ -1683,6 +1744,7 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
         <select aria-label="Sort media" title="Sort" className="field !h-8 !min-h-0 !py-0 !text-xs ml-auto !w-[92px]" value={sort} onChange={(e) => setSort(e.target.value as any)}>
           <option value="new">Newest</option><option value="name">Name</option><option value="long">Longest</option></select>
       </div>
+      {only === 'audio' && <SoundPack setMedia={setMedia} onAdd={onAdd} />}
       {busy && <div className="text-[11px] text-[var(--nle-t2)] truncate">Adding {busy}…</div>}
       {!list.length && <div className="text-[12px] text-[var(--nle-t3)] leading-relaxed">{Object.keys(media).length ? (only && !q.trim() ? 'No music or sounds yet. Import one.' : 'Nothing matches.') : 'Import or drop videos, music or pictures here. Double-click or drag one onto the timeline.'}</div>}
       <div className="grid grid-cols-2 gap-2.5">
