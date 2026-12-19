@@ -939,6 +939,45 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except Exception as e:
             return wsfail(e)
 
+    @app.get("/api/video/studio/tools")
+    async def studio_tools_status():
+        """AI tools on this PC: which models are downloaded, and the voices for text to speech."""
+        from . import studio_tools
+        return {**await asyncio.to_thread(studio_tools.status),
+                "voices": [{"id": k, "name": v[0]} for k, v in studio_tools.VOICES.items()]}
+
+    @app.post("/api/video/studio/tools/{name}/install")
+    async def studio_tools_install(name: str, request: Request):
+        """Download one AI tool's model (pinned address, SHA-256 checked). Admins only."""
+        from . import studio_tools
+        try:
+            need_admin(request)
+            return await asyncio.to_thread(_sp, lambda: studio_tools.install(name))
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/video/studio/tools/separate")
+    async def studio_tools_separate(body: dict, request: Request):
+        """Voice only and music only, as two new sound items."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.separate(str(body.get("media", "")), uid, admin)})
+
+    @app.post("/api/video/studio/tools/upscale")
+    async def studio_tools_upscale(body: dict, request: Request):
+        """A sharper copy twice as big."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.upscale(str(body.get("media", "")), uid, admin)})
+
+    @app.post("/api/video/studio/tools/speak")
+    async def studio_tools_speak(body: dict, request: Request):
+        """Text read aloud on this PC (or in a voice copied from a clip): a new sound item."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.speak(
+            str(body.get("text", "")), str(body.get("voice", "auto")), str(body.get("ref", "")), float(body.get("speed") or 1), uid, admin)})
+
     @app.post("/api/video/studio/upload")
     async def studio_upload(request: Request):
         from urllib.parse import unquote

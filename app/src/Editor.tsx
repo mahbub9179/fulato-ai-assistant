@@ -4,7 +4,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn,
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
@@ -914,6 +914,39 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     const cur = pRef.current!
     commit({ ...cur, clips: cur.clips.map((y) => (y.id === c.id ? { ...y, media: got[0], orig: c.orig || c.media } : y)) }); toast('Clip stabilised')
   }
+  /** On-device AI tools: voice and music apart, sharper copy, text read aloud. */
+  const aiTool = async (op: AiOp, o: { keep?: 'voice' | 'music' | 'both'; text?: string; voice?: string; speed?: number } = {}) => {
+    const needClip = op !== 'speak' || o.voice === 'clone'
+    const c = needClip ? pickClip() : undefined
+    if (needClip && !c) return noClip()
+    const k = c ? media[c.media]?.kind : undefined
+    if (op === 'separate' && k === 'image') return toast('Pick a clip with sound.', false)
+    if (op === 'upscale' && k === 'audio') return toast('Pick a video or picture clip.', false)
+    if (op === 'upscale' && isUp(media[c!.media])) return toast('This clip is already upscaled.', false)
+    setBusy(op === 'separate' ? 'Splitting voice and music…' : op === 'upscale' ? 'Making it sharper… about 15 frames a second' : (o.voice === 'clone' || o.voice === 'bn') ? 'Making the voice… about 10 seconds a sentence' : 'Making the voice…')
+    try {
+      const r = await post(`/api/video/studio/tools/${op}`, op === 'speak' ? { text: o.text, voice: o.voice, speed: o.speed, ref: c?.media || '' } : { media: c!.media })
+      if (r?.error) throw new Error(r.error)
+      const put = (x: any) => { const { id, ...m } = x; setMedia((y) => ({ ...y, [id]: m })); return [id, m as Media] as [string, Media] }
+      const cur = pRef.current!
+      if (op === 'speak') {
+        const [id, m] = put(r.media), a: Aud = { id: uid(), media: id, start: +tRef.current.toFixed(3), in: 0, out: m.duration, volume: 1 }
+        commit({ ...cur, audio: [...cur.audio, a] }); setSel({ kind: 'audio', id: a.id }); toast('Voice added at the playhead')
+      } else if (op === 'separate') {
+        const keep = o.keep || 'voice', i = cur.clips.findIndex((y) => y.id === c!.id), at = starts(cur)[i] ?? 0
+        const add: Aud[] = []
+        for (const part of ['voice', 'music'] as const) {
+          const [id] = put(r.media[part === 'voice' ? 'vocals' : 'music'])
+          if (keep === part || keep === 'both') add.push({ id: uid(), media: id, start: +at.toFixed(3), in: c!.in, out: c!.in + clipLen(c!) * c!.speed, volume: 1 })
+        }
+        commit({ ...cur, clips: cur.clips.map((y) => (y.id === c!.id ? { ...y, volume: 0 } : y)), audio: [...cur.audio, ...add] })
+        toast(keep === 'both' ? 'Voice and music are now on their own tracks' : keep === 'voice' ? 'Music removed: the voice is on its own track' : 'Voice removed: the music is on its own track')
+      } else {
+        const [id] = put(r.media)
+        commit({ ...cur, clips: cur.clips.map((y) => (y.id === c!.id ? { ...y, media: id, orig: c!.orig || c!.media } : y)) }); toast('Clip upscaled: twice as big and sharper')
+      }
+    } catch (e) { err(e) } finally { setBusy('') }
+  }
   const cutBg = async (c: Clip, on: boolean) => {
     const cur0 = pRef.current!
     if (!on) {
@@ -1045,7 +1078,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       )}</AnimatePresence>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 p-2">
-        <LeftPanel tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} setPeek={setPeek}
+        <LeftPanel tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} setPeek={setPeek}
           p={p} ai={ai} run={runAi} commit={commit} beats={beats} seek={(v) => { setPlaying(false); seek(v) }} />
         <section ref={stageBox} className="nle-panel flex-1 min-w-0 min-h-[260px] flex flex-col overflow-hidden">
           <div className="flex items-center gap-2 px-3 h-11 border-b border-[var(--nle-line)] shrink-0 overflow-x-auto scroll-thin">
@@ -1376,7 +1409,7 @@ function Templates({ p, commit }: { p: Project; commit: (p: Project) => void }) 
   )
 }
 
-type LeftProps = React.ComponentProps<typeof MediaBin> & React.ComponentProps<typeof SmartTools> & { tab: LTab; setTab: (t: LTab) => void; sel: Sel; setSel: (s: Sel) => void; at: number; busy: string; onCut: (c: Clip, on: boolean) => void; onOpenCut: () => void; setPeek: (p: Peek) => void }
+type LeftProps = React.ComponentProps<typeof MediaBin> & React.ComponentProps<typeof SmartTools> & { tab: LTab; setTab: (t: LTab) => void; sel: Sel; setSel: (s: Sel) => void; at: number; busy: string; onCut: (c: Clip, on: boolean) => void; onAi: (op: AiOp, o?: any) => void; onOpenCut: () => void; setPeek: (p: Peek) => void }
 const RAIL: [LTab, string, React.ReactNode][] = [
   ['media', 'Media', <Film size={19} key="m" />], ['audio', 'Audio', <Music size={19} key="a" />], ['text', 'Text', <Type size={19} key="t" />],
   ['captions', 'Captions', <Captions size={19} key="c" />], ['effects', 'Effects', <Sparkles size={19} key="e" />], ['trans', 'Transitions', <Blend size={19} key="r" />],
@@ -1405,7 +1438,7 @@ function LeftPanel(props: LeftProps) {
                       : tab === 'effects' ? <FxPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} at={props.at} setSel={props.setSel} />
                         : tab === 'text' ? <TextPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} />
                           : tab === 'stickers' ? <StickersPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} media={props.media} onOverlay={props.onOverlay} setMedia={props.setMedia} />
-                            : <div className="space-y-4"><AiLauncher onOpen={props.onOpenCut} /><div className="border-t border-[var(--nle-line)] pt-3"><SmartTools {...props} part="ai" /></div></div>}
+                            : <div className="space-y-4"><AiStudio busy={props.busy} onAi={props.onAi} media={props.media} /><AiLauncher onOpen={props.onOpenCut} /><div className="border-t border-[var(--nle-line)] pt-3"><SmartTools {...props} part="ai" /></div></div>}
         </div>
       </aside>
     </div>
@@ -1716,6 +1749,73 @@ function FxPane({ p, sel, commit, setPeek, at, setSel }: { p: Project; sel: Sel;
         onChange={(v) => setDraft({ ...draft, [k]: v })} onCommit={() => { const v = draft[k]; if (v != null) each((c) => setFx(c, g, k, v)); setDraft({}) }} />))}</div>} />
 }
 /** AI Tools launcher (left). Per-clip settings for these tools live in the inspector's Cutout tab. */
+type AiOp = 'separate' | 'upscale' | 'speak'
+type ToolSt = { installed: boolean; downloading?: boolean; done?: number; size?: number; error?: string; about: string }
+/** Status of the on-device AI tools (models download once, when asked). */
+function useTools() {
+  const [st, setSt] = useState<{ separate?: ToolSt; upscale?: ToolSt; voices: { id: string; name: string }[] } | null>(null)
+  const [msg, setMsg] = useState('')
+  const busy = !!(st?.separate?.downloading || st?.upscale?.downloading)
+  useEffect(() => {
+    let live = true, timer = 0
+    const poll = async () => { try { const s = await api('/api/video/studio/tools'); if (!live) return; setSt(s); if (s.separate?.downloading || s.upscale?.downloading) timer = window.setTimeout(poll, 1000) } catch { /* engine offline */ } }
+    poll(); return () => { live = false; clearTimeout(timer) }
+  }, [busy])
+  const get = async (k: string) => {
+    setMsg('')
+    try { const r = await post(`/api/video/studio/tools/${k}/install`, {}); if (r?.error) setMsg(r.error); else setSt((x) => ({ ...(x as any), ...r })) } catch (e: any) { setMsg(e?.message || 'Could not start the download.') }
+  }
+  return { st, msg, get }
+}
+function ToolGate({ t, k, get, children }: { t?: ToolSt; k: string; get: (k: string) => void; children: React.ReactNode }) {
+  if (!t) return null
+  if (t.installed) return <>{children}</>
+  const mb = Math.round((t.size || 0) / 1048576)
+  return t.downloading ? <Progress title="Downloading AI model" pct={t.size ? ((t.done || 0) / t.size) * 100 : 0} note={`${Math.round((t.done || 0) / 1048576)} of ${mb} MB`} />
+    : <><button className="hud-btn justify-center !h-8" onClick={() => get(k)}><Download size={14} />Download free model ({mb} MB)</button>
+      <div className="text-[11px] text-[var(--nle-t3)] leading-snug">{t.about}. Runs on this PC; nothing is uploaded.</div>
+      {t.error && <div className="text-[11px] text-rose-300">{t.error}</div>}</>
+}
+function AiStudio({ busy, onAi, media }: { busy: string; onAi: (op: AiOp, o?: any) => void; media: Record<string, Media> }) {
+  const { st, msg, get } = useTools()
+  const [keep, setKeep] = useState<'voice' | 'music' | 'both'>('voice')
+  const [text, setText] = useState('')
+  const [voice, setVoice] = useState('auto')
+  const [speed, setSpeed] = useState(1)
+  const hasSound = Object.values(media).some((m) => m.kind !== 'image')
+  if (!st) return null
+  return (
+    <div className="space-y-2">
+      <div className="fx-progress !gap-2">
+        <div className="flex items-center gap-2 font-semibold"><AudioLines size={15} className="text-[var(--nle-acc-hi)]" />Voice and music apart</div>
+        <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Takes the music out of a talking clip, or the voice out of a song. The selected clip goes quiet and the part you keep goes on its own sound track.</div>
+        <ToolGate t={st.separate} k="separate" get={get}>
+          <Seg label="What to keep" value={keep} set={(v) => setKeep(v as any)} items={[['voice', 'Keep voice'], ['music', 'Keep music'], ['both', 'Both']]} />
+          <button className="hud-btn justify-center !h-8" disabled={!!busy || !hasSound} onClick={() => onAi('separate', { keep })}>Split the selected clip</button>
+        </ToolGate>
+      </div>
+      <div className="fx-progress !gap-2">
+        <div className="flex items-center gap-2 font-semibold"><ZoomIn size={15} className="text-[var(--nle-acc-hi)]" />Upscale and sharpen</div>
+        <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Makes the selected clip twice as big with sharper detail (up to 4K). Turn it back from Undo or the clip menu.</div>
+        <ToolGate t={st.upscale} k="upscale" get={get}>
+          <button className="hud-btn justify-center !h-8" disabled={!!busy} onClick={() => onAi('upscale')}>Upscale the selected clip</button>
+        </ToolGate>
+      </div>
+      <div className="fx-progress !gap-2">
+        <div className="flex items-center gap-2 font-semibold"><Speech size={15} className="text-[var(--nle-acc-hi)]" />Text to speech</div>
+        <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Reads your text aloud on this PC and puts it at the playhead. All languages; or copy the voice of the person in the selected clip.</div>
+        <textarea className="field w-full !min-h-[64px] !text-[12.5px] !py-1.5" maxLength={2000} placeholder="Type what to say…" value={text} onChange={(e) => setText(e.target.value)} aria-label="Text to speak" />
+        <select className="field !h-8 !text-xs w-full" value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Voice">
+          {st.voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+        </select>
+        {voice === 'clone' && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Uses the first 12 seconds of the selected clip. Only copy a voice you have the right to use.</div>}
+        <Slider label="Speed" value={speed} min={0.6} max={1.6} step={0.05} mul={100} unit="%" onChange={setSpeed} onCommit={() => {}} />
+        <button className="hud-btn justify-center !h-8" disabled={!!busy || !text.trim()} onClick={() => onAi('speak', { text, voice, speed })}>Make the voice</button>
+      </div>
+      {msg && <div className="text-[11px] text-rose-300">{msg}</div>}
+    </div>
+  )
+}
 function AiLauncher({ onOpen }: { onOpen: () => void }) {
   return (
     <div className="space-y-2">
@@ -1734,7 +1834,8 @@ function AiLauncher({ onOpen }: { onOpen: () => void }) {
   )
 }
 const isCut = (m?: Media) => !!m && /\scutout\.(webm|png)$/i.test(m.name)
-const isStab = (m?: Media) => !!m && /\sstabilized\.mp4$/i.test(m.name)
+const isStab = (m?: Media) => !!m && /\s(stabilized|steady)\.mp4$/i.test(m.name)
+const isUp = (m?: Media) => !!m && /\supscaled\.(mp4|png)$/i.test(m.name)
 type BgModel = { installed: boolean; libs: boolean; gpu: boolean; size_bytes: number; downloading: boolean; done_bytes: number; error: string }
 /** Auto remove background: downloads the free on-device model on request, then cuts the clip out. */
 function useBgModel() {

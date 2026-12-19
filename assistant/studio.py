@@ -669,9 +669,28 @@ def derive(mid: str, op: str, at: float, uid: str, admin: bool, to: float = 0) -
     elif op == "stabilize":
         if it["kind"] != "video":
             raise Problem("Only videos can be stabilised.")
-        out = folder / f"{stem} stabilized.mp4"
+        out = folder / f"{stem} steady.mp4"
         if not out.exists():
-            _ff(["-i", str(src), "-vf", "deshake=rx=48:ry=48:edge=mirror,scale=trunc(iw/2)*2:trunc(ih/2)*2", *enc, *snd], out, "stabilise the video")
+            # two passes (vidstab): measure the shake, then move each frame back along a smoothed path and zoom
+            # in just enough to hide the edges. The measurements file sits next to the output (a plain name, so
+            # ffmpeg's filter text needs no Windows-path escaping).
+            trf = folder / "shake.trf"
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf", "vidstabdetect=shakiness=6:accuracy=12:result=shake.trf",
+                                "-f", "null", "-"], cwd=folder, capture_output=True, text=True, creationflags=NO_WINDOW)
+            if r.returncode or not trf.exists():
+                _ff(["-i", str(src), "-vf", "deshake=rx=48:ry=48:edge=mirror,scale=trunc(iw/2)*2:trunc(ih/2)*2", *enc, *snd], out, "stabilise the video")
+            else:
+                try:
+                    tmp = folder / "steady.part.mp4"
+                    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf",
+                                        "vidstabtransform=input=shake.trf:smoothing=24:optzoom=1:zoomspeed=0.2:interpol=bicubic,unsharp=5:5:0.6,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                                        *enc, *snd, tmp.name], cwd=folder, capture_output=True, text=True, creationflags=NO_WINDOW)
+                    if r.returncode or not tmp.exists():
+                        tmp.unlink(missing_ok=True)
+                        raise Problem("Could not stabilise the video: " + (r.stderr.strip()[-200:] or "ffmpeg failed"))
+                    os.replace(tmp, out)
+                finally:
+                    trf.unlink(missing_ok=True)
     elif op == "cutout":
         from . import cutout
         if it["kind"] not in ("video", "image"):
