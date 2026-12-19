@@ -1404,3 +1404,70 @@ html body .nle .nle-switch:disabled { cursor: not-allowed; }
 .nle .fx-chipdot { width: 18px; height: 18px; border-radius: 99px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
 .nle .fx-chipdot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--nle-panel,#12141b), 0 0 0 4px #fff; }
 @media (prefers-reduced-motion: reduce) { .nle .fx-card, .nle .fx-thumb, .nle .fx-chev, .nle .fx-progress-bar i { transition: none; animation: none; } }
+
+/* ── Pro skin (2026-12-19): flat graphite surfaces, dense layout, small radii; accent only for selection ── */
+html body .nle {
+  --nle-bg: #111111; --nle-panel: #1a1a1a; --nle-card: #232323; --nle-line: #2c2c2c; --nle-acc: #5b63f0; --nle-acc-hi: #7a81ff;
+  --nle-t1: #e6e6e6; --nle-t2: #b0b0b0; --nle-t3: #8c8c8c; --border-2: #383838; --text-4: #6a6a6a;
+  --fx-bg: #141414; --fx-s1: #1a1a1a; --fx-s2: #222222; --fx-s3: #2c2c2c; --fx-line: #2c2c2c; --fx-line2: #3a3a3a;
+  --fx-t1: #e6e6e6; --fx-t2: #b0b0b0; --fx-t3: #8c8c8c; --fx-acc: #5b63f0; --fx-acc2: #7a81ff;
+  font-size: 12px;
+}
+html body .nle .nle-panel { border-radius: 4px; border-color: #262626; }
+html body .nle .field { border-radius: 4px; min-height: 28px; padding: 4px 8px; font-size: 12px; background: #141414; }
+html body .nle .field:focus { box-shadow: none; border-color: var(--nle-acc-hi); }
+html body .nle .btn, html body .nle .hud-btn { border-radius: 4px; height: 28px; font-size: 12px; background: #262626; border-color: #333; color: var(--nle-t1); }
+html body .nle .hud-btn:hover:not(:disabled), html body .nle .btn:hover:not(:disabled) { background: #2f2f2f; border-color: #3d3d3d; }
+html body .nle .hud-btn[aria-pressed="true"] { background: #2f2f2f; color: #fff; border-color: #4a4a4a; }
+html body .nle .nle-tab { height: 26px; border-radius: 4px; font-size: 12px; }
+html body .nle .nle-tab[aria-selected=true] { background: #2e2e2e; }
+html body .nle .nle-utab { height: 34px; font-size: 12px; }
+html body .nle .nle-tool, html body .nle .nle-icon { border-radius: 4px; }
+html body .nle .nle-tool:hover, html body .nle .nle-icon:hover:not(:disabled) { background: #2a2a2a; }
+html body .nle .nle-tool[aria-pressed=true] { background: #2e2e2e; box-shadow: none; color: var(--nle-acc-hi); }
+html body .nle .nle-icon[aria-pressed=true] { background: #2e2e2e; color: var(--nle-acc-hi); }
+html body .nle .nle-chip { height: 24px; border-radius: 4px; font-size: 11.5px; background: #222; border-color: #2f2f2f; }
+html body .nle .nle-chip[aria-pressed=true] { background: #2c2c2c; border-color: var(--nle-acc-hi); color: #fff; }
+html body .nle .nle-seg { height: 24px; border-radius: 3px; font-size: 12px; }
+html body .nle .nle-seg[aria-pressed="true"] { background: #333; color: #fff; }
+html body .nle .nle-rail button { border-radius: 4px; margin: 0 4px; padding: 7px 2px 6px; font-size: 10px; gap: 3px; }
+html body .nle .nle-rail button[aria-current="page"] { background: #2a2a2a; box-shadow: none; color: var(--nle-acc-hi); }
+html body .nle .nle-switch { width: 28px; height: 16px; background: #3a3a3a; }
+html body .nle .nle-switch span { width: 12px; height: 12px; }
+html body .nle .nle-switch[aria-checked="true"] span { transform: translateX(12px); }
+html body .nle .nle-track { border-bottom-color: #222; }
+html body .nle .nle-kf { border-radius: 3px; }
+/* design-system parts */
+.nle .fx-itabs { border-radius: 4px; padding: 2px; background: #141414; }
+.nle .fx-itabs button { border-radius: 3px; padding: 5px 2px 4px; font-size: 10px; }
+.nle .fx-itabs button[aria-selected="true"] { background: #2c2c2c; box-shadow: none; color: var(--fx-acc2); }
+.nle .fx-seg { border-radius: 4px; padding: 2px; background: #141414; }
+.nle .fx-seg button { height: 22px; border-radius: 3px; font-size: 11.5px; }
+.nle .fx-seg button[aria-checked="true"] { background: #2e2e2e; box-shadow: none; }
+.nle .fx-sec-head { padding: 6px 2px 6px 0; }
+.nle .fx-sec-title { font-size: 12px; }
+.nle .fx-slider-label { font-size: 12px; }
+.nle .fx-num { height: 20px; border-radius: 3px; background: #141414; border-color: #2a2a2a; }
+.nle .fx-card { border-radius: 4px; }
+.nle .fx-card:hover { transform: none; }
+.nle .fx-progress { border-radius: 4px; padding: 8px 10px; background: #202020; }
+.nle .fx-menu { border-radius: 4px; background: #262626; border-color: #363636; }
+.nle .fx-menu button { border-radius: 3px; font-size: 12px; padding: 5px 10px; }
+.nle .fx-curve { border-radius: 4px; }
+/* right-click menu */
+.nle-ctx { position: fixed; z-index: 100; min-width: 230px; padding: 4px 0; background: #262626; border: 1px solid #363636; border-radius: 6px; box-shadow: 0 16px 40px rgba(0,0,0,.55); font-size: 12px; color: #e6e6e6; }
+.nle-ctx button { display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 12px; text-align: left; }
+.nle-ctx button:hover:not(:disabled), .nle-ctx button:focus-visible { background: #343434; outline: none; }
+.nle-ctx button:disabled { color: #6f6f6f; }
+.nle-ctx kbd { margin-left: auto; font: 11px inherit; color: #8c8c8c; }
+.nle-ctx hr { border: 0; border-top: 1px solid #333; margin: 4px 0; }
+.nle-ctx .sub { position: relative; }
+.nle-ctx .sub > .nle-ctx { display: none; position: absolute; left: 100%; top: -5px; }
+.nle-ctx .sub:hover > .nle-ctx, .nle-ctx .sub:focus-within > .nle-ctx { display: block; }
+/* pro skin, part 2: square header tabs, no pills, tidy menu text */
+html body .nle header .btn, html body .nle header .hud-btn { height: 28px !important; }
+
+html body .nle .nle-clip-sel { box-shadow: 0 0 0 1.5px #f2f2f2; }
+.nle-ctx kbd { font-family: inherit; font-size: 11px; }
+.nle-ctx .sub > button { padding-left: 32px; }
+html body .nle input[type=range][aria-label="Timeline zoom"] { accent-color: #9a9a9a; height: 4px; }

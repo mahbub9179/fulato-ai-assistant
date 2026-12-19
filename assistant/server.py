@@ -921,7 +921,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         """Reverse, stabilise or grab a still frame: a new media item."""
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"media": studio.derive(
-            str(body.get("media", "")), str(body.get("op", "")), float(body.get("at") or 0), uid, admin)})
+            str(body.get("media", "")), str(body.get("op", "")), float(body.get("at") or 0), uid, admin, float(body.get("to") or 0))})
 
     @app.get("/api/video/studio/cutout")
     async def studio_cutout_status():

@@ -357,6 +357,18 @@ def _look(v) -> dict:
     return out
 
 
+def _ramp_info(v) -> dict | None:
+    """Curve speed on a clip: the preset and the source range it was made from (to undo it)."""
+    if not isinstance(v, dict) or v.get("name") not in RAMPS:
+        return None
+    return {"name": v["name"], "in": round(_num(v.get("in"), 0, 36000, 0), 3), "out": round(_num(v.get("out"), 0, 36000, 0), 3)}
+
+
+def _fades(it: dict) -> str:
+    """HyperFrames audio fade attributes (seconds), empty when there is no fade."""
+    return "".join(f' data-fade-{k}="{it[f"fade{k.title()}"]}"' for k in ("in", "out") if it.get(f"fade{k.title()}"))
+
+
 def _num(v, lo, hi, d):
     try:
         return max(lo, min(hi, float(v)))
@@ -418,7 +430,9 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "trans": _trans(c.get("trans")), "fx": _num(c.get("fx"), 0, 1, 0.5), "fy": _num(c.get("fy"), 0, 1, 0.5),
                           "denoise": bool(c.get("denoise")) and it["kind"] == "video" and bool(it.get("has_audio")),
                           "tf": _tf(c.get("tf")), "kf": _kf(c.get("kf"), (b - a) / _num(c.get("speed"), 0.25, 4, 1)),
-                          "orig": str(c.get("orig")) if str(c.get("orig", "")) in m else ""})
+                          "orig": str(c.get("orig")) if str(c.get("orig", "")) in m else "",
+                          "fadeIn": round(_num(c.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(c.get("fadeOut"), 0, 10, 0), 2),
+                          "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off"))})
         for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
             tr = clips[i]["trans"]
             room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
@@ -448,7 +462,8 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
             audio.append({"id": str(a.get("id") or secrets.token_hex(4))[:12], "media": a["media"],
                           "start": round(_num(a.get("start"), 0, 36000, 0), 3), "in": round(i, 3),
                           "out": round(_num(a.get("out"), i + 0.05, it["duration"], it["duration"]), 3),
-                          "volume": _num(a.get("volume"), 0, 2, 1), "denoise": bool(a.get("denoise"))})
+                          "volume": _num(a.get("volume"), 0, 2, 1), "denoise": bool(a.get("denoise")),
+                          "fadeIn": round(_num(a.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(a.get("fadeOut"), 0, 10, 0), 2)})
         overlays = []
         for o in (body.get("overlays") or [])[:100]:
             it = m.get(str(o.get("media")))
@@ -532,7 +547,7 @@ def _ff(args: list, out: Path, what: str) -> Path:
     return out
 
 
-def derive(mid: str, op: str, at: float, uid: str, admin: bool) -> dict:
+def derive(mid: str, op: str, at: float, uid: str, admin: bool, to: float = 0) -> dict:
     """Make a new media item from one the user owns: reversed or stabilised video, or a still frame.
     Made once and kept; the original file is never changed."""
     if not may_use(mid, uid, admin):
@@ -596,9 +611,66 @@ def derive(mid: str, op: str, at: float, uid: str, admin: bool) -> dict:
                 raise
             except Exception as e:  # noqa: BLE001 - shown to the user
                 raise Problem(str(e)[:300] or "Could not remove the background.")
+    elif op.startswith("ramp-") and op[5:] in RAMPS:
+        if it["kind"] != "video":
+            raise Problem("Curve speed works on video clips.")
+        a = max(0.0, min(float(at), it["duration"] - 0.2))
+        b = max(a + 0.2, min(float(to or it["duration"]), it["duration"]))
+        out = folder / f"{stem} {op} {a:.2f}-{b:.2f}.mp4"
+        if not out.exists():
+            _ramp(src, out, a, b, RAMPS[op[5:]], folder, enc, snd, bool(it.get("has_audio")))
     else:
         raise Problem("Unknown tool.")
     return add_media(out, uid)
+
+
+# Curve speed presets: speed at evenly spaced points across the clip (smoothly joined).
+RAMPS = {"montage": [1, 3, 0.4, 3, 1], "hero": [2.5, 2.5, 0.3, 2.5, 2.5], "bullet": [3, 0.25, 0.25, 0.25, 3],
+         "jump": [1, 1, 6, 1, 1], "flash-in": [5, 2, 1, 1, 1], "flash-out": [1, 1, 1, 2, 5]}
+
+
+def ramp_speed(pts: list, u: float) -> float:
+    """Speed at position u (0..1) of the clip: cosine-smoothed between the preset points."""
+    import math
+    x = max(0.0, min(1.0, u)) * (len(pts) - 1)
+    i = min(int(x), len(pts) - 2)
+    k = (1 - math.cos((x - i) * math.pi)) / 2
+    return pts[i] + (pts[i + 1] - pts[i]) * k
+
+
+def _atempo(sp: float) -> str:
+    """atempo only takes 0.5..2 per stage, so chain stages."""
+    st = []
+    while sp > 2:
+        st.append("atempo=2"); sp /= 2
+    while sp < 0.5:
+        st.append("atempo=0.5"); sp /= 0.5
+    st.append(f"atempo={sp:.4f}")
+    return ",".join(st)
+
+
+def _ramp(src: Path, out: Path, a: float, b: float, pts: list, folder: Path, enc: list, snd: list, has_audio: bool) -> None:
+    """Cut [a, b] into short pieces, play each at its curve speed, then join them."""
+    n = max(8, min(40, int((b - a) * 4)))
+    parts = []
+    try:
+        for k in range(n):
+            s0, ln = a + (b - a) * k / n, (b - a) / n
+            sp = ramp_speed(pts, (k + 0.5) / n)
+            pp = folder / f"ramp{k:03d}.mp4"
+            _ff(["-ss", f"{s0:.4f}", "-t", f"{ln:.4f}", "-i", str(src),
+                 "-vf", f"setpts=(PTS-STARTPTS)/{sp:.4f},fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                 *(["-af", f"asetpts=PTS-STARTPTS,{_atempo(sp)}"] if has_audio else []), *enc, *snd], pp, "change the speed")
+            parts.append(pp)
+        lst = folder / "ramp.txt"
+        lst.write_text("".join(f"file '{x.name}'\n" for x in parts), encoding="utf-8")
+        try:
+            _ff(["-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy"], out, "change the speed")
+        finally:
+            lst.unlink(missing_ok=True)
+    finally:
+        for x in parts:
+            x.unlink(missing_ok=True)
 
 
 def _clean(mid: str) -> Path:
@@ -666,8 +738,10 @@ def composition(pr: dict, folder: Path) -> Path:
                 inner.append(f'<video id="v{i}b" class="clip media" src="{src}" {timing} {media_t} muted playsinline style="object-fit:cover"'
                              f' data-color-grading=\'{{"effects":{{"blur":0.85}}}}\'></video>')
             sound = 'data-has-audio="true"' if it["has_audio"] and c["volume"] > 0 else "muted"
-            inner.append(f'<video id="v{i}" class="clip media" src="{src}" {timing} {media_t} data-volume="{c["volume"]}" {sound} '
+            inner.append(f'<video id="v{i}" class="clip media" src="{src}" {timing} {media_t} data-volume="{c["volume"]}"{_fades(c)} {sound} '
                          f'playsinline style="object-fit:{fit};{pos}"{grade(c.get("look"))}></video>')
+        if c.get("off"):  # deactivated clip: keeps its place in time, shows and plays nothing
+            inner = [x.replace('data-has-audio="true"', "muted").replace('style="', 'style="visibility:hidden;', 1) for x in inner]
         tf = _tf(c.get("tf"))
         cr = tf["crop"]
         clip_path = (f'clip-path:ellipse({round(50 - (cr["l"] + cr["r"]) * 50, 2)}% {round(50 - (cr["t"] + cr["b"]) * 50, 2)}% at '
@@ -740,7 +814,7 @@ def composition(pr: dict, folder: Path) -> Path:
         if a["media"] in m:
             els.append(f'<audio id="a{i}" class="clip" src="{asset(a["media"], _clean(a["media"]) if a.get("denoise") else None)}" data-start="{a["start"]}" '
                        f'data-duration="{round(a["out"] - a["in"], 4)}" data-media-start="{a["in"]}" '
-                       f'data-volume="{a["volume"]}" data-track-index="{20 + i}"></audio>')
+                       f'data-volume="{a["volume"]}"{_fades(a)} data-track-index="{20 + i}"></audio>')
     for i, o in enumerate(pr.get("overlays", [])):
         it = m.get(o["media"])
         if not it:
