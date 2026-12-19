@@ -4,7 +4,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
@@ -391,6 +391,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   const stageBox = useRef<HTMLElement>(null)
   const acts = useRef<{ trim?: (s: 'l' | 'r') => void }>({})
   const [ltab, setLtab] = useState<LTab>(startTab)
+  const [peek, setPeek] = useState<Peek>(null)
   const [itab, setItab] = useState<ITab>('video')
   pRef.current = p
 
@@ -880,7 +881,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       )}</AnimatePresence>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 p-2">
-        <LeftPanel tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText}
+        <LeftPanel tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} setPeek={setPeek}
           p={p} ai={ai} run={runAi} commit={commit} beats={beats} seek={(v) => { setPlaying(false); seek(v) }} />
         <section ref={stageBox} className="nle-panel flex-1 min-w-0 min-h-[260px] flex flex-col overflow-hidden">
           <div className="flex items-center gap-2 px-3 h-11 border-b border-[var(--nle-line)] shrink-0 overflow-x-auto scroll-thin">
@@ -898,7 +899,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
             <span className="tc text-[12px] text-[var(--nle-t2)] pl-1 whitespace-nowrap">{tc(t)} <span className="text-[var(--nle-t3)]">/ {tc(dur)}</span></span>
           </div>
           <div className="flex-1 min-h-0 flex">
-            <Stage p={p} media={media} t={t} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} grid={grid} pz={pz} flags={vflags} safe={safe} compare={compare}
+            <Stage p={p} media={media} t={t} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} grid={grid} pz={pz} flags={vflags} safe={safe} compare={compare} peek={peek}
               scan={ai?.status === 'running' ? ai.step || 'Working…' : ''} />
             <VuMeter on={playing} />
           </div>
@@ -1188,7 +1189,7 @@ function Templates({ p, commit }: { p: Project; commit: (p: Project) => void }) 
   )
 }
 
-type LeftProps = React.ComponentProps<typeof MediaBin> & React.ComponentProps<typeof SmartTools> & { tab: LTab; setTab: (t: LTab) => void; sel: Sel; setSel: (s: Sel) => void; at: number; busy: string; onCut: (c: Clip, on: boolean) => void; onOpenCut: () => void }
+type LeftProps = React.ComponentProps<typeof MediaBin> & React.ComponentProps<typeof SmartTools> & { tab: LTab; setTab: (t: LTab) => void; sel: Sel; setSel: (s: Sel) => void; at: number; busy: string; onCut: (c: Clip, on: boolean) => void; onOpenCut: () => void; setPeek: (p: Peek) => void }
 const RAIL: [LTab, string, React.ReactNode][] = [
   ['media', 'Media', <Film size={19} key="m" />], ['audio', 'Audio', <Music size={19} key="a" />], ['text', 'Text', <Type size={19} key="t" />],
   ['captions', 'Captions', <Captions size={19} key="c" />], ['effects', 'Effects', <Sparkles size={19} key="e" />], ['trans', 'Transitions', <Blend size={19} key="r" />],
@@ -1205,16 +1206,16 @@ function LeftPanel(props: LeftProps) {
         {RAIL.map(([k, l, ic]) => (
           <button key={k} aria-current={active === k ? 'page' : undefined} onClick={() => setTab(k)} title={l}>{ic}<span>{l}</span></button>))}
       </nav>
-      <aside className="nle-panel w-[260px] shrink-0 flex flex-col min-h-0 overflow-hidden" aria-label={title}>
-        <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3">
+      <aside className="nle-panel w-[340px] shrink-0 flex flex-col min-h-0 overflow-hidden" aria-label={title}>
+        <div className={`flex-1 min-h-0 ${LIB_TABS.includes(tab) ? 'flex' : 'overflow-y-auto scroll-thin p-3'}`}>
           {tab === 'media' ? <MediaBin {...props} />
             : tab === 'audio' ? <MediaBin {...props} only="audio" />
               : tab === 'captions' ? <SmartTools {...props} part="captions" />
               : tab === 'smart' ? <SmartTools {...props} part="ai" />
-                : tab === 'trans' ? <TransitionsPane p={props.p} sel={props.sel} commit={props.commit} />
+                : tab === 'trans' ? <TransitionsPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} />
                   : tab === 'templates' ? <Templates p={props.p} commit={props.commit} />
-                    : tab === 'filters' ? <EffectsPane p={props.p} sel={props.sel} commit={props.commit} openTemplates={() => setTab('templates')} />
-                      : tab === 'effects' ? <FxPane p={props.p} sel={props.sel} commit={props.commit} />
+                    : tab === 'filters' ? <EffectsPane p={props.p} sel={props.sel} commit={props.commit} openTemplates={() => setTab('templates')} setPeek={props.setPeek} />
+                      : tab === 'effects' ? <FxPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} />
                         : tab === 'text' ? <TextPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} />
                           : tab === 'stickers' ? <StickersPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} media={props.media} onOverlay={props.onOverlay} />
                             : <div className="space-y-4"><AiLauncher onOpen={props.onOpenCut} /><div className="border-t border-[var(--nle-line)] pt-3"><SmartTools {...props} part="ai" /></div></div>}
@@ -1224,7 +1225,68 @@ function LeftPanel(props: LeftProps) {
   )
 }
 
-const paneNote = 'text-[12px] text-[var(--nle-t2)] leading-relaxed'
+// ── asset library: categories, search, favourites, picture tiles, hover preview ──
+type Peek = { f: (c: Clip) => Clip } | null
+const LIB_TABS: LTab[] = ['text', 'effects', 'trans', 'filters', 'stickers']
+type LibItem = { id: string; name: string; cats: string[]; art: React.ReactNode; on?: boolean; apply: () => void; peek?: (c: Clip) => Clip; disabled?: boolean; title?: string }
+const favKey = (k: string) => `fulato.fav.${k}`
+function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty }: {
+  store: string; cats: [string, string][]; items: LibItem[]; cols?: 2 | 3 | 4 | 6; top?: React.ReactNode; foot?: React.ReactNode; setPeek?: (p: Peek) => void; empty?: string
+}) {
+  const [cat, setCat] = useState('all')
+  const [q, setQ] = useState('')
+  const [fav, setFav] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(favKey(store)) || '[]') } catch { return [] } })
+  useEffect(() => () => setPeek?.(null), [])
+  const star = (id: string) => { const n = fav.includes(id) ? fav.filter((x) => x !== id) : [...fav, id]; setFav(n); localStorage.setItem(favKey(store), JSON.stringify(n)) }
+  const words = q.trim().toLowerCase()
+  const shown = items.filter((it) => (cat === 'all' || (cat === 'fav' ? fav.includes(it.id) : it.cats.includes(cat))) && (!words || it.name.toLowerCase().includes(words)))
+  const all: [string, string][] = [['fav', 'Favorites'], ['all', 'All'], ...cats]
+  const grid = cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-4' : cols === 6 ? 'grid-cols-6' : 'grid-cols-3'
+  return <>
+    <nav className="nle-cats" aria-label="Categories">{all.map(([k, l]) => (
+      <button key={k} aria-current={cat === k ? 'true' : undefined} onClick={() => setCat(k)}>{k === 'fav' && <Star size={11} />}{l}</button>))}</nav>
+    <div className="flex-1 min-w-0 flex flex-col min-h-0">
+      <div className="p-2 pb-1.5 space-y-2 shrink-0">
+        <label className="nle-search"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search" /></label>
+        {top}
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-2 pb-3" onMouseLeave={() => setPeek?.(null)}>
+        <div className="text-[11px] text-[var(--nle-t3)] py-1">{all.find(([k]) => k === cat)?.[1]} · {shown.length}</div>
+        {!shown.length ? <div className="text-[12px] text-[var(--nle-t3)] py-6 text-center">{cat === 'fav' ? 'Click the ☆ on an item to keep it here.' : words ? 'Nothing matches your search.' : empty || 'Nothing here yet.'}</div>
+          : <div className={`grid ${grid} gap-x-1.5 gap-y-2`}>{shown.map((it) => (
+            <div key={it.id} className="nle-lib" aria-disabled={it.disabled || undefined}>
+              <button className="nle-lib-art" aria-pressed={!!it.on} disabled={it.disabled} title={it.title || it.name} onClick={it.apply}
+                onMouseEnter={() => it.peek && !it.disabled && setPeek?.({ f: it.peek })} onFocus={() => it.peek && setPeek?.({ f: it.peek })} onBlur={() => setPeek?.(null)}>{it.art}</button>
+              <button className="nle-lib-star" aria-pressed={fav.includes(it.id)} title={fav.includes(it.id) ? 'Remove from favourites' : 'Add to favourites'} onClick={() => star(it.id)}><Star size={11} fill={fav.includes(it.id) ? 'currentColor' : 'none'} /></button>
+              <div className="nle-lib-name">{it.name}</div>
+            </div>))}</div>}
+        {foot}
+      </div>
+    </div>
+  </>
+}
+/** A frame of the user's clip with a CSS look, for library tiles. */
+function Pic({ mid, filter, cls, children }: { mid?: string; filter?: string; cls?: string; children?: React.ReactNode }) {
+  return <span className={`nle-pic ${cls || ''}`}>{mid ? <img src={thumb(mid)} alt="" loading="lazy" style={{ filter: filter || undefined }} /> : <i className="nle-pic-ph" />}{children}</span>
+}
+/** Pixelated copy of a frame, drawn small then scaled up. */
+function PixPic({ mid }: { mid?: string }) {
+  const cv = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (!mid) return
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = thumb(mid)
+    im.onload = () => { const c = cv.current; if (!c) return; const x = c.getContext('2d')!; c.width = 16; c.height = 12; x.drawImage(im, 0, 0, 16, 12) }
+  }, [mid])
+  return <span className="nle-pic"><canvas ref={cv} style={{ imageRendering: 'pixelated' }} /></span>
+}
+const FILTER_CATS: [string, string][] = [['portrait', 'Portrait'], ['life', 'Life'], ['night', 'Night'], ['mono', 'Mono'], ['film', 'Film'], ['editorial', 'Editorial']]
+const FILTER_CAT: Record<string, string[]> = {
+  '': ['portrait', 'life', 'night', 'mono', 'film', 'editorial'], 'warm-daylight': ['portrait', 'life'], 'clean-studio': ['portrait'], 'skin-soft': ['portrait'], 'food-pop': ['life'],
+  'night-lift': ['night'], 'muted-editorial': ['editorial'], 'vintage-wash': ['film'], 'mono-clean': ['mono'], 'mono-fade': ['mono', 'film'], 'soft-boost': ['life', 'portrait'],
+  'bright-pop': ['life'], 'deep-contrast': ['editorial', 'night'], 'creator-camcorder': ['film'], 'vhs-playback': ['film'], 'home-movie-8mm': ['film'], 'editorial-halftone': ['editorial'], 'two-ink-print': ['editorial', 'mono'],
+}
+const TRANS_CAT: Record<string, string[]> = { none: ['basic'], fade: ['basic'], black: ['light'], white: ['light'], 'slide-left': ['slide'], 'slide-up': ['slide'], wipe: ['slide'], zoom: ['camera'] }
+const EMOJI_CAT: Record<string, string> = { '🔥': 'react', '❤️': 'react', '😂': 'react', '😍': 'react', '👍': 'react', '👏': 'react', '🎉': 'react', '👀': 'react', '😮': 'react', '🤯': 'react', '😎': 'react', '🙌': 'react' }
 function newText(p: Project, commit: (p: Project) => void, at: number, setSel: (s: Sel) => void, ch: Partial<Txt>) {
   const x: Txt = { id: uid(), text: 'Your text', start: at, dur: 3, x: 0.5, y: 0.3, size: 80, color: '#ffffff', bg: '', font: 'bold', anim: 'pop', stroke: true, ...ch }
   commit({ ...p, texts: [...p.texts, x] }); setSel({ kind: 'text', id: x.id })
@@ -1239,71 +1301,61 @@ const TEXT_PRESETS: [string, Partial<Txt>][] = [
   ['Serif quote', { text: '“A quote”', size: 84, font: 'serif', y: 0.45, stroke: false, anim: 'blur' }],
   ['Code label', { text: 'npm run dev', size: 56, font: 'mono', y: 0.2, bg: '#111827', stroke: false, anim: 'fade' }],
 ]
+const TEXT_CAT: Record<string, string[]> = { Title: ['titles'], Subtitle: ['titles'], 'Lower third': ['labels', 'captions'], 'Caption box': ['captions'], 'Yellow pop': ['titles'], 'Word by word': ['captions'], 'Serif quote': ['titles'], 'Code label': ['labels'] }
 function TextPane({ p, commit, at, setSel }: { p: Project; commit: (p: Project) => void; at: number; setSel: (s: Sel) => void }) {
-  return (
-    <div className="space-y-3">
-      <button className="btn btn-primary w-full justify-center !h-9 text-[13px]" onClick={() => newText(p, commit, at, setSel, {})}><Plus size={15} />Add text</button>
-      <div className={paneNote}>Added at the playhead. Edit the words and style on the right.</div>
-      <div className="grid grid-cols-2 gap-2">{TEXT_PRESETS.map(([n, ch]) => (
-        <button key={n} onClick={() => newText(p, commit, at, setSel, ch)} title={`Add “${n}”`}
-          className="h-16 rounded-lg bg-[var(--nle-card)] border border-[var(--nle-line)] hover:border-[var(--nle-acc-hi)] grid place-items-center px-1 overflow-hidden">
-          <span className="truncate max-w-full text-[13px] font-bold px-1.5 rounded" style={{ fontFamily: FONT_CSS[ch.font || 'bold'], color: ch.color || '#fff', background: ch.bg || undefined, WebkitTextStroke: ch.stroke ? '0.5px #000' : undefined }}>{n}</span>
-        </button>))}</div>
-    </div>
-  )
+  return <Library store="text" cols={2} cats={[['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels']]}
+    top={<button className="btn btn-primary w-full justify-center !h-8 text-[12.5px]" onClick={() => newText(p, commit, at, setSel, {})}><Plus size={14} />Add text</button>}
+    items={TEXT_PRESETS.map(([n, ch]) => ({
+      id: n, name: n, cats: TEXT_CAT[n] || [], title: `Add “${n}” at the playhead`, apply: () => newText(p, commit, at, setSel, ch),
+      art: <span className="nle-pic nle-pic-text"><span className={`nle-an-${ch.anim}`} style={{ fontFamily: FONT_CSS[ch.font || 'bold'], color: ch.color || '#fff', background: ch.bg || undefined, WebkitTextStroke: ch.stroke ? '0.6px #000' : undefined }}>{(ch.text || n).slice(0, 14)}</span></span>,
+    }))} />
 }
 const EMOJI = ['🔥', '❤️', '😂', '😍', '👍', '👏', '🎉', '✨', '💯', '⭐', '⚡', '🚀', '👀', '😮', '🤯', '😎', '🙌', '💡', '✅', '❌', '➡️', '📌', '🎵', '📢']
 function StickersPane({ p, commit, at, setSel, media, onOverlay }: {
   p: Project; commit: (p: Project) => void; at: number; setSel: (s: Sel) => void; media: Record<string, Media>; onOverlay: (mid: string, m: Media) => void
 }) {
   const pics = Object.entries(media).filter(([, m]) => m.kind === 'image')
-  return (
-    <div className="space-y-3">
-      <div className={paneNote}>Click a sticker to put it on the video at the playhead. Drag it on the picture to move it.</div>
-      <div className="grid grid-cols-6 gap-1">{EMOJI.map((e) => (
-        <button key={e} className="h-10 rounded-md text-[22px] hover:bg-[var(--nle-card)]" title="Add sticker"
-          onClick={() => newText(p, commit, at, setSel, { text: e, size: 180, font: 'sans', stroke: false, y: 0.45, anim: 'pop', dur: 2.5 })}>{e}</button>))}</div>
-      <div className="text-[13px] font-semibold pt-1">Your pictures</div>
-      {!pics.length ? <div className={paneNote}>Import a PNG (for example a logo) in Media to use it as a sticker.</div>
-        : <div className="grid grid-cols-3 gap-2">{pics.map(([mid, m]) => (
-          <button key={mid} className="aspect-square rounded-lg overflow-hidden bg-[var(--nle-card)] border border-[var(--nle-line)] hover:border-[var(--nle-acc-hi)]" title={`Add ${m.name} on top`} onClick={() => onOverlay(mid, m)}>
-            <img src={thumb(mid)} alt="" className="w-full h-full object-contain" loading="lazy" /></button>))}</div>}
-    </div>
-  )
+  return <Library store="stickers" cols={4} cats={[['react', 'Reactions'], ['symbols', 'Symbols'], ['yours', 'Your pictures']]}
+    empty="Import a PNG (for example a logo) in Media to use it here."
+    items={[...EMOJI.map((e) => ({
+      id: e, name: e, cats: [EMOJI_CAT[e] || 'symbols'], title: 'Add at the playhead',
+      art: <span className="nle-pic nle-pic-emoji">{e}</span>,
+      apply: () => newText(p, commit, at, setSel, { text: e, size: 180, font: 'sans', stroke: false, y: 0.45, anim: 'pop', dur: 2.5 }),
+    })), ...pics.map(([mid, m]) => ({ id: mid, name: m.name, cats: ['yours'], title: `Add ${m.name} on top`, art: <span className="nle-pic nle-pic-emoji"><img src={thumb(mid)} alt="" className="!object-contain" loading="lazy" /></span>, apply: () => onOverlay(mid, m) }))]} />
 }
-function FxPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p: Project) => void }) {
+const FX_CAT: Record<string, string> = { vignette: 'lens', blur: 'lens', bloom: 'lens', grain: 'texture', pixelate: 'texture' }
+const FX_ART: Record<string, string> = { vignette: 'fx-vig', blur: '', bloom: 'fx-glow', grain: 'fx-grain' }
+function FxPane({ p, sel, commit, setPeek }: { p: Project; sel: Sel; commit: (p: Project) => void; setPeek: (p: Peek) => void }) {
   const one = sel?.kind === 'clip' ? p.clips.find((c) => c.id === sel.id) : undefined
   const first = one || p.clips[0]
-  const each = (f: (c: Clip) => Clip) => commit({ ...p, clips: p.clips.map((c) => (!one || c.id === one.id ? f(c) : c)) })
+  const mine = (c: Clip) => !one || c.id === one.id
+  const each = (f: (c: Clip) => Clip) => commit({ ...p, clips: p.clips.map((c) => (mine(c) ? f(c) : c)) })
   const amount = (c: Clip | undefined, g: string, k: string) => ((c?.look as any)?.[g]?.[k] as number) || 0
   const [draft, setDraft] = useState<Record<string, number>>({})
   const setFx = (c: Clip, g: string, k: string, v: number): Clip => ({ ...c, look: { ...(c.look || {}), [g]: { ...(((c.look as any) || {})[g] || {}), [k]: v } } })
-  return (
-    <div className="space-y-3">
-      <div className={paneNote}>{one ? 'Applies to the selected clip.' : 'Applies to every clip. Select a clip to change only that one.'}</div>
-      {!first ? <div className={paneNote}>Add a video first.</div> : <>
-        <div className="text-[13px] font-semibold">Effects</div>
-        <div className="grid grid-cols-2 gap-2">{FX.map(([g, k, l, max]) => {
-          const on = amount(first, g, k) > 0
-          return <button key={k} className="nle-chip !h-11" aria-pressed={on}
-            onClick={() => each((c) => ({ ...c, look: { ...(c.look || {}), [g]: { ...(((c.look as any) || {})[g] || {}), [k]: on ? 0 : max * 0.5 } } }))}>{l}</button>
-        })}</div>
-        {FX.filter(([g, k]) => amount(first, g, k) > 0).map(([g, k, l, max]) => (
-          <Slider key={k} label={l} value={draft[k] ?? amount(first, g, k)} min={0} max={max} step={max / 100} mul={100 / max} unit="%"
-            onChange={(v) => setDraft({ ...draft, [k]: v })} onCommit={() => { const v = draft[k]; if (v != null) each((c) => setFx(c, g, k, v)); setDraft({}) }} />))}
-        <div className="text-[13px] font-semibold pt-1">Film looks</div>
-        <div className="grid grid-cols-3 gap-2">{FILM_LOOKS.map(([k, n]) => {
-          const on = first.look?.preset === k
-          return <button key={k} className="nle-chip !h-10" aria-pressed={on}
-            onClick={() => each((c) => ({ ...c, look: { ...(c.look || {}), preset: on ? undefined : k, intensity: c.look?.intensity ?? 1 } }))}>{n}</button>
-        })}</div>
-        <div className="text-[13px] font-semibold pt-1">Camera movement</div>
-        <div className="grid grid-cols-2 gap-2">{MOTIONS.map(([k, n]) => (
-          <button key={k} className="nle-chip !h-10" aria-pressed={(first.motion || 'none') === k} onClick={() => each((c) => ({ ...c, motion: k }))}>{n}</button>))}</div>
-        <div className={paneNote}>Colour, light, vignette and grain are in the Color tab on the right.</div>
-      </>}
-    </div>
-  )
+  const mid = first?.media
+  const items: LibItem[] = !first ? [] : [
+    ...FX.map(([g, k, l, max]) => {
+      const on = amount(first, g, k) > 0
+      return { id: k, name: l, cats: [FX_CAT[k]], on, title: on ? `Turn ${l} off` : `Add ${l}`,
+        art: k === 'pixelate' ? <PixPic mid={mid} /> : <Pic mid={mid} cls={FX_ART[k]} filter={k === 'blur' ? 'blur(3px)' : k === 'bloom' ? 'brightness(1.15) saturate(1.1)' : undefined} />,
+        peek: (c: Clip) => (mine(c) ? setFx(c, g, k, max * 0.5) : c), apply: () => each((c) => setFx(c, g, k, on ? 0 : max * 0.5)) }
+    }),
+    ...FILM_LOOKS.map(([k, n]) => {
+      const on = first.look?.preset === k
+      const put = (c: Clip, v?: string): Clip => ({ ...c, look: { ...(c.look || {}), preset: v, intensity: c.look?.intensity ?? 1 } })
+      return { id: k, name: n, cats: ['film'], on, art: <Pic mid={mid} filter={PRESET_CSS[k]} />, peek: (c: Clip) => (mine(c) ? put(c, k) : c), apply: () => each((c) => put(c, on ? undefined : k)) }
+    }),
+    ...MOTIONS.map(([k, n]) => ({ id: 'm-' + k, name: n, cats: ['motion'], on: (first.motion || 'none') === k, art: <Pic mid={mid} cls={`mo-${k}`} />,
+      apply: () => each((c) => ({ ...c, motion: k })) })),
+  ]
+  const live = first ? FX.filter(([g, k]) => amount(first, g, k) > 0) : []
+  return <Library store="effects" setPeek={setPeek} cats={[['lens', 'Lens'], ['texture', 'Texture'], ['film', 'Film'], ['motion', 'Motion']]} items={items}
+    empty="Add a video first."
+    top={<div className="text-[11px] text-[var(--nle-t3)]">{one ? 'Applies to the selected clip.' : 'Applies to every clip. Select a clip to change only that one.'} Point at an effect to preview it.</div>}
+    foot={live.length > 0 && <div className="pt-3 mt-2 border-t border-[var(--nle-line)]">{live.map(([g, k, l, max]) => (
+      <Slider key={k} label={l} value={draft[k] ?? amount(first, g, k)} min={0} max={max} step={max / 100} mul={100 / max} unit="%"
+        onChange={(v) => setDraft({ ...draft, [k]: v })} onCommit={() => { const v = draft[k]; if (v != null) each((c) => setFx(c, g, k, v)); setDraft({}) }} />))}</div>} />
 }
 /** AI Tools launcher (left). Per-clip settings for these tools live in the inspector's Cutout tab. */
 function AiLauncher({ onOpen }: { onOpen: () => void }) {
@@ -1380,27 +1432,22 @@ function Switch({ on, set, label, note, disabled }: { on: boolean; set: (v: bool
 }
 
 /** One-click looks: on the selected clip, or on every clip when nothing is selected. */
-function EffectsPane({ p, sel, commit, openTemplates }: { p: Project; sel: Sel; commit: (p: Project) => void; openTemplates: () => void }) {
+function EffectsPane({ p, sel, commit, openTemplates, setPeek }: { p: Project; sel: Sel; commit: (p: Project) => void; openTemplates: () => void; setPeek: (p: Peek) => void }) {
   const one = sel?.kind === 'clip' ? p.clips.find((c) => c.id === sel.id) : undefined
   const first = one || p.clips[0]
-  const apply = (preset: string) => commit({ ...p, clips: p.clips.map((c) => (!one || c.id === one.id ? { ...c, look: { ...(c.look || {}), preset, intensity: c.look?.intensity ?? 1 } } : c)) })
-  return (
-    <div className="space-y-3">
-      <div className="text-[12px] text-[var(--nle-t2)]">{one ? 'Applies to the selected clip.' : 'Applies to every clip. Select a clip to change only that one.'}</div>
-      {!first ? <div className="text-[12px] text-[var(--nle-t3)]">Add a video first.</div> : (
-        <div className="grid grid-cols-3 gap-2">{PRESETS.map(([k, n]) => (
-          <button key={k || 'none'} onClick={() => apply(k)} className="text-left group">
-            <div className={`aspect-square rounded-lg overflow-hidden ring-1 transition ${(first.look?.preset || '') === k ? 'ring-2 ring-indigo-400' : 'ring-[var(--nle-line)] group-hover:ring-indigo-400/60'}`}>
-              <img src={thumb(first.media)} alt="" className="w-full h-full object-cover" style={{ filter: PRESET_CSS[k] || undefined }} loading="lazy" />
-            </div>
-            <div className="text-[11px] mt-1 truncate text-[var(--nle-t2)] group-hover:text-white">{n}</div>
-          </button>))}</div>)}
-      <button className="hud-btn w-full justify-center" onClick={openTemplates}><Palette size={14} />Style templates</button>
-    </div>
-  )
+  const mine = (c: Clip) => !one || c.id === one.id
+  const put = (c: Clip, preset: string): Clip => ({ ...c, look: { ...(c.look || {}), preset: preset || undefined, intensity: c.look?.intensity ?? 1 } })
+  return <Library store="filters" setPeek={setPeek} cats={FILTER_CATS} empty="Add a video first."
+    top={<div className="flex items-center gap-2"><span className="flex-1 text-[11px] text-[var(--nle-t3)] leading-snug">{one ? 'Selected clip.' : 'Every clip.'} Point to preview.</span>
+      <button className="hud-btn !h-7" onClick={openTemplates}><Palette size={13} />Templates</button></div>}
+    items={!first ? [] : PRESETS.map(([k, n]) => ({
+      id: k || 'none', name: n, cats: FILTER_CAT[k] || [], on: (first.look?.preset || '') === k,
+      art: <Pic mid={first.media} filter={PRESET_CSS[k]} />, peek: (c: Clip) => (mine(c) ? put(c, k) : c),
+      apply: () => commit({ ...p, clips: p.clips.map((c) => (mine(c) ? put(c, k) : c)) }),
+    }))} />
 }
 
-function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p: Project) => void }) {
+function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p: Project) => void; setPeek?: (p: Peek) => void }) {
   const id = sel?.kind === 'clip' || sel?.kind === 'trans' ? sel.id : ''
   const i = p.clips.findIndex((c) => c.id === id)
   const target = i > 0 ? p.clips[i] : undefined
@@ -1412,14 +1459,13 @@ function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p:
     }),
   })
   const cur = target?.trans?.kind || 'none'
-  return (
-    <div className="space-y-3">
-      <div className="text-[12px] text-[var(--nle-t2)]">{target ? 'Sets the transition into the selected clip.' : p.clips.length > 1 ? 'Sets the transition on every cut. Click ◆ on the timeline to change one.' : 'Split the video or add another clip to use transitions.'}</div>
-      <div className="grid grid-cols-2 gap-2">{TRANS.map(([k, n]) => (
-        <button key={k} disabled={p.clips.length < 2} onClick={() => apply(k)} aria-pressed={!!target && cur === k}
-          className="nle-chip !h-14 flex flex-col items-center justify-center gap-1 disabled:opacity-40"><Blend size={15} />{n}</button>))}</div>
-    </div>
-  )
+  const a = p.clips[Math.max(0, i - 1)]?.media || p.clips[0]?.media, b = target?.media || p.clips[1]?.media || a
+  return <Library store="trans" cats={[['basic', 'Basic'], ['light', 'Light'], ['slide', 'Slide'], ['camera', 'Camera']]}
+    top={<div className="text-[11px] text-[var(--nle-t3)] leading-snug">{target ? 'Sets the transition into the selected clip.' : p.clips.length > 1 ? 'Sets the transition on every cut. Point at one to see it move.' : 'Split the video or add another clip to use transitions.'}</div>}
+    items={TRANS.map(([k, n]) => ({
+      id: k, name: n, cats: TRANS_CAT[k] || [], on: !!target && cur === k, disabled: p.clips.length < 2, apply: () => apply(k),
+      art: <span className={`nle-pic nle-tr tr-${k}`}>{a ? <img src={thumb(a)} alt="" loading="lazy" /> : <i className="nle-pic-ph" />}{b && <img src={thumb(b)} alt="" loading="lazy" className="b" style={b === a ? { filter: 'hue-rotate(150deg) saturate(1.3)' } : undefined} />}</span>,
+    }))} />
 }
 
 // ── media bin ────────────────────────────────────────────────────────────────
@@ -1661,9 +1707,9 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted }: {
   )
 }
 
-function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz, flags, safe, compare }: {
+function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz, flags, safe, compare, peek }: {
   p: Project; media: Record<string, Media>; t: number; playing: boolean; sel: Sel; setSel: (s: Sel) => void
-  setP: (p: Project) => void; commit: (p: Project, before?: Project) => void; scan?: string; grid?: boolean; pz: 'fit' | 0.5 | 1; flags: Flags; safe?: boolean; compare?: boolean
+  setP: (p: Project) => void; commit: (p: Project, before?: Project) => void; scan?: string; grid?: boolean; pz: 'fit' | 0.5 | 1; flags: Flags; safe?: boolean; compare?: boolean; peek?: Peek
 }) {
   const box = useRef<HTMLDivElement>(null)
   const auds = useRef<Record<string, HTMLAudioElement | null>>({})
@@ -1754,7 +1800,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
     <div ref={box} className={`flex-1 min-w-0 min-h-0 bg-[color:#0a0b0f] overflow-auto scroll-thin ${pz === 'fit' ? 'grid place-items-center' : 'grid place-items-center p-10'}`} onPointerDown={() => setSel(null)}>
       <div data-stage className="relative overflow-hidden shadow-2xl ring-1 ring-[color:rgba(255,255,255,0.1)]" style={{ width: size.w, height: size.h, background: p.bg }}>
         {slots.map((k, s) => {
-          const c = k >= 0 ? p.clips[k] : null
+          const c0 = k >= 0 ? p.clips[k] : null, c = c0 && peek ? peek.f(c0) : c0
           return <ClipLayer key={s} c={c} m={c ? media[c.media] : undefined} start={k >= 0 ? st[k] : 0} t={t} playing={playing} sc={sc}
             show={k >= 0 && act.includes(k) && !flags.V.hide && !p.clips[k]?.off} muted={flags.V.mute} split={compare ? 0.5 : 0} style={k >= 0 && act.includes(k) ? transStyle(p, st, k, t) : {}} z={k >= 0 ? 1 + (k % 1000) : 0} />
         })}
