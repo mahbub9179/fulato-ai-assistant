@@ -1602,3 +1602,8 @@ html body .nle input[type=range][aria-label="Timeline zoom"] { accent-color: #9a
 @keyframes mo-beat { 0%, 100% { transform: scale(1) } 50% { transform: scale(1.1) } }
 @keyframes mo-wob { from { transform: scale(1.08) rotate(-3deg) } to { transform: scale(1.08) rotate(3deg) } }
 @keyframes mo-float { from { transform: scale(1.08) translateY(3%) } to { transform: scale(1.08) translateY(-3%) } }
+/* library tile picture switch */
+.nle .nle-seg2 { display: flex; height: 24px; padding: 2px; border-radius: 7px; background: var(--nle-card); border: 1px solid var(--nle-line); flex-shrink: 0; }
+.nle .nle-seg2 button { padding: 0 7px; font-size: 10.5px; border-radius: 5px; color: var(--nle-t3); white-space: nowrap; }
+.nle .nle-seg2 button[aria-pressed="true"] { background: var(--nle-line); color: var(--nle-t1); }
+.nle .nle-seg2 button:hover { color: var(--nle-t1); }

@@ -6,7 +6,7 @@ import {
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
   FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star,
 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
 import { Scan, Working } from './Working'
 import { ColorPanel, type CTab } from './ColorPanel'
@@ -1253,6 +1253,8 @@ function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty }: {
 }) {
   const [cat, setCat] = useState('all')
   const [q, setQ] = useState('')
+  const [scene, setScene] = useState(() => localStorage.getItem('fulato.lib.pic') !== 'clip')
+  const flip = (v: boolean) => { setScene(v); localStorage.setItem('fulato.lib.pic', v ? 'scene' : 'clip') }
   const [fav, setFav] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(favKey(store)) || '[]') } catch { return [] } })
   useEffect(() => () => setPeek?.(null), [])
   const star = (id: string) => { const n = fav.includes(id) ? fav.filter((x) => x !== id) : [...fav, id]; setFav(n); localStorage.setItem(favKey(store), JSON.stringify(n)) }
@@ -1260,7 +1262,7 @@ function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty }: {
   const shown = items.filter((it) => (cat === 'all' || (cat === 'fav' ? fav.includes(it.id) : it.cats.includes(cat))) && (!words || it.name.toLowerCase().includes(words)))
   const all: [string, string][] = [['fav', 'Favorites'], ['all', 'All'], ...cats]
   const grid = cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-4' : cols === 6 ? 'grid-cols-6' : 'grid-cols-3'
-  return <>
+  return <PicMode.Provider value={scene}>
     <nav className="nle-cats" aria-label="Categories">{all.map(([k, l]) => (
       <button key={k} aria-current={cat === k ? 'true' : undefined} onClick={() => setCat(k)}>{k === 'fav' && <Star size={11} />}{l}</button>))}</nav>
     <div className="flex-1 min-w-0 flex flex-col min-h-0">
@@ -1269,7 +1271,11 @@ function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty }: {
         {top}
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-2 pb-3" onMouseLeave={() => setPeek?.(null)}>
-        <div className="text-[11px] text-[var(--nle-t3)] py-1">{all.find(([k]) => k === cat)?.[1]} · {shown.length}</div>
+        <div className="flex items-center gap-2 py-1"><span className="flex-1 text-[11px] text-[var(--nle-t3)]">{all.find(([k]) => k === cat)?.[1]} · {shown.length}</span>
+          {store !== 'stickers' && store !== 'text' && <div className="nle-seg2" role="group" aria-label="Tile pictures">
+            <button aria-pressed={scene} onClick={() => flip(true)} title="Show every item on the sample picture">Sample</button>
+            <button aria-pressed={!scene} onClick={() => flip(false)} title="Show every item on a frame of your clip">My clip</button></div>}
+        </div>
         {!shown.length ? <div className="text-[12px] text-[var(--nle-t3)] py-6 text-center">{cat === 'fav' ? 'Click the ☆ on an item to keep it here.' : words ? 'Nothing matches your search.' : empty || 'Nothing here yet.'}</div>
           : <div className={`grid ${grid} gap-x-1.5 gap-y-2`}>{shown.map((it) => (
             <div key={it.id} className="nle-lib" aria-disabled={it.disabled || undefined}>
@@ -1281,35 +1287,46 @@ function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty }: {
         {foot}
       </div>
     </div>
-  </>
+  </PicMode.Provider>
 }
-/** A frame of the user's clip with a CSS look, for library tiles. */
+/** Library tiles show our own 2D sample scene by default; the switch shows a frame of the user's clip instead. */
+const SCENE = ['./samples/scene-a.svg', './samples/scene-b.svg']
+const PicMode = createContext(true)
+const usePicSrc = () => { const scene = useContext(PicMode); return (mid: string | undefined, b = false): string => (scene ? SCENE[b ? 1 : 0] : mid ? thumb(mid) : '') }
+/** A frame with a CSS look, for library tiles. */
 function Pic({ mid, filter, cls, children }: { mid?: string; filter?: string; cls?: string; children?: React.ReactNode }) {
-  return <span className={`nle-pic ${cls || ''}`}>{mid ? <img src={thumb(mid)} alt="" loading="lazy" style={{ filter: filter || undefined }} /> : <i className="nle-pic-ph" />}{children}</span>
+  const src = usePicSrc()(mid)
+  return <span className={`nle-pic ${cls || ''}`}>{src ? <img src={src} alt="" loading="lazy" style={{ filter: filter || undefined }} /> : <i className="nle-pic-ph" />}{children}</span>
 }
 /** Pixelated copy of a frame, drawn small then scaled up. */
 function PixPic({ mid }: { mid?: string }) {
   const cv = useRef<HTMLCanvasElement>(null)
+  const src = usePicSrc()(mid)
   useEffect(() => {
-    if (!mid) return
-    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = thumb(mid)
+    if (!src) return
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = src
     im.onload = () => { const c = cv.current; if (!c) return; const x = c.getContext('2d')!; c.width = 16; c.height = 12; x.drawImage(im, 0, 0, 16, 12) }
-  }, [mid])
+  }, [src])
   return <span className="nle-pic"><canvas ref={cv} style={{ imageRendering: 'pixelated' }} /></span>
 }
 /** A frame of the user's clip drawn through the real colour engine (same as the preview and export). */
 const GRADE_THUMBS = new Map<string, string>()
 function GradePic({ mid, g, id }: { mid?: string; g: Grade; id: string }) {
-  const key = `${mid}|${id}`
+  const base = usePicSrc()(mid)
+  const key = `${base}|${id}`
   const [src, setSrc] = useState(() => GRADE_THUMBS.get(key) || '')
   useEffect(() => {
-    if (!mid || GRADE_THUMBS.has(key)) { setSrc(GRADE_THUMBS.get(key) || ''); return }
+    if (!base || GRADE_THUMBS.has(key)) { setSrc(GRADE_THUMBS.get(key) || ''); return }
     let live = true
-    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = thumb(mid)
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = base
     im.onload = () => { const u = gradeThumb(im, withFilter(g), 120, 120); if (u) GRADE_THUMBS.set(key, u); if (live) setSrc(u) }
     return () => { live = false }
   }, [key])
-  return <span className="nle-pic">{src ? <img src={src} alt="" /> : mid ? <img src={thumb(mid)} alt="" loading="lazy" /> : <i className="nle-pic-ph" />}</span>
+  return <span className="nle-pic">{src ? <img src={src} alt="" /> : base ? <img src={base} alt="" loading="lazy" /> : <i className="nle-pic-ph" />}</span>
+}
+function TrPic({ a, b, k }: { a?: string; b?: string; k: string }) {
+  const scene = useContext(PicMode), src = usePicSrc(), A = src(a), B = scene ? src(b, true) : src(b)
+  return <span className={`nle-pic nle-tr tr-${k}`}>{A ? <img src={A} alt="" loading="lazy" /> : <i className="nle-pic-ph" />}{B && <img src={B} alt="" loading="lazy" className="b" style={!scene && b === a ? { filter: 'hue-rotate(150deg) saturate(1.3)' } : undefined} />}</span>
 }
 const FILTER_CATS: [string, string][] = [['portrait', 'Portrait'], ['life', 'Life'], ['landscape', 'Landscape'], ['night', 'Night'], ['mono', 'Mono'], ['movies', 'Movies'], ['film', 'Film'], ['retro', 'Retro'], ['editorial', 'Editorial']]
 const FILTER_CAT: Record<string, string[]> = {
@@ -1576,7 +1593,7 @@ function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p:
     top={<div className="text-[11px] text-[var(--nle-t3)] leading-snug">{target ? 'Sets the transition into the selected clip.' : p.clips.length > 1 ? 'Sets the transition on every cut. Point at one to see it move.' : 'Split the video or add another clip to use transitions.'}</div>}
     items={TRANS.map(([k, n]) => ({
       id: k, name: n, cats: TRANS_CAT[k] || [], on: !!target && cur === k, disabled: p.clips.length < 2, apply: () => apply(k),
-      art: <span className={`nle-pic nle-tr tr-${k}`}>{a ? <img src={thumb(a)} alt="" loading="lazy" /> : <i className="nle-pic-ph" />}{b && <img src={thumb(b)} alt="" loading="lazy" className="b" style={b === a ? { filter: 'hue-rotate(150deg) saturate(1.3)' } : undefined} />}</span>,
+      art: <TrPic a={a} b={b} k={k} />,
     }))} />
 }
 
