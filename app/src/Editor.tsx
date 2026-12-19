@@ -9,6 +9,7 @@ import {
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
 import MOTION_DATA from '../../assistant/motion.json'
+import TEXTFX_DATA from '../../assistant/textfx.json'
 import EFX_DATA from '../../assistant/effects.json'
 import { Scan, Working } from './Working'
 import { ColorPanel, type CTab } from './ColorPanel'
@@ -40,6 +41,8 @@ type Txt = {
   font: string; anim: string; stroke: boolean; cap?: boolean; out?: string; loop?: string
   /** word by word: spoken-word colour, its box, colour once said, how each word comes in */
   hl?: string; hbg?: string; said?: string; wm?: string
+  /** text effect style from assistant/textfx.json */
+  tfx?: string
 }
 type Aud = { id: string; media: string; start: number; in: number; out: number; volume: number; denoise?: boolean; voice?: Voice; fadeIn?: number; fadeOut?: number }
 /** Sound processing made on this PC (studio_ai.voice): the same copy plays in the preview and goes into the export. */
@@ -384,6 +387,21 @@ type MDef = { name: string; d: number; ease: string; from?: MState; to?: MState;
 const MOTION = MOTION_DATA as unknown as { in: Record<string, MDef>; out: Record<string, MDef>; loop: Record<string, MDef> }
 const IN_KEYS = Object.keys(MOTION.in), OUT_KEYS = Object.keys(MOTION.out), LOOP_KEYS = Object.keys(MOTION.loop)
 const COMBO = (MOTION_DATA as any).combo as Record<string, { name: string; in: string; out: string; loop?: string }>
+// ── text effect styles: assistant/textfx.json (export: studio._tfx_css) ──
+type TfxDef = { name: string; cat: string; css: Record<string, string> }
+const TFX_ALL = TEXTFX_DATA as unknown as Record<string, any>
+const TFX: Record<string, TfxDef> = Object.fromEntries(Object.entries(TFX_ALL).filter(([k]) => !k.startsWith('_')))
+const TFX_CATS = TFX_ALL._cats as [string, string][]
+function tfxStyle(k: string | undefined, color: string): React.CSSProperties {
+  const fx = k ? TFX[k] : undefined
+  if (!fx) return {}
+  const o: Record<string, string> = {}
+  for (const [p, v] of Object.entries(fx.css)) {
+    const name = p.startsWith('-webkit-') ? 'Webkit' + p.slice(8).replace(/-(\w)/g, (_, c) => c.toUpperCase()) : p.replace(/-(\w)/g, (_, c) => c.toUpperCase())
+    o[name] = v.split('$c').join(color)
+  }
+  return o as React.CSSProperties
+}
 const clipMo = (c: Clip) => ({ anim: c.ca?.in || 'none', out: c.ca?.out || 'none', loop: c.ca?.loop })
 const easeCache: Record<string, (t: number) => number> = {}
 /** GSAP's eases by name (power1-4, sine, expo, back, elastic, bounce; in / out / inOut). */
@@ -1465,7 +1483,8 @@ function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty }: {
   const words = q.trim().toLowerCase()
   const shown = items.filter((it) => (cat === 'all' || (cat === 'fav' ? fav.includes(it.id) : it.cats.includes(cat))) && (!words || it.name.toLowerCase().includes(words)))
   const all: [string, string][] = [['fav', 'Favorites'], ['all', 'All'], ...cats]
-  const grid = cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-4' : cols === 6 ? 'grid-cols-6' : 'grid-cols-3'
+  // columns follow the panel width (no fixed count), so tiles never squash or overflow when the window is resized
+  const grid = cols === 2 ? 'grid-cols-[repeat(auto-fill,minmax(82px,1fr))]' : cols === 4 ? 'grid-cols-[repeat(auto-fill,minmax(64px,1fr))]' : cols === 6 ? 'grid-cols-[repeat(auto-fill,minmax(44px,1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(72px,1fr))]'
   return <PicMode.Provider value={scene}>
     <nav className="nle-cats" aria-label="Categories">{all.map(([k, l]) => (
       <button key={k} aria-current={cat === k ? 'true' : undefined} onClick={() => setCat(k)}>{k === 'fav' && <Star size={11} />}{l}</button>))}</nav>
@@ -1577,12 +1596,16 @@ const TEXT_CAT: Record<string, string[]> = {
   'Clean caption': ['captions'], 'Yellow words': ['captions', 'bold'], 'Boxed caption': ['captions'], 'Purple box': ['labels'], 'Mono tag': ['labels'], 'Quiet note': ['elegant', 'captions'], 'Indic title': ['titles'], Countdown: ['bold', 'titles'],
 }
 function TextPane({ p, commit, at, setSel }: { p: Project; commit: (p: Project) => void; at: number; setSel: (s: Sel) => void }) {
-  return <Library store="text" cols={2} cats={[['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels'], ['bold', 'Bold'], ['elegant', 'Elegant']]}
+  return <Library store="text" cols={2} cats={[['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels'], ['bold', 'Bold'], ['elegant', 'Elegant'], ['effects', 'Text effects'], ...TFX_CATS.map(([k, l]) => ['fx-' + k, '· ' + l] as [string, string])]}
     top={<button className="btn btn-primary w-full justify-center !h-8 text-[12.5px]" onClick={() => newText(p, commit, at, setSel, {})}><Plus size={14} />Add text</button>}
     items={TEXT_PRESETS.map(([n, ch]) => ({
       id: n, name: n, cats: TEXT_CAT[n] || [], title: `Add “${n}” at the playhead`, apply: () => newText(p, commit, at, setSel, ch),
       art: <span className="nle-pic nle-pic-text"><span className={`nle-an-${ch.anim}`} style={{ fontFamily: FONT_CSS[ch.font || 'bold'], color: ch.color || '#fff', background: ch.bg || undefined, WebkitTextStroke: ch.stroke ? '0.6px #000' : undefined }}>{(ch.text || n).slice(0, 14)}</span></span>,
-    }))} />
+    })).concat(Object.entries(TFX).map(([k, fx]) => ({
+      id: 'fx-' + k, name: fx.name, cats: ['effects', 'fx-' + fx.cat], title: `Add text with the “${fx.name}” effect`,
+      apply: () => newText(p, commit, at, setSel, { tfx: k, stroke: false, color: '#ffffff', size: 110, anim: 'pop' }),
+      art: <span className="nle-pic nle-pic-text nle-fxart"><b style={{ fontFamily: FONT_CSS.bold, fontWeight: 900, color: '#ffffff', ...tfxStyle(k, '#ffd84a') }}>ART</b></span>,
+    })))} />
 }
 const STICKERS: [string, string][] = [
   ['react', '🔥 ❤️ 😂 😍 👍 👏 🎉 👀 😮 🤯 😎 🙌 🥹 😭 🤣 😅 🤔 🙄 😴 🥳 🤩 😱 🫶 💀'],
@@ -1592,6 +1615,17 @@ const STICKERS: [string, string][] = [
   ['food', '🍕 🍔 🍟 🌮 🍩 🍪 🍰 🧁 🍫 🍿 ☕ 🧋 🍓 🍉 🥭 🍋'],
   ['symbols', '✨ 💯 ⚡ 🚀 💡 ✅ ❌ ⚠️ 📌 📢 🔔 💬 🔒 🏆 🥇 💰 📈 🎯 🔴 🟢'],
   ['arrows', '➡️ ⬅️ ⬆️ ⬇️ ↗️ ↘️ 🔄 🔁 ▶️ ⏸️ ⏩ 👉 👈 👆 👇 ☝️'],
+  ['faces', '😀 😃 😄 😁 😆 😊 🙂 😉 😇 🥰 😘 😋 😜 🤪 🤗 🤫 🤭 😐 😑 😶 😏 😒 😬 😌 😔 😪 🤤 😷 🤒 🥵 🥶 🥴 😵 🤠 🤓 🧐 😕 😟 🙁 😯 😲 🥺 😦 😨 😰 😥 😢 😤 😡 🤬 😈 👻 👽 🤖 💩 🤡'],
+  ['hands', '👋 🤚 ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙 👊 ✊ 🤛 🤜 🫡 🙏 💪 🫵 ✍️ 🤝 👐'],
+  ['animals', '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦉 🦄 🐴 🐢 🐍 🐙 🐠 🐬 🐳 🦈 🐊 🦒 🐘 🦋 🐞'],
+  ['sports', '⚽ 🏀 🏈 ⚾ 🎾 🏐 🏏 🏓 🏸 🥊 🥋 ⛳ 🏹 🎣 🛹 🏂 🏋️ 🚴 🏊 🏆 🥈 🥉 🏅 🎖️'],
+  ['gaming', '🎮 🕹️ 👾 🎲 ♟️ 🧩 🃏 🎯 🎰 💣 🗡️ 🛡️ 🏰 🐉 💎 🪙 ❤️‍🔥 ⚔️'],
+  ['travel', '✈️ 🚗 🚕 🚌 🏎️ 🚲 🛵 🚀 🛸 🚁 ⛵ 🚢 🗺️ 🧭 🏖️ 🏝️ 🏔️ 🗻 🏕️ 🏙️ 🌉 🗽 🗼 🕌 🎡 🎢'],
+  ['weather', '☀️ 🌤️ ⛅ 🌥️ ☁️ 🌦️ 🌧️ ⛈️ 🌩️ 🌨️ ❄️ ☃️ ⛄ 🌬️ 💨 🌪️ 🌫️ 🌈 ☔ ⚡ 🔥 💧 🌊 🌙 🌛 ⭐ 🌟 ☄️'],
+  ['objects', '📱 💻 ⌨️ 🖥️ 📷 🎥 📺 📻 🎙️ ⏰ ⌛ 💡 🔦 🕯️ 📚 📖 ✏️ 🖊️ 📝 📎 ✂️ 🔑 🗝️ 🔨 🧰 🧲 💊 🧪 🎨 🧵 👑 💍 👓 🕶️ 🎒 👟 🧢'],
+  ['shapes', '🔴 🟠 🟡 🟢 🔵 🟣 🟤 ⚫ ⚪ 🟥 🟧 🟨 🟩 🟦 🟪 🟫 ⬛ ⬜ 🔶 🔷 🔸 🔹 🔺 🔻 💠 🔘 🔳 🔲 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 ⭐ ✴️ ❇️ ✳️'],
+  ['signs', '🆕 🆓 🆒 🆗 🆙 🔝 🔜 🔛 💲 ©️ ®️ ™️ #️⃣ 🔟 💯 ❗ ❓ ‼️ ⁉️ ⭕ 🚫 ⛔ 📵 🔞 ♻️ ✔️ ☑️ ➕ ➖ ✖️ ➗ 🟰 💤 🔊 🔇 📣'],
+  ['celebrate', '🎄 🎅 🤶 🎃 🦃 🧧 🪔 🕎 🎍 🎑 🎐 🎀 🎗️ 🎟️ 🎫 🏮 🧨 ✨ 🎉 🎊 🥳 🍰 🎂'],
 ]
 const EMOJI = STICKERS.flatMap(([, l]) => l.split(' '))
 const EMOJI_CAT: Record<string, string> = Object.fromEntries(STICKERS.flatMap(([c, l]) => l.split(' ').map((e) => [e, c])))
@@ -1653,7 +1687,7 @@ function StickersPane({ p, commit, at, setSel, media, onOverlay, setMedia }: {
   const pk = usePacks('stickers'), have = pk.packs.filter((k) => k.installed)
   const packed = new Set(have.flatMap((k) => k.items.map((it) => it.file)))
   const pics = Object.entries(media).filter(([, m]) => m.kind === 'image' && !packed.has(m.name))
-  return <Library store="stickers" cols={4} cats={[['react', 'Reactions'], ['love', 'Love'], ['party', 'Party'], ['nature', 'Nature'], ['food', 'Food'], ['symbols', 'Symbols'], ['arrows', 'Arrows'],
+  return <Library store="stickers" cols={4} cats={[['react', 'Reactions'], ['love', 'Love'], ['party', 'Party'], ['nature', 'Nature'], ['food', 'Food'], ['symbols', 'Symbols'], ['arrows', 'Arrows'], ['faces', 'Faces'], ['hands', 'Hands'], ['animals', 'Animals'], ['sports', 'Sports'], ['gaming', 'Gaming'], ['travel', 'Travel'], ['weather', 'Weather'], ['objects', 'Objects'], ['shapes', 'Shapes'], ['signs', 'Signs'], ['celebrate', 'Celebrate'],
     ...have.map((k) => [k.id, k.name] as [string, string]), ['yours', 'Your pictures']]}
     empty="Import a PNG (for example a logo) in Media to use it here."
     top={<PackOffers {...pk} />}
@@ -2260,8 +2294,9 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
   const textStyle = (x: Txt): React.CSSProperties => ({
     display: 'inline-block', fontFamily: FONT_CSS[x.font], fontWeight: 800, lineHeight: 1.15, whiteSpace: 'pre-wrap',
     fontSize: x.size * sc, color: x.color,
-    ...(x.bg ? { background: x.bg, padding: '0.15em 0.45em', borderRadius: '0.25em' } : {}),
-    ...(x.stroke ? { textShadow: '0 0 6px #000, 0 3px 12px #000c', WebkitTextStroke: `${Math.max(1, 2 * sc)}px #000`, paintOrder: 'stroke fill' } : {}),
+    ...(x.bg && !x.tfx ? { background: x.bg, padding: '0.15em 0.45em', borderRadius: '0.25em' } : {}),
+    ...(x.stroke && !x.tfx ? { textShadow: '0 0 6px #000, 0 3px 12px #000c', WebkitTextStroke: `${Math.max(1, 2 * sc)}px #000`, paintOrder: 'stroke fill' } : {}),
+    ...tfxStyle(x.tfx, x.color),
   })
   const words = (x: Txt) => {
     const n = x.text.split(/\s+/).filter(Boolean).length
@@ -2344,7 +2379,7 @@ function NameGrid({ items, value, set, cats, label, search = true }: {
   items: { k: string; name: string; cat?: string; icon?: React.ReactNode }[]; value: string; set: (k: string) => void
   cats?: [string, string][]; label: string; search?: boolean
 }) {
-  const [cat, setCat] = useState(cats?.[0]?.[0] || '')
+  const [cat, setCat] = useState(items.find((x) => x.k && x.k === value)?.cat || cats?.[0]?.[0] || '')
   const [q, setQ] = useState('')
   const w = q.trim().toLowerCase()
   const none = items.find((x) => !x.k)
@@ -2608,6 +2643,12 @@ function TextBody({ x, set, done, tools, onAllCaps }: {
       <Switch on={x.stroke} set={(v) => set({ stroke: v }, true)} label="Outline" note="A dark edge so the text reads on any picture." />
       <Switch on={!!x.bg} set={(v) => set({ bg: v ? '#000000' : '' }, true)} label="Background box" />
       {x.bg && <Swatches value={x.bg} set={(v, now) => set({ bg: v }, now)} done={done} label="Box colour" />}
+    </Section>
+    <Section title="Text effect" onReset={x.tfx ? () => set({ tfx: undefined }, true) : undefined}>
+      <NameGrid label="Text effects" value={x.tfx || ''} set={(k) => set({ tfx: k || undefined }, true)} cats={TFX_CATS}
+        items={[{ k: '', name: 'None' }, ...Object.entries(TFX).map(([k, fx]) => ({ k, name: fx.name, cat: fx.cat,
+          icon: <b className="nle-fxicon" style={{ fontFamily: FONT_CSS.bold, color: '#ffffff', ...tfxStyle(k, x.color === '#ffffff' ? '#ffd84a' : x.color) }}>Aa</b> }))]} />
+      {x.tfx && <div className="text-[11px] text-[var(--nle-t3)]">Uses the text colour above where the effect has one. Replaces the outline and box.</div>}
     </Section>
     <Section title="Position" onReset={() => set({ x: 0.5, y: 0.3 }, true)}>
       <Seg label="Place" value={x.x === 0.5 && [0.15, 0.5, 0.8].includes(x.y) ? String(x.y) : ''} set={(v) => set({ x: 0.5, y: +v }, true)}

@@ -43,6 +43,14 @@ FONTS = {"sans": "'Segoe UI', 'Nirmala UI', Arial, sans-serif", "bold": "'Arial 
          "bangla": "'Nirmala UI', 'Vrinda', 'Segoe UI', sans-serif"}
 # text motion shared with the preview (Editor.tsx reads the same file): in / out / loop
 MOTION = json.loads((Path(__file__).with_name("motion.json")).read_text(encoding="utf-8"))
+# text effect styles (glow, metal, gradient, 3D, outline...): CSS in em units, the same in the preview and the export
+TEXTFX = {k: v for k, v in json.loads((Path(__file__).with_name("textfx.json")).read_text(encoding="utf-8")).items() if not k.startswith("_")}
+
+
+def _tfx_css(k: str, color: str) -> str:
+    """CSS for a text effect; $c is the text's own colour."""
+    fx = TEXTFX.get(k)
+    return "".join(f"{p}:{str(v).replace('$c', color)};" for p, v in fx["css"].items()) if fx else ""
 ANIMS = ("none", "words", *MOTION["in"])
 OUTS = ("none", *MOTION["out"])
 # how each word comes in when captions go word by word (Editor.tsx WORD_MOVES): seconds, ease, from-state
@@ -524,7 +532,8 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "cap": bool(t.get("cap")),
                           "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "",
                           **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
-                          "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop"})
+                          "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
+                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else ""})
         audio = []
         for a in (body.get("audio") or [])[:100]:
             it = m.get(str(a.get("media")))
@@ -1099,8 +1108,9 @@ def composition(pr: dict, folder: Path) -> Path:
             tl.append(f'tl.to("#o{i}i",{{opacity:0,duration:0.2,ease:"power1.in"}},{round(o["start"] + o["dur"] - 0.22, 3)});')
     for i, x in enumerate(pr["texts"]):
         sty = (f"font-family:{FONTS[x['font']]};font-size:{x['size']}px;color:{x['color']};"
-               + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:0.25em;" if x["bg"] else "")
-               + ("text-shadow:0 0 6px #000,0 3px 12px #000c;-webkit-text-stroke:2px #000;paint-order:stroke fill;" if x.get("stroke") else ""))
+               + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:0.25em;" if x["bg"] and not x.get("tfx") else "")
+               + ("text-shadow:0 0 6px #000,0 3px 12px #000c;-webkit-text-stroke:2px #000;paint-order:stroke fill;" if x.get("stroke") and not x.get("tfx") else "")
+               + _tfx_css(x.get("tfx", ""), x["color"]))
         k = x["anim"]
         if k == "words":  # each word appears in turn
             parts = []
