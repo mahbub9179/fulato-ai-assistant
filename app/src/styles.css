@@ -1607,3 +1607,21 @@ html body .nle input[type=range][aria-label="Timeline zoom"] { accent-color: #9a
 .nle .nle-seg2 button { padding: 0 7px; font-size: 10.5px; border-radius: 5px; color: var(--nle-t3); white-space: nowrap; }
 .nle .nle-seg2 button[aria-pressed="true"] { background: var(--nle-line); color: var(--nle-t1); }
 .nle .nle-seg2 button:hover { color: var(--nle-t1); }
+
+/* named tile grid (voice changer, camera moves, clip animation): fills any panel width */
+.nle .nle-ngrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 6px; }
+.nle .nle-ntile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 52px; padding: 6px 4px;
+  border-radius: 6px; background: linear-gradient(160deg, #2c2c34, #1e1e24); border: 1px solid var(--nle-line); color: #d6d6de; font-size: 11px; line-height: 1.2; text-align: center; }
+.nle .nle-ntile span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.nle .nle-ntile:hover { border-color: #55555f; color: #fff; }
+.nle .nle-ntile[aria-checked=true] { border-color: var(--nle-acc-hi); box-shadow: inset 0 0 0 1px var(--nle-acc-hi); color: #fff; }
+.nle .nle-ntile svg { width: 18px; height: 18px; opacity: .85; }
+.nle .nle-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+.nle .nle-pills button { height: 24px; padding: 0 10px; border-radius: 12px; font-size: 11px; background: var(--nle-card); border: 1px solid var(--nle-line); color: var(--nle-t2); }
+.nle .nle-pills button[aria-selected=true] { background: var(--nle-acc-hi); border-color: var(--nle-acc-hi); color: #000; font-weight: 600; }
+.nle .nle-mini { display: block; width: 30px; height: 20px; border-radius: 3px; background: linear-gradient(135deg, #ffb35c, #ff5f8f 55%, #6a7bff); box-shadow: 0 1px 3px #0006; }
+/* transition button on each cut between clips */
+.nle .nle-tdot { width: 22px; height: 22px; border-radius: 50%; background: #f4f4f6; color: #15151a; border: 2px solid #15151a; box-shadow: 0 2px 6px #0008; transition: scale .12s, background .12s; }
+.nle .nle-tdot:hover { scale: 1.15; background: #fff; }
+.nle .nle-tdot.is-on { background: var(--nle-acc-hi); color: #041314; }
+.nle .nle-tdot.is-sel { box-shadow: 0 0 0 2px #fff, 0 2px 6px #0008; }

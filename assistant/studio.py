@@ -497,6 +497,9 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "tf": _tf(c.get("tf")), "kf": _kf(c.get("kf"), (b - a) / _num(c.get("speed"), 0.25, 4, 1)),
                           "orig": str(c.get("orig")) if str(c.get("orig", "")) in m else "",
                           "fadeIn": round(_num(c.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(c.get("fadeOut"), 0, 10, 0), 2),
+                          "ca": {k: v for k, v in (("in", (c.get("ca") or {}).get("in")), ("out", (c.get("ca") or {}).get("out")),
+                                                       ("loop", (c.get("ca") or {}).get("loop")))
+                                 if v and v in {"in": MOTION["in"], "out": MOTION["out"], "loop": MOTION["loop"]}[k]} if isinstance(c.get("ca"), dict) else {},
                           "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
                           "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx"))})
         for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
@@ -1019,8 +1022,17 @@ def composition(pr: dict, folder: Path) -> Path:
             prev = t
         blend = f';mix-blend-mode:{tf["blend"]}' if tf["blend"] != "normal" else ""
         fo, fc = _efx_html(i, c, t0, d, tl)
-        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}{blend}"><div class="mo" id="m{i}">{fo}<div class="tf" id="x{i}" style="{tf_css}">'
-                   f'{"".join(inner)}</div>{fc}</div></div>')
+        ca = c.get("ca") or {}
+        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}{blend}"><div class="mo" id="a{i}"><div class="mo" id="m{i}">{fo}<div class="tf" id="x{i}" style="{tf_css}">'
+                   f'{"".join(inner)}</div>{fc}</div></div></div>')
+        # clip animation: in at the start, out at the end, loop in between (same values as the preview)
+        if ca.get("in"):
+            tl.extend(_anim_in(f'"#a{i}"', ca["in"], t0))
+        if ca.get("out") and d > 0.8:
+            tl.extend(_anim_out(f'"#a{i}"', ca["out"], t0 + d))
+        if ca.get("loop"):
+            s0 = MOTION["in"][ca["in"]]["d"] if ca.get("in") else 0
+            tl.extend(_anim_loop(f'"#a{i}"', ca["loop"], round(t0 + s0, 3), d - s0))
         # slow camera move over the whole clip
         mo = c.get("motion", "none")
         if mo == "zoom-in":

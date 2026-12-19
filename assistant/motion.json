@@ -606,5 +606,105 @@
    "ease": "sine.inOut",
    "yoyo": true
   }
+ },
+ "combo": {
+  "pop-in-out": {
+   "name": "Pop in and out",
+   "in": "pop",
+   "out": "pop"
+  },
+  "zoom-through": {
+   "name": "Zoom through",
+   "in": "zoom",
+   "out": "zoom"
+  },
+  "slide-across": {
+   "name": "Slide across",
+   "in": "slide-left",
+   "out": "slide-left"
+  },
+  "rise-and-sink": {
+   "name": "Rise and sink",
+   "in": "rise",
+   "out": "sink"
+  },
+  "spin-show": {
+   "name": "Spin show",
+   "in": "spin",
+   "out": "spin"
+  },
+  "flip-card": {
+   "name": "Flip card",
+   "in": "flip",
+   "out": "flip"
+  },
+  "swing-by": {
+   "name": "Swing by",
+   "in": "swing",
+   "out": "swing"
+  },
+  "drop-and-fall": {
+   "name": "Drop and fall",
+   "in": "drop",
+   "out": "fall"
+  },
+  "blur-dream": {
+   "name": "Dream blur",
+   "in": "blur",
+   "out": "blur",
+   "loop": "breathe"
+  },
+  "bounce-party": {
+   "name": "Bounce party",
+   "in": "bounce",
+   "out": "pop",
+   "loop": "bob"
+  },
+  "shaky-cam": {
+   "name": "Shaky cam",
+   "in": "fade",
+   "out": "fade",
+   "loop": "jitter"
+  },
+  "heartbeat": {
+   "name": "Heartbeat",
+   "in": "pop",
+   "out": "fade",
+   "loop": "heartbeat"
+  },
+  "float-away": {
+   "name": "Float away",
+   "in": "rise",
+   "out": "fly",
+   "loop": "float"
+  },
+  "tilt-swing": {
+   "name": "Tilt and swing",
+   "in": "tilt",
+   "out": "swing",
+   "loop": "sway"
+  },
+  "wipe-reveal": {
+   "name": "Wipe reveal",
+   "in": "wipe",
+   "out": "wipe"
+  },
+  "squash-stretch": {
+   "name": "Squash and stretch",
+   "in": "squash",
+   "out": "squash",
+   "loop": "pulse"
+  },
+  "glitch-flicker": {
+   "name": "Glitch flicker",
+   "in": "skew",
+   "out": "skew",
+   "loop": "flicker"
+  },
+  "roll-in-out": {
+   "name": "Roll in and out",
+   "in": "roll",
+   "out": "roll"
+  }
  }
 }

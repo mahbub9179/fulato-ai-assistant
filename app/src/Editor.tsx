@@ -20,7 +20,7 @@ type Look = Grade
 type Trans = { kind: string; dur: number }
 type Clip = {
   id: string; media: string; in: number; out: number; speed: number; volume: number; fit: 'cover' | 'contain'
-  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut; efx?: Efx[]
+  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut; efx?: Efx[]; ca?: { in?: string; out?: string; loop?: string }
   tf?: TF; kf?: KF; orig?: string; off?: boolean; fadeIn?: number; fadeOut?: number
   ramp?: { name: string; in: number; out: number } | null
 }
@@ -383,6 +383,8 @@ type MState = { o?: number; x?: number; y?: number; s?: number; sx?: number; sy?
 type MDef = { name: string; d: number; ease: string; from?: MState; to?: MState; yoyo?: boolean }
 const MOTION = MOTION_DATA as unknown as { in: Record<string, MDef>; out: Record<string, MDef>; loop: Record<string, MDef> }
 const IN_KEYS = Object.keys(MOTION.in), OUT_KEYS = Object.keys(MOTION.out), LOOP_KEYS = Object.keys(MOTION.loop)
+const COMBO = (MOTION_DATA as any).combo as Record<string, { name: string; in: string; out: string; loop?: string }>
+const clipMo = (c: Clip) => ({ anim: c.ca?.in || 'none', out: c.ca?.out || 'none', loop: c.ca?.loop })
 const easeCache: Record<string, (t: number) => number> = {}
 /** GSAP's eases by name (power1-4, sine, expo, back, elastic, bounce; in / out / inOut). */
 function easeOf(n: string): (t: number) => number {
@@ -2122,6 +2124,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
   const op = `${(c?.fx ?? 0.5) * 100}% ${(c?.fy ?? 0.5) * 100}%`
   return (
     <div className="absolute inset-0" style={{ visibility: show ? 'visible' : 'hidden', zIndex: z, mixBlendMode: c && tfOf(c).blend !== 'normal' ? (tfOf(c).blend as any) : undefined, ...style }}>
+      <ClipAnim c={c || undefined} local={t - start} sc={sc}>
       <div className="absolute inset-0" style={{ transform: c ? motionOf(c, u) : undefined, transformOrigin: '50% 40%' }}>
        <EfxLayers efx={c?.efx} local={t - start} dur={c ? clipLen(c) : 0} sc={sc}>
        <div className="absolute inset-0" style={c ? tfCss(c, t - start) : undefined}>
@@ -2134,6 +2137,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
        </div>
        </EfxLayers>
       </div>
+      </ClipAnim>
       {!gl && vignette(c?.look)}
       {split > 0 && show && <div className="absolute inset-y-0 pointer-events-none" style={{ left: `${split * 100}%`, zIndex: 6 }}>
         <div className="absolute inset-y-0 -translate-x-1/2 w-px bg-white/80" />
@@ -2333,6 +2337,29 @@ const chip = (on: boolean) => `px-2 h-7 rounded-md text-xs border ${on ? 'bg-[co
 const VOICE_FX: [string, string][] = [['', 'None'], ['chipmunk', 'Chipmunk'], ['high', 'Higher'], ['deep', 'Deeper'], ['giant', 'Giant'], ['robot', 'Robot'],
   ['telephone', 'Telephone'], ['radio', 'Radio'], ['megaphone', 'Megaphone'], ['echo', 'Echo'], ['hall', 'Big hall'],
   ['bass', 'More bass'], ['treble', 'More treble'], ['bright', 'Bright voice'], ['warm', 'Warm voice'], ['enhance', 'Clear voice'], ['whisper', 'Whisper'], ['underwater', 'Underwater'], ['lofi', 'Lo-fi'], ['vinyl', 'Vinyl'], ['room', 'Small room'], ['stadium', 'Stadium'], ['cathedral', 'Cathedral'], ['distorted', 'Distorted'], ['alien', 'Alien'], ['monster', 'Monster'], ['tremolo', 'Wobble']]
+const VOICE_CAT: Record<string, string> = { chipmunk: 'char', high: 'char', deep: 'char', giant: 'char', robot: 'char', alien: 'char', monster: 'char', whisper: 'char',
+  echo: 'place', hall: 'place', room: 'place', stadium: 'place', cathedral: 'place', underwater: 'place' }
+/** Named tiles with category chips and search: the look used across the editor's pickers. */
+function NameGrid({ items, value, set, cats, label, search = true }: {
+  items: { k: string; name: string; cat?: string; icon?: React.ReactNode }[]; value: string; set: (k: string) => void
+  cats?: [string, string][]; label: string; search?: boolean
+}) {
+  const [cat, setCat] = useState(cats?.[0]?.[0] || '')
+  const [q, setQ] = useState('')
+  const w = q.trim().toLowerCase()
+  const none = items.find((x) => !x.k)
+  const shown = items.filter((x) => x.k && (w ? x.name.toLowerCase().includes(w) : !cats || x.cat === cat))
+  return <div className="space-y-2">
+    {search && <div className="nle-search"><Search size={13} /><input aria-label={`Search ${label.toLowerCase()}`} placeholder={`Search ${items.length - (none ? 1 : 0)} ${label.toLowerCase()}…`} value={q} onChange={(e) => setQ(e.target.value)} /></div>}
+    {cats && !w && <div className="nle-pills" role="tablist" aria-label={label}>{cats.map(([k, l]) => (
+      <button key={k} role="tab" aria-selected={cat === k} onClick={() => setCat(k)}>{l}</button>))}</div>}
+    <div className="nle-ngrid" role="radiogroup" aria-label={label}>
+      {none && !w && <button role="radio" aria-checked={!value} className="nle-ntile" onClick={() => set('')}><span>{none.name}</span></button>}
+      {shown.map((x) => <button key={x.k} role="radio" aria-checked={value === x.k} className="nle-ntile" onClick={() => set(x.k)} title={x.name}>{x.icon}<span>{x.name}</span></button>)}
+      {!shown.length && <div className="col-span-full text-[11px] text-[var(--nle-t3)] py-2">Nothing matches.</div>}
+    </div>
+  </div>
+}
 function AudioBody({ vol, fi, fo, len, clean, canClean, voice = {}, set, done }: {
   vol: number; fi: number; fo: number; len: number; clean: boolean; canClean: boolean; voice?: Voice
   set: (ch: { volume?: number; fadeIn?: number; fadeOut?: number; denoise?: boolean; voice?: Voice }, now?: boolean) => void; done: () => void
@@ -2352,8 +2379,9 @@ function AudioBody({ vol, fi, fo, len, clean, canClean, voice = {}, set, done }:
           note={clean ? 'Already done by Reduce noise.' : 'Brings the sound to a steady, standard loudness (−14 LUFS).'} />
       </Section>
       <Section title="Voice changer" onReset={voice.fx ? () => set({ voice: { ...voice, fx: undefined } }, true) : undefined}>
-        <div className="grid grid-cols-3 gap-1.5">{VOICE_FX.map(([k, l]) => (
-          <button key={k || 'none'} className="nle-chip !h-8" aria-pressed={(voice.fx || '') === k} onClick={() => set({ voice: { ...voice, fx: k || undefined } }, true)}>{l}</button>))}</div>
+        <NameGrid label="Voice changer" value={voice.fx || ''} set={(k) => set({ voice: { ...voice, fx: k || undefined } }, true)}
+          cats={[['filter', 'Voice filters'], ['char', 'Characters'], ['place', 'Places']]}
+          items={VOICE_FX.map(([k, l]) => ({ k, name: l, cat: VOICE_CAT[k] || 'filter' }))} />
       </Section>
       <Section title="Channels">
         <Seg label="Channels" value={voice.ch || 'both'} set={(k) => set({ voice: { ...voice, ch: k === 'both' ? undefined : k as Voice['ch'] } }, true)}
@@ -2503,20 +2531,43 @@ function TransEditor({ p, c, onNow, onLive, done }: { p: Project; c: Clip; onNow
 
 const SWATCHES = ['#ffffff', '#000000', '#facc15', '#f97316', '#ef4444', '#ec4899', '#a855f7', '#3b82f6', '#22c55e']
 /** A motion tile: still "Aa" at rest, the real animation (the same maths as the stage) while pointed at. */
-function MotionTile({ k, kind, on, pick }: { k: string; kind: 'in' | 'out' | 'loop'; on: boolean; pick: () => void }) {
+function MotionTile({ k, kind, on, pick, art }: { k: string; kind: 'in' | 'out' | 'loop' | 'combo'; on: boolean; pick: () => void; art?: boolean }) {
   const [hot, setHot] = useState(false), [lt, setLt] = useState(0)
   useEffect(() => {
     if (!hot) return
     let raf = 0; const t0 = performance.now()
-    const tick = () => { setLt(((performance.now() - t0) / 1000) % (kind === 'loop' ? 4 : 1.7)); raf = requestAnimationFrame(tick) }
+    const tick = () => { setLt(((performance.now() - t0) / 1000) % (kind === 'loop' ? 4 : kind === 'combo' ? 3.6 : 1.7)); raf = requestAnimationFrame(tick) }
     raf = requestAnimationFrame(tick); return () => cancelAnimationFrame(raf)
   }, [hot, kind])
-  const name = k === 'none' ? 'None' : k === 'words' ? 'Word by word' : MOTION[kind][k]?.name || k
-  const m = kind === 'in' ? { anim: k === 'words' ? 'pop' : k, out: 'none' } : kind === 'out' ? { anim: 'none', out: k } : { anim: 'none', out: 'none', loop: k }
-  const st = hot && k !== 'none' ? motionStyle(m, kind === 'out' ? lt - 0.4 : lt, kind === 'out' ? 0.9 : kind === 'loop' ? 60 : 9, 0.35) : { outer: {}, inner: {} }
+  const cb = kind === 'combo' ? COMBO[k] : undefined
+  const name = k === 'none' ? 'None' : k === 'words' ? 'Word by word' : cb ? cb.name : MOTION[kind as 'in'][k]?.name || k
+  const m = cb ? { anim: cb.in, out: cb.out, loop: cb.loop } : kind === 'in' ? { anim: k === 'words' ? 'pop' : k, out: 'none' } : kind === 'out' ? { anim: 'none', out: k } : { anim: 'none', out: 'none', loop: k }
+  const st = hot && k !== 'none' ? motionStyle(m, kind === 'out' ? lt - 0.4 : lt, kind === 'out' ? 0.9 : kind === 'loop' ? 60 : cb ? 3.4 : 9, 0.35) : { outer: {}, inner: {} }
   return <button className="nle-tile" aria-pressed={on} onClick={pick} title={name} onPointerEnter={() => { setLt(0); setHot(true) }} onPointerLeave={() => setHot(false)}>
-    <b className="grid place-items-center" style={{ perspective: 300 }}><span style={{ display: 'inline-block', ...st.outer }}><span style={{ display: 'inline-block', ...st.inner }}>Aa</span></span></b>
+    <b className="grid place-items-center" style={{ perspective: 300 }}><span style={{ display: 'inline-block', ...st.outer }}><span style={{ display: 'inline-block', ...st.inner }}>{art ? <i className="nle-mini" /> : 'Aa'}</span></span></b>
     <span>{name}</span></button>
+}
+/** Clip animation: moves the whole picture (same values as the export, studio.py #a{i}). */
+function ClipAnim({ c, local, sc, children }: { c?: Clip; local: number; sc: number; children: React.ReactNode }) {
+  if (!c?.ca || !(c.ca.in || c.ca.out || c.ca.loop)) return <>{children}</>
+  const st = motionStyle(clipMo(c), local, clipLen(c), sc)
+  return <div className="absolute inset-0" style={{ ...st.outer, transformOrigin: '50% 50%' }}><div className="absolute inset-0" style={{ ...st.inner, transformOrigin: '50% 50%' }}>{children}</div></div>
+}
+function ClipAnimPicker({ c, set }: { c: Clip; set: (ca: Clip['ca']) => void }) {
+  const [part, setPart] = useState<'in' | 'out' | 'combo'>('in')
+  const ca = c.ca || {}
+  const combo = Object.entries(COMBO).find(([, v]) => v.in === ca.in && v.out === ca.out && (v.loop || '') === (ca.loop || ''))?.[0]
+  const keys = part === 'in' ? ['none', ...IN_KEYS] : part === 'out' ? ['none', ...OUT_KEYS] : ['none', ...Object.keys(COMBO), ...LOOP_KEYS.map((k) => 'loop:' + k)]
+  const cur = part === 'in' ? ca.in || 'none' : part === 'out' ? ca.out || 'none' : combo || (ca.loop && !ca.in && !ca.out ? 'loop:' + ca.loop : 'none')
+  const pick = (k: string) => set(k === 'none' ? (part === 'in' ? { ...ca, in: undefined } : part === 'out' ? { ...ca, out: undefined } : {})
+    : part === 'in' ? { ...ca, in: k } : part === 'out' ? { ...ca, out: k } : k.startsWith('loop:') ? { loop: k.slice(5) } : { in: COMBO[k].in, out: COMBO[k].out, loop: COMBO[k].loop })
+  return <>
+    <div className="nle-seg2 flex" role="tablist">{([['in', `In · ${IN_KEYS.length}`], ['out', `Out · ${OUT_KEYS.length}`], ['combo', `Combo · ${Object.keys(COMBO).length + LOOP_KEYS.length}`]] as const).map(([k, l]) => (
+      <button key={k} role="tab" aria-selected={part === k} aria-pressed={part === k} className="flex-1" onClick={() => setPart(k)}>{l}</button>))}</div>
+    <div className="text-[11px] text-[var(--nle-t3)]">{part === 'in' ? 'How the clip comes in.' : part === 'out' ? 'How the clip leaves at its end.' : 'A move for the whole clip.'} Point at one to see it.</div>
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(68px,1fr))] gap-1.5">{keys.map((k) => (
+      <MotionTile key={k} art k={k.startsWith('loop:') ? k.slice(5) : k} kind={k.startsWith('loop:') ? 'loop' : part} on={cur === k} pick={() => pick(k)} />))}</div>
+  </>
 }
 function MotionPicker({ x, set }: { x: Pick<Txt, 'anim' | 'out' | 'loop'>; set: (ch: Partial<Txt>) => void }) {
   const [part, setPart] = useState<'in' | 'out' | 'loop'>('in')
@@ -2845,6 +2896,9 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     </> : cur === 'speed' ? <>{head}
       <SpeedBody c={c} video={cm?.kind === 'video' || !!c.ramp} busy={!!busy} set={(v, now) => upd('clips', c.id, { speed: v }, now)} done={done} onRamp={(n) => onRamp(c, n)} />
     </> : cur === 'anim' ? <>{head}
+      <Section title="Animation" onReset={c.ca && (c.ca.in || c.ca.out || c.ca.loop) ? () => upd('clips', c.id, { ca: undefined }, true) : undefined}>
+        <ClipAnimPicker c={c} set={(ca) => upd('clips', c.id, { ca }, true)} />
+      </Section>
       <Section title="Motion presets" onReset={Object.keys(kf).length ? () => upd('clips', c.id, { kf: {} }, true) : undefined}>
         <div className="grid grid-cols-3 gap-1.5">{KF_PRESETS.map(([n, mk]) => (
           <button key={n} className="nle-chip !h-8" onClick={() => {
@@ -2857,8 +2911,8 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
         <KfGraph kf={kf} tf={tf} len={len} local={local} set={(k2, now) => upd('clips', c.id, { kf: k2 }, now)} done={done} />
       </Section>
       <Section title="Camera movement">
-        <div className="grid grid-cols-3 gap-1">{MOTIONS.map(([k, n]) => (
-          <button key={k} onClick={() => upd('clips', c.id, { motion: k }, true)} className="nle-chip" aria-pressed={(c.motion || 'none') === k}>{n}</button>))}</div>
+        <NameGrid label="Camera movement" search={false} value={(c.motion || 'none') === 'none' ? '' : c.motion!} set={(k) => upd('clips', c.id, { motion: k || 'none' }, true)}
+          items={MOTIONS.map(([k, n]) => ({ k: k === 'none' ? '' : k, name: n }))} />
       </Section>
       <Section title="Transition in" open={false}>
         <TransEditor p={p} c={c} onNow={(tr) => upd('clips', c.id, { trans: tr }, true)} onLive={(tr) => upd('clips', c.id, { trans: tr })} done={done} />
@@ -3142,9 +3196,9 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
               return (
                 <button key={'tr' + c.id} title={on ? `Transition: ${TRANS.find(([k]) => k === c.trans!.kind)?.[1]}` : 'Add a transition'}
                   onPointerDown={(e) => { e.stopPropagation(); setSel({ kind: 'trans', id: c.id }) }}
-                  className={`absolute top-1/2 w-5 h-5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[4px] grid place-items-center text-[9px] shadow ${sel?.kind === 'trans' && sel.id === c.id ? 'ring-2 ring-white' : ''} ${on ? 'bg-indigo-400 text-black' : 'bg-[color:#1c1f2a] text-slate-300 border border-[var(--nle-line)] hover:bg-[color:#2a2d45]'}`}
+                  className={`nle-tdot absolute top-1/2 -translate-x-1/2 -translate-y-1/2 grid place-items-center ${sel?.kind === 'trans' && sel.id === c.id ? 'is-sel' : ''} ${on ? 'is-on' : ''}`}
                   style={{ left: 8 + (st[i] + ov / 2) * zoom, zIndex: 500 }}>
-                  <span className="-rotate-45 leading-none">{on ? '◆' : '+'}</span>
+                  {on ? <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 3h6l-2 10H2zM10 3h4v10H8z" fill="currentColor" /></svg> : <Plus size={12} strokeWidth={2.6} />}
                 </button>
               )
             })}
