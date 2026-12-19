@@ -44,8 +44,14 @@ type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean }
 type Lut = { id: string; amt: number }
 type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean }
 type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string }
-type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; export: Exp; tracks?: Flags; cover?: number | null }
-type Sel = { kind: 'clip' | 'text' | 'audio' | 'overlay' | 'trans'; id: string } | null
+type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null }
+type Sel = { kind: 'clip' | 'text' | 'audio' | 'overlay' | 'trans' | 'adjust'; id: string } | null
+/** Adjustment layer: changes everything below it while it runs (CSS backdrop-filter; studio.adj_css draws the same in the export). */
+type Adj = { id: string; start: number; dur: number; b: number; c: number; s: number; h: number; w: number; g: number; bl: number }
+const ADJ0 = { b: 1, c: 1, s: 1, h: 0, w: 0, g: 0, bl: 0 }
+const adjCss = (x: Adj, sc = 1) => `brightness(${x.b}) contrast(${x.c}) saturate(${x.s}) hue-rotate(${x.h}deg) sepia(${x.w}) grayscale(${x.g})${x.bl > 0 ? ` blur(${x.bl * sc}px)` : ''}`
+const ADJ_PRESETS: [string, Partial<Adj>][] = [['Neutral', {}], ['Fade', { c: 0.82, b: 1.08, s: 0.85 }], ['Vivid', { s: 1.5, c: 1.12 }], ['Warm', { w: 0.25, s: 1.1 }],
+  ['Cool', { h: -12, s: 0.9, b: 1.03 }], ['B&W', { g: 1, c: 1.15 }], ['Dark', { b: 0.75, c: 1.15 }], ['Dream', { bl: 3, b: 1.12, s: 1.1 }], ['Night', { b: 0.85, h: 200, s: 0.6 }]]
 const TF0: TF = { s: 1, x: 0, y: 0, r: 0, fh: false, fv: false, op: 1, blend: 'normal', crop: { l: 0, t: 0, r: 0, b: 0 }, mask: 'rect', key: '', keyStrength: 0.15, auto: false }
 const tfOf = (c?: Clip | null): TF => ({ ...TF0, ...(c?.tf || {}), crop: { ...TF0.crop, ...(c?.tf?.crop || {}) } })
 const BLEND_MODES: [string, string][] = [['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay']]
@@ -467,6 +473,10 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       const cut = a.in + (now - a.start); if (cut <= a.in + 0.1 || cut >= a.out - 0.1) return
       return commit({ ...p, audio: p.audio.flatMap((y) => y.id !== a.id ? [y] : [{ ...y, out: cut }, { ...y, id: uid(), start: now, in: cut }]) })
     }
+    if (s?.kind === 'adjust') {
+      const j = (p.adjust || []).find((y) => y.id === s.id); if (!j || now <= j.start + 0.1 || now >= j.start + j.dur - 0.1) return
+      return commit({ ...p, adjust: (p.adjust || []).flatMap((y) => y.id !== j.id ? [y] : [{ ...y, dur: now - j.start }, { ...y, id: uid(), start: now, dur: j.start + j.dur - now }]) })
+    }
     if (s?.kind === 'overlay') {
       const o = p.overlays.find((y) => y.id === s.id); if (!o || now <= o.start + 0.1 || now >= o.start + o.dur - 0.1) return
       const isV = media[o.media]?.kind === 'video', d = now - o.start
@@ -482,24 +492,25 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   const remove = () => {
     if (!p || !sel) return
     if (sel.kind === 'trans') { commit({ ...p, clips: p.clips.map((c) => (c.id === sel.id ? { ...c, trans: { kind: 'none', dur: 0.5 } } : c)) }); setSel(null); return }
-    const key = sel.kind === 'clip' ? 'clips' : sel.kind === 'text' ? 'texts' : sel.kind === 'overlay' ? 'overlays' : 'audio'
-    commit({ ...p, [key]: (p as any)[key].filter((x: any) => x.id !== sel.id) }); setSel(null)
+    const key = sel.kind === 'clip' ? 'clips' : sel.kind === 'text' ? 'texts' : sel.kind === 'overlay' ? 'overlays' : sel.kind === 'adjust' ? 'adjust' : 'audio'
+    commit({ ...p, [key]: ((p as any)[key] || []).filter((x: any) => x.id !== sel.id) }); setSel(null)
   }
   const duplicate = () => {
     if (!p || !sel) return
     if (sel.kind === 'clip') { const i = p.clips.findIndex((c) => c.id === sel.id); const clips = [...p.clips]; clips.splice(i + 1, 0, { ...p.clips[i], id: uid() }); commit({ ...p, clips }) }
     if (sel.kind === 'text') { const x = p.texts.find((y) => y.id === sel.id)!; commit({ ...p, texts: [...p.texts, { ...x, id: uid(), start: x.start + x.dur }] }) }
     if (sel.kind === 'audio') { const x = p.audio.find((y) => y.id === sel.id)!; commit({ ...p, audio: [...p.audio, { ...x, id: uid(), start: x.start + x.out - x.in }] }) }
+    if (sel.kind === 'adjust') { const x = (p.adjust || []).find((y) => y.id === sel.id)!; commit({ ...p, adjust: [...(p.adjust || []), { ...x, id: uid(), start: x.start + x.dur }] }) }
     if (sel.kind === 'overlay') { const x = p.overlays.find((y) => y.id === sel.id)!; commit({ ...p, overlays: [...p.overlays, { ...x, id: uid(), x: Math.min(0.9, x.x + 0.05), y: Math.min(0.9, x.y + 0.05) }] }) }
   }
   // clipboard and right-click menu
   const board = useRef<{ kind: NonNullable<Sel>['kind']; item: any } | null>(null)
   const attrs = useRef<Pick<Clip, 'look' | 'tf' | 'motion'> | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const keyOf = (k: NonNullable<Sel>['kind']) => (k === 'clip' || k === 'trans' ? 'clips' : k === 'text' ? 'texts' : k === 'overlay' ? 'overlays' : 'audio') as 'clips' | 'texts' | 'overlays' | 'audio'
+  const keyOf = (k: NonNullable<Sel>['kind']) => (k === 'clip' || k === 'trans' ? 'clips' : k === 'text' ? 'texts' : k === 'overlay' ? 'overlays' : k === 'adjust' ? 'adjust' : 'audio') as 'clips' | 'texts' | 'overlays' | 'audio' | 'adjust'
   const copySel = () => {
     if (!p || !sel || sel.kind === 'trans') return false
-    const it = (p[keyOf(sel.kind)] as any[]).find((x) => x.id === sel.id)
+    const it = ((p[keyOf(sel.kind)] || []) as any[]).find((x) => x.id === sel.id)
     if (it) board.current = { kind: sel.kind, item: it }
     return !!it
   }
@@ -512,6 +523,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       const clips = [...p.clips]; clips.splice(i + 1, 0, { ...it, trans: undefined }); commit({ ...p, clips })
     } else if (b.kind === 'text') commit({ ...p, texts: [...p.texts, { ...it, start: now }] })
     else if (b.kind === 'overlay') commit({ ...p, overlays: [...p.overlays, { ...it, start: now }] })
+    else if (b.kind === 'adjust') commit({ ...p, adjust: [...(p.adjust || []), { ...it, start: now }] })
     else commit({ ...p, audio: [...p.audio, { ...it, start: now }] })
     setSel({ kind: b.kind, id: it.id })
   }
@@ -540,7 +552,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       { label: 'Paste', kbd: 'Ctrl+V', run: paste, dis: !board.current }, { label: 'Duplicate', kbd: 'Ctrl+D', run: duplicate },
       { label: 'Delete', kbd: 'Del', run: remove }, '-', { label: 'Split', kbd: 'S', run: () => split() },
     ]
-    const lane = sel.kind === 'clip' || sel.kind === 'trans' ? 'V' : sel.kind === 'text' ? 'T' : sel.kind === 'overlay' ? 'O' : 'A'
+    const lane = sel.kind === 'clip' || sel.kind === 'trans' ? 'V' : sel.kind === 'text' ? 'T' : sel.kind === 'overlay' || sel.kind === 'adjust' ? 'O' : 'A'
     const lock: MenuItem = { label: flags[lane as Lane].lock ? 'Unlock track' : 'Lock track', run: () => setFlags({ ...flags, [lane]: { ...flags[lane as Lane], lock: !flags[lane as Lane].lock } }) }
     if (sel.kind !== 'clip') return sel.kind === 'trans' ? [{ label: 'Remove transition', kbd: 'Del', run: remove }] : [...common, '-', lock]
     const c = p.clips.find((y) => y.id === sel.id); if (!c) return common
@@ -719,6 +731,10 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     if (sel?.kind === 'text') {
       const x = p.texts.find((y) => y.id === sel.id); if (!x || now <= x.start + 0.05 || now >= x.start + x.dur - 0.05) return toast(inside, false)
       return commit({ ...p, texts: p.texts.map((y) => (y.id !== x.id ? y : side === 'l' ? { ...y, start: now, dur: x.start + x.dur - now } : { ...y, dur: now - x.start })) })
+    }
+    if (sel?.kind === 'adjust') {
+      const j = (p.adjust || []).find((y) => y.id === sel.id); if (!j || now <= j.start + 0.05 || now >= j.start + j.dur - 0.05) return toast(inside, false)
+      return commit({ ...p, adjust: (p.adjust || []).map((y) => (y.id !== j.id ? y : side === 'l' ? { ...y, start: now, dur: j.start + j.dur - now } : { ...y, dur: now - j.start })) })
     }
     if (sel?.kind === 'overlay') {
       const o = p.overlays.find((y) => y.id === sel.id); if (!o || now <= o.start + 0.05 || now >= o.start + o.dur - 0.05) return toast(inside, false)
@@ -1250,7 +1266,7 @@ function LeftPanel(props: LeftProps) {
                 : tab === 'trans' ? <TransitionsPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} />
                   : tab === 'templates' ? <Templates p={props.p} commit={props.commit} />
                     : tab === 'filters' ? <EffectsPane p={props.p} sel={props.sel} commit={props.commit} openTemplates={() => setTab('templates')} setPeek={props.setPeek} />
-                      : tab === 'effects' ? <FxPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} />
+                      : tab === 'effects' ? <FxPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} at={props.at} setSel={props.setSel} />
                         : tab === 'text' ? <TextPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} />
                           : tab === 'stickers' ? <StickersPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} media={props.media} onOverlay={props.onOverlay} />
                             : <div className="space-y-4"><AiLauncher onOpen={props.onOpenCut} /><div className="border-t border-[var(--nle-line)] pt-3"><SmartTools {...props} part="ai" /></div></div>}
@@ -1445,7 +1461,8 @@ const FX_MOVE: [string, string, (len: number) => KF][] = [
   ['slow-zoom', 'Slow zoom', (l) => ({ s: [[0, 1], [l, 1.2]] })],
 ]
 const FX_ART: Record<string, string> = { vignette: 'fx-vig', blur: '', bloom: 'fx-glow', grain: 'fx-grain' }
-function FxPane({ p, sel, commit, setPeek }: { p: Project; sel: Sel; commit: (p: Project) => void; setPeek: (p: Peek) => void }) {
+function FxPane({ p, sel, commit, setPeek, at, setSel }: { p: Project; sel: Sel; commit: (p: Project) => void; setPeek: (p: Peek) => void; at: number; setSel: (s: Sel) => void }) {
+  const addAdj = () => { const j: Adj = { id: uid(), start: +at.toFixed(3), dur: 3, ...ADJ0, w: 0.25, s: 1.1 }; commit({ ...p, adjust: [...(p.adjust || []), j] }); setSel({ kind: 'adjust', id: j.id }) }
   const one = sel?.kind === 'clip' ? p.clips.find((c) => c.id === sel.id) : undefined
   const first = one || p.clips[0]
   const mine = (c: Clip) => !one || c.id === one.id
@@ -1486,7 +1503,8 @@ function FxPane({ p, sel, commit, setPeek }: { p: Project; sel: Sel; commit: (p:
   const live = first ? FX.filter(([g, k]) => amount(first, g, k) > 0) : []
   return <Library store="effects" setPeek={setPeek} cats={[['lens', 'Lens'], ['texture', 'Texture'], ['film', 'Film'], ['motion', 'Motion']]} items={items}
     empty="Add a video first."
-    top={<div className="text-[11px] text-[var(--nle-t3)]">{one ? 'Applies to the selected clip.' : 'Applies to every clip. Select a clip to change only that one.'} Point at an effect to preview it.</div>}
+    top={<><button className="hud-btn w-full justify-center" onClick={addAdj} title="A layer on the timeline that changes the colour of everything below it while it runs"><Layers size={14} />Add adjustment layer</button>
+      <div className="text-[11px] text-[var(--nle-t3)]">{one ? 'Applies to the selected clip.' : 'Applies to every clip. Select a clip to change only that one.'} Point at an effect to preview it.</div></>}
     foot={live.length > 0 && <div className="pt-3 mt-2 border-t border-[var(--nle-line)]">{live.map(([g, k, l, max]) => (
       <Slider key={k} label={l} value={draft[k] ?? amount(first, g, k)} min={0} max={max} step={max / 100} mul={100 / max} unit="%"
         onChange={(v) => setDraft({ ...draft, [k]: v })} onCommit={() => { const v = draft[k]; if (v != null) each((c) => setFx(c, g, k, v)); setDraft({}) }} />))}</div>} />
@@ -1953,6 +1971,8 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
             show={k >= 0 && act.includes(k) && !flags.V.hide && !p.clips[k]?.off} muted={flags.V.mute} split={compare ? 0.5 : 0} style={k >= 0 && act.includes(k) ? transStyle(p, st, k, t) : {}} z={k >= 0 ? 1 + (k % 1000) : 0} />
         })}
         {flash > 0 && <div className="absolute inset-0 bg-white pointer-events-none" style={{ opacity: flash, zIndex: 5 }} />}
+        {!flags.O.hide && (p.adjust || []).filter((x) => t >= x.start && t < x.start + x.dur).map((x) => (
+          <div key={x.id} aria-hidden className="absolute inset-0 pointer-events-none" style={{ zIndex: 5, backdropFilter: adjCss(x, sc), WebkitBackdropFilter: adjCss(x, sc) }} />))}
         {!flags.O.hide && (p.overlays || []).map((o) => (
           <OverlayLayer key={o.id} muted={flags.O.mute} o={o} m={media[o.media]} t={t} playing={playing} sc={sc} W={size.w} H={size.h} selected={sel?.id === o.id}
             onDown={(e) => drag(e, 'overlay', o.id, o.x, o.y)} />
@@ -2310,17 +2330,36 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
   const x = sel?.kind === 'text' ? p.texts.find((y) => y.id === sel.id) : undefined
   const a = sel?.kind === 'audio' ? p.audio.find((y) => y.id === sel.id) : undefined
   const o = sel?.kind === 'overlay' ? (p.overlays || []).find((y) => y.id === sel.id) : undefined
+  const j = sel?.kind === 'adjust' ? (p.adjust || []).find((y) => y.id === sel.id) : undefined
   const cm = c ? media[c.media] : o ? media[o.media] : undefined
   const avail: ITab[] = sel?.kind === 'trans' && c ? ['video']
     : c ? ['video', ...(cm?.kind === 'video' ? ['audio' as ITab] : []), 'speed', 'anim', 'color']
       : o ? ['video', 'color', ...(cm?.kind === 'video' && cm.has_audio ? ['audio' as ITab] : [])]
         : x ? ['text'] : a ? ['audio'] : ['video']
   const cur: ITab = avail.includes(tab) ? tab : avail[0]
-  const LABEL: Record<ITab, string> = { video: sel?.kind === 'trans' ? 'Transition' : 'Video', audio: 'Audio', text: 'Text', color: 'Color', speed: 'Speed', anim: 'Animation' }
+  const LABEL: Record<ITab, string> = { video: sel?.kind === 'trans' ? 'Transition' : sel?.kind === 'adjust' ? 'Adjustment' : 'Video', audio: 'Audio', text: 'Text', color: 'Color', speed: 'Speed', anim: 'Animation' }
   const H = ({ children }: { children: React.ReactNode }) => <div className="text-[13px] font-semibold pt-1">{children}</div>
 
   let body: React.ReactNode
-  if (c && sel?.kind === 'trans') {
+  if (j) {
+    const setJ = (ch: Partial<Adj>, now = false) => upd('adjust' as any, j.id, ch as any, now)
+    const sl = (label: string, k: keyof typeof ADJ0, min: number, max: number, step: number, show: (v: number) => string) =>
+      <Slider label={label} value={j[k]} def={ADJ0[k]} min={min} max={max} step={step} fmt={show} center={ADJ0[k] === 1 || k === 'h'} onChange={(v) => setJ({ [k]: v })} onCommit={done} />
+    const pct = (v: number) => `${Math.round((v - 1) * 100) > 0 ? '+' : ''}${Math.round((v - 1) * 100)}`
+    body = <>
+      <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Changes everything below it on screen from {fmt(j.start)} to {fmt(j.start + j.dur)}. Move or stretch it on the timeline.</div>
+      <Section title="Presets">
+        <div className="grid grid-cols-3 gap-1.5">{ADJ_PRESETS.map(([n, v]) => (
+          <button key={n} className="nle-chip !h-8" onClick={() => setJ({ ...ADJ0, ...v }, true)}>{n}</button>))}</div>
+      </Section>
+      <Section title="Adjust" onReset={() => setJ({ ...ADJ0 }, true)}>
+        {sl('Brightness', 'b', 0.3, 2, 0.01, pct)}{sl('Contrast', 'c', 0.3, 2, 0.01, pct)}{sl('Saturation', 's', 0, 3, 0.01, pct)}
+        {sl('Hue', 'h', -180, 180, 1, (v) => `${Math.round(v)}°`)}{sl('Warmth', 'w', 0, 1, 0.01, (v) => `${Math.round(v * 100)}`)}
+        {sl('Black & white', 'g', 0, 1, 0.01, (v) => `${Math.round(v * 100)}%`)}{sl('Blur', 'bl', 0, 40, 0.5, (v) => `${v.toFixed(1)}`)}
+      </Section>
+      {tools()}
+    </>
+  } else if (c && sel?.kind === 'trans') {
     body = <>
       <H>Transition</H>
       <div className="text-[11px] text-[var(--nle-t3)]">How the clip before blends into “{cm?.name || 'this clip'}”.</div>
@@ -2584,7 +2623,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
   const step = zoom > 80 ? 1 : zoom > 30 ? 2 : zoom > 12 ? 5 : 10
   const toTime = (clientX: number) => Math.max(0, (clientX - scroller.current!.getBoundingClientRect().left + scroller.current!.scrollLeft - 8) / zoom)
   const ovs = p.overlays || []
-  const laneOf: Record<string, Lane> = { text: 'T', overlay: 'O', clip: 'V', trans: 'V', audio: 'A' }
+  const laneOf: Record<string, Lane> = { text: 'T', overlay: 'O', adjust: 'O', clip: 'V', trans: 'V', audio: 'A' }
   // snap points: playhead, every clip edge, every text / overlay / sound edge
   const points = useMemo(() => {
     const s = new Set<number>([0, t])
@@ -2618,6 +2657,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
   const mapT = (b: Project, id: string, f: (c: Txt) => Txt) => ({ ...b, texts: b.texts.map((c) => (c.id === id ? f(c) : c)) })
   const mapA = (b: Project, id: string, f: (c: Aud) => Aud) => ({ ...b, audio: b.audio.map((c) => (c.id === id ? f(c) : c)) })
   const mapO = (b: Project, id: string, f: (c: Ovl) => Ovl) => ({ ...b, overlays: (b.overlays || []).map((c) => (c.id === id ? f(c) : c)) })
+  const mapJ = (b: Project, id: string, f: (c: Adj) => Adj) => ({ ...b, adjust: (b.adjust || []).map((c) => (c.id === id ? f(c) : c)) })
   const maxOut = (c: Clip) => (media[c.media]?.kind === 'video' ? media[c.media].duration : 3600)
   // move a block so its start (or end) snaps
   const moved = (start: number, len: number, dt: number) => {
@@ -2711,6 +2751,16 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
                 </div>
               )
             })}
+            {(p.adjust || []).map((j) => (
+              <div key={j.id} className={`absolute top-0.5 bottom-0.5 rounded-md bg-amber-600/80 border border-amber-200/40 text-[12px] text-white px-2 flex items-center truncate cursor-grab ${ring(j.id)}`}
+                style={{ left: 8 + j.start * zoom, width: Math.max(6, j.dur * zoom) }} title="Adjustment layer"
+                onPointerDown={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt) => mapJ(b, j.id, (y) => ({ ...y, start: moved(j.start, j.dur, dt) })))}>
+                <Handle side="l" on={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt) => mapJ(b, j.id, (y) => {
+                  const d = Math.max(-j.start, Math.min(j.dur - 0.2, dt)); return { ...y, start: j.start + d, dur: j.dur - d }
+                }))} />
+                <SlidersHorizontal size={11} className="mr-1 shrink-0" />Adjustment
+                <Handle side="r" on={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt) => mapJ(b, j.id, (y) => ({ ...y, dur: Math.max(0.2, j.dur + dt) })))} />
+              </div>))}
           </div>
           {/* main video lane */}
           <div className={`relative mt-1 ${dim('V')}`} style={{ height: laneH('V', 58, height) }} {...laneProps('V')}>

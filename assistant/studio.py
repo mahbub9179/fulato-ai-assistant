@@ -523,7 +523,12 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                              "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", "volume": _num(o.get("volume"), 0, 2, 0),
                              "key": o.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("key", ""))) else "",
                              "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look"))})
-        pr.update(clips=clips, texts=texts, audio=audio, overlays=overlays, tracks=_tracks(body.get("tracks", pr.get("tracks"))),
+        adjust = []
+        for x in (body.get("adjust") or [])[:100]:
+            if isinstance(x, dict):
+                adjust.append({"id": str(x.get("id") or secrets.token_hex(4))[:12], "start": round(_num(x.get("start"), 0, 36000, 0), 3),
+                               "dur": round(_num(x.get("dur"), 0.1, 36000, 3), 3), **{k: round(_num(x.get(k), lo, hi, d), 3) for k, (lo, hi, d) in ADJ_LAYER.items()}})
+        pr.update(clips=clips, texts=texts, audio=audio, overlays=overlays, adjust=adjust, tracks=_tracks(body.get("tracks", pr.get("tracks"))),
                   cover=None if body.get("cover", pr.get("cover")) is None else round(_num(body.get("cover", pr.get("cover")), 0, 36000, 0), 3),
                   updated=time.time())
         _write(_pp(pid), pr)
@@ -763,6 +768,17 @@ def _anim_in(sel: str, k: str, at: float, words: int = 0) -> list[str]:
     return []
 
 
+# adjustment layer settings: key -> (min, max, neutral). Drawn with a CSS backdrop-filter, the same in the preview and the export.
+ADJ_LAYER = {"b": (0, 2, 1), "c": (0, 2, 1), "s": (0, 3, 1), "h": (-180, 180, 0), "w": (0, 1, 0), "g": (0, 1, 0), "bl": (0, 40, 0)}
+
+
+def adj_css(x: dict) -> str:
+    f = [f"brightness({x['b']})", f"contrast({x['c']})", f"saturate({x['s']})", f"hue-rotate({x['h']}deg)", f"sepia({x['w']})", f"grayscale({x['g']})"]
+    if x["bl"] > 0:
+        f.append(f"blur({x['bl']}px)")
+    return " ".join(f)
+
+
 def _tracks(v) -> dict:
     """Track switches saved with the project: lock (editing only), mute and hide (preview and export)."""
     v = v if isinstance(v, dict) else {}
@@ -781,6 +797,7 @@ def composition(pr: dict, folder: Path) -> Path:
             o["volume"] = 0
     if trk["O"]["hide"]:
         pr["overlays"] = []
+        pr["adjust"] = []
     if trk["T"]["hide"]:
         pr["texts"] = []
     if trk["A"]["mute"]:
@@ -907,6 +924,10 @@ def composition(pr: dict, folder: Path) -> Path:
             els.append(f'<audio id="a{i}" class="clip" src="{asset(a["media"], _sound(a))}" data-start="{a["start"]}" '
                        f'data-duration="{round(a["out"] - a["in"], 4)}" data-media-start="{a["in"]}" '
                        f'data-volume="{a["volume"]}"{_fades(a)} data-track-index="{20 + i}"></audio>')
+    for i, x in enumerate(pr.get("adjust", [])):
+        css = adj_css(x)
+        els.append(f'<div id="j{i}" class="clip" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{30 + i}" '
+                   f'style="position:absolute;inset:0;z-index:{len(clips) + 10 + i};backdrop-filter:{css};-webkit-backdrop-filter:{css}"></div>')
     for i, o in enumerate(pr.get("overlays", [])):
         it = m.get(o["media"])
         if not it:
