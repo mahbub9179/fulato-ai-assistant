@@ -475,7 +475,8 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "tf": _tf(c.get("tf")), "kf": _kf(c.get("kf"), (b - a) / _num(c.get("speed"), 0.25, 4, 1)),
                           "orig": str(c.get("orig")) if str(c.get("orig", "")) in m else "",
                           "fadeIn": round(_num(c.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(c.get("fadeOut"), 0, 10, 0), 2),
-                          "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice"))})
+                          "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
+                          "lut": _lut_opts(c.get("lut"))})
         for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
             tr = clips[i]["trans"]
             room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
@@ -522,7 +523,9 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                              "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", "volume": _num(o.get("volume"), 0, 2, 0),
                              "key": o.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("key", ""))) else "",
                              "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look"))})
-        pr.update(clips=clips, texts=texts, audio=audio, overlays=overlays, updated=time.time())
+        pr.update(clips=clips, texts=texts, audio=audio, overlays=overlays, tracks=_tracks(body.get("tracks", pr.get("tracks"))),
+                  cover=None if body.get("cover", pr.get("cover")) is None else round(_num(body.get("cover", pr.get("cover")), 0, 36000, 0), 3),
+                  updated=time.time())
         _write(_pp(pid), pr)
         return pr
 
@@ -726,15 +729,22 @@ def _voice_opts(v) -> dict:
     return studio_ai.voice_opts(v)
 
 
+def _lut_opts(v) -> dict:
+    from . import studio_ai
+    return studio_ai.lut_opts(v)
+
+
 def _sound(it: dict) -> Path | None:
-    """The processed copy a clip or audio track plays (noise removal / voice effect), or None for the file itself."""
-    if not it.get("denoise") and not it.get("voice"):
-        return None
+    """The processed copy a clip or audio track plays (noise removal, voice effect, LUT), or None for the file itself."""
     src = media().get(it["media"]) or {}
-    if src.get("kind") == "image" or (src.get("kind") == "video" and not src.get("has_audio")):
+    has = src.get("kind") == "audio" or bool(src.get("has_audio"))
+    den, vo, lut = bool(it.get("denoise")) and has, (it.get("voice") or {}) if has else {}, it.get("lut") or {}
+    if src.get("kind") == "audio":
+        lut = {}
+    if not den and not vo and not lut:
         return None
     from . import studio_ai
-    return studio_ai.voice(it["media"], bool(it.get("denoise")), it.get("voice") or {})
+    return studio_ai.voice(it["media"], den, vo, lut)
 
 
 def _anim_in(sel: str, k: str, at: float, words: int = 0) -> list[str]:
@@ -753,8 +763,28 @@ def _anim_in(sel: str, k: str, at: float, words: int = 0) -> list[str]:
     return []
 
 
+def _tracks(v) -> dict:
+    """Track switches saved with the project: lock (editing only), mute and hide (preview and export)."""
+    v = v if isinstance(v, dict) else {}
+    return {k: {f: bool((v.get(k) or {}).get(f)) for f in ("lock", "mute", "hide")} for k in ("T", "O", "V", "A")}
+
+
 def composition(pr: dict, folder: Path) -> Path:
     """Write the project as a HyperFrames project in `folder`; returns index.html."""
+    trk = _tracks(pr.get("tracks"))
+    pr = json.loads(json.dumps(pr))  # hidden / muted tracks change this copy only
+    if trk["V"]["mute"]:
+        for c in pr["clips"]:
+            c["volume"] = 0
+    if trk["O"]["mute"]:
+        for o in pr.get("overlays", []):
+            o["volume"] = 0
+    if trk["O"]["hide"]:
+        pr["overlays"] = []
+    if trk["T"]["hide"]:
+        pr["texts"] = []
+    if trk["A"]["mute"]:
+        pr["audio"] = []
     (folder / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy2(GSAP, folder / "assets" / "gsap.min.js")
     m = media()
@@ -786,7 +816,7 @@ def composition(pr: dict, folder: Path) -> Path:
                 inner.append(f'<img id="v{i}b" class="clip media" src="{asset(c["media"])}" {timing} alt="" style="object-fit:cover"'
                              f' data-color-grading=\'{{"effects":{{"blur":0.85}}}}\'>')
             key = (c.get("tf") or {}).get("key")
-            isrc = asset(c["media"], _keyed(Path(it["path"]), c["media"], key, c["tf"].get("keyStrength", 0.15), "image")) if key else asset(c["media"])
+            isrc = asset(c["media"], _keyed(Path(it["path"]), c["media"], key, c["tf"].get("keyStrength", 0.15), "image")) if key else asset(c["media"], _sound(c))
             inner.append(f'<img id="v{i}" class="clip media" src="{isrc}" {timing} alt="" style="object-fit:{fit};{pos}"{grade(c.get("look"))}>')
         else:
             key = (c.get("tf") or {}).get("key")
@@ -936,7 +966,7 @@ def composition(pr: dict, folder: Path) -> Path:
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg"]}; }}
 #root {{ position: relative; width: 100%; height: 100%; overflow: hidden; background: {pr["bg"]}; }}
-.wr, .mo, .tf {{ position: absolute; inset: 0; }}
+.wr, .mo, .tf {{ position: absolute; inset: 0; }}{" .wr { visibility: hidden; }" if trk["V"]["hide"] else ""}
 .mo {{ transform-origin: 50% 40%; }}
 .media {{ position: absolute; inset: 0; width: 100%; height: 100%; }}
 .ov {{ position: absolute; transform: translate(-50%, -50%); }}
@@ -1024,7 +1054,17 @@ def _watch(pid: str, proc: subprocess.Popen, log, out: Path) -> None:
     _renders.pop(pid, None)
     time.sleep(0.2)
     if code == 0 and out.exists() and out.stat().st_size > 0:
-        _update(pid, status="done", pct=100, step="Done", finished=time.time())
+        cover = ""
+        try:
+            at = (_read(_pp(pid)) or {}).get("cover")
+            if at is not None:  # the chosen cover frame, saved as a picture beside the video
+                jpg = out.with_name(out.stem + "-cover.jpg")
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(at), "-i", str(out), "-frames:v", "1", "-q:v", "2", str(jpg)],
+                               capture_output=True, creationflags=NO_WINDOW, timeout=120)
+                cover = str(jpg) if jpg.exists() else ""
+        except Exception:
+            cover = ""
+        _update(pid, status="done", pct=100, step="Done", finished=time.time(), cover=cover)
     else:
         tail = (RENDERS / pid / "render.log").read_text(encoding="utf-8", errors="ignore").strip().splitlines()[-4:]
         _update(pid, status="error" if code != -9 else "cancelled", step="Stopped",

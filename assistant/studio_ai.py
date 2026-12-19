@@ -311,26 +311,108 @@ def voice_opts(v) -> dict:
     return out
 
 
-def voice(mid: str, denoise: bool, v: dict) -> Path:
-    """A copy of the sound with noise removal, a voice effect, a channel fix and loudness levelling, made once and kept."""
-    v = voice_opts(v)
-    if not v:
+# ── LUTs (.cube colour tables) uploaded by each account ──
+LUTS = studio.DATA / "luts"
+_lut_lock = threading.Lock()
+
+
+def _lut_index() -> dict:
+    try:
+        return json.loads((LUTS / "index.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def luts(uid: str, admin: bool) -> list[dict]:
+    return [{"id": k, "name": v["name"], "size": v["size"]} for k, v in _lut_index().items() if admin or v["owner"] == uid]
+
+
+def add_lut(name: str, data: bytes, uid: str) -> dict:
+    """Checks a .cube file (a 3D colour table) and keeps it for this account."""
+    if len(data) > 12 * 1024 ** 2:
+        raise Problem("The LUT file is larger than 12 MB.")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise Problem("This is not a .cube text file.")
+    size, rows = 0, 0
+    for line in text.splitlines():
+        t = line.strip()
+        if t.upper().startswith("LUT_3D_SIZE"):
+            size = int(float(t.split()[1]))
+        elif t and (t[0].isdigit() or t[0] in "-."):
+            if len(t.split()) != 3:
+                raise Problem("This .cube file has a broken row.")
+            rows += 1
+    if not 2 <= size <= 65 or rows != size ** 3:
+        raise Problem("Only 3D .cube LUTs are supported (LUT_3D_SIZE 2 to 65).")
+    import secrets
+    lid = secrets.token_hex(5)
+    with _lut_lock:
+        LUTS.mkdir(parents=True, exist_ok=True)
+        (LUTS / f"{lid}.cube").write_text(text, encoding="utf-8")
+        idx = _lut_index()
+        idx[lid] = {"owner": uid, "name": (Path(name).stem or "LUT")[:60], "size": size, "added": time.time()}
+        (LUTS / "index.json").write_text(json.dumps(idx, indent=1), encoding="utf-8")
+    return {"id": lid, "name": idx[lid]["name"], "size": size}
+
+
+def delete_lut(lid: str, uid: str, admin: bool) -> None:
+    with _lut_lock:
+        idx = _lut_index()
+        if lid not in idx or not (admin or idx[lid]["owner"] == uid):
+            raise Problem("LUT not found.")
+        idx.pop(lid)
+        (LUTS / "index.json").write_text(json.dumps(idx, indent=1), encoding="utf-8")
+        (LUTS / f"{lid}.cube").unlink(missing_ok=True)
+
+
+def lut_opts(v) -> dict:
+    v = v if isinstance(v, dict) else {}
+    lid = str(v.get("id", ""))
+    if lid not in _lut_index():
+        return {}
+    try:
+        amt = float(v.get("amt", 1))
+    except (TypeError, ValueError):
+        amt = 1.0
+    return {"id": lid, "amt": round(min(1.0, max(0.1, amt)), 2)}
+
+
+def voice(mid: str, denoise: bool, v: dict, lut: dict | None = None) -> Path:
+    """A copy with noise removal, a voice effect, a channel fix, loudness levelling and a LUT, made once and kept."""
+    v, lut = voice_opts(v), lut_opts(lut)
+    if not v and not lut:
         return clean(mid) if denoise else studio.media_path(mid)
     chain = [f for f in (VOICE_CH.get(v.get("ch", "")), DENOISE if denoise else "", VOICE_FX.get(v.get("fx", "")),
                          LOUD if v.get("loud") and not denoise else "") if f]
-    tag = "-".join([*(["clean"] if denoise else []), v.get("ch", ""), v.get("fx", ""), "loud" if v.get("loud") else ""]).strip("-").replace("--", "-")
+    tag = "-".join(x for x in ["clean" if denoise else "", v.get("ch", ""), v.get("fx", ""), "loud" if v.get("loud") else "",
+                                f"lut{lut['id']}x{round(lut['amt'] * 100)}" if lut else ""] if x)
     it = studio.media().get(mid) or {}
     src = studio.media_path(mid)
     af = ",".join(chain)
+    vf = ""
+    if lut:
+        cube = f"lut3d=file={lut['id']}.cube"  # relative: ffmpeg runs in the LUT folder (no drive-letter escaping)
+        vf = (f"format=gbrp,{cube},format=yuv420p" if lut["amt"] >= 1 else
+              f"format=gbrp,split[a][b];[b]{cube}[l];[a][l]blend=all_mode=normal:all_opacity={lut['amt']},format=yuv420p")
+    sound = it.get("kind") == "audio" or bool(it.get("has_audio"))
+    if (v or denoise) and not sound:
+        raise Problem("This file has no sound.")
     if it.get("kind") == "audio":
+        if lut and not v and not denoise:
+            raise Problem("A LUT changes pictures, not sound.")
         out = CLEAN / f"{mid}.v-{tag}.m4a"
         cmds = [["-vn", "-af", af, "-c:a", "aac", "-b:a", "192k"]]
-    elif it.get("kind") == "video" and it.get("has_audio"):
-        out = CLEAN / f"{mid}.v-{tag}.mp4"
-        base = ["-map", "0:v:0", "-map", "0:a:0", "-af", af, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
-        cmds = [base + ["-c:v", "copy"], base + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]]
+    elif it.get("kind") == "image":
+        out = CLEAN / f"{mid}.v-{tag}.png"
+        cmds = [["-vf", vf.replace("format=yuv420p", "format=rgb24"), "-frames:v", "1"]]
     else:
-        raise Problem("This file has no sound.")
+        out = CLEAN / f"{mid}.v-{tag}.mp4"
+        a_part = (["-map", "0:a:0", "-af", af, "-c:a", "aac", "-b:a", "192k"] if af else ["-map", "0:a:0?", "-c:a", "copy"]) if sound else []
+        base = ["-map", "0:v:0", *a_part, "-movflags", "+faststart"]
+        v_part = [["-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]] if lut else [["-c:v", "copy"], ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]]
+        cmds = [base + x for x in v_part]
     with _voice_lock:
         if out.exists():
             return out
@@ -338,14 +420,14 @@ def voice(mid: str, denoise: bool, v: dict) -> Path:
         tmp = out.with_name(out.stem + ".part" + out.suffix)
         err = ""
         for extra in cmds:
-            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), *extra, str(tmp)],
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), *extra, str(tmp)], cwd=LUTS if lut else None,
                                capture_output=True, text=True, creationflags=NO_WINDOW, timeout=3600)
             if not r.returncode and tmp.exists():
                 tmp.replace(out)
                 return out
             err = r.stderr.strip()[-200:]
         tmp.unlink(missing_ok=True)
-        raise Problem("Could not change the sound: " + err)
+        raise Problem("Could not make the changed copy: " + err)
 
 
 if __name__ == "__main__" and len(sys.argv) == 5 and sys.argv[1] == "transcribe":

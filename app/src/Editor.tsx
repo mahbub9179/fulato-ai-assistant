@@ -18,7 +18,7 @@ type Look = Grade
 type Trans = { kind: string; dur: number }
 type Clip = {
   id: string; media: string; in: number; out: number; speed: number; volume: number; fit: 'cover' | 'contain'
-  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice
+  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut
   tf?: TF; kf?: KF; orig?: string; off?: boolean; fadeIn?: number; fadeOut?: number
   ramp?: { name: string; in: number; out: number } | null
 }
@@ -40,9 +40,11 @@ type Txt = {
 type Aud = { id: string; media: string; start: number; in: number; out: number; volume: number; denoise?: boolean; voice?: Voice; fadeIn?: number; fadeOut?: number }
 /** Sound processing made on this PC (studio_ai.voice): the same copy plays in the preview and goes into the export. */
 type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean }
+/** A .cube colour table the user imported, baked into a copy of the clip on this PC (studio_ai.voice) for the preview and the export. */
+type Lut = { id: string; amt: number }
 type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean }
-type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string }
-type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; export: Exp }
+type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string }
+type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; export: Exp; tracks?: Flags; cover?: number | null }
 type Sel = { kind: 'clip' | 'text' | 'audio' | 'overlay' | 'trans'; id: string } | null
 const TF0: TF = { s: 1, x: 0, y: 0, r: 0, fh: false, fv: false, op: 1, blend: 'normal', crop: { l: 0, t: 0, r: 0, b: 0 }, mask: 'rect', key: '', keyStrength: 0.15, auto: false }
 const tfOf = (c?: Clip | null): TF => ({ ...TF0, ...(c?.tf || {}), crop: { ...TF0.crop, ...(c?.tf?.crop || {}) } })
@@ -310,8 +312,8 @@ const file = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/file`)
 const thumb = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/thumb`)
 const cleanUrl = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/clean`)
 const hasVoice = (v?: Voice) => !!(v && (v.fx || v.ch || v.loud))
-const soundUrl = (mid: string, denoise?: boolean, v?: Voice) => !hasVoice(v) ? (denoise ? cleanUrl(mid) : file(mid))
-  : mediaUrl(`/api/video/studio/media/${mid}/voice?fx=${v!.fx || ''}&ch=${v!.ch || ''}&loud=${v!.loud ? 1 : 0}&clean=${denoise ? 1 : 0}`)
+const soundUrl = (mid: string, denoise?: boolean, v?: Voice, lut0?: Lut) => { const lut = lut0?.id ? lut0 : undefined; return !hasVoice(v) && !lut ? (denoise ? cleanUrl(mid) : file(mid))
+  : mediaUrl(`/api/video/studio/media/${mid}/voice?fx=${v?.fx || ''}&ch=${v?.ch || ''}&loud=${v?.loud ? 1 : 0}&clean=${denoise ? 1 : 0}${lut ? `&lut=${lut.id}&lamt=${lut.amt}` : ''}`) }
 const keyedUrl = (mid: string, color: string, s: number) => mediaUrl(`/api/video/studio/media/${mid}/keyed?color=${encodeURIComponent(color)}&strength=${s}`)
 
 const overlapOf = (clips: Clip[], i: number) => (i > 0 && clips[i].trans && OVERLAP.includes(clips[i].trans!.kind) ? clips[i].trans!.dur : 0)
@@ -403,7 +405,9 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   }
   const [pz, setPz] = useState<'fit' | 0.5 | 1>('fit')
   const [snap, setSnap] = useState(true)
-  const [flags, setFlags] = useState<Flags>(FLAGS0)
+  // track lock / mute / hide are saved with the project; mute and hide also apply to the export
+  const flags: Flags = { ...FLAGS0, ...(p?.tracks || {}) }
+  const setFlags = (f: Flags) => { if (p) commit({ ...p, tracks: f }) }
   const [mode, setMode] = useState<Mode>(startTab === 'smart' ? 'ai' : 'edit')
   const [vsub, setVsub] = useState<VSub>('basic')
   const [busy, setBusy] = useState('')
@@ -873,7 +877,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         <button className="hud-btn hidden lg:inline-flex" title="Open the exact HyperFrames preview" onClick={hfPreview}><ExternalLink size={14} />Preview</button>
         {exporting
           ? <button className="hud-btn" onClick={() => post(`/api/video/studio/projects/${pid}/cancel`, {}).catch(err)}><XCircle size={15} />Stop export</button>
-          : <ExportMenu onPick={doExport} />}
+          : <ExportMenu onPick={doExport} t={t} cover={p.cover} setCover={(v) => commit({ ...p, cover: v })} />}
       </header>
       <AnimatePresence>{(exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
         <motion.div key="exp" initial={{ opacity: 0, y: -12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12 }}
@@ -887,7 +891,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
                     className="w-10 h-10 rounded-full grid place-items-center bg-emerald-400/15 text-emerald-300 shrink-0"><CircleCheck size={22} /></motion.div>
                   <div className="min-w-0 flex-1">
                     <div className="text-white font-medium">Your video is ready</div>
-                    <div className="text-[11px] text-slate-400 truncate" title={ex.output}>{(ex.output || '').split(/[\\/]/).pop()}</div>
+                    <div className="text-[11px] text-slate-400 truncate" title={ex.output}>{(ex.output || '').split(/[\\/]/).pop()}{ex.cover ? " + cover picture" : ""}</div>
                   </div>
                   <button className="p-1 text-slate-500 hover:text-white" onClick={() => setExCard(false)}><X size={15} /></button>
                 </div>
@@ -1011,7 +1015,7 @@ function splitAll(p: Project, now: number, media: Record<string, Media>): Projec
   return changed ? { ...p, clips, texts, overlays, audio } : p
 }
 
-function ExportMenu({ onPick }: { onPick: (q: string) => void }) {
+function ExportMenu({ onPick, t, cover, setCover }: { onPick: (q: string) => void; t: number; cover?: number | null; setCover: (v: number | null) => void }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="relative">
@@ -1023,6 +1027,14 @@ function ExportMenu({ onPick }: { onPick: (q: string) => void }) {
               <div className="text-sm text-white">{l}</div><div className="text-[11px] text-slate-500">{d}</div>
             </button>
           ))}
+          <div className="mt-1 pt-2 px-3 pb-1 border-t border-white/10">
+            <div className="text-[12px] text-white">Cover picture</div>
+            <div className="text-[11px] text-slate-500 mb-1.5">{cover == null ? 'None. Saved as a .jpg beside the video.' : `Frame at ${fmt(cover)}, saved as a .jpg beside the video.`}</div>
+            <div className="flex gap-1.5">
+              <button className="hud-btn !h-7 flex-1 justify-center" onClick={() => setCover(+t.toFixed(3))}>Use playhead</button>
+              {cover != null && <button className="hud-btn !h-7" onClick={() => setCover(null)}>Clear</button>}
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -1767,7 +1779,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
       if (!el) continue
       if (!isVid) { if (!el.paused) el.pause(); continue }
       const kk = tfOf(c).key
-      const url = kk && el === v.current ? keyedUrl(c!.media, kk, tfOf(c).keyStrength) : el === v.current ? soundUrl(c!.media, c!.denoise, c!.voice) : file(c!.media)
+      const url = kk && el === v.current ? keyedUrl(c!.media, kk, tfOf(c).keyStrength) : el === v.current ? soundUrl(c!.media, c!.denoise, c!.voice, c!.lut) : file(c!.media)
       if (el.dataset.src !== url) { el.src = url; el.dataset.src = url }
       const want = Math.max(c!.in, c!.in + (t - start) * c!.speed)
       el.playbackRate = c!.speed
@@ -1778,7 +1790,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
       if (run && el.paused) el.play().catch(() => {})
       if (!run && !el.paused) el.pause()
     }
-  }, [t, playing, show, muted, c?.id, c?.media, c?.in, c?.out, c?.speed, c?.volume, c?.denoise, c?.voice?.fx, c?.voice?.ch, c?.voice?.loud, c?.tf?.key, c?.tf?.keyStrength, blur])
+  }, [t, playing, show, muted, c?.id, c?.media, c?.in, c?.out, c?.speed, c?.volume, c?.denoise, c?.voice?.fx, c?.voice?.ch, c?.voice?.loud, c?.lut?.id, c?.lut?.amt, c?.tf?.key, c?.tf?.keyStrength, blur])
   const u = c ? Math.max(0, Math.min(1, (t - start) / clipLen(c))) : 0
   const filter = lookCss(c?.look, sc, gl)
   const op = `${(c?.fx ?? 0.5) * 100}% ${(c?.fy ?? 0.5) * 100}%`
@@ -1790,7 +1802,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
           ? <video ref={b} playsInline muted preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />
           : <img src={file(c!.media)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />)}
         <video ref={v} playsInline preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: c?.fit || 'cover', objectPosition: op, filter: gl ? undefined : filter, display: isVid ? 'block' : 'none', opacity: gl ? 0 : 1 }} />
-        {c && m?.kind === 'image' && <img ref={im} src={tfOf(c).key ? keyedUrl(c.media, tfOf(c).key, tfOf(c).keyStrength) : file(c.media)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: c.fit, objectPosition: op, filter: gl ? undefined : filter, opacity: gl ? 0 : 1 }} />}
+        {c && m?.kind === 'image' && <img ref={im} src={tfOf(c).key ? keyedUrl(c.media, tfOf(c).key, tfOf(c).keyStrength) : soundUrl(c.media, false, undefined, c.lut)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: c.fit, objectPosition: op, filter: gl ? undefined : filter, opacity: gl ? 0 : 1 }} />}
         {gl && <canvas ref={cv} aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" style={{ filter: filter || undefined }} />}
        </div>
       </div>
@@ -2060,6 +2072,44 @@ function SpeedBody({ c, video, busy, set, done, onRamp }: { c: Clip; video: bool
   </>
 }
 
+/** LUT import and choice for one clip. The look is baked into a copy on this PC, so the preview matches the export. */
+function LutBox({ lut, keyed, set }: { lut?: Lut; keyed: boolean; set: (l: Lut | undefined) => void }) {
+  const [list, setList] = useState<{ id: string; name: string; size: number }[]>([])
+  const [busy, setBusy] = useState(false)
+  const conn = useStore((s) => s.conn)
+  const load = () => api('/api/video/studio/luts').then((r: any) => setList(r.luts || [])).catch(() => {})
+  useEffect(() => { load() }, [])
+  const add = async (f?: File) => {
+    if (!f || !conn) return
+    setBusy(true)
+    try {
+      const res = await fetch(`${conn.base}/api/video/studio/luts`, { method: 'POST', body: f,
+        headers: { 'X-Token': conn.token, 'X-Session': localStorage.getItem('session') || '', 'X-Filename': encodeURIComponent(f.name) } })
+      const r = await res.json()
+      if (!res.ok) throw new Error(r.error || 'Import failed')
+      setList((x) => [...x, r.lut]); set({ id: r.lut.id, amt: 1 }); toast(`LUT “${r.lut.name}” added`)
+    } catch (e: any) { toast(e.message || String(e)) }
+    setBusy(false)
+  }
+  const del = async (id: string) => {
+    try { await api(`/api/video/studio/luts/${id}`, { method: 'DELETE' }); setList((x) => x.filter((y) => y.id !== id)); if (lut?.id === id) set(undefined) } catch (e: any) { toast(e.message || String(e)) }
+  }
+  const cur = list.find((x) => x.id === lut?.id)
+  return <Section title="LUT" open={!!lut} onReset={lut ? () => set(undefined) : undefined}>
+    {keyed ? <div className="text-[11.5px] text-[var(--nle-t3)]">Turn off Chroma key to use a LUT on this clip.</div> : <>
+      <div className="flex gap-1.5">
+        <select className="field !h-8 flex-1 min-w-0" aria-label="LUT" value={lut?.id || ''} onChange={(e) => set(e.target.value ? { id: e.target.value, amt: lut?.amt ?? 1 } : undefined)}>
+          <option value="">None</option>{list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+        <label className={`hud-btn !h-8 cursor-pointer ${busy ? 'opacity-50 pointer-events-none' : ''}`} title="Import a .cube LUT file"><Plus size={13} />Import
+          <input type="file" accept=".cube" className="hidden" onChange={(e) => { add(e.target.files?.[0]); e.target.value = '' }} /></label>
+      </div>
+      {lut && <div className="grid grid-cols-4 gap-1">{[0.25, 0.5, 0.75, 1].map((a) => (
+        <button key={a} className="nle-chip !h-8" aria-pressed={lut.amt === a} onClick={() => set({ ...lut, amt: a })}>{a * 100}%</button>))}</div>}
+      {cur && <button className="text-[11px] text-[var(--nle-t3)] hover:text-rose-300 self-start" onClick={() => del(cur.id)}>Remove “{cur.name}” from my LUTs</button>}
+      <div className="text-[11px] text-[var(--nle-t3)] leading-snug">{lut ? 'Baked into a copy on this PC (your file is not changed); a long clip takes a moment. Colour settings below still apply on top.' : 'Use a 3D .cube colour table from any camera or grading app.'}</div>
+    </>}
+  </Section>
+}
 /** Small drawn icons for the align buttons. */
 function AlignIcon({ l }: { l: string }) {
   const v = l === 'Top' || l === 'Middle' || l === 'Bottom', at = l === 'Left' || l === 'Top' ? 2 : l === 'Right' || l === 'Bottom' ? 14 : 8
@@ -2396,6 +2446,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       <AudioBody vol={c.volume} fi={c.fadeIn || 0} fo={c.fadeOut || 0} len={len} clean={!!c.denoise} canClean={!!cm?.has_audio} voice={c.voice}
         set={(ch, now) => upd('clips', c.id, ch, now)} done={done} />
     </> : cur === 'color' ? <>{head}
+      <LutBox lut={c.lut?.id ? c.lut : undefined} keyed={!!tf.key} set={(l) => upd('clips', c.id, { lut: l }, true)} />
       <ColorPanel look={c.look} live={(l) => upd('clips', c.id, { look: l })} done={done} now={(l) => upd('clips', c.id, { look: l }, true)}
         thumb={thumb(c.media)} tab={ctab} setTab={(x) => { CTABS.set(c.id, x); setCtab(x) }}
         others={p.clips.filter((x) => x.id !== c.id).map((x, i) => [x.id, `${i + 1}. ${media[x.media]?.name || 'Clip'}`] as [string, string])}
@@ -2607,8 +2658,8 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
           <div key={k} className="nle-track" style={{ height: h, marginTop: 4 }} title={name}>
             <span className="w-7 text-[12px] font-medium text-[var(--nle-t1)]">{id}</span>
             <button className="nle-icon !w-6 !h-6" aria-pressed={flags[k].lock} title={flags[k].lock ? `Unlock ${name}` : `Lock ${name} (no edits)`} onClick={() => flip(k, 'lock')}>{flags[k].lock ? <Lock size={13} /> : <Unlock size={13} />}</button>
-            {k !== 'T' && <button className="nle-icon !w-6 !h-6" aria-pressed={flags[k].mute} title={flags[k].mute ? `Unmute ${name} in the preview` : `Mute ${name} in the preview`} onClick={() => flip(k, 'mute')}>{flags[k].mute ? <VolumeX size={13} /> : <Volume2 size={13} />}</button>}
-            {k !== 'A' && <button className="nle-icon !w-6 !h-6" aria-pressed={flags[k].hide} title={flags[k].hide ? `Show ${name} in the preview` : `Hide ${name} in the preview`} onClick={() => flip(k, 'hide')}>{flags[k].hide ? <EyeOff size={13} /> : <Eye size={13} />}</button>}
+            {k !== 'T' && <button className="nle-icon !w-6 !h-6" aria-pressed={flags[k].mute} title={flags[k].mute ? `Unmute ${name}` : `Mute ${name} (preview and export)`} onClick={() => flip(k, 'mute')}>{flags[k].mute ? <VolumeX size={13} /> : <Volume2 size={13} />}</button>}
+            {k !== 'A' && <button className="nle-icon !w-6 !h-6" aria-pressed={flags[k].hide} title={flags[k].hide ? `Show ${name}` : `Hide ${name} (preview and export)`} onClick={() => flip(k, 'hide')}>{flags[k].hide ? <EyeOff size={13} /> : <Eye size={13} />}</button>}
           </div>
         ) })}
       </div>

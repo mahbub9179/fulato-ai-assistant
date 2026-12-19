@@ -984,10 +984,37 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.clean(mid)))
 
     @app.get("/api/video/studio/media/{mid}/voice")
-    async def studio_voice(mid: str, request: Request, fx: str = "", ch: str = "", loud: int = 0, clean: int = 0):
+    async def studio_voice(mid: str, request: Request, fx: str = "", ch: str = "", loud: int = 0, clean: int = 0, lut: str = "", lamt: float = 1):
         own_media(request, mid)
         from . import studio_ai
-        return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.voice(mid, bool(clean), {"fx": fx, "ch": ch, "loud": bool(loud)})))
+        uid, admin = _who(request)
+        if lut and not any(x["id"] == lut for x in studio_ai.luts(uid, admin)):
+            return fail(Problem("LUT not found."))
+        return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.voice(mid, bool(clean), {"fx": fx, "ch": ch, "loud": bool(loud)},
+                                                                                 {"id": lut, "amt": lamt} if lut else None)))
+
+    @app.get("/api/video/studio/luts")
+    async def studio_luts(request: Request):
+        from . import studio_ai
+        uid, admin = _who(request)
+        return {"luts": studio_ai.luts(uid, admin)}
+
+    @app.post("/api/video/studio/luts")
+    async def studio_lut_add(request: Request):
+        from urllib.parse import unquote
+        from . import studio_ai
+        name = Path(unquote(request.headers.get("x-filename", "lut.cube"))).name
+        if Path(name).suffix.lower() != ".cube":
+            return fail(Problem("Choose a .cube LUT file."))
+        data = await request.body()
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"lut": studio_ai.add_lut(name, data, uid)})
+
+    @app.delete("/api/video/studio/luts/{lid}")
+    async def studio_lut_del(lid: str, request: Request):
+        from . import studio_ai
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: (studio_ai.delete_lut(lid, uid, admin), {"ok": True})[1])
 
     @app.post("/api/video/studio/projects/{pid}/ai")
     async def studio_ai_start(pid: str, request: Request):
