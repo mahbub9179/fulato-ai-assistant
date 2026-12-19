@@ -41,7 +41,18 @@ SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "4:5":
 FONTS = {"sans": "'Segoe UI', 'Nirmala UI', Arial, sans-serif", "bold": "'Arial Black', 'Segoe UI', 'Nirmala UI', sans-serif",
          "serif": "Georgia, 'Times New Roman', 'Nirmala UI', serif", "mono": "Consolas, 'Courier New', monospace",
          "bangla": "'Nirmala UI', 'Vrinda', 'Segoe UI', sans-serif"}
-ANIMS = ("none", "fade", "pop", "slide", "zoom", "bounce", "blur", "words")
+# text motion shared with the preview (Editor.tsx reads the same file): in / out / loop
+MOTION = json.loads((Path(__file__).with_name("motion.json")).read_text(encoding="utf-8"))
+ANIMS = ("none", "words", *MOTION["in"])
+OUTS = ("none", *MOTION["out"])
+# how each word comes in when captions go word by word (Editor.tsx WORD_MOVES): seconds, ease, from-state
+WORD_MOVES = {"none": (0, "none", {}), "pop": (0.2, "back.out(2)", {"o": 0, "s": 0.6}), "bounce": (0.35, "bounce.out", {"o": 0, "y": -40}),
+              "rise": (0.25, "power3.out", {"o": 0, "y": 30}), "fade": (0.2, "power1.out", {"o": 0}), "slam": (0.2, "power4.out", {"o": 0, "s": 2.2})}
+LOOPS = ("none", *MOTION["loop"])
+# picture effects shared with the preview: CSS filters, SVG filters, layers on top and camera moves
+_EFX_ALL = json.loads((Path(__file__).with_name("effects.json")).read_text(encoding="utf-8"))
+EFX = {k: v for k, v in _EFX_ALL.items() if not k.startswith("_")}
+EFX_SVG = _EFX_ALL["_svg"]
 PRESETS = ("neutral", "warm-daylight", "clean-studio", "skin-soft", "food-pop", "night-lift", "muted-editorial",
            "vintage-wash", "mono-clean", "mono-fade", "soft-boost", "bright-pop", "deep-contrast", "creator-camcorder",
            "vhs-playback", "home-movie-8mm", "editorial-halftone", "two-ink-print")  # HyperFrames' tested looks
@@ -53,9 +64,9 @@ EFFECTS = {"blur": (0, 1), "pixelate": (0, 1), "bloom": (0, 3)}
 MOTIONS = ("none", "zoom-in", "zoom-out", "pan-left", "pan-right")
 FILTERS = {k: v for k, v in json.loads((Path(__file__).with_name("filters.json")).read_text(encoding="utf-8")).items()
            if not k.startswith("_")}  # Fulato filter recipes, shared with the editor preview
-BLENDS = ("normal", "multiply", "screen", "overlay")
+BLENDS = ("normal", "multiply", "screen", "overlay", "plus-lighter", "lighten", "darken", "soft-light", "hard-light", "color-dodge", "color-burn", "difference", "exclusion", "luminosity")
 KF_PROPS = {"s": (0.1, 4), "x": (-1, 1), "y": (-1, 1), "r": (-360, 360), "op": (0, 1)}
-TRANS = ("none", "fade", "black", "white", "slide-left", "slide-up", "zoom", "wipe", "slide-right", "slide-down", "wipe-right", "wipe-up", "wipe-down", "split-v", "split-h", "iris", "diagonal", "zoom-out", "spin", "blur", "drop", "pop", "whip-left", "whip-right")
+TRANS = ("none", "fade", "black", "white", "slide-left", "slide-up", "zoom", "wipe", "slide-right", "slide-down", "wipe-right", "wipe-up", "wipe-down", "split-v", "split-h", "iris", "diagonal", "zoom-out", "spin", "blur", "drop", "pop", "whip-left", "whip-right", "box", "corner", "diamond", "flip", "turn", "zoom-blur", "glitch", "swirl", "stretch", "tilt", "bounce")
 TRANS_TWEENS = {  # extra transitions: GSAP from / to / ease on the incoming clip (same as transStyle in Editor.tsx)
     "slide-right": ('{xPercent:-100}', '{xPercent:0}', "power3.inOut"),
     "slide-down": ('{yPercent:-100}', '{yPercent:0}', "power3.inOut"),
@@ -73,6 +84,17 @@ TRANS_TWEENS = {  # extra transitions: GSAP from / to / ease on the incoming cli
     "pop": ('{opacity:0,scale:0.3}', '{opacity:1,scale:1}', "back.out(1.7)"),
     "whip-left": ('{xPercent:100,filter:"blur(16px)"}', '{xPercent:0,filter:"blur(0px)"}', "power4.out"),
     "whip-right": ('{xPercent:-100,filter:"blur(16px)"}', '{xPercent:0,filter:"blur(0px)"}', "power4.out"),
+    "box": ('{clipPath:"inset(50% 50% 50% 50%)"}', '{clipPath:"inset(0% 0% 0% 0%)"}', "power2.inOut"),
+    "corner": ('{clipPath:"circle(0% at 0% 0%)"}', '{clipPath:"circle(150% at 0% 0%)"}', "power2.inOut"),
+    "diamond": ('{clipPath:"polygon(50% 50%, 50% 50%, 50% 50%, 50% 50%)"}', '{clipPath:"polygon(50% -50%, 150% 50%, 50% 150%, -50% 50%)"}', "power2.inOut"),
+    "flip": ('{rotationY:-90,opacity:0,transformPerspective:900}', '{rotationY:0,opacity:1,transformPerspective:900}', "power3.out"),
+    "turn": ('{rotationY:-70,xPercent:60,opacity:0,transformPerspective:900}', '{rotationY:0,xPercent:0,opacity:1,transformPerspective:900}', "power3.out"),
+    "zoom-blur": ('{scale:1.6,opacity:0,filter:"blur(22px)"}', '{scale:1,opacity:1,filter:"blur(0px)"}', "expo.out"),
+    "glitch": ('{xPercent:-12,skewX:25,opacity:0}', '{xPercent:0,skewX:0,opacity:1}', "steps(6)"),
+    "swirl": ('{rotation:-200,scale:0.1,opacity:0}', '{rotation:0,scale:1,opacity:1}', "power3.out"),
+    "stretch": ('{scaleX:0.02}', '{scaleX:1}', "expo.out"),
+    "tilt": ('{yPercent:100,rotation:12}', '{yPercent:0,rotation:0}', "power3.out"),
+    "bounce": ('{yPercent:-100}', '{yPercent:0}', "elastic.out(1,0.5)"),
 }
 OVERLAP = ("fade", "slide-left", "slide-up", "zoom", "wipe", *TRANS_TWEENS)  # these play both clips at once
 
@@ -362,7 +384,7 @@ def _look(v) -> dict:
              if _num((v.get(group) or {}).get(k), lo, hi, 0)}
         if g:
             out[group] = g
-    if v.get("filter") in FILTERS:
+    if isinstance(v.get("filter"), str) and v["filter"] in FILTERS:
         out["filter"] = v["filter"]
         out["famt"] = round(_num(v.get("famt"), 0, 1, 1), 3)
     if "intensity" not in out and v.get("intensity") is not None:
@@ -476,7 +498,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "orig": str(c.get("orig")) if str(c.get("orig", "")) in m else "",
                           "fadeIn": round(_num(c.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(c.get("fadeOut"), 0, 10, 0), 2),
                           "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
-                          "lut": _lut_opts(c.get("lut"))})
+                          "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx"))})
         for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
             tr = clips[i]["trans"]
             room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
@@ -496,7 +518,10 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "bg": t.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("bg", ""))) else "",
                           "font": t.get("font") if t.get("font") in FONTS else "sans",
                           "anim": t.get("anim") if t.get("anim") in ANIMS else "fade", "stroke": bool(t.get("stroke")),
-                          "cap": bool(t.get("cap"))})
+                          "cap": bool(t.get("cap")),
+                          "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "",
+                          **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
+                          "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop"})
         audio = []
         for a in (body.get("audio") or [])[:100]:
             it = m.get(str(a.get("media")))
@@ -734,6 +759,72 @@ def _voice_opts(v) -> dict:
     return studio_ai.voice_opts(v)
 
 
+def _efx_opts(v) -> list:
+    out = []
+    for e in (v if isinstance(v, list) else [])[:6]:
+        if isinstance(e, dict) and e.get("id") in EFX and e["id"] not in {x["id"] for x in out}:
+            out.append({"id": e["id"], "amt": round(_num(e.get("amt"), 0.05, 1, 0.7), 3)})
+    return out
+
+
+def _px(t: str, sc: float = 1) -> str:
+    """{N} in an effect's CSS -> pixels at this size."""
+    return re.sub(r"\{(-?[\d.]+)\}", lambda m: f"{round(float(m.group(1)) * sc, 2)}px", t)
+
+
+def _efx_filter(e: dict, a: float) -> str:
+    units = {"blur": "px", "hue-rotate": "deg"}
+    f = [f"{fn}({round(base + per * a, 3)}{units.get(fn, '')})" for fn, base, per in e.get("f", [])]
+    if e.get("svg"):
+        f.append(f"url(#{e['svg']})")
+    return " ".join(f)
+
+
+def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]:
+    """Wrappers (opening, closing) around a clip's picture for its effects, plus their GSAP moves."""
+    op, cl = "", ""
+    for n, x in enumerate(c.get("efx") or []):
+        e, a = EFX[x["id"]], x["amt"]
+        f = _efx_filter(e, a)
+        hide = "visibility:hidden;" if n == 0 else ""  # the effect only shows while its clip plays
+        op += f'<div class="fk" id="k{i}_{n}"' + (f' style="{hide}filter:{f}"' if f else (f' style="{hide}"' if hide else "")) + ">"
+        if n == 0:
+            tl.append(f'tl.set("#k{i}_0",{{visibility:"visible"}},{t0});')
+            tl.append(f'tl.set("#k{i}_0",{{visibility:"hidden"}},{round(t0 + d, 4)});')
+        cl = "</div>" + cl
+        lp = e.get("loop")
+        if lp and d >= lp["d"] * 2:
+            to = {k: (v - (1 if k == "s" else 0)) * a + (1 if k == "s" else 0) for k, v in lp["to"].items()}
+            rep_n = int(d / lp["d"]) - 1
+            tl.append(f'tl.fromTo("#k{i}_{n}",{json.dumps(_rest(to))},{{...{json.dumps(_gs(to))},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{",yoyo:true" if lp.get("yoyo", True) else ""}}},{t0});')
+    lay = ""
+    for n, x in enumerate(c.get("efx") or []):
+        e, a = EFX[x["id"]], x["amt"]
+        for j, o in enumerate(e.get("ov", [])):
+            sid = f"q{i}_{n}_{j}"
+            st = f"background:{_px(o['bg'])};opacity:{round(o.get('o', 1) * a, 3)};"
+            if o.get("size"):
+                st += f"background-size:{_px(o['size'])};"
+            if o.get("blend"):
+                st += f"mix-blend-mode:{o['blend']};"
+            if o.get("bf"):
+                st += f"backdrop-filter:{_px(o['bf'])};-webkit-backdrop-filter:{_px(o['bf'])};"
+            if o.get("mask"):
+                st += f"mask-image:{o['mask']};-webkit-mask-image:{o['mask']};"
+            lay += f'<div class="fq" id="{sid}" style="{st}"></div>'
+            lp = o.get("loop")
+            if lp and d >= lp["d"] * 2:
+                rep_n = int(d / lp["d"]) - 1
+                yo = ",yoyo:true" if lp.get("yoyo", True) else ""
+                if "o" in lp:
+                    lo, hi = (round(v * o.get("o", 1) * a, 3) for v in lp["o"])
+                    tl.append(f'tl.fromTo("#{sid}",{{opacity:{lo}}},{{opacity:{hi},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{yo}}},{t0});')
+                if "bgp" in lp:
+                    a0, a1 = (_px(v) for v in lp["bgp"])
+                    tl.append(f'tl.fromTo("#{sid}",{{backgroundPosition:"{a0}"}},{{backgroundPosition:"{a1}",duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{yo}}},{t0});')
+    return op, lay + cl
+
+
 def _lut_opts(v) -> dict:
     from . import studio_ai
     return studio_ai.lut_opts(v)
@@ -752,20 +843,48 @@ def _sound(it: dict) -> Path | None:
     return studio_ai.voice(it["media"], den, vo, lut)
 
 
+def _gs(st: dict) -> dict:
+    """A motion.json state as GSAP properties."""
+    m = {"o": "opacity", "x": "x", "y": "y", "s": "scale", "sx": "scaleX", "sy": "scaleY", "r": "rotation", "rx": "rotationX", "ry": "rotationY", "sk": "skewX"}
+    g = {m[k]: v for k, v in st.items() if k in m}
+    if "b" in st:
+        g["filter"] = f"blur({st['b']}px)"
+    if "clip" in st:
+        t, r, b, l = st["clip"]
+        g["clipPath"] = f"inset({t}% {r}% {b}% {l}%)"
+    if "rx" in st or "ry" in st:
+        g["transformPerspective"] = 600
+    return g
+
+
+def _rest(st: dict) -> dict:
+    """The resting values of the properties a state moves."""
+    base = {"o": 1, "x": 0, "y": 0, "s": 1, "sx": 1, "sy": 1, "r": 0, "rx": 0, "ry": 0, "sk": 0, "b": 0, "clip": [0, 0, 0, 0]}
+    return _gs({k: base[k] for k in st})
+
+
 def _anim_in(sel: str, k: str, at: float, words: int = 0) -> list[str]:
-    if k == "fade":
-        return [f'tl.fromTo({sel},{{opacity:0}},{{opacity:1,duration:0.35,ease:"power2.out"}},{at});']
-    if k == "pop":
-        return [f'tl.fromTo({sel},{{opacity:0,scale:0.55}},{{opacity:1,scale:1,duration:0.35,ease:"back.out(2.2)"}},{at});']
-    if k == "slide":
-        return [f'tl.fromTo({sel},{{opacity:0,y:60}},{{opacity:1,y:0,duration:0.4,ease:"power3.out"}},{at});']
-    if k == "zoom":
-        return [f'tl.fromTo({sel},{{opacity:0,scale:1.6}},{{opacity:1,scale:1,duration:0.4,ease:"power3.out"}},{at});']
-    if k == "bounce":
-        return [f'tl.fromTo({sel},{{opacity:0,y:-120}},{{opacity:1,y:0,duration:0.7,ease:"bounce.out"}},{at});']
-    if k == "blur":
-        return [f'tl.fromTo({sel},{{opacity:0,filter:"blur(14px)"}},{{opacity:1,filter:"blur(0px)",duration:0.45,ease:"power2.out"}},{at});']
-    return []
+    a = MOTION["in"].get(k)
+    if not a:
+        return []
+    return [f'tl.fromTo({sel},{json.dumps(_gs(a["from"]))},{{...{json.dumps(_rest(a["from"]))},duration:{a["d"]},ease:"{a["ease"]}"}},{at});']
+
+
+def _anim_out(sel: str, k: str, end: float) -> list[str]:
+    a = MOTION["out"].get(k)
+    if not a:
+        return []
+    return [f'tl.fromTo({sel},{json.dumps(_rest(a["to"]))},{{...{json.dumps(_gs(a["to"]))},duration:{a["d"]},ease:"{a["ease"]}",immediateRender:false}},{round(max(0, end - a["d"] - 0.02), 3)});']
+
+
+def _anim_loop(sel: str, k: str, start: float, dur: float) -> list[str]:
+    a = MOTION["loop"].get(k)
+    if not a or dur < a["d"] * 2:
+        return []
+    n = int(dur / a["d"]) - 1
+    if a.get("yoyo"):
+        return [f'tl.fromTo({sel},{json.dumps(_rest(a["to"]))},{{...{json.dumps(_gs(a["to"]))},duration:{a["d"]},ease:"{a["ease"]}",repeat:{n},yoyo:true}},{start});']
+    return [f'tl.fromTo({sel},{json.dumps(_rest(a["to"]))},{{...{json.dumps(_gs(a["to"]))},duration:{a["d"]},ease:"{a["ease"]}",repeat:{n}}},{start});']
 
 
 # adjustment layer settings: key -> (min, max, neutral). Drawn with a CSS backdrop-filter, the same in the preview and the export.
@@ -880,8 +999,9 @@ def composition(pr: dict, folder: Path) -> Path:
             tl.append(f'tl.fromTo("#x{i}",{json.dumps(tfv(prev))},{{...{json.dumps(tfv(t))},duration:{round(t - prev, 4)},ease:"none"}},{round(t0 + prev, 4)});')
             prev = t
         blend = f';mix-blend-mode:{tf["blend"]}' if tf["blend"] != "normal" else ""
-        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}{blend}"><div class="mo" id="m{i}"><div class="tf" id="x{i}" style="{tf_css}">'
-                   f'{"".join(inner)}</div></div></div>')
+        fo, fc = _efx_html(i, c, t0, d, tl)
+        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}{blend}"><div class="mo" id="m{i}">{fo}<div class="tf" id="x{i}" style="{tf_css}">'
+                   f'{"".join(inner)}</div>{fc}</div></div>')
         # slow camera move over the whole clip
         mo = c.get("motion", "none")
         if mo == "zoom-in":
@@ -953,28 +1073,43 @@ def composition(pr: dict, folder: Path) -> Path:
         k = x["anim"]
         if k == "words":  # each word appears in turn
             parts = []
+            pad = ' style="padding:0 0.12em"' if x.get("hbg") else ""
             for li, line in enumerate(x["text"].split("\n")):
                 if li:
                     parts.append("<br>")
                 for word in line.split(" "):
                     if word:
-                        parts.append(f'<span class="wd" id="t{i}w{sum(p.startswith("<span") for p in parts)}">{html.escape(word)}</span> ')
+                        parts.append(f'<span class="wd" id="t{i}w{sum(p.startswith("<span") for p in parts)}"{pad}>{html.escape(word)}</span> ')
             body = "".join(parts)
         else:
             body = "<br>".join(html.escape(line) for line in x["text"].split("\n"))
         els.append(f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" '
                    f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{200 + i}">'
-                   f'<div id="t{i}i" class="ti" style="{sty}">{body}</div></div>')
+                   f'<div id="t{i}i" class="ti" style="{sty}"><div id="t{i}l">{body}</div></div></div>')
         s0, e = x["start"], x["start"] + x["dur"]
         if k == "words":
             n = sum(1 for line in x["text"].split("\n") for wd in line.split(" ") if wd)
             gap = min(0.35, max(0.08, (x["dur"] - 0.3) / max(n, 1)))
+            wd, we, wf = WORD_MOVES.get(x.get("wm") or "pop", WORD_MOVES["pop"])
             for j in range(n):
-                tl.append(f'tl.fromTo("#t{i}w{j}",{{opacity:0,scale:0.6}},{{opacity:1,scale:1,duration:0.2,ease:"back.out(2)"}},{round(s0 + j * gap, 3)});')
+                at = round(s0 + j * gap, 3)
+                if wd:
+                    tl.append(f'tl.fromTo("#t{i}w{j}",{json.dumps(_gs(wf))},{{...{json.dumps(_rest(wf))},duration:{wd},ease:"{we}"}},{at});')
+                if x.get("hl") or x.get("hbg"):
+                    on = {"color": x.get("hl") or x["color"], **({"backgroundColor": x["hbg"]} if x.get("hbg") else {})}
+                    off = {"color": x.get("said") or x["color"], **({"backgroundColor": "rgba(0,0,0,0)"} if x.get("hbg") else {})}
+                    tl.append(f'tl.set("#t{i}w{j}",{json.dumps(on)},{at});')
+                    tl.append(f'tl.set("#t{i}w{j}",{json.dumps(off)},{round(at + gap, 3)});')
+                elif x.get("said"):
+                    tl.append(f'tl.set("#t{i}w{j}",{json.dumps({"color": x["said"]})},{round(at + gap, 3)});')
         else:
             tl += _anim_in(f'"#t{i}i"', k, s0)
-        if k != "none" and x["dur"] > 0.8:
-            tl.append(f'tl.to("#t{i}i",{{opacity:0,duration:0.2,ease:"power1.in"}},{round(e - 0.22, 3)});')
+        out = x.get("out") or ("fade" if k != "none" else "none")
+        if out != "none" and x["dur"] > 0.8:
+            tl += _anim_out(f'"#t{i}i"', out, e)
+        if x.get("loop") and x["loop"] != "none":
+            a_in = MOTION["in"].get(k, {"d": 0})["d"] if k != "words" else 0
+            tl += _anim_loop(f'"#t{i}l"', x["loop"], round(s0 + a_in, 3), x["dur"] - a_in)
 
     page = f"""<!doctype html>
 <html lang="en">
@@ -987,7 +1122,8 @@ def composition(pr: dict, folder: Path) -> Path:
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg"]}; }}
 #root {{ position: relative; width: 100%; height: 100%; overflow: hidden; background: {pr["bg"]}; }}
-.wr, .mo, .tf {{ position: absolute; inset: 0; }}{" .wr { visibility: hidden; }" if trk["V"]["hide"] else ""}
+.wr, .mo, .tf, .fk, .fq {{ position: absolute; inset: 0; }}
+.fq {{ pointer-events: none; }}{" .wr { visibility: hidden; }" if trk["V"]["hide"] else ""}
 .mo {{ transform-origin: 50% 40%; }}
 .media {{ position: absolute; inset: 0; width: 100%; height: 100%; }}
 .ov {{ position: absolute; transform: translate(-50%, -50%); }}
@@ -996,10 +1132,11 @@ html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg
 .flashi {{ position: absolute; inset: 0; background: #fff; opacity: 0; }}
 .txt {{ position: absolute; transform: translate(-50%, -50%); width: max-content; max-width: {round(w * 0.9)}px; text-align: center; }}
 .ti {{ display: inline-block; font-weight: 800; line-height: 1.15; white-space: pre-wrap; }}
-.wd {{ display: inline-block; }}
+.wd {{ display: inline-block; border-radius: 0.18em; }}
 </style>
 </head>
 <body>
+{('<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' + EFX_SVG + '</defs></svg>') if any(c.get("efx") for c in pr["clips"]) else ""}
 <div id="root" data-composition-id="main" data-start="0" data-duration="{total}" data-width="{w}" data-height="{h}" data-fps="{pr.get("fps", 30)}" data-layout-allow-overflow data-layout-allow-overlap>
 {chr(10).join(els)}
 </div>

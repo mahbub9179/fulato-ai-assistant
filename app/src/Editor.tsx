@@ -8,6 +8,8 @@ import {
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
+import MOTION_DATA from '../../assistant/motion.json'
+import EFX_DATA from '../../assistant/effects.json'
 import { Scan, Working } from './Working'
 import { ColorPanel, type CTab } from './ColorPanel'
 import { COLOR_PRESETS, FILTERS, Grader, gradeThumb, isGraded, withFilter, type Grade } from './grade'
@@ -18,7 +20,7 @@ type Look = Grade
 type Trans = { kind: string; dur: number }
 type Clip = {
   id: string; media: string; in: number; out: number; speed: number; volume: number; fit: 'cover' | 'contain'
-  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut
+  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut; efx?: Efx[]
   tf?: TF; kf?: KF; orig?: string; off?: boolean; fadeIn?: number; fadeOut?: number
   ramp?: { name: string; in: number; out: number } | null
 }
@@ -35,7 +37,9 @@ type Ovl = {
 }
 type Txt = {
   id: string; text: string; start: number; dur: number; x: number; y: number; size: number; color: string; bg: string
-  font: string; anim: string; stroke: boolean; cap?: boolean
+  font: string; anim: string; stroke: boolean; cap?: boolean; out?: string; loop?: string
+  /** word by word: spoken-word colour, its box, colour once said, how each word comes in */
+  hl?: string; hbg?: string; said?: string; wm?: string
 }
 type Aud = { id: string; media: string; start: number; in: number; out: number; volume: number; denoise?: boolean; voice?: Voice; fadeIn?: number; fadeOut?: number }
 /** Sound processing made on this PC (studio_ai.voice): the same copy plays in the preview and goes into the export. */
@@ -54,7 +58,8 @@ const ADJ_PRESETS: [string, Partial<Adj>][] = [['Neutral', {}], ['Fade', { c: 0.
   ['Cool', { h: -12, s: 0.9, b: 1.03 }], ['B&W', { g: 1, c: 1.15 }], ['Dark', { b: 0.75, c: 1.15 }], ['Dream', { bl: 3, b: 1.12, s: 1.1 }], ['Night', { b: 0.85, h: 200, s: 0.6 }]]
 const TF0: TF = { s: 1, x: 0, y: 0, r: 0, fh: false, fv: false, op: 1, blend: 'normal', crop: { l: 0, t: 0, r: 0, b: 0 }, mask: 'rect', key: '', keyStrength: 0.15, auto: false }
 const tfOf = (c?: Clip | null): TF => ({ ...TF0, ...(c?.tf || {}), crop: { ...TF0.crop, ...(c?.tf?.crop || {}) } })
-const BLEND_MODES: [string, string][] = [['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay']]
+const BLEND_MODES: [string, string][] = [['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay'], ['plus-lighter', 'Add'], ['lighten', 'Lighten'], ['darken', 'Darken'],
+  ['soft-light', 'Soft light'], ['hard-light', 'Hard light'], ['color-dodge', 'Dodge'], ['color-burn', 'Burn'], ['difference', 'Difference'], ['exclusion', 'Exclusion'], ['luminosity', 'Luminosity']]
 /** Value of a keyframed property at time t (straight lines between keyframes), or d when it has none. */
 function kfAt(pts: [number, number][] | undefined, t: number, d: number) {
   if (!pts || !pts.length) return d
@@ -122,7 +127,6 @@ const FONT_CSS: Record<string, string> = {
   sans: "'Segoe UI', 'Nirmala UI', Arial, sans-serif", bold: "'Arial Black', 'Segoe UI', 'Nirmala UI', sans-serif",
   serif: "Georgia, 'Times New Roman', 'Nirmala UI', serif", mono: "Consolas, 'Courier New', monospace", bangla: "'Nirmala UI', Vrinda, sans-serif",
 }
-const ANIMS = ['none', 'fade', 'pop', 'slide', 'zoom', 'bounce', 'blur', 'words']
 const PRESETS: [string, string][] = [
   ['', 'None'], ['warm-daylight', 'Warm'], ['clean-studio', 'Clean'], ['skin-soft', 'Soft skin'], ['food-pop', 'Food pop'],
   ['night-lift', 'Night'], ['muted-editorial', 'Muted'], ['vintage-wash', 'Vintage'], ['mono-clean', 'B&W'], ['mono-fade', 'B&W fade'],
@@ -146,8 +150,9 @@ const FX: [string, string, string, number][] = [['details', 'vignette', 'Vignett
 const MOTIONS: [string, string][] = [['none', 'None'], ['zoom-in', 'Zoom in'], ['zoom-out', 'Zoom out'], ['pan-left', 'Pan left'], ['pan-right', 'Pan right']]
 const TRANS: [string, string][] = [['none', 'Cut'], ['fade', 'Crossfade'], ['black', 'Dip to black'], ['white', 'Flash'], ['slide-left', 'Slide left'], ['slide-up', 'Slide up'], ['zoom', 'Zoom in'], ['wipe', 'Wipe left'],
   ['slide-right', 'Slide right'], ['slide-down', 'Slide down'], ['wipe-right', 'Wipe right'], ['wipe-up', 'Wipe up'], ['wipe-down', 'Wipe down'], ['split-v', 'Open doors'], ['split-h', 'Open blinds'],
-  ['iris', 'Iris'], ['diagonal', 'Diagonal'], ['zoom-out', 'Zoom out'], ['spin', 'Spin'], ['blur', 'Blur'], ['drop', 'Drop'], ['pop', 'Pop'], ['whip-left', 'Whip left'], ['whip-right', 'Whip right']]
-const OVERLAP = ['fade', 'slide-left', 'slide-up', 'zoom', 'wipe', 'slide-right', 'slide-down', 'wipe-right', 'wipe-up', 'wipe-down', 'split-v', 'split-h', 'iris', 'diagonal', 'zoom-out', 'spin', 'blur', 'drop', 'pop', 'whip-left', 'whip-right']
+  ['iris', 'Iris'], ['diagonal', 'Diagonal'], ['zoom-out', 'Zoom out'], ['spin', 'Spin'], ['blur', 'Blur'], ['drop', 'Drop'], ['pop', 'Pop'], ['whip-left', 'Whip left'], ['whip-right', 'Whip right'],
+  ['box', 'Box'], ['corner', 'Corner reveal'], ['diamond', 'Diamond'], ['flip', 'Flip'], ['turn', 'Turn'], ['zoom-blur', 'Zoom blur'], ['glitch', 'Glitch'], ['swirl', 'Swirl'], ['stretch', 'Stretch'], ['tilt', 'Tilt in'], ['bounce', 'Bounce']]
+const OVERLAP = ['fade', 'slide-left', 'slide-up', 'zoom', 'wipe', 'slide-right', 'slide-down', 'wipe-right', 'wipe-up', 'wipe-down', 'split-v', 'split-h', 'iris', 'diagonal', 'zoom-out', 'spin', 'blur', 'drop', 'pop', 'whip-left', 'whip-right', 'box', 'corner', 'diamond', 'flip', 'turn', 'zoom-blur', 'glitch', 'swirl', 'stretch', 'tilt', 'bounce']
 const backOut = (k: number) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2) }
 const bounceOut = (k: number) => { const n = 7.5625, d = 2.75; return k < 1 / d ? n * k * k : k < 2 / d ? n * (k -= 1.5 / d) * k + 0.75 : k < 2.5 / d ? n * (k -= 2.25 / d) * k + 0.9375 : n * (k -= 2.625 / d) * k + 0.984375 }
 /** Preview of the extra transitions; the export has the same tweens in studio.TRANS_TWEENS. k = 0..1 through the transition. */
@@ -162,6 +167,17 @@ const TRANS_FX: Record<string, (k: number) => React.CSSProperties> = {
   blur: (k) => ({ opacity: ease3(k), filter: `blur(${24 * (1 - ease3(k))}px)` }), drop: (k) => ({ transform: `translateY(${-(1 - bounceOut(k)) * 100}%)` }),
   pop: (k) => ({ opacity: Math.min(1, ease3(k)), transform: `scale(${0.3 + 0.7 * backOut(k)})` }),
   'whip-left': (k) => { const e = 1 - Math.pow(1 - k, 5); return { transform: `translateX(${(1 - e) * 100}%)`, filter: `blur(${16 * (1 - e)}px)` } },
+  'box': (k) => { const e = easeOf('power2.inOut')(k); return ({ clipPath: `inset(${(1 - e) * 50}% ${(1 - e) * 50}% ${(1 - e) * 50}% ${(1 - e) * 50}%)` }) },
+  'corner': (k) => { const e = easeOf('power2.inOut')(k); return ({ clipPath: `circle(${e * 150}% at 0% 0%)` }) },
+  'diamond': (k) => { const e = easeOf('power2.inOut')(k); return ({ clipPath: `polygon(50% ${50 - e * 100}%, ${50 + e * 100}% 50%, 50% ${50 + e * 100}%, ${50 - e * 100}% 50%)` }) },
+  'flip': (k) => { const e = easeOf('power3.out')(k); return ({ transform: `perspective(900px) rotateY(${-90 * (1 - e)}deg)`, opacity: e }) },
+  'turn': (k) => { const e = easeOf('power3.out')(k); return ({ transform: `perspective(900px) translateX(${60 * (1 - e)}%) rotateY(${-70 * (1 - e)}deg)`, opacity: e }) },
+  'zoom-blur': (k) => { const e = easeOf('expo.out')(k); return ({ transform: `scale(${1.6 - 0.6 * e})`, opacity: e, filter: `blur(${22 * (1 - e)}px)` }) },
+  'glitch': (k) => { const e = easeOf('steps(6)')(k); return ({ transform: `translateX(${-12 * (1 - e)}%) skewX(${25 * (1 - e)}deg)`, opacity: e }) },
+  'swirl': (k) => { const e = easeOf('power3.out')(k); return ({ transform: `rotate(${-200 * (1 - e)}deg) scale(${0.1 + 0.9 * e})`, opacity: e }) },
+  'stretch': (k) => { const e = easeOf('expo.out')(k); return ({ transform: `scaleX(${0.02 + 0.98 * e})` }) },
+  'tilt': (k) => { const e = easeOf('power3.out')(k); return ({ transform: `translateY(${100 * (1 - e)}%) rotate(${12 * (1 - e)}deg)` }) },
+  'bounce': (k) => { const e = easeOf('elastic.out(1,0.5)')(k); return ({ transform: `translateY(${-100 * (1 - e)}%)` }) },
   'whip-right': (k) => { const e = 1 - Math.pow(1 - k, 5); return { transform: `translateX(${-(1 - e) * 100}%)`, filter: `blur(${16 * (1 - e)}px)` } },
 }
 function lookCss(l: Look | undefined, sc = 1, fxOnly = false) {
@@ -362,24 +378,129 @@ function followClips(before: Project, next: Project): Project {
   }
 }
 
-/** The same in/out animation the export uses (GSAP there, plain styles here). */
-function animStyle(kind: string, local: number, dur: number): React.CSSProperties {
-  if (kind === 'none') return {}
-  const k = Math.min(1, local / (kind === 'fade' ? 0.35 : 0.4))
-  const outK = dur > 0.8 ? Math.min(1, Math.max(0, (dur - local) / 0.22)) : 1
-  const e = 1 - Math.pow(1 - k, 3)
-  const o = Math.min(e, outK)
-  if (kind === 'pop') { const b = k < 1 ? 0.55 + 0.45 * (1 + 2.2 * Math.pow(k - 1, 3) + 3.2 * Math.pow(k - 1, 2)) : 1; return { opacity: o, transform: `scale(${b})` } }
-  if (kind === 'slide') return { opacity: o, transform: `translateY(${(1 - e) * 60}px)` }
-  if (kind === 'zoom') return { opacity: o, transform: `scale(${1.6 - 0.6 * e})` }
-  if (kind === 'bounce') {
-    let b = Math.min(1, local / 0.7); const n = 7.5625, d1 = 2.75
-    const y = b < 1 / d1 ? n * b * b : b < 2 / d1 ? n * (b -= 1.5 / d1) * b + 0.75 : b < 2.5 / d1 ? n * (b -= 2.25 / d1) * b + 0.9375 : n * (b -= 2.625 / d1) * b + 0.984375
-    return { opacity: Math.min(Math.min(1, local / 0.2), outK), transform: `translateY(${(y - 1) * 120}px)` }
-  }
-  if (kind === 'blur') { const k2 = Math.min(1, local / 0.45); return { opacity: Math.min(k2, outK), filter: `blur(${(1 - k2) * 14}px)` } }
-  return { opacity: o }
+// ── text motion: in / out / loop from assistant/motion.json (the export runs the same values through GSAP) ──
+type MState = { o?: number; x?: number; y?: number; s?: number; sx?: number; sy?: number; r?: number; rx?: number; ry?: number; sk?: number; b?: number; clip?: number[] }
+type MDef = { name: string; d: number; ease: string; from?: MState; to?: MState; yoyo?: boolean }
+const MOTION = MOTION_DATA as unknown as { in: Record<string, MDef>; out: Record<string, MDef>; loop: Record<string, MDef> }
+const IN_KEYS = Object.keys(MOTION.in), OUT_KEYS = Object.keys(MOTION.out), LOOP_KEYS = Object.keys(MOTION.loop)
+const easeCache: Record<string, (t: number) => number> = {}
+/** GSAP's eases by name (power1-4, sine, expo, back, elastic, bounce; in / out / inOut). */
+function easeOf(n: string): (t: number) => number {
+  if (easeCache[n]) return easeCache[n]
+  const [base, rest = 'out'] = n.split('.'), dir = rest.replace(/\(.*$/, ''), args = (n.match(/\(([^)]*)\)/)?.[1] || '').split(',').map(Number)
+  const outOf = (fin: (t: number) => number) => (t: number) => 1 - fin(1 - t)
+  let fin: (t: number) => number
+  if (base === 'none') return (easeCache[n] = (t) => t)
+  if (base.startsWith('steps')) { const k = args[0] || 1; return (easeCache[n] = (t) => (t >= 1 ? 1 : Math.floor(t * k) / k)) }
+  if (/^power\d$/.test(base)) { const k = +base.slice(5) + 1; fin = (t) => Math.pow(t, k) }
+  else if (base === 'sine') fin = (t) => 1 - Math.cos((t * Math.PI) / 2)
+  else if (base === 'expo') fin = (t) => (t <= 0 ? 0 : Math.pow(2, 10 * t - 10))
+  else if (base === 'back') { const c = args[0] || 1.70158; fin = (t) => (c + 1) * t * t * t - c * t * t }
+  else if (base === 'elastic') {
+    const a = Math.max(1, args[0] || 1), p = args[1] || 0.3, sh = (p / (2 * Math.PI)) * Math.asin(1 / a)
+    fin = outOf((t) => (t <= 0 ? 0 : t >= 1 ? 1 : a * Math.pow(2, -10 * t) * Math.sin(((t - sh) * 2 * Math.PI) / p) + 1))
+  } else if (base === 'bounce') fin = outOf(bounceOut)
+  else fin = (t) => t
+  const f = dir === 'in' ? fin : dir === 'inOut' ? (t: number) => (t < 0.5 ? fin(2 * t) / 2 : 1 - fin(2 - 2 * t) / 2) : outOf(fin)
+  return (easeCache[n] = f)
 }
+const REST: Required<MState> = { o: 1, x: 0, y: 0, s: 1, sx: 1, sy: 1, r: 0, rx: 0, ry: 0, sk: 0, b: 0, clip: [0, 0, 0, 0] }
+const MULT = new Set(['o', 's', 'sx', 'sy'])
+/** Move `cur` toward state `st` by k (0 = rest, 1 = st). */
+function push(cur: Required<MState>, st: MState | undefined, k: number) {
+  for (const [key, v] of Object.entries(st || {})) {
+    if (key === 'clip') { cur.clip = cur.clip.map((c, i) => Math.max(c, (v as number[])[i] * k)); continue }
+    const r = (REST as any)[key] as number, val = r + ((v as number) - r) * k
+    if (MULT.has(key)) (cur as any)[key] *= val; else (cur as any)[key] += val - r
+  }
+}
+function stateCss(c: Required<MState>, sc: number): React.CSSProperties {
+  const tr = `${c.rx || c.ry ? 'perspective(600px) ' : ''}translate(${c.x * sc}px,${c.y * sc}px) rotate(${c.r}deg)${c.ry ? ` rotateY(${c.ry}deg)` : ''}${c.rx ? ` rotateX(${c.rx}deg)` : ''}${c.sk ? ` skewX(${c.sk}deg)` : ''} scale(${c.s * c.sx},${c.s * c.sy})`
+  return { opacity: Math.max(0, Math.min(1, c.o)), transform: tr, filter: c.b > 0.05 ? `blur(${c.b * sc}px)` : undefined, clipPath: c.clip.some(Boolean) ? `inset(${c.clip.map((v) => `${v}%`).join(' ')})` : undefined }
+}
+/** In and out on the outer box, loop on the inner one: the same split as the export (#t{i}i / #t{i}l). */
+function motionStyle(m: { anim: string; out?: string; loop?: string }, local: number, dur: number, sc = 1): { outer: React.CSSProperties; inner: React.CSSProperties } {
+  const outer = { ...REST, clip: [0, 0, 0, 0] }, inner = { ...REST, clip: [0, 0, 0, 0] }
+  const a = MOTION.in[m.anim]
+  if (a) push(outer, a.from, 1 - easeOf(a.ease)(Math.min(1, Math.max(0, local / a.d))))
+  const ok = m.out || (m.anim !== 'none' ? 'fade' : 'none'), o = MOTION.out[ok]
+  if (o && dur > 0.8) push(outer, o.to, easeOf(o.ease)(Math.min(1, Math.max(0, (local - (dur - o.d - 0.02)) / o.d))))
+  const l = m.loop ? MOTION.loop[m.loop] : undefined, s0 = a && m.anim !== 'words' ? a.d : 0
+  if (l && dur - s0 >= l.d * 2 && local > s0) {
+    const n = Math.floor((dur - s0) / l.d), u = Math.min((local - s0) / l.d, n), it = Math.min(Math.floor(u), n - 1), fr = u - it
+    const e = easeOf(l.ease)
+    push(inner, l.to, l.yoyo && it % 2 === 1 ? e(1 - fr) : e(fr))
+  }
+  return { outer: stateCss(outer, sc), inner: l ? stateCss(inner, sc) : {} }
+}
+// ── picture effects from assistant/effects.json (the export draws the same: studio._efx_html) ──
+type Efx = { id: string; amt: number }
+type EfxOv = { bg: string; o?: number; size?: string; blend?: string; bf?: string; mask?: string; loop?: { o?: number[]; bgp?: string[]; d: number; ease: string; yoyo?: boolean } }
+type EfxDef = { name: string; cat: string; f?: [string, number, number][]; svg?: string; ov?: EfxOv[]; loop?: MDef }
+const EFX_ALL = EFX_DATA as unknown as Record<string, any>
+const EFX: Record<string, EfxDef> = Object.fromEntries(Object.entries(EFX_ALL).filter(([k]) => !k.startsWith('_')))
+const EFX_CATS: [string, string][] = [['glitch', 'Glitch'], ['light', 'Light'], ['retro', 'Retro'], ['art', 'Art'], ['weather', 'Weather'], ['color', 'Colour']]
+const pxs = (t: string, sc: number) => t.replace(/\{(-?[\d.]+)\}/g, (_, n) => `${+(+n * sc).toFixed(2)}px`)
+let fxSvgDone = false
+function ensureFxSvg() {
+  if (fxSvgDone || typeof document === 'undefined') return
+  fxSvgDone = true
+  const d = document.createElement('div'); d.setAttribute('aria-hidden', 'true'); d.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden'
+  d.innerHTML = `<svg width="0" height="0"><defs>${EFX_ALL._svg}</defs></svg>`; document.body.appendChild(d)
+}
+/** Where a repeating move is at `local` seconds: the same as GSAP repeat / yoyo in the export. */
+function loopK(d: number, ease: string, yoyo: boolean, local: number, dur: number) {
+  if (dur < d * 2 || local < 0) return 0
+  const n = Math.floor(dur / d), u = Math.min(local / d, n), it = Math.min(Math.floor(u), n - 1), fr = u - it, e = easeOf(ease)
+  return yoyo && it % 2 === 1 ? e(1 - fr) : e(fr)
+}
+const lerpNums = (a: string, b: string, k: number) => { const A = a.match(/-?[\d.]+/g) || [], B = b.match(/-?[\d.]+/g) || []; let i = 0; return a.replace(/-?[\d.]+/g, () => { const v = +A[i] + ((+B[i] || 0) - +A[i]) * k; i++; return String(+v.toFixed(2)) }) }
+function efxFilter(e: EfxDef, a: number) {
+  const f = (e.f || []).map(([fn, base, per]) => `${fn}(${+(base + per * a).toFixed(3)}${fn === 'blur' ? 'px' : fn === 'hue-rotate' ? 'deg' : ''})`)
+  if (e.svg) f.push(`url(#${e.svg})`)
+  return f.join(' ') || undefined
+}
+/** A clip's effects around its picture: one box per effect (filter + move), layers on top inside. */
+function EfxLayers({ efx, local, dur, sc, children }: { efx?: Efx[]; local: number; dur: number; sc: number; children: React.ReactNode }) {
+  if (!efx?.length) return <>{children}</>
+  ensureFxSvg()
+  const ovs = efx.flatMap((x) => {
+    const e = EFX[x.id]; if (!e) return []
+    return (e.ov || []).map((o, j) => {
+      const lp = o.loop, k = lp ? loopK(lp.d, lp.ease, lp.yoyo !== false, local, dur) : 0
+      const base = (o.o ?? 1) * x.amt
+      const st: React.CSSProperties = { background: pxs(o.bg, sc), opacity: lp?.o ? base * (lp.o[0] + (lp.o[1] - lp.o[0]) * k) : base, backgroundSize: o.size ? pxs(o.size, sc) : undefined,
+        mixBlendMode: (o.blend as any) || undefined, backdropFilter: o.bf ? pxs(o.bf, sc) : undefined, WebkitBackdropFilter: o.bf ? pxs(o.bf, sc) : undefined,
+        maskImage: o.mask, WebkitMaskImage: o.mask }
+      if (lp?.bgp) st.backgroundPosition = lerpNums(pxs(lp.bgp[0], sc), pxs(lp.bgp[1], sc), k)
+      return <div key={`${x.id}-${j}`} aria-hidden className="absolute inset-0 pointer-events-none" style={st} />
+    })
+  })
+  let node: React.ReactNode = <>{children}{ovs}</>
+  for (const x of [...efx].reverse()) {
+    const e = EFX[x.id]; if (!e) continue
+    let transform: string | undefined
+    if (e.loop?.to) {
+      const cur = { ...REST, clip: [0, 0, 0, 0] }, to: MState = {}
+      for (const [k, v] of Object.entries(e.loop.to)) (to as any)[k] = k === 's' ? 1 + ((v as number) - 1) * x.amt : (v as number) * x.amt
+      push(cur, to, loopK(e.loop.d, e.loop.ease, e.loop.yoyo !== false, local, dur)); transform = stateCss(cur, sc).transform as string
+    }
+    node = <div className="absolute inset-0" style={{ filter: efxFilter(e, x.amt), transform }}>{node}</div>
+  }
+  return <>{node}</>
+}
+function FxArt({ mid, id }: { mid?: string; id: string }) {
+  const src = usePicSrc()(mid)
+  return <span className="nle-pic">{src ? <EfxLayers efx={[{ id, amt: 0.85 }]} local={0.3} dur={30} sc={0.3}><img src={src} alt="" loading="lazy" /></EfxLayers> : <i className="nle-pic-ph" />}</span>
+}
+
+/** How each word comes in when captions go word by word (the export: studio.WORD_MOVES). */
+const WORD_MOVES: Record<string, { d: number; ease: string; from: MState }> = {
+  none: { d: 0, ease: 'none', from: {} }, pop: { d: 0.2, ease: 'back.out(2)', from: { o: 0, s: 0.6 } }, bounce: { d: 0.35, ease: 'bounce.out', from: { o: 0, y: -40 } },
+  rise: { d: 0.25, ease: 'power3.out', from: { o: 0, y: 30 } }, fade: { d: 0.2, ease: 'power1.out', from: { o: 0 } }, slam: { d: 0.2, ease: 'power4.out', from: { o: 0, s: 2.2 } },
+}
+/** In and out of a picture or sticker on top (the export uses the same values). */
+function animStyle(kind: string, local: number, dur: number, sc = 1): React.CSSProperties { return motionStyle({ anim: kind }, local, dur, sc).outer }
 
 // ── editor ───────────────────────────────────────────────────────────────────
 export default function Editor({ pid, onClose, startTab = 'media' }: { pid: string; onClose: () => void; startTab?: LTab }) {
@@ -1059,13 +1180,27 @@ function ExportMenu({ onPick, t, cover, setCover }: { onPick: (q: string) => voi
 
 // ── smart tools & templates ──────────────────────────────────────────────────
 type AiState = { tool?: string; status?: string; step?: string; result?: any; error?: string } | null
-type CapStyle = 'clean' | 'yellow' | 'words' | 'boxed'
-const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = [
+type CapStyle = string
+const CAP0: Partial<Txt> = { hl: '', hbg: '', said: '', wm: 'pop', out: '', loop: '' }
+const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
   ['clean', 'Clean', { color: '#ffffff', bg: '', font: 'bold', stroke: true, anim: 'pop', size: 64 }],
-  ['yellow', 'Highlight', { color: '#facc15', bg: '', font: 'bold', stroke: true, anim: 'words', size: 76 }],
+  ['yellow', 'Highlight', { color: '#ffffff', hl: '#facc15', bg: '', font: 'bold', stroke: true, anim: 'words', size: 76 }],
   ['words', 'Word by word', { color: '#ffffff', bg: '', font: 'bold', stroke: true, anim: 'words', size: 72 }],
   ['boxed', 'Boxed', { color: '#ffffff', bg: '#000000', font: 'sans', stroke: false, anim: 'fade', size: 56 }],
-]
+  ['karaoke', 'Karaoke', { color: '#ffffff', hl: '#22d3ee', wm: 'none', bg: '', font: 'bold', stroke: true, anim: 'words', size: 70 }],
+  ['dim', 'Spotlight', { color: '#9ca3af', hl: '#ffffff', said: '#ffffff', wm: 'none', bg: '', font: 'bold', stroke: true, anim: 'words', size: 70 }],
+  ['red-box', 'Red box', { color: '#ffffff', hl: '#ffffff', hbg: '#ef4444', wm: 'none', bg: '', font: 'bold', stroke: true, anim: 'words', size: 68 }],
+  ['purple-box', 'Purple box', { color: '#ffffff', hl: '#ffffff', hbg: '#7c3aed', wm: 'rise', bg: '', font: 'bold', stroke: true, anim: 'words', size: 68 }],
+  ['green-pop', 'Green pop', { color: '#ffffff', hl: '#4ade80', wm: 'pop', bg: '', font: 'bold', stroke: true, anim: 'words', size: 78 }],
+  ['slam', 'Slam', { color: '#ffffff', hl: '#f97316', wm: 'slam', bg: '', font: 'bold', stroke: true, anim: 'words', size: 84 }],
+  ['bounce', 'Bounce', { color: '#fde047', wm: 'bounce', bg: '', font: 'bold', stroke: true, anim: 'words', size: 76 }],
+  ['rise', 'Rise', { color: '#ffffff', wm: 'rise', bg: '', font: 'serif', stroke: true, anim: 'words', size: 66 }],
+  ['neon', 'Neon', { color: '#f0abfc', hl: '#ffffff', wm: 'fade', bg: '', font: 'bold', stroke: true, anim: 'words', size: 72, loop: 'flicker' }],
+  ['yellow-box', 'Yellow box', { color: '#111111', bg: '#facc15', font: 'bold', stroke: false, anim: 'pop', size: 60 }],
+  ['subtle', 'Subtle', { color: '#ffffff', bg: '#000000', font: 'sans', stroke: false, anim: 'fade', size: 46 }],
+  ['float', 'Floating', { color: '#ffffff', bg: '', font: 'bold', stroke: true, anim: 'rise', size: 66, loop: 'float' }],
+  ['typer', 'One by one', { color: '#ffffff', wm: 'fade', bg: '', font: 'mono', stroke: true, anim: 'words', size: 60 }],
+] as [CapStyle, string, Partial<Txt>][]).map(([k, l, v]) => [k, l, { ...CAP0, ...v }])
 const capStyle = (s: CapStyle) => CAP_STYLES.find(([k]) => k === s)![2]
 type Tpl = { name: string; note: string; look: Look; motion: 'none' | 'zoom' | 'pan' | 'slow'; trans: Trans; cap: CapStyle; mine?: boolean }
 const TEMPLATES: Tpl[] = [
@@ -1150,8 +1285,9 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part }: {
       {part !== 'ai' && <Tool icon={<Captions size={16} />} title="Auto captions" note="Listens to the speech and writes timed captions in any language." busy={now('captions')}>
         <div className="flex gap-1">{[['auto', 'Detect language'], ['en', 'English']].map(([k, l]) => <button key={k} className={`${pill(lang === k)} flex-1`} onClick={() => setLang(k)}>{l}</button>)}</div>
         <div className="grid grid-cols-2 gap-1">{CAP_STYLES.map(([k, l, s]) => (
-          <button key={k} onClick={() => setStyle(k)} className={`h-9 rounded-md text-[11px] font-bold ring-1 transition ${style === k ? 'ring-cyan-400 bg-cyan-400/10' : 'ring-[color:rgba(255,255,255,0.1)] bg-black/30 hover:ring-[color:rgba(255,255,255,0.25)]'}`}
-            style={{ color: s.color, fontFamily: FONT_CSS[s.font!] }}><span style={s.bg ? { background: s.bg, padding: '1px 5px', borderRadius: 3 } : { textShadow: '0 1px 3px #000' }}>{l}</span></button>))}</div>
+          <button key={k} onClick={() => setStyle(k)} className={`h-9 rounded-md text-[11px] font-bold ring-1 transition ${style === k ? 'ring-cyan-400 bg-cyan-400/10' : 'ring-[color:rgba(255,255,255,0.1)] hover:ring-[color:rgba(255,255,255,0.25)]'}`}
+            style={{ color: s.color, fontFamily: FONT_CSS[s.font!], background: '#2a2a30' }}><span style={s.bg ? { background: s.bg, padding: '1px 5px', borderRadius: 3 } : { textShadow: '0 1px 3px #000' }}>
+              {s.hl || s.hbg ? <><span style={{ color: s.hl || s.color, background: s.hbg || undefined, padding: s.hbg ? '0 3px' : undefined, borderRadius: 3 }}>{l.split(' ')[0]}</span>{l.includes(' ') ? ' ' + l.split(' ').slice(1).join(' ') : ''}</> : l}</span></button>))}</div>
         <div className="flex items-center gap-1 text-[11px] text-[var(--nle-t2)]">
           Words<div className="flex gap-0.5 ml-1">{[1, 2, 3, 4].map((k) => <button key={k} className={`${pill(n === k)} w-7`} onClick={() => setN(k)}>{k}</button>)}</div>
           <div className="flex-1" />{[['Low', 0.78], ['Mid', 0.6]].map(([l, y]) => <button key={l} className={pill(pos === y)} onClick={() => setPos(y as number)}>{l}</button>)}
@@ -1370,7 +1506,7 @@ const FILTER_CAT: Record<string, string[]> = {
 const TRANS_CAT: Record<string, string[]> = {
   none: ['basic'], fade: ['basic'], black: ['basic', 'light'], white: ['light'], blur: ['light', 'camera'], 'slide-left': ['slide'], 'slide-up': ['slide'], 'slide-right': ['slide'], 'slide-down': ['slide'],
   'whip-left': ['slide', 'camera'], 'whip-right': ['slide', 'camera'], drop: ['slide'], wipe: ['wipe'], 'wipe-right': ['wipe'], 'wipe-up': ['wipe'], 'wipe-down': ['wipe'], 'split-v': ['wipe', 'shape'], 'split-h': ['wipe', 'shape'],
-  iris: ['shape'], diagonal: ['shape', 'wipe'], zoom: ['camera'], 'zoom-out': ['camera'], spin: ['camera'], pop: ['camera', 'basic'],
+  iris: ['shape'], diagonal: ['shape', 'wipe'], zoom: ['camera'], 'zoom-out': ['camera'], spin: ['camera'], pop: ['camera', 'basic'], 'box': ['shape'], 'corner': ['shape', 'wipe'], 'diamond': ['shape'], 'flip': ['camera'], 'turn': ['camera', 'slide'], 'zoom-blur': ['camera', 'light'], 'glitch': ['light'], 'swirl': ['camera'], 'stretch': ['shape'], 'tilt': ['slide'], 'bounce': ['slide'],
 }
 function newText(p: Project, commit: (p: Project) => void, at: number, setSel: (s: Sel) => void, ch: Partial<Txt>) {
   const x: Txt = { id: uid(), text: 'Your text', start: at, dur: 3, x: 0.5, y: 0.3, size: 80, color: '#ffffff', bg: '', font: 'bold', anim: 'pop', stroke: true, ...ch }
@@ -1560,13 +1696,22 @@ function FxPane({ p, sel, commit, setPeek, at, setSel }: { p: Project; sel: Sel;
       apply: () => each((c) => ({ ...c, kf: mk(clipLen(c)) })) })),
     ...MOTIONS.map(([k, n]) => ({ id: 'm-' + k, name: n, cats: ['motion'], on: (first.motion || 'none') === k, art: <Pic mid={mid} cls={`mo-${k}`} />,
       apply: () => each((c) => ({ ...c, motion: k })) })),
+    ...Object.entries(EFX).map(([id, e]) => {
+      const on = !!first.efx?.some((x) => x.id === id)
+      const put = (c: Clip, add: boolean): Clip => ({ ...c, efx: add ? [...(c.efx || []).filter((x) => x.id !== id), { id, amt: 0.7 }].slice(-6) : (c.efx || []).filter((x) => x.id !== id) })
+      return { id: 'x-' + id, name: e.name, cats: [e.cat], on, title: on ? `Turn ${e.name} off` : `Add ${e.name}`, art: <FxArt mid={mid} id={id} />,
+        peek: (c: Clip) => (mine(c) ? put(c, true) : c), apply: () => each((c) => put(c, !on)) }
+    }),
   ]
+  const liveX = first?.efx || []
   const live = first ? FX.filter(([g, k]) => amount(first, g, k) > 0) : []
-  return <Library store="effects" setPeek={setPeek} cats={[['lens', 'Lens'], ['texture', 'Texture'], ['film', 'Film'], ['motion', 'Motion']]} items={items}
+  return <Library store="effects" setPeek={setPeek} cats={[['lens', 'Lens'], ['texture', 'Texture'], ['film', 'Film'], ['motion', 'Motion'], ...EFX_CATS]} items={items}
     empty="Add a video first."
     top={<><button className="hud-btn w-full justify-center" onClick={addAdj} title="A layer on the timeline that changes the colour of everything below it while it runs"><Layers size={14} />Add adjustment layer</button>
       <div className="text-[11px] text-[var(--nle-t3)]">{one ? 'Applies to the selected clip.' : 'Applies to every clip. Select a clip to change only that one.'} Point at an effect to preview it.</div></>}
-    foot={live.length > 0 && <div className="pt-3 mt-2 border-t border-[var(--nle-line)]">{live.map(([g, k, l, max]) => (
+    foot={(live.length > 0 || liveX.length > 0) && <div className="pt-3 mt-2 border-t border-[var(--nle-line)]">{liveX.map((x) => (
+      <Slider key={x.id} label={EFX[x.id]?.name || x.id} value={draft['x-' + x.id] ?? x.amt} min={0.05} max={1} step={0.01} mul={100} unit="%"
+        onChange={(v) => setDraft({ ...draft, ['x-' + x.id]: v })} onCommit={() => { const v = draft['x-' + x.id]; if (v != null) each((c) => ({ ...c, efx: (c.efx || []).map((y) => (y.id === x.id ? { ...y, amt: v } : y)) })); setDraft({}) }} />))}{live.map(([g, k, l, max]) => (
       <Slider key={k} label={l} value={draft[k] ?? amount(first, g, k)} min={0} max={max} step={max / 100} mul={100 / max} unit="%"
         onChange={(v) => setDraft({ ...draft, [k]: v })} onCommit={() => { const v = draft[k]; if (v != null) each((c) => setFx(c, g, k, v)); setDraft({}) }} />))}</div>} />
 }
@@ -1877,6 +2022,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
   return (
     <div className="absolute inset-0" style={{ visibility: show ? 'visible' : 'hidden', zIndex: z, mixBlendMode: c && tfOf(c).blend !== 'normal' ? (tfOf(c).blend as any) : undefined, ...style }}>
       <div className="absolute inset-0" style={{ transform: c ? motionOf(c, u) : undefined, transformOrigin: '50% 40%' }}>
+       <EfxLayers efx={c?.efx} local={t - start} dur={c ? clipLen(c) : 0} sc={sc}>
        <div className="absolute inset-0" style={c ? tfCss(c, t - start) : undefined}>
         {blur && (isVid
           ? <video ref={b} playsInline muted preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />
@@ -1885,6 +2031,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
         {c && m?.kind === 'image' && <img ref={im} src={tfOf(c).key ? keyedUrl(c.media, tfOf(c).key, tfOf(c).keyStrength) : soundUrl(c.media, false, undefined, c.lut)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: c.fit, objectPosition: op, filter: gl ? undefined : filter, opacity: gl ? 0 : 1 }} />}
         {gl && <canvas ref={cv} aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" style={{ filter: filter || undefined }} />}
        </div>
+       </EfxLayers>
       </div>
       {!gl && vignette(c?.look)}
       {split > 0 && show && <div className="absolute inset-y-0 pointer-events-none" style={{ left: `${split * 100}%`, zIndex: 6 }}>
@@ -1925,7 +2072,7 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted }: {
   return (
     <div onPointerDown={onDown} className={`absolute cursor-move ${selected ? 'outline outline-2 outline-violet-400/80 outline-offset-2' : ''}`}
       style={{ left: o.x * W, top: o.y * H, width: o.w * W, transform: 'translate(-50%,-50%)', opacity: o.opacity, zIndex: 6, visibility: show ? 'visible' : 'hidden' }}>
-      <div style={{ ...animStyle(o.anim === 'words' ? 'pop' : o.anim, t - o.start, o.dur), filter: lookCss(o.look, sc) || undefined }}>
+      <div style={{ ...animStyle(o.anim === 'words' ? 'pop' : o.anim, t - o.start, o.dur, sc), filter: lookCss(o.look, sc) || undefined }}>
         {m?.kind === 'video'
           ? <video ref={v} key={src} src={src} playsInline preload="auto" className="block w-full h-auto" style={{ borderRadius: r }} />
           : <img src={src} alt="" draggable={false} className="block w-full h-auto" style={{ borderRadius: r }} />}
@@ -2014,15 +2161,20 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
   const words = (x: Txt) => {
     const n = x.text.split(/\s+/).filter(Boolean).length
     const gap = Math.min(0.35, Math.max(0.08, (x.dur - 0.3) / Math.max(n, 1)))
+    const wm = WORD_MOVES[x.wm || 'pop'] || WORD_MOVES.pop, local = t - x.start
     let j = -1
     return x.text.split('\n').map((line, li) => (
       <span key={li}>{li > 0 && <br />}{line.split(' ').filter(Boolean).map((w, wi) => {
         j++
-        const k = Math.max(0, Math.min(1, (t - x.start - j * gap) / 0.2))
-        return <span key={wi} style={{ display: 'inline-block', opacity: k, transform: `scale(${0.6 + 0.4 * ease3(k)})`, marginRight: '0.25em' }}>{w}</span>
+        const at = j * gap, now = local >= at && local < at + gap, said = local >= at + gap
+        const cur = { ...REST, clip: [0, 0, 0, 0] }
+        if (wm.d) push(cur, wm.from, 1 - easeOf(wm.ease)(Math.min(1, Math.max(0, (local - at) / wm.d))))
+        const color = now && x.hl ? x.hl : said && x.said ? x.said : undefined
+        return <span key={wi} style={{ display: 'inline-block', ...stateCss(cur, sc), color, background: now && x.hbg ? x.hbg : undefined, borderRadius: '0.18em', padding: x.hbg ? '0 0.12em' : undefined, marginRight: '0.25em' }}>{w}</span>
       })}</span>
     ))
   }
+
 
   return (
     <div ref={box} className={`flex-1 min-w-0 min-h-0 bg-[color:#0a0b0f] overflow-auto scroll-thin ${pz === 'fit' ? 'grid place-items-center' : 'grid place-items-center p-10'}`} onPointerDown={() => setSel(null)}>
@@ -2043,9 +2195,8 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
           <div key={x.id} onPointerDown={(e) => drag(e, 'text', x.id, x.x, x.y)}
             className={`absolute cursor-move text-center ${sel?.id === x.id ? 'outline outline-2 outline-cyan-400/80 outline-offset-4' : ''}`}
             style={{ left: x.x * size.w, top: x.y * size.h, transform: 'translate(-50%,-50%)', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10 }}>
-            {x.anim === 'words'
-              ? <div style={{ ...textStyle(x), opacity: x.dur > 0.8 ? Math.min(1, Math.max(0, (x.dur - (t - x.start)) / 0.22)) : 1 }}>{words(x)}</div>
-              : <div style={{ ...textStyle(x), ...animStyle(x.anim, t - x.start, x.dur) }}>{x.text}</div>}
+            {(() => { const mo = motionStyle(x, t - x.start, x.dur, sc); return (
+              <div style={{ ...textStyle(x), ...mo.outer }}><div style={mo.inner}>{x.anim === 'words' ? words(x) : x.text}</div></div>) })()}
           </div>
         ))}
         {scan && <Scan label={scan} />}
@@ -2079,7 +2230,8 @@ const chip = (on: boolean) => `px-2 h-7 rounded-md text-xs border ${on ? 'bg-[co
 /** Colour grade + effects. `live` while a slider moves, `done` when it is let go, `now` for one-click changes. */
 /** Audio settings shared by clips and audio tracks: volume, fades, clean voice. */
 const VOICE_FX: [string, string][] = [['', 'None'], ['chipmunk', 'Chipmunk'], ['high', 'Higher'], ['deep', 'Deeper'], ['giant', 'Giant'], ['robot', 'Robot'],
-  ['telephone', 'Telephone'], ['radio', 'Radio'], ['megaphone', 'Megaphone'], ['echo', 'Echo'], ['hall', 'Big hall']]
+  ['telephone', 'Telephone'], ['radio', 'Radio'], ['megaphone', 'Megaphone'], ['echo', 'Echo'], ['hall', 'Big hall'],
+  ['bass', 'More bass'], ['treble', 'More treble'], ['bright', 'Bright voice'], ['warm', 'Warm voice'], ['enhance', 'Clear voice'], ['whisper', 'Whisper'], ['underwater', 'Underwater'], ['lofi', 'Lo-fi'], ['vinyl', 'Vinyl'], ['room', 'Small room'], ['stadium', 'Stadium'], ['cathedral', 'Cathedral'], ['distorted', 'Distorted'], ['alien', 'Alien'], ['monster', 'Monster'], ['tremolo', 'Wobble']]
 function AudioBody({ vol, fi, fo, len, clean, canClean, voice = {}, set, done }: {
   vol: number; fi: number; fo: number; len: number; clean: boolean; canClean: boolean; voice?: Voice
   set: (ch: { volume?: number; fadeIn?: number; fadeOut?: number; denoise?: boolean; voice?: Voice }, now?: boolean) => void; done: () => void
@@ -2249,7 +2401,34 @@ function TransEditor({ p, c, onNow, onLive, done }: { p: Project; c: Clip; onNow
 }
 
 const SWATCHES = ['#ffffff', '#000000', '#facc15', '#f97316', '#ef4444', '#ec4899', '#a855f7', '#3b82f6', '#22c55e']
-const ANIM_NAME: Record<string, string> = { none: 'None', fade: 'Fade', pop: 'Pop', slide: 'Slide', zoom: 'Zoom', bounce: 'Bounce', blur: 'Blur', words: 'Word by word' }
+/** A motion tile: still "Aa" at rest, the real animation (the same maths as the stage) while pointed at. */
+function MotionTile({ k, kind, on, pick }: { k: string; kind: 'in' | 'out' | 'loop'; on: boolean; pick: () => void }) {
+  const [hot, setHot] = useState(false), [lt, setLt] = useState(0)
+  useEffect(() => {
+    if (!hot) return
+    let raf = 0; const t0 = performance.now()
+    const tick = () => { setLt(((performance.now() - t0) / 1000) % (kind === 'loop' ? 4 : 1.7)); raf = requestAnimationFrame(tick) }
+    raf = requestAnimationFrame(tick); return () => cancelAnimationFrame(raf)
+  }, [hot, kind])
+  const name = k === 'none' ? 'None' : k === 'words' ? 'Word by word' : MOTION[kind][k]?.name || k
+  const m = kind === 'in' ? { anim: k === 'words' ? 'pop' : k, out: 'none' } : kind === 'out' ? { anim: 'none', out: k } : { anim: 'none', out: 'none', loop: k }
+  const st = hot && k !== 'none' ? motionStyle(m, kind === 'out' ? lt - 0.4 : lt, kind === 'out' ? 0.9 : kind === 'loop' ? 60 : 9, 0.35) : { outer: {}, inner: {} }
+  return <button className="nle-tile" aria-pressed={on} onClick={pick} title={name} onPointerEnter={() => { setLt(0); setHot(true) }} onPointerLeave={() => setHot(false)}>
+    <b className="grid place-items-center" style={{ perspective: 300 }}><span style={{ display: 'inline-block', ...st.outer }}><span style={{ display: 'inline-block', ...st.inner }}>Aa</span></span></b>
+    <span>{name}</span></button>
+}
+function MotionPicker({ x, set }: { x: Pick<Txt, 'anim' | 'out' | 'loop'>; set: (ch: Partial<Txt>) => void }) {
+  const [part, setPart] = useState<'in' | 'out' | 'loop'>('in')
+  const keys = part === 'in' ? ['none', ...IN_KEYS, 'words'] : part === 'out' ? ['none', ...OUT_KEYS] : ['none', ...LOOP_KEYS]
+  const cur = part === 'in' ? x.anim : part === 'out' ? (x.out || (x.anim !== 'none' ? 'fade' : 'none')) : (x.loop || 'none')
+  return <>
+    <div className="nle-seg2 flex" role="tablist">{([['in', `In · ${IN_KEYS.length + 1}`], ['out', `Out · ${OUT_KEYS.length}`], ['loop', `Loop · ${LOOP_KEYS.length}`]] as const).map(([k, l]) => (
+      <button key={k} role="tab" aria-selected={part === k} aria-pressed={part === k} className="flex-1" onClick={() => setPart(k)}>{l}</button>))}</div>
+    <div className="text-[11px] text-[var(--nle-t3)]">{part === 'in' ? 'How it comes on screen.' : part === 'out' ? 'How it leaves at the end.' : 'Keeps moving while it is on screen.'} Point at one to see it.</div>
+    <div className="grid grid-cols-4 gap-1.5">{keys.map((k) => (
+      <MotionTile key={k} k={k} kind={part} on={cur === k} pick={() => set(part === 'in' ? { anim: k } : part === 'out' ? { out: k } : { loop: k === 'none' ? '' : k })} />))}</div>
+  </>
+}
 function Swatches({ value, set, done, label }: { value: string; set: (v: string, now?: boolean) => void; done: () => void; label: string }) {
   return <div className="flex items-center gap-1.5 flex-wrap" role="radiogroup" aria-label={label}>
     {SWATCHES.map((k) => <button key={k} role="radio" aria-checked={value.toLowerCase() === k} title={k} className="nle-sw" style={{ background: k }} onClick={() => set(k, true)} />)}
@@ -2285,9 +2464,18 @@ function TextBody({ x, set, done, tools, onAllCaps }: {
       <Slider label="Position Y" value={x.y} def={0.3} min={0} max={1} step={0.005} fmt={pct} onChange={(v) => set({ y: v })} onCommit={done} />
     </Section>
     <Section title="Animation">
-      <div className="grid grid-cols-4 gap-1.5">{ANIMS.map((k) => (
-        <button key={k} className="nle-tile" aria-pressed={x.anim === k} onClick={() => set({ anim: k }, true)} title={ANIM_NAME[k]}>
-          <b className={`nle-an nle-an-${k}`}>Aa</b><span>{k === 'words' ? 'Words' : ANIM_NAME[k]}</span></button>))}</div>
+      <MotionPicker x={x} set={(ch) => set(ch, true)} />
+      {x.anim === 'words' && <div className="space-y-2 pt-2 border-t border-[var(--nle-line)]">
+        <div className="text-[12px] font-semibold">Each word</div>
+        <div className="flex flex-wrap gap-1">{Object.keys(WORD_MOVES).map((k) => (
+          <button key={k} className="nle-chip capitalize" aria-pressed={(x.wm || 'pop') === k} onClick={() => set({ wm: k }, true)}>{k === 'none' ? 'All at once' : k}</button>))}</div>
+        <Switch on={!!x.hl} set={(v) => set({ hl: v ? '#facc15' : '' }, true)} label="Colour the spoken word" />
+        {x.hl && <Swatches value={x.hl} set={(v, now) => set({ hl: v }, now)} done={done} label="Spoken word colour" />}
+        <Switch on={!!x.hbg} set={(v) => set({ hbg: v ? '#7c3aed' : '' }, true)} label="Box behind the spoken word" />
+        {x.hbg && <Swatches value={x.hbg} set={(v, now) => set({ hbg: v }, now)} done={done} label="Box colour" />}
+        <Switch on={!!x.said} set={(v) => set({ said: v ? '#ffffff' : '' }, true)} label="New colour once said" />
+        {x.said && <Swatches value={x.said} set={(v, now) => set({ said: v }, now)} done={done} label="Said colour" />}
+      </div>}
     </Section>
     <Section title="Timing">
       <div className="grid grid-cols-2 gap-2">
@@ -2598,8 +2786,8 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       {slider('Opacity', o.opacity, `${Math.round(o.opacity * 100)}%`, 0, 1, 0.01, (v) => upd('overlays', o.id, { opacity: v }), 1)}
       <label className="flex items-center gap-2 text-[12px] text-[var(--nle-t2)]"><input type="checkbox" checked={o.round} onChange={(e) => upd('overlays', o.id, { round: e.target.checked }, true)} />Rounded corners</label>
       <H>Animation</H>
-      <div className="flex flex-wrap gap-1">{ANIMS.filter((k) => k !== 'words').map((k) => (
-        <button key={k} onClick={() => upd('overlays', o.id, { anim: k }, true)} className="nle-chip capitalize" aria-pressed={o.anim === k}>{k}</button>))}</div>
+      <div className="flex flex-wrap gap-1">{['none', ...IN_KEYS].map((k) => (
+        <button key={k} onClick={() => upd('overlays', o.id, { anim: k }, true)} className="nle-chip" aria-pressed={o.anim === k}>{MOTION.in[k]?.name || 'None'}</button>))}</div>
       <H>Remove background (green screen)</H>
       <div className="flex gap-1">{([['Off', ''], ['Green', '#00ff00'], ['Blue', '#0000ff']] as [string, string][]).map(([l, k]) => (
         <button key={l} className="nle-chip flex-1" aria-pressed={o.key.toLowerCase() === k} onClick={() => upd('overlays', o.id, { key: k }, true)}>{l}</button>))}

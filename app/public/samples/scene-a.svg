@@ -1,29 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
-<defs>
-<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f8fe0"/><stop offset=".55" stop-color="#9fd0f5"/><stop offset="1" stop-color="#ffe2b8"/></linearGradient>
-<linearGradient id="lake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4aa6d8"/><stop offset="1" stop-color="#1f5f99"/></linearGradient>
-<radialGradient id="sun"><stop offset="0" stop-color="#fff6c8"/><stop offset=".5" stop-color="#ffd25e"/><stop offset="1" stop-color="#ffb43a" stop-opacity="0"/></radialGradient>
-</defs>
-<rect width="320" height="320" fill="url(#sky)"/>
-<circle cx="250" cy="78" r="46" fill="url(#sun)"/><circle cx="250" cy="78" r="20" fill="#fff3b0"/>
-<g fill="#fff" opacity=".92"><ellipse cx="70" cy="62" rx="34" ry="12"/><ellipse cx="92" cy="54" rx="22" ry="14"/><ellipse cx="170" cy="40" rx="26" ry="9"/><ellipse cx="186" cy="34" rx="15" ry="10"/></g>
-<path d="M0 190 L52 128 L96 170 L150 108 L214 176 L262 140 L320 184 V320 H0Z" fill="#5b7fa6"/>
-<path d="M150 108 L136 124 L150 120 L164 126Z M52 128 L42 140 L54 136 L62 142Z" fill="#eef4fb"/>
-<path d="M0 214 C60 188 110 200 170 196 C230 192 280 200 320 210 V320 H0Z" fill="#4c9a4a"/>
-<path d="M0 238 H320 V270 H0Z" fill="url(#lake)"/>
-<path d="M20 248 H70 M110 256 H170 M220 250 H290" stroke="#bfe6ff" stroke-width="2" stroke-linecap="round" opacity=".7"/>
-<path d="M0 268 C80 260 160 274 320 264 V320 H0Z" fill="#6cbd4c"/>
-<g><path d="M28 268 V236" stroke="#6b4a2b" stroke-width="5"/><circle cx="28" cy="226" r="16" fill="#2f7d3a"/><circle cx="20" cy="234" r="10" fill="#3c9446"/>
-<path d="M296 266 V238" stroke="#6b4a2b" stroke-width="5"/><circle cx="296" cy="228" r="14" fill="#2f7d3a"/></g>
-<g fill="#f25c7a"><circle cx="60" cy="292" r="4"/><circle cx="74" cy="300" r="3"/><circle cx="252" cy="296" r="4"/></g><g fill="#ffd34d"><circle cx="90" cy="296" r="3"/><circle cx="270" cy="302" r="3"/></g>
-<g transform="translate(160 0)">
-<path d="M-46 320 C-46 262 -30 238 0 238 C30 238 46 262 46 320Z" fill="#e8463a"/>
-<path d="M-14 240 L0 262 L14 240Z" fill="#f3ad86"/>
-<rect x="-9" y="214" width="18" height="28" rx="6" fill="#d9926a"/>
-<ellipse cx="0" cy="190" rx="34" ry="38" fill="#f3ad86"/>
-<path d="M-36 186 C-38 148 -12 140 2 142 C26 142 40 160 36 188 C32 172 20 164 0 166 C-18 166 -30 172 -36 186Z" fill="#2b1d16"/>
-<ellipse cx="-12" cy="194" rx="4" ry="5" fill="#2b1d16"/><ellipse cx="12" cy="194" rx="4" ry="5" fill="#2b1d16"/>
-<path d="M-11 210 Q0 220 11 210" stroke="#a5523b" stroke-width="3" fill="none" stroke-linecap="round"/>
-<ellipse cx="-22" cy="206" rx="6" ry="4" fill="#ef8a7a" opacity=".6"/><ellipse cx="22" cy="206" rx="6" ry="4" fill="#ef8a7a" opacity=".6"/>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">
+  <!-- Fulato sample picture (original): one big friendly face, a rainbow and plain black / white / grey areas, so every filter and effect is easy to read -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#bae6fd"/></linearGradient>
+  </defs>
+  <rect width="320" height="320" fill="url(#sky)"/>
+  <circle cx="272" cy="46" r="26" fill="#fde047"/>
+  <g fill="none" stroke-width="13">
+    <circle cx="160" cy="250" r="196" stroke="#ef4444"/><circle cx="160" cy="250" r="183" stroke="#f97316"/><circle cx="160" cy="250" r="170" stroke="#facc15"/>
+    <circle cx="160" cy="250" r="157" stroke="#22c55e"/><circle cx="160" cy="250" r="144" stroke="#3b82f6"/><circle cx="160" cy="250" r="131" stroke="#a855f7"/>
+  </g>
+  <ellipse cx="60" cy="70" rx="34" ry="14" fill="#ffffff"/><ellipse cx="84" cy="62" rx="22" ry="14" fill="#ffffff"/>
+  <rect x="0" y="262" width="320" height="58" fill="#16a34a"/>
+  <rect x="0" y="292" width="40" height="28" fill="#111111"/><rect x="40" y="292" width="40" height="28" fill="#6b7280"/><rect x="80" y="292" width="40" height="28" fill="#f5f5f5"/>
+  <path d="M96 320 C100 262 128 238 160 238 C192 238 220 262 224 320 Z" fill="#dc2626"/>
+  <path d="M142 240 L160 262 L178 240 Z" fill="#ffffff"/>
+  <rect x="148" y="206" width="24" height="34" rx="8" fill="#e8a87c"/>
+  <circle cx="160" cy="150" r="66" fill="#f5c39b"/>
+  <path d="M94 146 C94 96 124 78 160 78 C200 78 228 100 226 146 C214 118 190 108 160 112 C130 108 106 118 94 146 Z" fill="#1f1f1f"/>
+  <ellipse cx="96" cy="156" rx="9" ry="13" fill="#e8a87c"/><ellipse cx="224" cy="156" rx="9" ry="13" fill="#e8a87c"/>
+  <ellipse cx="136" cy="150" rx="9" ry="11" fill="#ffffff"/><ellipse cx="184" cy="150" rx="9" ry="11" fill="#ffffff"/>
+  <circle cx="137" cy="152" r="5.5" fill="#1f1f1f"/><circle cx="185" cy="152" r="5.5" fill="#1f1f1f"/>
+  <ellipse cx="122" cy="176" rx="11" ry="6" fill="#fb7185" opacity=".55"/><ellipse cx="198" cy="176" rx="11" ry="6" fill="#fb7185" opacity=".55"/>
+  <path d="M134 178 Q160 204 186 178 Q160 190 134 178 Z" fill="#7f1d1d"/>
+  <path d="M140 180 Q160 186 180 180 L178 184 Q160 190 142 184 Z" fill="#ffffff"/>
 </svg>
