@@ -1,0 +1,26 @@
+# Fulato editor: next work (numbered)
+
+The owner says a number ("1", "2" ...) and that item is done in full: build, test in the app and in a real
+export, commit locally (no push), add an AGENTS.md row. Rules: own code only, free and offline, no CapCut
+assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
+
+1. **CapCut-style tile grids in every panel.** Effects, Filters, Transitions, Stickers, Audio (music and
+   sound effects), Captions, Media and AI Tools: named tiles, category list, search, favourites, same look
+   as the Text effects grid. Check at 1024, 1280, 1440 and 1920 wide: nothing squashed, cut off or overlapping.
+2. **More animation and transitions.** Clip animation categories like CapCut (Basic, Light, Glitch, Mask, 3D,
+   Shake), about 30 more In/Out moves in `assistant/motion.json`; about 25 more transitions (mask wipes,
+   light leaks, camera moves, glitch, blur) so there are 60+.
+3. **More effects and filters.** Intro/outro effects, party, light, retro, distortion, decor: up to 120+
+   effects in `assistant/effects.json`; filters split into CapCut-like categories (Life, Landscape, Portrait,
+   Movies, Retro, Night, Food...). Body effects using the person cutout (glow outline, shadow copy, aura).
+4. **Audio library.** Free CC0 music packs by mood (vlog, funny, calm, epic, love...) and more sound effects,
+   downloaded only when asked and checked by SHA-256 (`assistant/asset_packs.py`); voice changer
+   characters grow to 40+.
+5. **Captions.** Bilingual captions (second line translated on this PC), lyrics mode for songs, 15+ more
+   caption templates, caption search and replace.
+6. **Timeline tools.** Export only the selected clips or a range, save clip settings as a preset, record
+   camera or screen into Media, edit inside a compound clip (open it, change, re-render).
+7. **Remaining AI tools.** Colour match between clips, remove flicker, motion blur, face retouch (smooth skin,
+   brighten face) on this PC.
+8. **Final check.** Go through `docs/capcut-gap-list.md` again with CapCut open, test every panel and an
+   export, update the list.
