@@ -983,6 +983,12 @@ def create_app(hub: Hub, asst) -> FastAPI:
         from . import studio_ai
         return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.clean(mid)))
 
+    @app.get("/api/video/studio/media/{mid}/voice")
+    async def studio_voice(mid: str, request: Request, fx: str = "", ch: str = "", loud: int = 0, clean: int = 0):
+        own_media(request, mid)
+        from . import studio_ai
+        return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.voice(mid, bool(clean), {"fx": fx, "ch": ch, "loud": bool(loud)})))
+
     @app.post("/api/video/studio/projects/{pid}/ai")
     async def studio_ai_start(pid: str, request: Request):
         from . import studio_ai

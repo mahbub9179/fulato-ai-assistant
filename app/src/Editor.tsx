@@ -18,7 +18,7 @@ type Look = Grade
 type Trans = { kind: string; dur: number }
 type Clip = {
   id: string; media: string; in: number; out: number; speed: number; volume: number; fit: 'cover' | 'contain'
-  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean
+  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice
   tf?: TF; kf?: KF; orig?: string; off?: boolean; fadeIn?: number; fadeOut?: number
   ramp?: { name: string; in: number; out: number } | null
 }
@@ -37,7 +37,9 @@ type Txt = {
   id: string; text: string; start: number; dur: number; x: number; y: number; size: number; color: string; bg: string
   font: string; anim: string; stroke: boolean; cap?: boolean
 }
-type Aud = { id: string; media: string; start: number; in: number; out: number; volume: number; denoise?: boolean; fadeIn?: number; fadeOut?: number }
+type Aud = { id: string; media: string; start: number; in: number; out: number; volume: number; denoise?: boolean; voice?: Voice; fadeIn?: number; fadeOut?: number }
+/** Sound processing made on this PC (studio_ai.voice): the same copy plays in the preview and goes into the export. */
+type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean }
 type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean }
 type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string }
 type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; export: Exp }
@@ -307,6 +309,9 @@ const aspectOf = (p: Project) => ASPECTS.find(([, w, h]) => w === p.w && h === p
 const file = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/file`)
 const thumb = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/thumb`)
 const cleanUrl = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/clean`)
+const hasVoice = (v?: Voice) => !!(v && (v.fx || v.ch || v.loud))
+const soundUrl = (mid: string, denoise?: boolean, v?: Voice) => !hasVoice(v) ? (denoise ? cleanUrl(mid) : file(mid))
+  : mediaUrl(`/api/video/studio/media/${mid}/voice?fx=${v!.fx || ''}&ch=${v!.ch || ''}&loud=${v!.loud ? 1 : 0}&clean=${denoise ? 1 : 0}`)
 const keyedUrl = (mid: string, color: string, s: number) => mediaUrl(`/api/video/studio/media/${mid}/keyed?color=${encodeURIComponent(color)}&strength=${s}`)
 
 const overlapOf = (clips: Clip[], i: number) => (i > 0 && clips[i].trans && OVERLAP.includes(clips[i].trans!.kind) ? clips[i].trans!.dur : 0)
@@ -1762,7 +1767,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
       if (!el) continue
       if (!isVid) { if (!el.paused) el.pause(); continue }
       const kk = tfOf(c).key
-      const url = kk && el === v.current ? keyedUrl(c!.media, kk, tfOf(c).keyStrength) : c!.denoise && el === v.current ? cleanUrl(c!.media) : file(c!.media)
+      const url = kk && el === v.current ? keyedUrl(c!.media, kk, tfOf(c).keyStrength) : el === v.current ? soundUrl(c!.media, c!.denoise, c!.voice) : file(c!.media)
       if (el.dataset.src !== url) { el.src = url; el.dataset.src = url }
       const want = Math.max(c!.in, c!.in + (t - start) * c!.speed)
       el.playbackRate = c!.speed
@@ -1773,7 +1778,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
       if (run && el.paused) el.play().catch(() => {})
       if (!run && !el.paused) el.pause()
     }
-  }, [t, playing, show, muted, c?.id, c?.media, c?.in, c?.out, c?.speed, c?.volume, c?.denoise, c?.tf?.key, c?.tf?.keyStrength, blur])
+  }, [t, playing, show, muted, c?.id, c?.media, c?.in, c?.out, c?.speed, c?.volume, c?.denoise, c?.voice?.fx, c?.voice?.ch, c?.voice?.loud, c?.tf?.key, c?.tf?.keyStrength, blur])
   const u = c ? Math.max(0, Math.min(1, (t - start) / clipLen(c))) : 0
   const filter = lookCss(c?.look, sc, gl)
   const op = `${(c?.fx ?? 0.5) * 100}% ${(c?.fy ?? 0.5) * 100}%`
@@ -1966,7 +1971,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
         </div>}
         {!p.clips.length && !p.texts.length && <div className="absolute inset-0 grid place-items-center text-sm text-slate-500 p-6 text-center">Import a video, then double-click it or drag it to the timeline.</div>}
       </div>
-      {p.audio.map((a) => <audio key={a.id} ref={(el) => { auds.current[a.id] = el }} src={a.denoise ? cleanUrl(a.media) : file(a.media)} preload="auto" />)}
+      {p.audio.map((a) => <audio key={a.id} ref={(el) => { auds.current[a.id] = el }} src={soundUrl(a.media, a.denoise, a.voice)} preload="auto" />)}
     </div>
   )
 }
@@ -1979,9 +1984,11 @@ const chip = (on: boolean) => `px-2 h-7 rounded-md text-xs border ${on ? 'bg-[co
 
 /** Colour grade + effects. `live` while a slider moves, `done` when it is let go, `now` for one-click changes. */
 /** Audio settings shared by clips and audio tracks: volume, fades, clean voice. */
-function AudioBody({ vol, fi, fo, len, clean, canClean, set, done }: {
-  vol: number; fi: number; fo: number; len: number; clean: boolean; canClean: boolean
-  set: (ch: { volume?: number; fadeIn?: number; fadeOut?: number; denoise?: boolean }, now?: boolean) => void; done: () => void
+const VOICE_FX: [string, string][] = [['', 'None'], ['chipmunk', 'Chipmunk'], ['high', 'Higher'], ['deep', 'Deeper'], ['giant', 'Giant'], ['robot', 'Robot'],
+  ['telephone', 'Telephone'], ['radio', 'Radio'], ['megaphone', 'Megaphone'], ['echo', 'Echo'], ['hall', 'Big hall']]
+function AudioBody({ vol, fi, fo, len, clean, canClean, voice = {}, set, done }: {
+  vol: number; fi: number; fo: number; len: number; clean: boolean; canClean: boolean; voice?: Voice
+  set: (ch: { volume?: number; fadeIn?: number; fadeOut?: number; denoise?: boolean; voice?: Voice }, now?: boolean) => void; done: () => void
 }) {
   const room = Math.max(0.1, Math.min(10, len / 2))
   const db = (v: number) => (v <= 0.001 ? '−∞ dB' : `${(20 * Math.log10(v)).toFixed(1)} dB`)
@@ -1991,9 +1998,23 @@ function AudioBody({ vol, fi, fo, len, clean, canClean, set, done }: {
       <Slider label="Fade in" value={Math.min(fi, room)} min={0} max={room} step={0.05} fmt={(v) => `${v.toFixed(2)} s`} onChange={(v) => set({ fadeIn: +v.toFixed(2) })} onCommit={done} />
       <Slider label="Fade out" value={Math.min(fo, room)} min={0} max={room} step={0.05} fmt={(v) => `${v.toFixed(2)} s`} onChange={(v) => set({ fadeOut: +v.toFixed(2) })} onCommit={done} />
     </Section>
-    {canClean && <Section title="Voice">
-      <Switch on={clean} set={(v) => set({ denoise: v }, true)} label="Reduce noise" note="Removes hum, hiss and background noise." />
-    </Section>}
+    {canClean && <>
+      <Section title="Voice">
+        <Switch on={clean} set={(v) => set({ denoise: v }, true)} label="Reduce noise" note="Removes hum, hiss and background noise." />
+        <Switch on={!!voice.loud || clean} disabled={clean} set={(v) => set({ voice: { ...voice, loud: v } }, true)} label="Normalize loudness"
+          note={clean ? 'Already done by Reduce noise.' : 'Brings the sound to a steady, standard loudness (−14 LUFS).'} />
+      </Section>
+      <Section title="Voice changer" onReset={voice.fx ? () => set({ voice: { ...voice, fx: undefined } }, true) : undefined}>
+        <div className="grid grid-cols-3 gap-1.5">{VOICE_FX.map(([k, l]) => (
+          <button key={k || 'none'} className="nle-chip !h-8" aria-pressed={(voice.fx || '') === k} onClick={() => set({ voice: { ...voice, fx: k || undefined } }, true)}>{l}</button>))}</div>
+      </Section>
+      <Section title="Channels">
+        <Seg label="Channels" value={voice.ch || 'both'} set={(k) => set({ voice: { ...voice, ch: k === 'both' ? undefined : k as Voice['ch'] } }, true)}
+          items={[['both', 'Stereo'], ['left', 'Use left'], ['right', 'Use right'], ['mono', 'Mono']]} />
+        <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Fixes a voice recorded on one side only.</div>
+      </Section>
+      {(hasVoice(voice) || clean) && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">The changed sound is made once on this PC (your file is not changed); the first play can take a few seconds.</div>}
+    </>}
   </>
 }
 
@@ -2039,6 +2060,14 @@ function SpeedBody({ c, video, busy, set, done, onRamp }: { c: Clip; video: bool
   </>
 }
 
+/** Small drawn icons for the align buttons. */
+function AlignIcon({ l }: { l: string }) {
+  const v = l === 'Top' || l === 'Middle' || l === 'Bottom', at = l === 'Left' || l === 'Top' ? 2 : l === 'Right' || l === 'Bottom' ? 14 : 8
+  return <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden fill="currentColor">
+    {v ? <><rect x="0" y={at - 0.5} width="16" height="1" opacity=".55" /><rect x="3" y={Math.max(1, Math.min(9, at - 3))} width="4" height="6" rx="1" /><rect x="9" y={Math.max(1, Math.min(11, at - 2))} width="4" height="4" rx="1" /></>
+      : <><rect x={at - 0.5} y="0" width="1" height="16" opacity=".55" /><rect x={Math.max(1, Math.min(9, at - 3))} y="3" width="6" height="4" rx="1" /><rect x={Math.max(1, Math.min(11, at - 2))} y="9" width="4" height="4" rx="1" /></>}
+  </svg>
+}
 type MenuItem = '-' | { label: string; kbd?: string; run?: () => void; dis?: boolean; on?: boolean; sub?: MenuItem[] }
 /** Right-click menu: keyboard navigable, closes on outside click or Escape, stays inside the window. */
 function CtxMenu({ x, y, items, close }: { x: number; y: number; items: MenuItem[]; close: () => void }) {
@@ -2306,6 +2335,13 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
         <div className="flex gap-1">{(['cover', 'contain'] as const).map((f) => (
           <button key={f} onClick={() => upd('clips', c.id, { fit: f }, true)} className="nle-chip flex-1" aria-pressed={c.fit === f}>{f === 'cover' ? 'Fill frame' : 'Whole picture'}</button>))}</div>
       </div>
+      <div className="grid grid-cols-[66px_1fr] items-center gap-2"><span className="text-[12px] text-[var(--nle-t2)]">Align</span>
+        <div className="grid grid-cols-6 gap-1">{([['Left', 'x', -1], ['Center', 'x', 0], ['Right', 'x', 1], ['Top', 'y', -1], ['Middle', 'y', 0], ['Bottom', 'y', 1]] as [string, KP, number][]).map(([l, k, side]) => (
+          <button key={l} className="nle-chip !px-0 !h-8" title={`Align ${l.toLowerCase()}`} aria-label={`Align ${l.toLowerCase()}`}
+            onClick={() => setV(k, +((side * (1 - val('s'))) / 2).toFixed(4), true)}><AlignIcon l={l} /></button>))}</div>
+      </div>
+      {p.clips.length > 1 && <button className="hud-btn w-full justify-center" title="Give every clip this size, position, rotation, flips and fit"
+        onClick={() => commit({ ...p, clips: p.clips.map((y) => y.id === c.id ? y : ({ ...y, fit: c.fit, tf: { ...tfOf(y), s: val('s'), x: val('x'), y: val('y'), r: val('r'), fh: tf.fh, fv: tf.fv } })) })}>Apply transform to all clips</button>}
       {Object.keys(kf).length > 0 && <div className="text-[11px] text-indigo-200">◆ Keyframes: move the playhead and change a value to animate it.</div>}
     </>)
     const blend = sec('Blend & Opacity', <>
@@ -2357,7 +2393,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     </>)
     const subs: [VSub, string][] = [['basic', 'Basic'], ['cutout', 'Cutout'], ['mask', 'Mask'], ['enhance', 'Enhance']]
     body = cur === 'audio' ? <>{head}
-      <AudioBody vol={c.volume} fi={c.fadeIn || 0} fo={c.fadeOut || 0} len={len} clean={!!c.denoise} canClean={!!cm?.has_audio}
+      <AudioBody vol={c.volume} fi={c.fadeIn || 0} fo={c.fadeOut || 0} len={len} clean={!!c.denoise} canClean={!!cm?.has_audio} voice={c.voice}
         set={(ch, now) => upd('clips', c.id, ch, now)} done={done} />
     </> : cur === 'color' ? <>{head}
       <ColorPanel look={c.look} live={(l) => upd('clips', c.id, { look: l })} done={done} now={(l) => upd('clips', c.id, { look: l }, true)}
@@ -2432,7 +2468,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     body = <>
       <div className="flex items-center gap-2"><span className="grid place-items-center w-7 h-7 rounded bg-[var(--nle-card)] text-[var(--nle-acc-hi)] shrink-0"><Music size={15} /></span>
         <div className="text-[13px] font-medium truncate" title={media[a.media]?.name}>{media[a.media]?.name || 'Audio'}</div></div>
-      <AudioBody vol={a.volume} fi={a.fadeIn || 0} fo={a.fadeOut || 0} len={a.out - a.in} clean={!!a.denoise} canClean set={(ch, now) => upd('audio', a.id, ch, now)} done={done} />
+      <AudioBody vol={a.volume} fi={a.fadeIn || 0} fo={a.fadeOut || 0} len={a.out - a.in} clean={!!a.denoise} canClean voice={a.voice} set={(ch, now) => upd('audio', a.id, ch, now)} done={done} />
       <Field label="Starts at (s)"><input type="number" step={0.1} min={0} className="field" value={+a.start.toFixed(2)} onChange={(e) => upd('audio', a.id, { start: Math.max(0, +e.target.value) })} onBlur={done} /></Field>
       {tools()}
     </>

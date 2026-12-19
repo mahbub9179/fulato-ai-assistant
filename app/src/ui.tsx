@@ -58,7 +58,7 @@ export function Slider({ label, value, min, max, step = 0.01, def = 0, onChange,
           {label}{changed && <button className="fx-dot" aria-label={`Reset ${label}`} onClick={(e) => { e.stopPropagation(); reset() }} />}
         </span>
         <NumIn value={value * mul} shown={show} dim={!changed} disabled={disabled} label={label}
-          onSet={(n) => { onChange(clamp(n / mul, min, max)); onCommit() }} />
+          onSet={(n) => { onChange(clamp(n / mul, min, max)); requestAnimationFrame(() => cb.current.onCommit()) }} />
         {kf}
       </div>
       <div ref={bar} className="fx-track" role="slider" tabIndex={disabled ? -1 : 0} aria-label={label} aria-valuemin={min * mul} aria-valuemax={max * mul} aria-valuenow={+(value * mul).toFixed(2)}

@@ -475,7 +475,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "tf": _tf(c.get("tf")), "kf": _kf(c.get("kf"), (b - a) / _num(c.get("speed"), 0.25, 4, 1)),
                           "orig": str(c.get("orig")) if str(c.get("orig", "")) in m else "",
                           "fadeIn": round(_num(c.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(c.get("fadeOut"), 0, 10, 0), 2),
-                          "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off"))})
+                          "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice"))})
         for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
             tr = clips[i]["trans"]
             room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
@@ -505,7 +505,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
             audio.append({"id": str(a.get("id") or secrets.token_hex(4))[:12], "media": a["media"],
                           "start": round(_num(a.get("start"), 0, 36000, 0), 3), "in": round(i, 3),
                           "out": round(_num(a.get("out"), i + 0.05, it["duration"], it["duration"]), 3),
-                          "volume": _num(a.get("volume"), 0, 2, 1), "denoise": bool(a.get("denoise")),
+                          "volume": _num(a.get("volume"), 0, 2, 1), "denoise": bool(a.get("denoise")), "voice": _voice_opts(a.get("voice")),
                           "fadeIn": round(_num(a.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(a.get("fadeOut"), 0, 10, 0), 2)})
         overlays = []
         for o in (body.get("overlays") or [])[:100]:
@@ -721,6 +721,22 @@ def _clean(mid: str) -> Path:
     return studio_ai.clean(mid)
 
 
+def _voice_opts(v) -> dict:
+    from . import studio_ai
+    return studio_ai.voice_opts(v)
+
+
+def _sound(it: dict) -> Path | None:
+    """The processed copy a clip or audio track plays (noise removal / voice effect), or None for the file itself."""
+    if not it.get("denoise") and not it.get("voice"):
+        return None
+    src = media().get(it["media"]) or {}
+    if src.get("kind") == "image" or (src.get("kind") == "video" and not src.get("has_audio")):
+        return None
+    from . import studio_ai
+    return studio_ai.voice(it["media"], bool(it.get("denoise")), it.get("voice") or {})
+
+
 def _anim_in(sel: str, k: str, at: float, words: int = 0) -> list[str]:
     if k == "fade":
         return [f'tl.fromTo({sel},{{opacity:0}},{{opacity:1,duration:0.35,ease:"power2.out"}},{at});']
@@ -775,7 +791,7 @@ def composition(pr: dict, folder: Path) -> Path:
         else:
             key = (c.get("tf") or {}).get("key")
             src = (asset(c["media"], _keyed(Path(it["path"]), c["media"], key, c["tf"].get("keyStrength", 0.15), "video")) if key
-                   else asset(c["media"], _clean(c["media"])) if c.get("denoise") else asset(c["media"]))
+                   else asset(c["media"], _sound(c)))
             media_t = f'data-media-start="{c["in"]}" data-playback-rate="{c["speed"]}"'
             if c.get("bgblur") and fit == "contain":
                 inner.append(f'<video id="v{i}b" class="clip media" src="{src}" {timing} {media_t} muted playsinline style="object-fit:cover"'
@@ -858,7 +874,7 @@ def composition(pr: dict, folder: Path) -> Path:
                     tl.append(f'tl.to("#f{i}i",{{opacity:0,duration:{half},ease:"power2.out"}},{t0});')
     for i, a in enumerate(pr["audio"]):
         if a["media"] in m:
-            els.append(f'<audio id="a{i}" class="clip" src="{asset(a["media"], _clean(a["media"]) if a.get("denoise") else None)}" data-start="{a["start"]}" '
+            els.append(f'<audio id="a{i}" class="clip" src="{asset(a["media"], _sound(a))}" data-start="{a["start"]}" '
                        f'data-duration="{round(a["out"] - a["in"], 4)}" data-media-start="{a["in"]}" '
                        f'data-volume="{a["volume"]}"{_fades(a)} data-track-index="{20 + i}"></audio>')
     for i, o in enumerate(pr.get("overlays", [])):

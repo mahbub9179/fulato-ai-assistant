@@ -279,5 +279,74 @@ def _clean(mid: str) -> Path:
     raise Problem("Could not clean the sound: " + err)
 
 
+# ── voice effects, loudness and channels (one processed copy per setting, used by the preview and the export) ──
+VOICE_FX = {
+    "chipmunk": "aresample=48000,asetrate=72000,aresample=48000,atempo=0.6667",
+    "high": "aresample=48000,asetrate=60000,aresample=48000,atempo=0.8",
+    "deep": "aresample=48000,asetrate=38400,aresample=48000,atempo=1.25",
+    "giant": "aresample=48000,asetrate=31200,aresample=48000,atempo=1.5385",
+    "robot": "afftfilt=real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)':win_size=512:overlap=0.75",
+    "telephone": "highpass=f=300,lowpass=f=3400,acompressor=threshold=-18dB:ratio=4",
+    "radio": "highpass=f=250,lowpass=f=4500,acrusher=bits=10:mix=0.25,acompressor=threshold=-18dB:ratio=3",
+    "megaphone": "highpass=f=600,lowpass=f=2800,acrusher=bits=6:mix=0.45,volume=1.6",
+    "echo": "aecho=0.8:0.7:180|360:0.35|0.18",
+    "hall": "aecho=0.8:0.85:40|75|110|160:0.35|0.28|0.2|0.12",
+}
+VOICE_CH = {"left": "pan=stereo|c0=c0|c1=c0", "right": "pan=stereo|c0=c1|c1=c1",
+            "mono": "pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1"}
+LOUD = "loudnorm=I=-14:TP=-1.5:LRA=11"
+_voice_lock = threading.Lock()
+
+
+def voice_opts(v) -> dict:
+    """The saved form of a clip's voice settings; empty when nothing is on."""
+    v = v if isinstance(v, dict) else {}
+    out = {}
+    if v.get("fx") in VOICE_FX:
+        out["fx"] = v["fx"]
+    if v.get("ch") in VOICE_CH:
+        out["ch"] = v["ch"]
+    if v.get("loud"):
+        out["loud"] = True
+    return out
+
+
+def voice(mid: str, denoise: bool, v: dict) -> Path:
+    """A copy of the sound with noise removal, a voice effect, a channel fix and loudness levelling, made once and kept."""
+    v = voice_opts(v)
+    if not v:
+        return clean(mid) if denoise else studio.media_path(mid)
+    chain = [f for f in (VOICE_CH.get(v.get("ch", "")), DENOISE if denoise else "", VOICE_FX.get(v.get("fx", "")),
+                         LOUD if v.get("loud") and not denoise else "") if f]
+    tag = "-".join([*(["clean"] if denoise else []), v.get("ch", ""), v.get("fx", ""), "loud" if v.get("loud") else ""]).strip("-").replace("--", "-")
+    it = studio.media().get(mid) or {}
+    src = studio.media_path(mid)
+    af = ",".join(chain)
+    if it.get("kind") == "audio":
+        out = CLEAN / f"{mid}.v-{tag}.m4a"
+        cmds = [["-vn", "-af", af, "-c:a", "aac", "-b:a", "192k"]]
+    elif it.get("kind") == "video" and it.get("has_audio"):
+        out = CLEAN / f"{mid}.v-{tag}.mp4"
+        base = ["-map", "0:v:0", "-map", "0:a:0", "-af", af, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
+        cmds = [base + ["-c:v", "copy"], base + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]]
+    else:
+        raise Problem("This file has no sound.")
+    with _voice_lock:
+        if out.exists():
+            return out
+        CLEAN.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(out.stem + ".part" + out.suffix)
+        err = ""
+        for extra in cmds:
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), *extra, str(tmp)],
+                               capture_output=True, text=True, creationflags=NO_WINDOW, timeout=3600)
+            if not r.returncode and tmp.exists():
+                tmp.replace(out)
+                return out
+            err = r.stderr.strip()[-200:]
+        tmp.unlink(missing_ok=True)
+        raise Problem("Could not change the sound: " + err)
+
+
 if __name__ == "__main__" and len(sys.argv) == 5 and sys.argv[1] == "transcribe":
     _transcribe_main(sys.argv[2], sys.argv[3], sys.argv[4])
