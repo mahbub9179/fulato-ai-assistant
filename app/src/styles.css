@@ -1628,3 +1628,4 @@ html body .nle input[type=range][aria-label="Timeline zoom"] { accent-color: #9a
 /* text effect tiles */
 .nle .nle-fxart b { font-size: 24px; letter-spacing: .02em; line-height: 1.1; }
 .nle .nle-ntile .nle-fxicon { font-size: 20px; font-weight: 900; line-height: 1.1; }
+.nle-ctx .sub > .nle-ctx { max-height: min(70vh, 520px); overflow-y: auto; }

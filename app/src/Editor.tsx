@@ -107,7 +107,7 @@ function maskSvg(mk: Mk, aspect: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${body}</svg>`
 }
 function maskCss(mk: Mk | undefined, aspect: number): React.CSSProperties {
-  if (!mk) return {}
+  if (!mk?.s) return {}  // the server stores {} for “no mask”
   const u = `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(maskSvg(mk, aspect))}")`
   return { maskImage: u, WebkitMaskImage: u, maskSize: '100% 100%', WebkitMaskSize: '100% 100%', maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat' }
 }
@@ -674,7 +674,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   }
   // clipboard and right-click menu
   const board = useRef<{ kind: NonNullable<Sel>['kind']; item: any } | null>(null)
-  const attrs = useRef<Pick<Clip, 'look' | 'tf' | 'motion'> | null>(null)
+  const attrs = useRef<Partial<Clip> | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const keyOf = (k: NonNullable<Sel>['kind']) => (k === 'clip' || k === 'trans' ? 'clips' : k === 'text' ? 'texts' : k === 'overlay' ? 'overlays' : k === 'adjust' ? 'adjust' : 'audio') as 'clips' | 'texts' | 'overlays' | 'audio' | 'adjust'
   const copySel = () => {
@@ -697,8 +697,32 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     setSel({ kind: b.kind, id: it.id })
   }
   const mapClip = (c: Clip, f: (y: Clip) => Clip) => { const cur = pRef.current!; commit({ ...cur, clips: cur.clips.map((y) => (y.id === c.id ? f(y) : y)) }) }
-  const copyAttrs = (c: Clip) => { attrs.current = { look: c.look, tf: c.tf, motion: c.motion }; toast('Attributes copied') }
-  const pasteAttrs = (c: Clip) => attrs.current && mapClip(c, (y) => ({ ...y, ...attrs.current }))
+  const copyAttrs = (c: Clip) => {
+    const a: Partial<Clip> = {}
+    for (const [, keys] of ATTR_GROUPS) for (const k of keys) (a as any)[k] = (c as any)[k]
+    attrs.current = a; toast('Attributes copied')
+  }
+  /** Paste copied attributes: every group, or only one (color, effects, mask...), onto one clip or every clip. */
+  const pasteAttrs = (c: Clip | null, group = '') => {
+    const a = attrs.current, cur = pRef.current
+    if (!a || !cur) return
+    const keys = group ? ATTR_GROUPS.find(([g]) => g === group)?.[1] || [] : ATTR_GROUPS.flatMap(([, k]) => k)
+    const put = (y: Clip): Clip => {
+      const o: any = { ...y }
+      for (const k of keys) { if (k === 'speed' && (y.ramp || media[y.media]?.kind === 'image')) continue; o[k] = (a as any)[k] }
+      return o
+    }
+    commit({ ...cur, clips: cur.clips.map((y) => (!c || y.id === c.id ? put(y) : y)) })
+    toast(c ? 'Attributes pasted' : `Attributes pasted to ${cur.clips.length} clips`)
+  }
+  /** Replace clip: new picture or video in the same place, same length and settings (like CapCut). */
+  const replaceClip = (c: Clip, mid: string) => {
+    const m = media[mid]; if (!m) return
+    const len = (c.out - c.in) / c.speed
+    mapClip(c, (y) => m.kind === 'image' ? { ...y, media: mid, in: 0, out: len, speed: 1, orig: '', ramp: null }
+      : { ...y, media: mid, in: 0, out: Math.min(m.duration, len * y.speed), orig: '', ramp: null })
+    toast(m.kind === 'video' && m.duration < len * c.speed ? 'Clip replaced (the new video is shorter, so the clip is shorter too)' : 'Clip replaced')
+  }
   const detachAudio = (c: Clip) => {
     if (!p) return
     const i = p.clips.findIndex((y) => y.id === c.id), st = starts(p)
@@ -729,7 +753,15 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     return [
       ...common, '-',
       { label: 'Copy attributes', kbd: 'Ctrl+Alt+C', run: () => copyAttrs(c) },
-      { label: 'Paste attributes', kbd: 'Ctrl+Alt+V', run: () => pasteAttrs(c), dis: !attrs.current }, '-',
+      { label: 'Paste attributes', kbd: 'Ctrl+Alt+V', dis: !attrs.current, sub: [
+        { label: 'All attributes', run: () => pasteAttrs(c) }, '-',
+        ...ATTR_GROUPS.map(([g]) => ({ label: g, run: () => pasteAttrs(c, g) })), '-',
+        { label: 'All attributes to every clip', run: () => pasteAttrs(null) }] },
+      { label: 'Replace clip', dis: !Object.values(media).some((x) => x.kind !== 'audio'), sub: (() => {
+        const list = Object.entries(media).filter(([id, x]) => x.kind !== 'audio' && id !== c.media).slice(-24).reverse()
+        return list.length ? list.map(([id, x]) => ({ label: `${x.kind === 'image' ? '🖼' : '🎬'} ${x.name.length > 34 ? x.name.slice(0, 33) + '…' : x.name}`, run: () => replaceClip(c, id) }))
+          : [{ label: 'Add another picture or video first', dis: true }]
+      })() }, '-',
       { label: 'Speed', sub: SPEEDS.map((v) => ({ label: `${v}×`, run: () => mapClip(c, (y) => ({ ...y, speed: v })), on: c.speed === v })) },
       { label: 'Freeze frame', run: freeze, dis: !vid }, { label: 'Reverse', run: reverse, dis: !vid },
       { label: 'Mirror', run: mirror }, { label: 'Rotate 90°', run: () => mapClip(c, (y) => ({ ...y, tf: { ...tfOf(y), r: (tfOf(y).r + 90) % 360 } })) },
@@ -2544,6 +2576,9 @@ function AlignIcon({ l }: { l: string }) {
       : <><rect x={at - 0.5} y="0" width="1" height="16" opacity=".55" /><rect x={Math.max(1, Math.min(9, at - 3))} y="3" width="6" height="4" rx="1" /><rect x={Math.max(1, Math.min(11, at - 2))} y="9" width="4" height="4" rx="1" /></>}
   </svg>
 }
+/** What "Paste attributes" can copy, in groups (CapCut-style). */
+const ATTR_GROUPS: [string, (keyof Clip)[]][] = [['Color & filter', ['look', 'lut']], ['Effects', ['efx']], ['Mask', ['mk']], ['Animation', ['ca', 'motion', 'kf']],
+  ['Transform', ['tf', 'fit', 'bgblur', 'fx', 'fy']], ['Audio', ['volume', 'denoise', 'voice', 'fadeIn', 'fadeOut']], ['Speed', ['speed']]]
 type MenuItem = '-' | { label: string; kbd?: string; run?: () => void; dis?: boolean; on?: boolean; sub?: MenuItem[] }
 /** Right-click menu: keyboard navigable, closes on outside click or Escape, stays inside the window. */
 function CtxMenu({ x, y, items, close }: { x: number; y: number; items: MenuItem[]; close: () => void }) {
@@ -2569,7 +2604,7 @@ function CtxMenu({ x, y, items, close }: { x: number; y: number; items: MenuItem
     return () => { removeEventListener('pointerdown', off, true); removeEventListener('keydown', key, true); removeEventListener('blur', close); removeEventListener('resize', close) }
   }, [])
   const list = (its: MenuItem[]) => its.map((it, i) => it === '-' ? <hr key={i} />
-    : it.sub ? <div key={it.label} className="sub"><button aria-haspopup="menu">{it.label}<ChevronRight size={13} className="ml-auto text-[#8c8c8c]" /></button>
+    : it.sub && !it.dis ? <div key={it.label} className="sub"><button aria-haspopup="menu">{it.label}<ChevronRight size={13} className="ml-auto text-[#8c8c8c]" /></button>
       <div role="menu" className="nle-ctx">{list(it.sub)}</div></div>
       : <button key={it.label} role="menuitem" disabled={it.dis} onClick={() => { close(); it.run?.() }}>
         <span className="w-3 text-[var(--nle-acc-hi)]">{it.on ? '✓' : ''}</span>{it.label}{it.kbd && <kbd>{it.kbd}</kbd>}</button>)
@@ -2931,7 +2966,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     </>)
     const cr = tf.crop
     const setCrop = (k: 'l' | 't' | 'r' | 'b', v: number) => setTf({ crop: { ...cr, [k]: v } })
-    const mk = c.mk
+    const mk = c.mk?.s ? c.mk : undefined
     const setMk = (ch: Partial<Mk> | null, now = false) => upd('clips', c.id, { mk: ch === null ? undefined : { ...(mk as Mk), ...ch } }, now)
     const shapes = sec('Mask', <>
       <NameGrid label="Masks" search={false} value={mk?.s || ''} set={(k) => {
