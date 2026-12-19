@@ -4,14 +4,14 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
 import { Scan, Working } from './Working'
 import { ColorPanel, type CTab } from './ColorPanel'
 import { COLOR_PRESETS, Grader, isGraded, type Grade } from './grade'
-import { Slider } from './ui'
+import { Progress, Slider } from './ui'
 
 // ── types ────────────────────────────────────────────────────────────────────
 type Look = Grade
@@ -636,6 +636,11 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     try { const r = await post('/api/video/studio/derive', { media: mid, op, at }); const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m })); return [id, m as Media] as [string, Media] }
     catch (e) { err(e); return null } finally { setBusy('') }
   }
+  const openCut = () => {
+    if (sel?.kind === 'overlay') return setItab('video')
+    const c = pickClip(); if (!c) return noClip()
+    setSel({ kind: 'clip', id: c.id }); setItab('video'); setVsub('cutout')
+  }
   const noClip = () => toast('Select a clip or move the playhead onto one.', false)
   const freeze = async () => {
     const c = pickClip(); if (!c) return noClip()
@@ -745,8 +750,8 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           <span className="font-semibold tracking-wide text-[13px] hidden xl:inline">FULATO EDITOR</span>
         </div>
         <div className="min-w-0 leading-tight pl-1">
-          <input aria-label="Project name" className="bg-transparent font-medium text-[14px] outline-none border-b border-transparent focus:border-[var(--nle-acc-hi)] min-w-0 w-40 sm:w-56"
-            value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} onBlur={() => commit(p)} />
+          <input aria-label="Project name" title={`${p.name} (click to rename)`} className="block bg-transparent font-medium text-[14px] outline-none rounded px-1 -mx-1 border border-transparent hover:border-[var(--nle-line)] focus:border-[var(--nle-acc-hi)] min-w-0 w-[clamp(120px,17vw,300px)] text-ellipsis overflow-hidden"
+            value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} onBlur={() => commit(p)} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
           <div className={`text-[11px] ${saved === 'unsaved' ? 'text-amber-300' : 'text-[var(--nle-t3)]'}`}>{saved === 'saved' ? 'Saved' : saved === 'saving' ? 'Saving…' : 'Unsaved changes'}</div>
         </div>
         <div className="flex-1" />
@@ -754,7 +759,9 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           {MODES.map(([k, l]) => <button key={k} role="tab" aria-selected={mode === k} className="nle-tab" onClick={() => pickMode(k)}>{l}</button>)}
         </nav>
         <div className="flex-1" />
-        {busy && <span className="hidden md:inline-flex items-center gap-1.5 text-[12px] text-[var(--nle-t2)]"><Loader2 size={13} className="animate-spin" />{busy}</span>}
+        {busy && <span role="status" title={busy} className="relative hidden md:inline-flex items-center gap-1.5 h-7 pl-2.5 pr-3 max-w-[240px] rounded-full overflow-hidden text-[12px] text-[var(--nle-t1)] bg-[var(--nle-panel)] border border-[var(--nle-line)]">
+          <Loader2 size={13} className="animate-spin shrink-0 text-[var(--nle-acc-hi)]" /><span className="truncate">{busy}</span>
+          <span className="absolute left-0 right-0 bottom-0 h-[2px] overflow-hidden"><i className="block h-full w-1/3 bg-[var(--nle-acc-hi)] animate-[fx-busy_1.2s_ease-in-out_infinite]" /></span></span>}
         {recOn && <span className="inline-flex items-center gap-1.5 text-[12px] text-rose-300"><span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />Recording</span>}
         <div className="flex items-center rounded-lg border border-[var(--nle-line)] bg-[var(--nle-panel)] p-0.5">
           <button className="nle-icon" title="Undo (Ctrl+Z)" onClick={undo} disabled={!past.current.length}><Undo2 size={15} /></button>
@@ -794,7 +801,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       )}</AnimatePresence>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 p-2">
-        <LeftPanel tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText}
+        <LeftPanel tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText}
           p={p} ai={ai} run={runAi} commit={commit} beats={beats} seek={(v) => { setPlaying(false); seek(v) }} />
         <section ref={stageBox} className="nle-panel flex-1 min-w-0 min-h-[260px] flex flex-col overflow-hidden">
           <div className="flex items-center gap-2 px-3 h-11 border-b border-[var(--nle-line)] shrink-0 overflow-x-auto scroll-thin">
@@ -1101,7 +1108,7 @@ function Templates({ p, commit }: { p: Project; commit: (p: Project) => void }) 
   )
 }
 
-type LeftProps = React.ComponentProps<typeof MediaBin> & React.ComponentProps<typeof SmartTools> & { tab: LTab; setTab: (t: LTab) => void; sel: Sel; setSel: (s: Sel) => void; at: number; busy: string; onCut: (c: Clip, on: boolean) => void }
+type LeftProps = React.ComponentProps<typeof MediaBin> & React.ComponentProps<typeof SmartTools> & { tab: LTab; setTab: (t: LTab) => void; sel: Sel; setSel: (s: Sel) => void; at: number; busy: string; onCut: (c: Clip, on: boolean) => void; onOpenCut: () => void }
 const RAIL: [LTab, string, React.ReactNode][] = [
   ['media', 'Media', <Film size={19} key="m" />], ['audio', 'Audio', <Music size={19} key="a" />], ['text', 'Text', <Type size={19} key="t" />],
   ['captions', 'Captions', <Captions size={19} key="c" />], ['effects', 'Effects', <Sparkles size={19} key="e" />], ['trans', 'Transitions', <Blend size={19} key="r" />],
@@ -1130,7 +1137,7 @@ function LeftPanel(props: LeftProps) {
                       : tab === 'effects' ? <FxPane p={props.p} sel={props.sel} commit={props.commit} />
                         : tab === 'text' ? <TextPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} />
                           : tab === 'stickers' ? <StickersPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} media={props.media} onOverlay={props.onOverlay} />
-                            : <div className="space-y-4"><CutoutPane p={props.p} sel={props.sel} commit={props.commit} media={props.media} busy={props.busy} onCut={props.onCut} /><div className="border-t border-[var(--nle-line)] pt-3"><SmartTools {...props} part="ai" /></div></div>}
+                            : <div className="space-y-4"><AiLauncher onOpen={props.onOpenCut} /><div className="border-t border-[var(--nle-line)] pt-3"><SmartTools {...props} part="ai" /></div></div>}
         </div>
       </aside>
     </div>
@@ -1218,26 +1225,21 @@ function FxPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p: Project)
     </div>
   )
 }
-function CutoutPane({ p, sel, commit, media, busy, onCut }: { p: Project; sel: Sel; commit: (p: Project) => void; media: Record<string, Media>; busy: string; onCut: (c: Clip, on: boolean) => void }) {
-  const c = sel?.kind === 'clip' ? p.clips.find((x) => x.id === sel.id) : undefined
-  const o = sel?.kind === 'overlay' ? p.overlays.find((x) => x.id === sel.id) : undefined
-  const key = c ? tfOf(c).key : o ? o.key : ''
-  const strength = c ? tfOf(c).keyStrength : o ? o.keyStrength : 0.15
-  const set = (k: string, s: number) => commit(c ? { ...p, clips: p.clips.map((x) => (x.id === c.id ? { ...x, tf: { ...tfOf(x), key: k, keyStrength: s } } : x)) }
-    : { ...p, overlays: p.overlays.map((x) => (x.id === o!.id ? { ...x, key: k, keyStrength: s } : x)) })
+/** AI Tools launcher (left). Per-clip settings for these tools live in the inspector's Cutout tab. */
+function AiLauncher({ onOpen }: { onOpen: () => void }) {
   return (
-    <div className="space-y-3">
-      <AutoBg c={c} media={media} busy={busy} onCut={onCut} />
-      <div className="text-[13px] font-semibold pt-1">Chroma key (green screen)</div>
-      {!c && !o ? <div className={paneNote}>Select a clip or an overlay on the timeline first.</div> : <>
-        <div className="flex gap-1">{([['Off', ''], ['Green', '#00ff00'], ['Blue', '#0000ff']] as [string, string][]).map(([l, k]) => (
-          <button key={l} className="nle-chip flex-1" aria-pressed={key.toLowerCase() === k} onClick={() => set(k, strength)}>{l}</button>))}
-          <input type="color" title="Pick the background colour" className="w-9 h-8 rounded bg-transparent" value={key || '#00ff00'} onChange={(e) => set(e.target.value, strength)} />
-        </div>
-        {key && <div className="flex gap-1">{([['Soft', 0.08], ['Normal', 0.15], ['Strong', 0.3]] as [string, number][]).map(([l, v]) => (
-          <button key={l} className="nle-chip flex-1" aria-pressed={Math.abs(strength - v) < 0.01} onClick={() => set(key, v)}>{l}</button>))}</div>}
-        <div className={paneNote}>The first preview of a keyed video takes a moment while the PC makes it.</div>
-      </>}
+    <div className="space-y-2">
+      <div className="fx-progress !gap-2">
+        <div className="flex items-center gap-2 font-semibold"><Wand2 size={15} className="text-[var(--nle-acc-hi)]" />Remove background</div>
+        <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Keeps the person or object and makes the rest see-through, on this PC.</div>
+        <ModelCard />
+        <button className="hud-btn justify-center !h-8" onClick={onOpen}>Open in inspector</button>
+      </div>
+      <div className="fx-progress !gap-2">
+        <div className="flex items-center gap-2 font-semibold"><Crop size={15} className="text-[var(--nle-acc-hi)]" />Chroma key</div>
+        <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Removes a green or blue screen behind the subject.</div>
+        <button className="hud-btn justify-center !h-8" onClick={onOpen}>Open in inspector</button>
+      </div>
     </div>
   )
 }
@@ -1245,7 +1247,7 @@ const isCut = (m?: Media) => !!m && /\scutout\.(webm|png)$/i.test(m.name)
 const isStab = (m?: Media) => !!m && /\sstabilized\.mp4$/i.test(m.name)
 type BgModel = { installed: boolean; libs: boolean; gpu: boolean; size_bytes: number; downloading: boolean; done_bytes: number; error: string }
 /** Auto remove background: downloads the free on-device model on request, then cuts the clip out. */
-function AutoBg({ c, media, busy, onCut }: { c?: Clip; media: Record<string, Media>; busy: string; onCut: (c: Clip, on: boolean) => void }) {
+function useBgModel() {
   const [st, setSt] = useState<BgModel | null>(null)
   const [msg, setMsg] = useState('')
   useEffect(() => {
@@ -1259,21 +1261,31 @@ function AutoBg({ c, media, busy, onCut }: { c?: Clip; media: Record<string, Med
     setMsg('')
     try { const r = await post('/api/video/studio/cutout/install', {}); if (r?.error) setMsg(r.error); else setSt(r) } catch (e: any) { setMsg(e?.message || 'Could not start the download.') }
   }
+  return { st, msg, get, mb: Math.round((st?.size_bytes || 177_727_234) / 1048576), ready: !!st?.installed }
+}
+/** Model status for Remove background: ready, downloading with progress, or a download button. */
+function ModelCard() {
+  const { st, msg, get, mb, ready } = useBgModel()
+  if (!st) return null
+  const pct = st.size_bytes ? (st.done_bytes / st.size_bytes) * 100 : 0
+  return <>
+    {ready ? <div className="flex items-center gap-1.5 text-[12px] text-emerald-300"><CircleCheck size={13} />Model ready on this PC{st.gpu ? ' · graphics card' : ''}</div>
+      : st.downloading ? <Progress title="Downloading AI model" pct={pct} note={`${Math.round(st.done_bytes / 1048576)} of ${mb} MB`} />
+        : <button className="hud-btn justify-center !h-8" onClick={get} disabled={!st.libs}><Download size={14} />Download free model ({mb} MB)</button>}
+    {(msg || st.error) && <div className="text-[11px] text-rose-300">{msg || st.error}</div>}
+    {!st.libs && !ready && <div className="text-[11px] text-[var(--nle-t3)]">The AI libraries it needs are missing on this PC.</div>}
+  </>
+}
+function AutoBg({ c, media, busy, onCut }: { c?: Clip; media: Record<string, Media>; busy: string; onCut: (c: Clip, on: boolean) => void }) {
+  const { st, mb, ready } = useBgModel()
   const m = c ? media[c.media] : undefined, on = isCut(m)
-  const mb = Math.round((st?.size_bytes || 177_727_234) / 1048576)
-  const ready = !!st?.installed
   return (
     <div className="space-y-2">
       <Switch on={on} disabled={!ready || !c || (!!busy && !on) || (!on && m?.kind === 'audio')} set={(v) => c && onCut(c, v)} label="Auto remove background"
         note={!ready ? `Free AI model that runs on this PC (BiRefNet-lite, MIT licence, ${mb} MB). Download it once to use it.`
           : !c ? 'Select a clip on the timeline first.'
             : `Keeps the person or object and makes the rest see-through${st?.gpu ? '' : ' (no graphics card found, so this is slow)'}. Your file is not changed.`} />
-      {!ready && st && (st.downloading
-        ? <div className="space-y-1"><div className="h-1.5 rounded-full bg-[var(--nle-card)] overflow-hidden"><div className="h-full bg-[var(--nle-acc-hi)] transition-all" style={{ width: `${Math.round((st.done_bytes / st.size_bytes) * 100)}%` }} /></div>
-          <div className="text-[11px] text-[var(--nle-t3)] tc">Downloading… {Math.round((st.done_bytes / st.size_bytes) * 100)}%</div></div>
-        : <button className="hud-btn w-full justify-center !h-8" onClick={get} disabled={!st.libs}><Download size={14} />Download model ({mb} MB)</button>)}
-      {(msg || st?.error) && <div className="text-[11px] text-rose-300">{msg || st?.error}</div>}
-      {st && !st.libs && !ready && <div className="text-[11px] text-[var(--nle-t3)]">The AI libraries it needs are missing on this PC.</div>}
+      {!ready && st && <ModelCard />}
     </div>
   )
 }
@@ -1713,9 +1725,8 @@ function TransEditor({ p, c, onNow, onLive, done }: { p: Project; c: Clip; onNow
   return <>
     <div className="grid grid-cols-2 gap-1">{TRANS.map(([k, n]) => (
       <button key={k} onClick={() => onNow({ kind: k, dur: Math.min(tr.dur, room) })} className={chip(tr.kind === k)}>{n}</button>))}</div>
-    {tr.kind !== 'none' && <Field label={`Length ${tr.dur.toFixed(2)} s`}>
-      <input type="range" min={0.1} max={Math.min(2, room)} step={0.05} value={Math.min(tr.dur, room)} onChange={(e) => onLive({ ...tr, dur: +e.target.value })} onPointerUp={done} onKeyUp={done} />
-    </Field>}
+    {tr.kind !== 'none' && <Slider label="Length" value={Math.min(tr.dur, room)} def={Math.min(0.5, room)} min={0.1} max={Math.min(2, room)} step={0.05}
+      fmt={(v) => `${v.toFixed(2)} s`} onChange={(v) => onLive({ ...tr, dur: v })} onCommit={done} />}
   </>
 }
 
@@ -1743,12 +1754,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     </div>
   )
   const slider = (label: string, val: number, show: string, min: number, max: number, step: number, set: (v: number) => void, reset?: number) => (
-    <div className="grid grid-cols-[72px_1fr_44px] items-center gap-2">
-      <span className="text-[12px] text-[var(--nle-t2)]">{label}</span>
-      <input type="range" min={min} max={max} step={step} value={val} aria-label={label} onChange={(e) => set(+e.target.value)} onPointerUp={done} onKeyUp={done}
-        onDoubleClick={() => reset !== undefined && set(reset)} title={reset !== undefined ? 'Double-click to reset' : undefined} />
-      <span className="text-[12px] tc text-right">{show}</span>
-    </div>
+    <Slider label={label} value={val} min={min} max={max} step={step} def={reset ?? val} fmt={() => show} onChange={set} onCommit={done} />
   )
   const c = sel?.kind === 'clip' || sel?.kind === 'trans' ? p.clips.find((x) => x.id === sel.id) : undefined
   const x = sel?.kind === 'text' ? p.texts.find((y) => y.id === sel.id) : undefined
@@ -1803,21 +1809,14 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     }
     const prop = (label: string, k: KP, min: number, max: number, step: number, unit: string, mul: number, reset: number) => {
       const v = val(k)
-      return (
-        <div className="grid grid-cols-[62px_minmax(0,1fr)_52px_22px] items-center gap-1.5">
-          <span className="text-[12px] text-[var(--nle-t2)]">{label}</span>
-          <input type="range" min={min} max={max} step={step} value={v} aria-label={label} title="Double-click to reset"
-            onChange={(e) => setV(k, +e.target.value)} onPointerUp={done} onKeyUp={done} onDoubleClick={() => setV(k, reset, true)} />
-          <input className="field !h-7 !px-1.5 !text-[12px] tc text-right" aria-label={`${label} value`} key={`${k}${Math.round(v * mul)}`} defaultValue={`${Math.round(v * mul)}${unit}`}
-            onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-            onBlur={(e) => { const n = parseFloat(e.target.value); if (Number.isFinite(n) && Math.abs(n / mul - v) > 1e-6) setV(k, Math.max(min, Math.min(max, n / mul)), true) }} />
-          {kfBtn(k)}
-        </div>
-      )
+      return <Slider label={label} value={v} min={min} max={max} step={step} def={reset} mul={mul} unit={unit} center={min < 0 && reset === 0}
+        fmt={(n) => `${Math.round(n * mul)}${unit}`} onChange={(n) => setV(k, n)} onCommit={done} kf={kfBtn(k)} />
     }
-    const sec = (title: string, b: React.ReactNode) => <div className="space-y-2.5 pb-3 border-b border-[var(--nle-line)] last:border-0 last:pb-0"><H>{title}</H>{b}</div>
-    const head = <div><div className="text-[13px] font-medium truncate">{cm?.name || 'Clip'}</div>
-      <div className="text-[11px] text-[var(--nle-t3)] tc">{fmt(c.in)} – {fmt(c.out)} of the source · {fmt(len)} on the timeline</div></div>
+    const sec = (title: string, b: React.ReactNode) => <div className="space-y-2.5 pb-3 border-b border-[var(--nle-line)] last:border-0 last:pb-0">
+      <div className="sticky -top-3 z-[3] -mx-3 px-3 py-2 bg-[var(--nle-panel)] text-[13px] font-semibold">{title}</div>{b}</div>
+    const head = <div className="flex items-start gap-2"><span className="mt-0.5 grid place-items-center w-7 h-7 rounded-md bg-[var(--nle-card)] text-[var(--nle-acc-hi)] shrink-0" aria-label={cm?.kind || 'clip'}>
+      {cm?.kind === 'image' ? <ImageIcon size={15} /> : cm?.kind === 'audio' ? <Music size={15} /> : <Film size={15} />}</span><div className="min-w-0"><div className="text-[13px] font-medium truncate" title={cm?.name}>{cm?.name || 'Clip'}</div>
+      <div className="text-[11px] text-[var(--nle-t3)] tc">{fmt(c.in)} – {fmt(c.out)} of the source · {fmt(len)} on the timeline</div></div></div>
     const transform = sec('Transform', <>
       {prop('Scale', 's', 0.1, 4, 0.01, '%', 100, 1)}
       {prop('Position X', 'x', -1, 1, 0.001, '', p.w, 0)}

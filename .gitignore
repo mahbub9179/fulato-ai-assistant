@@ -33,3 +33,5 @@ app/android/app/src/main/assets/public/
 # editor audit screenshots show personal footage: keep them local
 docs/audit/*.jpg
 docs/audit/*.png
+docs/screens/*.jpg
+docs/screens/*.png
