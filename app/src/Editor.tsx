@@ -61,7 +61,15 @@ type Txt = {
   tfx?: string
   row?: number
 }
-type Aud = { id: string; media: string; start: number; in: number; out: number; volume: number; denoise?: boolean; voice?: Voice; fadeIn?: number; fadeOut?: number; row?: number }
+/** duck: dB this sound (music) is lowered while other sound (speech) plays; studio.speech_regions / _ducked do the same in the export */
+type Aud = { id: string; media: string; start: number; in: number; out: number; volume: number; denoise?: boolean; voice?: Voice; fadeIn?: number; fadeOut?: number; row?: number; duck?: number }
+const DUCK_IN = 0.25, DUCK_OUT = 0.6
+/** how far down a ducked sound is at timeline time t (0 = not at all, 1 = fully), same shape as the export */
+const duckAt = (regs: number[][], t: number) => {
+  let d = 0
+  for (const [a, b] of regs) { if (a - DUCK_IN > t) break; d = Math.max(d, Math.max(0, Math.min(1, (t - (a - DUCK_IN)) / DUCK_IN, (b + DUCK_OUT - t) / DUCK_OUT))) }
+  return d
+}
 /** Sound processing made on this PC (studio_ai.voice): the same copy plays in the preview and goes into the export. */
 /** Sound settings, made into a copy on this PC (studio_ai.voice): voice effect, channels, loudness, and mixing:
  *  eq = bass / mid / treble in dB, comp / rev / echo = amount 0..1, lim = limiter, vclean = voice clean-up */
@@ -70,7 +78,7 @@ type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean; eq?:
 type Lut = { id: string; amt: number }
 type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready' }
 type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string }
-type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null; marks?: Mark[] }
+type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null; marks?: Mark[]; master?: { lufs?: number } }
 /** A timeline marker: a moment with a name, colour and note (for editing; it is not drawn in the video). */
 type Mark = { id: string; t: number; name: string; color: string; note?: string }
 const MARK_COLORS: [string, string][] = [['#f5b301', 'Yellow'], ['#ef4444', 'Red'], ['#22c55e', 'Green'], ['#3b82f6', 'Blue'], ['#a855f7', 'Purple'], ['#ec4899', 'Pink']]
@@ -437,6 +445,7 @@ const MEDIA_DND = 'application/x-fulato-media'
 // ── live audio meter: media elements on this origin are routed through one analyser ──
 let actx: AudioContext | null = null
 let meterL: AnalyserNode | null = null, meterR: AnalyserNode | null = null, bus: GainNode | null = null
+let loudL: AnalyserNode | null = null, loudR: AnalyserNode | null = null  // K-weighted, for momentary loudness (EBU R128, 400 ms)
 const routed = new WeakSet<HTMLMediaElement>()
 /** Call from a click or key press (browsers only start audio after a user gesture). */
 function startMeter() {
@@ -449,6 +458,14 @@ function startMeter() {
       meterL.fftSize = meterR.fftSize = 1024; sink.gain.value = 0
       bus.connect(split); split.connect(meterL, 0); split.connect(meterR, 1)
       meterL.connect(sink); meterR.connect(sink); sink.connect(actx.destination)
+      // K-weighting: a +4 dB shelf above 1.5 kHz and a high-pass at 38 Hz, then the mean square over 400 ms per channel
+      const shelf = actx.createBiquadFilter(), hp = actx.createBiquadFilter(), ks = actx.createChannelSplitter(2)
+      shelf.type = 'highshelf'; shelf.frequency.value = 1681; shelf.gain.value = 4
+      hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = -6.02  // Web Audio takes this Q in dB: Q 0.5
+      loudL = actx.createAnalyser(); loudR = actx.createAnalyser()
+      loudL.fftSize = loudR.fftSize = 32768
+      bus.connect(shelf); shelf.connect(hp); hp.connect(ks); ks.connect(loudL, 0); ks.connect(loudR, 1)
+      loudL.connect(sink); loudR.connect(sink)
     }
     if (actx.state === 'suspended') actx.resume().catch(() => {})
   } catch { /* no Web Audio: the meter stays empty */ }
@@ -507,7 +524,7 @@ function Waveform({ mid, from, to, width, color = 'rgba(204,251,241,.85)' }: { m
 function VuMeter({ on }: { on: boolean }) {
   const bars = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
   const peaks = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
-  const clip = useRef<HTMLDivElement>(null)
+  const clip = useRef<HTMLDivElement>(null), lu = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     let raf = 0
     const buf = new Float32Array(1024), hold = [-60, -60], held = [0, 0]
@@ -518,7 +535,20 @@ function VuMeter({ on }: { on: boolean }) {
       return 20 * Math.log10(Math.sqrt(s / buf.length) || 1e-6)
     }
     const pct = (d: number) => Math.max(0, Math.min(100, ((d + 48) / 48) * 100))
+    const kb = new Float32Array(32768)
+    const ms = (a: AnalyserNode) => {  // mean square of the last 400 ms
+      a.getFloatTimeDomainData(kb); const n = Math.min(kb.length, Math.round((actx?.sampleRate || 48000) * 0.4)); let s = 0
+      for (let i = kb.length - n; i < kb.length; i++) s += kb[i] * kb[i]
+      return s / n
+    }
+    let lastL = 0
     const tick = (now: number) => {
+      if (lu.current && now - lastL > 250) {
+        lastL = now
+        const m = on && loudL && loudR ? -0.691 + 10 * Math.log10(ms(loudL) + ms(loudR) || 1e-12) : -99
+        lu.current.textContent = m > -60 ? m.toFixed(0) : '–'
+        lu.current.style.color = m > -60 ? (m > -9 ? '#ef4444' : m >= -18 ? '#22c55e' : 'var(--nle-t2)') : 'var(--nle-t3)'
+      }
       const ds = on ? [level(meterL), level(meterR)] : [-60, -60]
       ds.forEach((d, i) => {
         if (d >= hold[i]) { hold[i] = d; held[i] = now } else if (now - held[i] > 1500) hold[i] = Math.max(d, hold[i] - 0.5)
@@ -545,6 +575,8 @@ function VuMeter({ on }: { on: boolean }) {
           </div>))}
       </div>
       <div className="flex gap-1 text-[10px] text-[var(--nle-t2)]"><span className="w-7 text-right">dB</span><span className="w-3 text-center">L</span><span className="w-3 text-center">R</span></div>
+      <div className="text-[10px] text-center tc leading-tight" title="Loudness now (momentary, LUFS, over the last 0.4 s). Aim near −14 for YouTube and TikTok; green is −18 to −9.">
+        <span ref={lu} className="font-semibold text-[12px]">–</span><br /><span className="text-[var(--nle-t3)]">LUFS</span></div>
     </div>
   )
 }
@@ -1646,7 +1678,8 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
             <span className="hidden md:inline text-[12px] text-[var(--nle-acc-hi)]">Inside a compound clip</span>
             <button className="hud-btn" disabled={!!busy} onClick={() => closeCompound(false)} title="Leave without the changes">Discard</button>
             <button className="btn btn-primary !h-9 !px-4 text-sm" disabled={!!busy} onClick={() => closeCompound(true)}><Check size={15} />Done</button></div>
-          : <ExportMenu onPick={doExport} t={t} dur={dur} span={selSpan()} cover={p.cover} setCover={(v) => commit({ ...p, cover: v })} />}
+          : <ExportMenu onPick={doExport} t={t} dur={dur} span={selSpan()} cover={p.cover} setCover={(v) => commit({ ...p, cover: v })}
+            lufs={p.master?.lufs} setLufs={(v) => commit({ ...p, master: v ? { lufs: v } : {} })} />}
         </div>
       </header>
       <AnimatePresence>{(exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
@@ -1811,8 +1844,9 @@ function splitAll(p: Project, now: number, media: Record<string, Media>): Projec
   return changed ? { ...p, clips, texts, overlays, audio } : p
 }
 
-function ExportMenu({ onPick, t, dur, span, cover, setCover }: {
+function ExportMenu({ onPick, t, dur, span, cover, setCover, lufs, setLufs }: {
   onPick: (q: string, range?: [number, number]) => void; t: number; dur: number; span: [number, number] | null; cover?: number | null; setCover: (v: number | null) => void
+  lufs?: number; setLufs: (v: number | undefined) => void
 }) {
   const [open, setOpen] = useState(false)
   const [part, setPart] = useState<'all' | 'sel' | 'range'>('all')
@@ -1841,6 +1875,12 @@ function ExportMenu({ onPick, t, dur, span, cover, setCover }: {
                 <button className="hud-btn !h-7 flex-1 justify-center !text-[11px]" onClick={() => setRg([+t.toFixed(3), Math.max(r[1], t + 0.2)])}>Start at playhead</button>
                 <button className="hud-btn !h-7 flex-1 justify-center !text-[11px]" onClick={() => setRg([Math.min(r[0], Math.max(0, t - 0.2)), +t.toFixed(3)])}>End at playhead</button>
               </div></div>}
+          </div>
+          <div className="pt-2 px-3 pb-2 border-t border-white/10">
+            <div className="text-[12px] text-[var(--nle-t1)] mb-1.5">Sound loudness</div>
+            <div className="grid grid-cols-4 gap-1">{([[undefined, 'As is'], [-14, '−14'], [-16, '−16'], [-23, '−23']] as const).map(([k, l]) => (
+              <button key={l} className="nle-seg !h-7 !text-[11px]" aria-pressed={lufs === k} onClick={() => setLufs(k)}>{l}</button>))}</div>
+            <div className="text-[11px] text-slate-500 mt-1.5">{lufs === -14 ? '−14 LUFS: YouTube, TikTok, Instagram, Spotify.' : lufs === -16 ? '−16 LUFS: podcasts and Apple.' : lufs === -23 ? '−23 LUFS: TV broadcast.' : 'Sound is kept as mixed. Pick a target to level the whole video after export.'}</div>
           </div>
           <div className="pt-2 px-3 pb-1 border-t border-white/10">
             <div className="text-[12px] text-[var(--nle-t1)]">Cover picture</div>
@@ -3341,20 +3381,30 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
     }
   })
 
+  // where speech plays, for music set to duck under it (worked out by the engine from the saved project)
+  const [speech, setSpeech] = useState<number[][]>([])
+  const duckKey = p.audio.some((a) => a.duck) ? JSON.stringify([p.clips.map((c) => [c.media, c.in, c.out, c.speed, c.volume, c.voice, c.denoise]), p.audio.map((a) => [a.media, a.start, a.in, a.out, a.volume, a.duck, a.voice, a.denoise, a.row]), p.tracks]) : ''
+  useEffect(() => {
+    if (!duckKey) { setSpeech([]); return }
+    let live = true
+    const h = window.setTimeout(() => { api(`/api/video/studio/projects/${p.id}/speech`).then((r) => { if (live) setSpeech(r.regions || []) }).catch(() => {}) }, 1500)  // after the autosave
+    return () => { live = false; window.clearTimeout(h) }
+  }, [duckKey, p.id])
   // keep every <audio> in step with the playhead
   useEffect(() => {
     for (const a of p.audio) {
       const el = auds.current[a.id]
       if (!el) continue
       const inside = t >= a.start && t < a.start + a.out - a.in
-      el.volume = Math.min(1, a.volume * fadeGain(t - a.start, a.out - a.in, a.fadeIn, a.fadeOut)); el.muted = rowFlags(flags, 'A', rowOf(a)).mute
+      const duck = a.duck ? 1 - (1 - 10 ** (-a.duck / 20)) * duckAt(speech, t) : 1
+      el.volume = Math.min(1, a.volume * duck * fadeGain(t - a.start, a.out - a.in, a.fadeIn, a.fadeOut)); el.muted = rowFlags(flags, 'A', rowOf(a)).mute
       if (inside && playing) meter(el)
       if (!inside || !playing) { if (!el.paused) el.pause(); if (inside) { const w = a.in + t - a.start; if (Math.abs(el.currentTime - w) > 0.05) el.currentTime = w } continue }
       const want = a.in + t - a.start
       if (Math.abs(el.currentTime - want) > 0.3) el.currentTime = want
       if (el.paused) el.play().catch(() => {})
     }
-  }, [t, playing, flags])
+  }, [t, playing, flags, speech])
 
   // drag a text or an overlay on the picture
   const drag = (e: React.PointerEvent, kind: 'text' | 'overlay', id: string, x0: number, y0: number) => {
@@ -4210,6 +4260,11 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       <div className="flex items-center gap-2"><span className="grid place-items-center w-7 h-7 rounded bg-[var(--nle-card)] text-[var(--nle-acc-hi)] shrink-0"><Music size={15} /></span>
         <div className="text-[13px] font-medium truncate" title={media[a.media]?.name}>{media[a.media]?.name || 'Audio'}</div></div>
       <AudioBody vol={a.volume} fi={a.fadeIn || 0} fo={a.fadeOut || 0} len={a.out - a.in} clean={!!a.denoise} canClean voice={a.voice} set={(ch, now) => upd('audio', a.id, ch, now)} done={done} />
+      <Section title="Auto ducking">
+        <Switch on={!!a.duck} set={(v) => upd('audio', a.id, { duck: v ? 12 : undefined }, true)} label="Lower under speech"
+          note="For music: it gets quieter by itself whenever a voice or any other sound in the video plays, and comes back after." />
+        {!!a.duck && <MixSlider label="Lower by" value={a.duck} min={3} max={30} step={1} def={12} fmt={(v) => `−${v.toFixed(0)} dB`} set={(v) => upd('audio', a.id, { duck: v }, true)} />}
+      </Section>
       <Field label="Starts at (s)"><input type="number" step={0.1} min={0} className="field" value={+a.start.toFixed(2)} onChange={(e) => upd('audio', a.id, { start: Math.max(0, +e.target.value) })} onBlur={done} /></Field>
       {tools()}
     </>

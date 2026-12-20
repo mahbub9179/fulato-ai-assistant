@@ -715,7 +715,8 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "start": round(_num(a.get("start"), 0, 36000, 0), 3), "in": round(i, 3),
                           "out": round(_num(a.get("out"), i + 0.05, it["duration"], it["duration"]), 3),
                           "volume": _num(a.get("volume"), 0, 2, 1), "denoise": bool(a.get("denoise")), "voice": _voice_opts(a.get("voice")),
-                          "fadeIn": round(_num(a.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(a.get("fadeOut"), 0, 10, 0), 2), **_row(a)})
+                          "fadeIn": round(_num(a.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(a.get("fadeOut"), 0, 10, 0), 2), **_row(a),
+                          **({"duck": round(_num(a.get("duck"), 3, 30, 12), 1)} if a.get("duck") else {})})
         overlays = []
         for o in (body.get("overlays") or [])[:100]:
             it = m.get(str(o.get("media")))
@@ -744,11 +745,40 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                               "color": x.get("color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(x.get("color", ""))) else "#f5b301",
                               "note": str(x.get("note") or "").strip()[:300]})
         pr["marks"] = sorted(marks, key=lambda x: x["t"])
+        ms = body.get("master", pr.get("master"))  # the whole film's sound: loudness target in LUFS
+        lufs = (ms or {}).get("lufs") if isinstance(ms, dict) else None
+        pr["master"] = {"lufs": int(lufs)} if lufs in LUFS_TARGETS else {}
         pr.update(clips=clips, texts=texts, audio=audio, overlays=overlays, adjust=adjust, tracks=_tracks(body.get("tracks", pr.get("tracks"))),
                   cover=None if body.get("cover", pr.get("cover")) is None else round(_num(body.get("cover", pr.get("cover")), 0, 36000, 0), 3),
                   updated=time.time())
         _write(_pp(pid), pr)
         return pr
+
+
+LUFS_TARGETS = (-14, -16, -23)  # streaming / podcasts / TV
+
+
+def level_loudness(path: Path, lufs: int) -> dict:
+    """Brings a finished video's sound to a loudness target (two-pass EBU R128, true peak -1.5 dB); the picture is copied."""
+    meas = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(path), "-vn", "-af", f"loudnorm=I={lufs}:TP=-1.5:LRA=11:print_format=json",
+                           "-f", "null", "-"], capture_output=True, text=True, errors="ignore", creationflags=NO_WINDOW, timeout=3600)
+    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", meas.stderr)
+    if not m:
+        raise Problem("This video has no sound to level.")
+    j = json.loads(m.group(0))
+    if float(j["input_i"]) < -70:  # silence: nothing to level
+        return {"before": None, "after": None}
+    af = (f"loudnorm=I={lufs}:TP=-1.5:LRA=11:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:"
+          f"measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true,aresample=48000")
+    tmp = path.with_name(path.stem + ".level" + path.suffix)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-map", "0:v?", "-map", "0:a:0", "-c:v", "copy", "-af", af,
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(tmp)], capture_output=True, text=True,
+                       errors="ignore", creationflags=NO_WINDOW, timeout=3600)
+    if r.returncode or not tmp.exists():
+        tmp.unlink(missing_ok=True)
+        raise Problem("Could not level the sound. " + r.stderr.strip()[-200:])
+    tmp.replace(path)
+    return {"before": round(float(j["input_i"]), 1), "after": lufs}
 
 
 def _trans(v) -> dict:
@@ -1122,6 +1152,121 @@ def _sound(it: dict) -> Path | None:
     return studio_ai.voice(it["media"], den, vo, lut)
 
 
+# ── auto ducking: music marked "duck" gets quieter wherever another sound (speech) plays ──
+_levels: dict = {}
+
+
+def _level(path: Path) -> "object":
+    """Loudness of a sound file in dBFS, 20 values a second (8 kHz mono), kept per file."""
+    import numpy as np
+    key = (str(path), path.stat().st_mtime)
+    if key not in _levels:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "-"],
+                           capture_output=True, creationflags=NO_WINDOW, timeout=1800)
+        a = np.frombuffer(r.stdout, np.float32)
+        n = len(a) // 400
+        rms = np.sqrt((a[:n * 400].reshape(n, 400).astype(np.float64) ** 2).mean(1)) if n else np.zeros(0)
+        _levels[key] = 20 * np.log10(rms + 1e-7)
+        if len(_levels) > 64:
+            _levels.pop(next(iter(_levels)))
+    return _levels[key]
+
+
+def speech_regions(pr: dict) -> list[list[float]]:
+    """Where on the timeline something other than ducked music makes sound: [[start, end], ...]."""
+    import numpy as np
+    trk = _tracks(pr.get("tracks"))
+    m = media()
+    src = []  # (sound file, media in, media out, timeline start, speed, volume)
+    clips = [c for c in pr.get("clips") or [] if c.get("media") in m]
+    if not trk["V"]["mute"]:
+        for c, t0 in zip(clips, clip_starts(clips)):
+            if c.get("volume", 1) > 0 and m[c["media"]].get("has_audio"):
+                src.append((_sound(c) or Path(m[c["media"]]["path"]), c["in"], c["out"], t0, c.get("speed", 1), c["volume"]))
+    for a in pr.get("audio") or []:
+        if a.get("media") in m and not a.get("duck") and a.get("volume", 1) > 0 and not _off(trk, "A", a, "mute"):
+            src.append((_sound(a) or Path(m[a["media"]]["path"]), a["in"], a["out"], a["start"], 1, a["volume"]))
+    on = []
+    for path, i, o, t0, sp, vol in src:
+        try:
+            lv = _level(Path(path))
+        except Exception:
+            continue
+        if not len(lv):
+            continue
+        seg = lv[int(i * 20): int(o * 20) + 1] + 20 * math.log10(max(vol, 1e-3))
+        if not len(seg):
+            continue
+        gate = max(-42.0, float(seg.max()) - 32)
+        act = np.flatnonzero(seg > gate)
+        if not len(act):
+            continue
+        # runs of loud windows -> timeline seconds
+        cuts = np.flatnonzero(np.diff(act) > 1)
+        for a0, a1 in zip(np.r_[act[0], act[cuts + 1]], np.r_[act[cuts], act[-1]]):
+            on.append([t0 + (a0 / 20) / sp, t0 + ((a1 + 1) / 20) / sp + 0.25])  # +0.25 s: hold over short pauses
+    on.sort()
+    out: list[list[float]] = []
+    for a, b in on:
+        if out and a - out[-1][1] < 0.8:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [[round(float(a), 2), round(float(b), 2)] for a, b in out if b - a >= 0.2][:2000]
+
+
+DUCK_IN, DUCK_OUT = 0.25, 0.6  # seconds to go down before speech and to come back up after it
+
+
+def _ducked(a: dict, regions: list) -> Path | None:
+    """A copy of a music track with its volume lowered under `regions` (timeline seconds), made once and kept."""
+    import hashlib
+    import numpy as np
+    base = _sound(a) or Path(media()[a["media"]]["path"])
+    lo = 10 ** (-a["duck"] / 20)
+    # the regions in the music file's own time
+    mine = [[a["in"] + r0 - a["start"], a["in"] + r1 - a["start"]] for r0, r1 in regions
+            if r1 > a["start"] and r0 < a["start"] + a["out"] - a["in"]]
+    if not mine:
+        return None
+    tag = hashlib.sha1(json.dumps([str(base), base.stat().st_mtime, a["duck"], mine]).encode()).hexdigest()[:12]
+    out = DATA / "clean" / f"{a['media']}.duck-{tag}.m4a"
+    if out.exists():
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    end = max(r[1] for r in mine) + DUCK_OUT + 1
+    grid = np.arange(0, end, 0.01)
+    d = np.zeros_like(grid)
+    for r0, r1 in mine:
+        d = np.maximum(d, np.clip(np.minimum((grid - (r0 - DUCK_IN)) / DUCK_IN, ((r1 + DUCK_OUT) - grid) / DUCK_OUT), 0, 1))
+    gain = 1 - (1 - lo) * d
+    sr = 48000
+    dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(base), "-vn", "-ac", "2", "-ar", str(sr), "-f", "f32le", "-"],
+                           stdout=subprocess.PIPE, creationflags=NO_WINDOW)
+    tmp = out.with_name(out.stem + ".part.m4a")
+    enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "-", "-c:a", "aac", "-b:a", "192k", str(tmp)],
+                           stdin=subprocess.PIPE, creationflags=NO_WINDOW)
+    pos = 0
+    try:
+        while True:
+            buf = dec.stdout.read(sr * 2 * 4)  # one second
+            if not buf:
+                break
+            x = np.frombuffer(buf[: len(buf) // 8 * 8], np.float32).reshape(-1, 2)
+            t = (pos + np.arange(len(x))) / sr
+            enc.stdin.write((x * np.interp(t, grid, gain, right=1.0)[:, None]).astype(np.float32).tobytes())
+            pos += len(x)
+    finally:
+        enc.stdin.close()
+        enc.wait(600)
+        dec.wait(60)
+    if enc.returncode or not tmp.exists():
+        tmp.unlink(missing_ok=True)
+        raise Problem("Could not lower the music under speech.")
+    tmp.replace(out)
+    return out
+
+
 def _gs(st: dict) -> dict:
     """A motion.json state as GSAP properties."""
     m = {"o": "opacity", "x": "x", "y": "y", "s": "scale", "sx": "scaleX", "sy": "scaleY", "r": "rotation", "rx": "rotationX", "ry": "rotationY", "sk": "skewX"}
@@ -1377,9 +1522,11 @@ def composition(pr: dict, folder: Path) -> Path:
                     tl.append(f'tl.fromTo("#f{i}i",{{opacity:0}},{{opacity:1,duration:{half},ease:"power2.in"}},{round(max(0, t0 - half), 3)});')
                     tl.append(f'tl.to("#f{i}i",{{opacity:0,duration:{half},ease:"power2.out"}},{t0});')
                     tl.append(f'tl.to("#f{i}i",{{opacity:0,duration:{half},ease:"power2.out"}},{t0});')
+    speech = speech_regions(pr) if any(a.get("duck") for a in pr["audio"]) else []
     for i, a in enumerate(pr["audio"]):
         if a["media"] in m:
-            els.append(f'<audio id="a{i}" class="clip" src="{asset(a["media"], _sound(a))}" data-start="{a["start"]}" '
+            snd = (_ducked(a, speech) if a.get("duck") and speech else None) or _sound(a)
+            els.append(f'<audio id="a{i}" class="clip" src="{asset(a["media"], snd)}" data-start="{a["start"]}" '
                        f'data-duration="{round(a["out"] - a["in"], 4)}" data-media-start="{a["in"]}" '
                        f'data-volume="{a["volume"]}"{_fades(a)} data-track-index="{20 + i}"></audio>')
     for i, x in enumerate(pr.get("adjust", [])):
@@ -1793,6 +1940,13 @@ def _watch(pid: str, proc: subprocess.Popen, log, out: Path) -> None:
     _renders.pop(pid, None)
     time.sleep(0.2)
     if code == 0 and out.exists() and out.stat().st_size > 0:
+        lufs = ((_read(_pp(pid)) or {}).get("master") or {}).get("lufs")
+        if lufs in LUFS_TARGETS:
+            try:
+                _update(pid, pct=99, step="Levelling sound")
+                level_loudness(out, lufs)
+            except Exception:
+                pass  # the video is still good, only not levelled
         cover = ""
         try:
             cur = _read(_pp(pid)) or {}

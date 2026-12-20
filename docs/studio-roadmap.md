@@ -25,9 +25,9 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 ## C. Audio
 15. [x] EQ with presets.
 16. [x] Compressor and limiter.
-17. [ ] Auto ducking of music under speech.
-18. [ ] Loudness normalise (-14 LUFS).
-19. [ ] Reverb, echo, voice clean-up, master meter.
+17. [x] Auto ducking of music under speech.
+18. [x] Loudness normalise (-14 LUFS).
+19. [x] Reverb, echo, voice clean-up, master meter.
 
 ## D. Colour and text
 20. [ ] Scopes: waveform, vectorscope, histogram.

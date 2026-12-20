@@ -1043,6 +1043,12 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: studio.multicam(list(body.get("media") or []), uid, admin))
 
+    @app.get("/api/video/studio/projects/{pid}/speech")
+    async def studio_speech(pid: str, request: Request):
+        """Where sound other than ducked music plays (for the editor's live auto ducking)."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"regions": studio.speech_regions(studio.get(pid, uid, admin))})
+
     @app.post("/api/video/studio/projects/{pid}/nest")
     async def studio_nest(pid: str, body: dict, request: Request):
         """Another project rendered into one clip for this project (a nested sequence)."""
