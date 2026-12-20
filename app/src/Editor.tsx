@@ -2049,10 +2049,14 @@ async function takePack(pid: string, file: string, setMedia: (f: (m: Record<stri
   const r = await post(`/api/video/studio/packs/${pid}/use`, { file }); const { id, ...m } = r.media
   setMedia((x) => ({ ...x, [id]: m })); return [id, m as Media] as [string, Media]
 }
-function PackOffers({ packs, busy, get }: { packs: Pack[]; busy: string; get: (id: string) => void }) {
+function PackOffers({ packs, busy, get }: { packs: Pack[]; busy: string; get: (id: string) => void | Promise<void> }) {
   const left = packs.filter((k) => !k.installed)
   if (!left.length) return null
-  return <div className="space-y-1.5">{left.map((k) => (
+  const all = async () => { for (const k of left) await get(k.id) }
+  return <div className="space-y-1.5">{left.length > 1 && left[0].kind !== 'stickers' && (
+    <button className="btn btn-primary w-full justify-center !h-9 text-[13px]" disabled={!!busy} onClick={all}>
+      {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}{busy ? `Making ${left.find((k) => k.id === busy)?.name || ''}…` : `Make all ${left.reduce((n, k) => n + k.count, 0)} on this PC`}</button>)}
+    {left.map((k) => (
     <div key={k.id} className="flex items-center gap-2 rounded-lg border border-[var(--nle-line)] bg-[var(--nle-card)] px-2.5 py-2">
       <div className="flex-1 min-w-0">
         <div className="text-[12px] font-medium truncate">{k.name}</div>
@@ -2064,26 +2068,29 @@ function PackOffers({ packs, busy, get }: { packs: Pack[]; busy: string; get: (i
 }
 /** Sound effects, or one music mood: listen, star, insert at the playhead. Both are made on this PC when asked. */
 function SoundPack({ setMedia, onAdd, q, setQ, kind = 'sounds', pid }: { setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd: (mid: string, m: Media) => void; q: string; setQ: (v: string) => void; kind?: 'sounds' | 'music'; pid?: string }) {
-  const pk = usePacks(kind), k = pid ? pk.packs.find((x) => x.id === pid) : pk.packs[0]
+  const pk = usePacks(kind), shown = pid ? pk.packs.filter((x) => x.id === pid) : pk.packs
   const [playing, setPlaying] = useState('')
   const [fav, star] = useFav(kind === 'music' ? 'music' : 'sfx')
   const au = useRef<HTMLAudioElement | null>(null)
   useEffect(() => () => au.current?.pause(), [])
-  if (!k) return <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Loading…</div>
-  const hear = (f: string) => { au.current?.pause(); if (playing === f) { setPlaying(''); return } const a = new Audio(packFile(k.id, f)); au.current = a; setPlaying(f); a.onended = () => setPlaying(''); a.play().catch(() => setPlaying('')) }
+  if (!shown.length) return <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Loading…</div>
+  const fk = (it: { pid: string; file: string }) => (it.pid === 'made-sounds' || it.pid.startsWith('music-') ? it.file : `${it.pid}/${it.file}`)
+  const hear = (it: { pid: string; file: string }) => { const id = it.pid + '/' + it.file; au.current?.pause(); if (playing === id) { setPlaying(''); return } const a = new Audio(packFile(it.pid, it.file)); au.current = a; setPlaying(id); a.onended = () => setPlaying(''); a.play().catch(() => setPlaying('')) }
   const words = q.trim().toLowerCase()
-  const items = k.items.filter((it) => !words || it.name.toLowerCase().includes(words)).sort((a, b) => +fav.includes(b.file) - +fav.includes(a.file))
+  const all = shown.flatMap((k) => k.items.map((it) => ({ ...it, pid: k.id, pack: k.name })))
+  const items = all.filter((it) => !words || it.name.toLowerCase().includes(words) || it.pack.toLowerCase().includes(words)).sort((a, b) => +fav.includes(fk(b)) - +fav.includes(fk(a)))
+  const title = pid ? shown[0].name + (kind === 'music' ? ' music' : '') : kind === 'music' ? 'All music' : 'All sounds'
   return <div className="space-y-2.5">
-    {!k.installed && <><PackOffers {...pk} packs={[k]} />{kind === 'music' && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Original music composed on this PC by Fulato. Free to use in any video, no credit needed.</div>}</>}{k.items.length > 0 && <>
+    {shown.some((k) => !k.installed) && <><PackOffers {...pk} packs={shown} />{kind === 'music' && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Original music composed on this PC by Fulato. Free to use in any video, no credit needed.</div>}</>}{all.length > 0 && <>
       <label className="nle-search"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={kind === 'music' ? 'Search music' : 'Search sounds'} aria-label={kind === 'music' ? 'Search music' : 'Search sounds'} /></label>
-      <div className="text-[11px] text-[var(--nle-t3)]">{kind === 'music' ? `${k.name} music` : 'Sound effects'} · {items.length} · click to listen</div>
+      <div className="text-[11px] text-[var(--nle-t3)]">{title} · {items.length} · click to listen</div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-1.5 gap-y-2">{items.map((it) => (
-        <div key={it.file} className="nle-lib group">
-          <button className="nle-lib-art nle-snd" aria-pressed={playing === it.file} title={`Listen to ${it.name}`} onClick={() => hear(it.file)}>
-            {playing === it.file ? <AudioLines size={20} /> : <Play size={18} />}</button>
-          <button className="nle-lib-star" aria-pressed={fav.includes(it.file)} title={fav.includes(it.file) ? 'Remove from favourites' : 'Add to favourites'} onClick={() => star(it.file)}><Star size={11} fill={fav.includes(it.file) ? 'currentColor' : 'none'} /></button>
+        <div key={it.pid + it.file} className="nle-lib group">
+          <button className="nle-lib-art nle-snd" aria-pressed={playing === it.pid + '/' + it.file} title={`Listen to ${it.name}`} onClick={() => hear(it)}>
+            {playing === it.pid + '/' + it.file ? <AudioLines size={20} /> : <Play size={18} />}</button>
+          <button className="nle-lib-star" aria-pressed={fav.includes(fk(it))} title={fav.includes(fk(it)) ? 'Remove from favourites' : 'Add to favourites'} onClick={() => star(fk(it))}><Star size={11} fill={fav.includes(fk(it)) ? 'currentColor' : 'none'} /></button>
           <button className="nle-snd-add" title="Insert at the playhead" aria-label={`Insert ${it.name}`}
-            onClick={async () => { try { const [id, m] = await takePack(k.id, it.file, setMedia); onAdd(id, m) } catch (e) { err(e) } }}><Plus size={13} /></button>
+            onClick={async () => { try { const [id, m] = await takePack(it.pid, it.file, setMedia); onAdd(id, m) } catch (e) { err(e) } }}><Plus size={13} /></button>
           <div className="nle-lib-name">{it.name}</div>
         </div>))}</div>
       {!items.length && <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Nothing matches your search.</div>}
@@ -2526,7 +2533,8 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
   const [sort, setSort] = useState<'new' | 'name' | 'long'>('new')
   const [cat, setCat] = useState(only ? 'mine' : 'all')
   const [fav, star] = useFav(only ? 'audio' : 'media')
-  const music = usePacks('music').packs
+  const music = usePacks('music').packs, sounds = usePacks('sounds').packs
+  const sum = (ps: Pack[]) => ps.reduce((n, k) => n + k.count, 0)
   const conn = useStore((s) => s.conn)
   const got = (r: any) => { const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m })); return [id, m] as [string, Media] }
   const upload = async (files: FileList | File[] | null) => {
@@ -2548,13 +2556,15 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
   const fits = (k: string, mid: string, m: Media) => k === 'all' || k === 'mine' || (k === 'fav' ? fav.includes(mid) : m.kind === k)
   const count = (k: string) => all.filter(([mid, m]) => fits(k, mid, m)).length
   const cats: [string, React.ReactNode, number?][] = only
-    ? [['mine', 'My audio', count('mine')], ['fav', 'Favorites', count('fav')], ['sfx', 'Sound effects'], ...(music.length ? [['-music', 'Music'] as [string, string]] : []), ...music.map((k) => ['m:' + k.id, k.name] as [string, string])]
+    ? [['mine', 'My audio', count('mine')], ['fav', 'Favorites', count('fav')],
+      ['-sfx', 'Sound effects'], ['sfx', 'All sounds', sum(sounds)], ...sounds.map((k) => ['s:' + k.id, k.name, k.count] as [string, string, number]),
+      ['-music', 'Music'], ['m:', 'All music', sum(music)], ...music.map((k) => ['m:' + k.id, k.name, k.count] as [string, string, number])]
     : [['all', 'All', count('all')], ['fav', 'Favorites', count('fav')], ['video', 'Videos', count('video')], ['image', 'Pictures', count('image')], ['audio', 'Audio', count('audio')]]
   const list = all.sort((a: any, b: any) => sort === 'name' ? a[1].name.localeCompare(b[1].name) : sort === 'long' ? b[1].duration - a[1].duration : (b[1].added || 0) - (a[1].added || 0))
     .filter(([mid, m]) => fits(cat, mid, m) && (!q.trim() || m.name.toLowerCase().includes(q.trim().toLowerCase())))
   return (
     <CatPanel cats={cats} cat={cat} setCat={setCat} label={only ? 'Audio' : 'Media'} onDrop={upload}>
-      {cat === 'sfx' ? <SoundPack setMedia={setMedia} onAdd={onAdd} q={q} setQ={setQ} /> : cat.startsWith('m:') ? <SoundPack key={cat} kind="music" pid={cat.slice(2)} setMedia={setMedia} onAdd={onAdd} q={q} setQ={setQ} /> : <div className="space-y-2.5">
+      {cat === 'sfx' || cat.startsWith('s:') ? <SoundPack key={cat} pid={cat.slice(2) || undefined} setMedia={setMedia} onAdd={onAdd} q={q} setQ={setQ} /> : cat.startsWith('m:') ? <SoundPack key={cat} kind="music" pid={cat.slice(2) || undefined} setMedia={setMedia} onAdd={onAdd} q={q} setQ={setQ} /> : <div className="space-y-2.5">
         <div className="grid grid-cols-2 gap-2">
           <label className="btn btn-primary !h-9 text-[13px] cursor-pointer justify-center">
             {busy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}Import

@@ -57,6 +57,7 @@ SFX = {
 }
 MUSIC_PREFIX = "music-"  # one pack per mood, made on this PC by music_gen.py
 SFX_PACK = "made-sounds"
+SFX_PREFIX = "sfx-"  # more sound categories, made on this PC by sfx_gen.py
 
 
 def _slug(n: str) -> str:
@@ -66,6 +67,12 @@ def _slug(n: str) -> str:
 def _items(pid: str) -> list[dict]:
     if pid == SFX_PACK:
         return [{"name": n, "file": f"{_slug(n)}.m4a"} for n in SFX]
+    if pid.startswith(SFX_PREFIX):
+        from .sfx_gen import CATS
+        cat = CATS.get(pid[len(SFX_PREFIX):])
+        if not cat:
+            raise Problem("Pack not found.")
+        return [{"name": n, "file": f"{_slug(n)}.m4a", "sfx": v} for n, v in cat[1].items()]
     if pid.startswith(MUSIC_PREFIX):
         from .music_gen import MOODS
         mood = MOODS.get(pid[len(MUSIC_PREFIX):])
@@ -80,7 +87,10 @@ def _items(pid: str) -> list[dict]:
 
 def catalog() -> list[dict]:
     out = []
-    packs = [(SFX_PACK, {"name": "Sound effects", "kind": "sounds", "licence": "Free to use", "credit": "Original sounds made by Fulato"})]
+    packs = [(SFX_PACK, {"name": "Basics", "kind": "sounds", "licence": "Free to use", "credit": "Original sounds made by Fulato"})]
+    from .sfx_gen import CATS
+    packs += [(SFX_PREFIX + k, {"name": label, "kind": "sounds", "licence": "Free to use",
+                                "credit": "Original sounds made by Fulato"}) for k, (label, _) in CATS.items()]
     from .music_gen import MOODS
     packs += [(MUSIC_PREFIX + k, {"name": label, "kind": "music", "licence": "Free to use",
                                   "credit": "Original music made by Fulato"}) for k, (label, _) in MOODS.items()]
@@ -119,8 +129,8 @@ def install(pid: str) -> dict:
                 if r.returncode or not tmp.exists():
                     tmp.unlink(missing_ok=True)
                     raise Problem(f"Could not make “{it['name']}”: {r.stderr.strip()[-160:]}")
-            elif pid == SFX_PACK:
-                dur, src = SFX[it["name"]]
+            elif pid == SFX_PACK or "sfx" in it:
+                dur, src = it["sfx"] if "sfx" in it else SFX[it["name"]]
                 r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, "-t", str(dur), "-ac", "2", "-ar", "48000",
                                     "-af", "alimiter=limit=0.9", "-c:a", "aac", "-b:a", "160k", "-f", "mp4", str(tmp)],
                                    capture_output=True, text=True, creationflags=NO_WINDOW, timeout=60)
@@ -140,7 +150,7 @@ def install(pid: str) -> dict:
                     raise Problem(f"“{it['name']}” did not match its checksum, so it was not kept.")
                 tmp.write_bytes(data)
             tmp.replace(dest)
-        if pid != SFX_PACK and not pid.startswith(MUSIC_PREFIX):  # keep the licence next to the files it covers
+        if pid != SFX_PACK and not pid.startswith((MUSIC_PREFIX, SFX_PREFIX)):  # keep the licence next to the files it covers
             (folder / "LICENSE.txt").write_text(CATALOG.get("_licence_text", ""), encoding="utf-8")
     return next(p for p in catalog() if p["id"] == pid)
 

@@ -24,3 +24,19 @@ assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
    brighten face) on this PC.
 8. ~~**Final check.**~~ Done 2026-12-20. Go through `docs/capcut-gap-list.md` again with CapCut open, test every panel and an
    export, update the list.
+
+## In progress (2026-12-20): mobile + pro UI + many more assets. Owner says "go" to continue.
+
+Done and committed: phone layout (export on top, preview, timeline, tools bar at the bottom, panels as
+bottom sheets), centred workspace tabs, no cut-off labels, project names Fulato 1, 2, ...; 448 music
+tracks (14 moods x 32, `assistant/music_gen.py` `_grow`) and 256 more sounds in 8 categories
+(`assistant/sfx_gen.py`), Audio panel with All sounds / All music and a Make all button.
+A background run was making all packs into data/studio/packs (log: scratchpad packs.log); if it did not
+finish, press Make all in Audio or run `asset_packs.install(id)` for each sounds/music pack.
+
+Left to do, in order:
+1. Restart the engine, check the Audio panel (counts, play, insert) on phone and PC sizes.
+2. Filters: 81 -> 240+ (each of the 10 categories 30+) by adding original recipes to `assistant/filters.json`.
+3. Effects (154) and transitions (63): each category 30+ (variants of existing recipes).
+4. Text presets (72) toward 200, each category 30+.
+5. Test on 375 px and 1280 px, one export, AGENTS.md row, commit (no push), reply in Bengali.

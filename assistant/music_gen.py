@@ -263,3 +263,81 @@ MOODS = {
         ("Night Clues", dict(root=57, bpm=76, minor=True, prog=[0, 3, 0, 4], drums="none", bass="root", arp="up", arp_sound="keys", arp_rate=1, lead="bell", sevenths=True, reverb=0.55, seed=103)),
     ]),
 }
+
+
+# ── more tracks per mood ─────────────────────────────────────────────────────
+# Each mood has a style (tempo range, key, drums, sounds); new recipes are drawn from it with a fixed
+# seed, so the list and the music are the same on every PC. The three hand-written tracks stay first.
+PER_MOOD = 32
+_STYLE = {  # bpm range, minor?, drums, bass, arp, sounds (arp / lead / pad), swing, reverb, progressions
+    "vlog": ((92, 122), False, ["pop", "hiphop", "four", "shuffle"], ["bounce", "root", "octave"], ["up", "updown"], ["pluck", "keys", "bell"], (0, .2), (.2, .3)),
+    "happy": ((104, 132), False, ["four", "pop", "shuffle"], ["octave", "bounce", "walk"], ["up", "updown"], ["bell", "pluck", "keys"], (0, .2), (.2, .3)),
+    "funny": ((108, 160), False, ["march", "shuffle", "pop"], ["walk", "bounce"], ["off", "up"], ["square", "pluck"], (0, .3), (.15, .25)),
+    "calm": ((62, 80), None, ["none", "soft"], ["root"], ["up", "updown", "down"], ["bell", "keys", "sine"], (0, .1), (.35, .5)),
+    "lofi": ((72, 88), None, ["hiphop"], ["root", "walk"], ["off", "updown"], ["keys", "bell"], (.22, .32), (.25, .35)),
+    "love": ((68, 92), False, ["soft", "shuffle"], ["root", "walk"], ["up", "updown"], ["keys", "bell", "pluck"], (0, .2), (.3, .42)),
+    "sad": ((60, 76), True, ["none", "soft"], ["root"], ["updown", "down", "up"], ["keys", "bell", "sine"], (0, .05), (.4, .52)),
+    "epic": ((80, 100), True, ["halftime", "drive"], ["octave", "root"], ["up", "updown"], ["saw", "bell"], (0, 0), (.35, .45)),
+    "action": ((126, 156), True, ["drive", "four"], ["octave"], ["up", "updown"], ["saw", "square", "pluck"], (0, 0), (.15, .25)),
+    "mystery": ((70, 94), True, ["soft", "hiphop", "none"], ["root", "walk"], ["down", "updown", "up"], ["bell", "keys", "sine"], (0, .15), (.45, .55)),
+    "travel": ((96, 120), False, ["pop", "four", "shuffle"], ["bounce", "octave"], ["up", "updown"], ["pluck", "bell", "keys"], (0, .15), (.25, .35)),
+    "fitness": ((124, 140), None, ["four", "drive"], ["octave"], ["up"], ["saw", "square", "pluck"], (0, 0), (.15, .22)),
+    "dreamy": ((64, 84), False, ["none", "soft"], ["root"], ["updown", "up"], ["bell", "keys", "sine"], (0, .1), (.45, .55)),
+    "kids": ((100, 128), False, ["march", "pop", "shuffle"], ["walk", "bounce"], ["up", "off"], ["bell", "square", "pluck"], (0, .25), (.2, .3)),
+}
+_PROGS_MAJ = [[0, 4, 5, 3], [0, 5, 3, 4], [3, 4, 0, 5], [0, 3, 4, 3], [0, 4, 0, 3], [5, 3, 0, 4], [0, 1, 3, 4], [3, 0, 4, 5], [0, 2, 3, 4], [1, 4, 0, 5]]
+_PROGS_MIN = [[0, 5, 2, 6], [0, 3, 5, 4], [0, 6, 5, 6], [5, 3, 0, 4], [0, 3, 6, 5], [0, 5, 3, 6], [0, 1, 0, 6], [0, 4, 5, 3]]
+_WORDS = {  # original two-word titles: first word x second word
+    "vlog": (["Sunny", "Easy", "Open", "Little", "Lazy", "Bright", "Fresh", "Daily", "Coffee", "Street", "Window", "Simple"], ["Morning", "Route", "Diary", "Errand", "Stroll", "Moments", "Corner", "Notes", "Ride", "Market", "Day", "Plans"]),
+    "happy": (["Bright", "Happy", "Bouncy", "Golden", "Lucky", "Sweet", "Big", "Jolly", "Sunny", "Fizzy", "Shiny", "Clap"], ["Days", "Feet", "Smile", "Party", "Break", "Hours", "Balloon", "Parade", "Hello", "Jump", "Spark", "Hands"]),
+    "funny": (["Silly", "Wobbly", "Sneaky", "Goofy", "Clumsy", "Tiny", "Bumpy", "Wacky", "Sleepy", "Rubber", "Noodle", "Bouncy"], ["Steps", "Chase", "Mistake", "Penguin", "Hiccup", "Detour", "Socks", "Duck", "Waltz", "Ball", "Trip", "Plan"]),
+    "calm": (["Still", "Quiet", "Slow", "Soft", "Open", "Gentle", "Clear", "Warm", "Pale", "Silver", "Low", "Deep"], ["Water", "Field", "Breath", "Clouds", "Morning", "Shore", "Light", "Garden", "Lake", "Hours", "Air", "Forest"]),
+    "lofi": (["Late", "Rainy", "Slow", "Dusty", "Night", "Sleepy", "Old", "Quiet", "Faded", "Warm", "Blue", "Paper"], ["Study", "Tape", "Bus", "Window", "Notes", "Cafe", "Records", "Lamp", "Room", "Walk", "Pages", "Tea"]),
+    "love": (["First", "Golden", "Sweet", "Two", "Soft", "Secret", "Little", "Warm", "Pink", "Slow", "Paper", "Summer"], ["Look", "Hour", "Letters", "Cups", "Promise", "Hearts", "Dance", "Glow", "Sky", "Kiss", "Rings", "Evening"]),
+    "sad": (["Grey", "Empty", "Long", "Cold", "Broken", "Lost", "Distant", "Last", "Fading", "Lonely", "Old", "Silent"], ["Room", "Letters", "Rain", "Road", "Goodbye", "Photos", "Train", "Winter", "Echo", "Chair", "Shore", "Night"]),
+    "epic": (["Rising", "Iron", "Last", "Burning", "Great", "Fallen", "Storm", "Ancient", "Brave", "Endless", "Northern", "Golden"], ["Kingdom", "Stand", "Mountain", "Banner", "Legend", "Empire", "Horizon", "Gate", "March", "Throne", "Skies", "Oath"]),
+    "action": (["Fast", "Hard", "Red", "Full", "Night", "Zero", "Turbo", "Steel", "Rapid", "Final", "Hot", "Neon"], ["Lane", "Chase", "Pulse", "Throttle", "Runner", "Drift", "Escape", "Line", "Impact", "Round", "Pursuit", "Engine"]),
+    "mystery": (["Secret", "Hidden", "Dark", "Silent", "Strange", "Midnight", "Foggy", "Locked", "Shadow", "Velvet", "Cold", "Hollow"], ["Door", "Clues", "Hallway", "Signal", "Mirror", "Files", "Garden", "Key", "Steps", "Library", "Case", "Attic"]),
+    "travel": (["Open", "Long", "Coast", "Island", "Mountain", "Desert", "Window", "Wide", "Ocean", "Train", "Sunset", "Far"], ["Road", "Journey", "Highway", "Breeze", "Passport", "Station", "Views", "Map", "Trail", "Horizon", "Harbour", "Route"]),
+    "fitness": (["Power", "Heavy", "Fast", "Strong", "High", "Iron", "Full", "Burn", "Hard", "Peak", "Rush", "Max"], ["Reps", "Sprint", "Circuit", "Lift", "Cardio", "Mode", "Set", "Drive", "Workout", "Energy", "Track", "Push"]),
+    "dreamy": (["Floating", "Soft", "Starry", "Cloud", "Velvet", "Hazy", "Pastel", "Moon", "Glass", "Sleepy", "Silver", "Endless"], ["Dreams", "Sky", "Lights", "Waves", "Garden", "Drift", "Haze", "Sea", "Petals", "Night", "Wings", "Mist"]),
+    "kids": (["Happy", "Little", "Toy", "Silly", "Rainbow", "Puppy", "Candy", "Bubble", "Tiny", "Sunny", "Jelly", "Crayon"], ["Train", "Parade", "Garden", "Robot", "Party", "Picnic", "Steps", "Song", "Clouds", "Zoo", "Bear", "Bounce"]),
+}
+MOODS.update({
+    "travel": ("Travel", []), "fitness": ("Fitness", []), "dreamy": ("Dreamy", []), "kids": ("Kids", []),
+})
+
+
+def _grow() -> None:
+    import random
+    for key, (label, tracks) in MOODS.items():
+        (bpm0, bpm1), minor, drums, bass, arps, sounds, (sw0, sw1), (rv0, rv1) = _STYLE[key]
+        first, second = _WORDS[key]
+        rnd = random.Random(f"fulato-{key}")
+        names = {n for n, _ in tracks}
+        pairs = [f"{a} {b}" for a in first for b in second]
+        rnd.shuffle(pairs)
+        i = 0
+        while len(tracks) < PER_MOOD:
+            name = pairs[i]
+            i += 1
+            if name in names:
+                continue
+            mn = rnd.random() < 0.5 if minor is None else minor
+            arp = rnd.choice(arps)
+            spec = dict(root=rnd.randint(50 if mn else 55, 64 if mn else 67), bpm=rnd.randint(bpm0, bpm1), minor=mn,
+                        prog=rnd.choice(_PROGS_MIN if mn else _PROGS_MAJ), drums=rnd.choice(drums), bass=rnd.choice(bass), arp=arp,
+                        arp_sound=rnd.choice(sounds), lead=rnd.choice(sounds + (["off"] if key in ("calm", "dreamy", "sad") else [])),
+                        swing=round(rnd.uniform(sw0, sw1), 2), reverb=round(rnd.uniform(rv0, rv1), 2), sevenths=rnd.random() < 0.4,
+                        clap=key in ("happy", "fitness", "action") and rnd.random() < 0.5, seed=1000 + len(names) * 7 + rnd.randint(0, 999))
+            if key in ("action", "fitness"):
+                spec.update(arp_rate=4, bright_bass=rnd.random() < 0.6)
+            if key in ("epic", "action"):
+                spec["lead_oct"] = -1
+            if key in ("lofi",):
+                spec["pad"] = "keys"
+            tracks.append((name, spec))
+            names.add(name)
+
+
+_grow()
