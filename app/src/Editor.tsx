@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Eraser, Brush, Expand, MousePointer2, Slice, ChevronsLeftRight, ArrowLeftRight, Columns2, Hand,
+  Eraser, Brush, Expand, Flag, ListOrdered, MousePointer2, Slice, ChevronsLeftRight, ArrowLeftRight, Columns2, Hand,
   ArrowLeft, Copy, Download, ExternalLink, FolderOpen, Loader2, Minus, Music, Pause, Play, Plus, Redo2,
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
@@ -57,7 +57,16 @@ type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean }
 type Lut = { id: string; amt: number }
 type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean }
 type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string }
-type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null }
+type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null; marks?: Mark[] }
+/** A timeline marker: a moment with a name, colour and note (for editing; it is not drawn in the video). */
+type Mark = { id: string; t: number; name: string; color: string; note?: string }
+const MARK_COLORS: [string, string][] = [['#f5b301', 'Yellow'], ['#ef4444', 'Red'], ['#22c55e', 'Green'], ['#3b82f6', 'Blue'], ['#a855f7', 'Purple'], ['#ec4899', 'Pink']]
+/** Markers as YouTube chapters: "0:00 Name" lines (YouTube needs the first one at 0:00). */
+const chapters = (ms: Mark[]) => {
+  const f = (t: number) => { const s = Math.floor(t), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}` }
+  const list = [...ms].sort((a, b) => a.t - b.t)
+  return [...(list[0]?.t >= 1 ? ['0:00 Start'] : []), ...list.map((m, i) => `${f(m.t)} ${m.name || `Chapter ${i + 1}`}`)].join('\n')
+}
 type Sel = { kind: 'clip' | 'text' | 'audio' | 'overlay' | 'trans' | 'adjust'; id: string } | null
 /** Adjustment layer: changes everything below it while it runs (CSS backdrop-filter; studio.adj_css draws the same in the export). */
 type Adj = { id: string; start: number; dur: number; b: number; c: number; s: number; h: number; w: number; g: number; bl: number }
@@ -968,6 +977,26 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       opacity: 1, round: false, anim: 'pop', volume: 0, key: '', keyStrength: 0.15 }
     commit({ ...p, overlays: [...p.overlays, o] }); setSel({ kind: 'overlay', id: o.id })
   }
+  const [markList, setMarkList] = useState<{ x: number; y: number; focus?: string } | null>(null)
+  /** M: a marker at the playhead (or open the one already there). */
+  const addMark = () => {
+    const cur = pRef.current; if (!cur) return
+    const at = tRef.current, ms = cur.marks || []
+    const near = ms.find((m) => Math.abs(m.t - at) < 0.05)
+    if (near) return openMarks(near.id)
+    const m: Mark = { id: uid(), t: +at.toFixed(3), name: `Marker ${ms.length + 1}`, color: MARK_COLORS[0][0] }
+    commit({ ...cur, marks: [...ms, m].sort((a, b) => a.t - b.t) }); toast(`Marker added at ${tc(at).slice(0, 8)}`)
+  }
+  /** Shift+M: the next marker; Ctrl+Shift+M: the one before. */
+  const jumpMark = (dir: 1 | -1) => {
+    const ms = [...(pRef.current?.marks || [])].sort((a, b) => a.t - b.t), at = tRef.current
+    const m = dir > 0 ? ms.find((x) => x.t > at + 0.01) : [...ms].reverse().find((x) => x.t < at - 0.01)
+    if (m) { setPlaying(false); seek(m.t) } else toast(ms.length ? (dir > 0 ? 'No marker after the playhead' : 'No marker before the playhead') : 'No markers yet: press M to add one', false)
+  }
+  const openMarks = (focus?: string) => {
+    const r = document.querySelector('[data-marks-btn]')?.getBoundingClientRect()
+    setMarkList({ x: r ? r.left : 8, y: r ? r.top : innerHeight / 2, focus })
+  }
   const addText = () => {
     if (!p) return
     const x: Txt = { id: uid(), text: 'Your text', start: tRef.current, dur: 3, x: 0.5, y: 0.3, size: 80, color: '#ffffff', bg: '', font: 'bold', anim: 'pop', stroke: true }
@@ -1053,6 +1082,8 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       else if (e.key.toLowerCase() === 'c') setTool('razor')
       else if (e.key.toLowerCase() === 'h') setTool('hand')
       else if (e.key.toLowerCase() === 'z') setTool('zoom')
+      else if (e.key.toLowerCase() === 'm' && e.shiftKey) jumpMark(mod ? -1 : 1)
+      else if (e.key.toLowerCase() === 'm') addMark()
       else if (e.key.toLowerCase() === 'n') setTool('roll')
       else if (e.key.toLowerCase() === 'y') setTool('slip')
       else if (e.key.toLowerCase() === 'u') setTool('slide')
@@ -1485,8 +1516,11 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           <button className="nle-icon" title="Crop and mask" onClick={crop}><Crop size={16} /></button>
           <button className="nle-icon" title="Add text at the playhead (T)" onClick={addText}><Type size={16} /></button>
           <button className={`nle-icon ${recOn ? '!text-rose-400' : ''}`} aria-pressed={recOn} title={recOn ? 'Stop recording' : 'Record a voice-over from the playhead (the video plays while you talk)'} onClick={voice} disabled={!!busy && !recOn}><Mic size={16} /></button>
+          <span className="nle-sep" />
+          <button className="nle-icon" title="Add a marker at the playhead (M). Shift+M goes to the next one" onClick={addMark}><Flag size={16} /></button>
+          <button className="nle-icon" data-marks-btn aria-pressed={!!markList} title="All markers: rename, colour, notes, chapters" onClick={() => (markList ? setMarkList(null) : openMarks())}><ListOrdered size={16} /></button>
           <div className="flex-1 min-w-4" />
-          <button className="nle-icon" aria-pressed={snap} title="Snap to the playhead and clip edges" onClick={() => setSnap(!snap)}><Magnet size={16} /></button>
+          <button className="nle-icon" aria-pressed={snap} title="Snap to the playhead, clip edges and markers" onClick={() => setSnap(!snap)}><Magnet size={16} /></button>
           <button className="nle-icon" aria-pressed={link} title={link ? 'Track linkage on: Split cuts every track at the playhead' : 'Track linkage off: Split cuts only the selected item'} onClick={() => setLink(!link)}>{link ? <Link2 size={16} /> : <Unlink2 size={16} />}</button>
           <button className="nle-icon" title="Zoom to fit the whole video" onClick={zoomFit}><MoveHorizontal size={16} /></button>
           <span className="nle-sep" />
@@ -1495,8 +1529,9 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           <button className="nle-icon" title="Zoom in" onClick={() => zoomBy(1.4)}><Plus size={15} /></button>
         </div>
         <Timeline marks={beatMarks(p, beats)} p={p} media={media} t={t} zoom={zoom} sel={sel} setSel={setSel} seek={(v) => { setPlaying(false); seek(v) }} setP={setP} commit={commit}
-          tool={tool} flags={flags} setFlags={setFlags} snap={snap} onRazor={razor} zoomBy={zoomBy} onDrop={dropMedia} height={mob ? 200 : tlH} onMenu={(x, y) => setMenu({ x, y })} />
+          tool={tool} flags={flags} setFlags={setFlags} snap={snap} onRazor={razor} zoomBy={zoomBy} onDrop={dropMedia} height={mob ? 200 : tlH} onMenu={(x, y) => setMenu({ x, y })} onMark={openMarks} />
         {menu && sel && <CtxMenu x={menu.x} y={menu.y} close={() => setMenu(null)} items={menuItems()} />}
+        {markList && <MarkerList at={markList} p={p} t={t} commit={commit} seek={(v) => { setPlaying(false); seek(v) }} close={() => setMarkList(null)} onAdd={addMark} />}
       </div>
       {mob && <nav className="nle-mobbar" aria-label="Tools">
         <button aria-current={sheet === 'insp' ? 'page' : undefined} disabled={!sel} onClick={() => setSheet('insp')} className={sel ? 'nle-mob-on' : ''}><SlidersHorizontal size={20} /><span>Edit</span></button>
@@ -3847,12 +3882,62 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
 // ── timeline ─────────────────────────────────────────────────────────────────
 /** Extra timeline height goes to the video and audio lanes. */
 const laneH = (k: Lane, base: number, height: number) => base + Math.max(0, height - 262) * (k === 'V' ? 0.6 : k === 'A' ? 0.4 : 0)
+/** Every marker: go there, rename, recolour, add a note, delete; copy them as YouTube chapters. */
+function MarkerList({ at, p, t, commit, seek, close, onAdd }: {
+  at: { x: number; y: number; focus?: string }; p: Project; t: number; commit: (p: Project) => void; seek: (t: number) => void; close: () => void; onAdd: () => void
+}) {
+  const ms = [...(p.marks || [])].sort((a, b) => a.t - b.t)
+  const set = (id: string, f: Partial<Mark>) => commit({ ...p, marks: ms.map((m) => (m.id === id ? { ...m, ...f } : m)) })
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const out = (e: PointerEvent) => { if (ref.current && !ref.current.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('[data-marks-btn]')) close() }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    addEventListener('pointerdown', out); addEventListener('keydown', esc)
+    return () => { removeEventListener('pointerdown', out); removeEventListener('keydown', esc) }
+  }, [])
+  useEffect(() => { if (at.focus) ref.current?.querySelector<HTMLInputElement>(`[data-mark="${at.focus}"]`)?.select() }, [at.focus])
+  const w = Math.min(340, innerWidth - 16)
+  return (
+    <div ref={ref} role="dialog" aria-label="Markers" className="fixed z-50 rounded-xl border border-[var(--nle-line)] bg-[var(--nle-panel)] shadow-2xl p-2.5 flex flex-col gap-2"
+      style={{ width: w, left: Math.max(8, Math.min(at.x - w / 2, innerWidth - w - 8)), bottom: Math.max(8, innerHeight - at.y + 6), maxHeight: Math.min(440, at.y - 16) }}>
+      <div className="flex items-center gap-2">
+        <Flag size={14} className="text-[var(--nle-acc-hi)]" /><div className="font-semibold text-[13px] flex-1">Markers <span className="text-[var(--nle-t3)] font-normal">{ms.length || ''}</span></div>
+        <button className="hud-btn !h-7 !px-2 !text-[12px]" onClick={onAdd}><Plus size={13} />At {tc(t).slice(0, 8)}</button>
+        <button className="nle-icon !w-7 !h-7" aria-label="Close" onClick={close}><X size={14} /></button>
+      </div>
+      <div className="overflow-y-auto scroll-thin flex flex-col gap-1.5 min-h-0">
+        {!ms.length && <div className="text-[12px] text-[var(--nle-t3)] py-3 text-center leading-relaxed">No markers yet. Press M (or the flag) to mark the moment at the playhead. Shift+M jumps to the next one.</div>}
+        {ms.map((m) => (
+          <div key={m.id} className={`rounded-lg border p-1.5 flex flex-col gap-1 ${Math.abs(m.t - t) < 0.05 ? 'border-[var(--nle-acc)]' : 'border-[var(--nle-line)]'}`}>
+            <div className="flex items-center gap-1.5">
+              <button className="text-[11px] tc text-[var(--nle-acc-hi)] hover:underline shrink-0" title="Go to this marker" onClick={() => seek(m.t)}>{tc(m.t).slice(0, 8)}</button>
+              <input data-mark={m.id} className="field flex-1 min-w-0 !h-7 !text-[12px]" aria-label="Marker name" maxLength={60} defaultValue={m.name}
+                onBlur={(e) => { const v = e.target.value.trim(); if (v !== m.name) set(m.id, { name: v }) }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+              <button className="nle-icon !w-7 !h-7" aria-label={`Delete marker ${m.name}`} title="Delete this marker" onClick={() => commit({ ...p, marks: ms.filter((y) => y.id !== m.id) })}><Trash2 size={13} /></button>
+            </div>
+            <div className="flex items-center gap-1">
+              {MARK_COLORS.map(([c, name]) => <button key={c} aria-label={name} aria-pressed={m.color === c} title={name} onClick={() => set(m.id, { color: c })}
+                className={`w-5 h-5 rounded-full border-2 ${m.color === c ? 'border-white' : 'border-transparent'}`} style={{ background: c }} />)}
+              <input className="field flex-1 min-w-0 !h-6 !text-[11px] ml-1" aria-label="Marker note" maxLength={300} placeholder="Note" defaultValue={m.note || ''}
+                onBlur={(e) => { const v = e.target.value.trim(); if (v !== (m.note || '')) set(m.id, { note: v }) }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+            </div>
+          </div>
+        ))}
+      </div>
+      {ms.length > 0 && <div className="flex gap-1.5">
+        <button className="hud-btn flex-1 justify-center !h-7 !text-[12px]" title="Copy the markers as chapter lines for a YouTube description"
+          onClick={async () => { try { await navigator.clipboard.writeText(chapters(ms)); toast('Chapters copied: paste them in the video description') } catch { toast('Could not copy', false) } }}><Copy size={13} />Copy as chapters</button>
+        <button className="hud-btn !h-7 !text-[12px]" onClick={() => commit({ ...p, marks: [] })}><Trash2 size={13} />All</button>
+      </div>}
+    </div>
+  )
+}
 const LANES: [Lane, string, string, number][] = [['T', 'T1', 'Text', 36], ['O', 'O1', 'Overlays', 36], ['V', 'V1', 'Video', 58], ['A', 'A1', 'Audio', 50]]
-function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = [], tool, flags, setFlags, snap, onRazor, zoomBy, onDrop, height = 262, onMenu }: {
+function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = [], tool, flags, setFlags, snap, onRazor, zoomBy, onDrop, height = 262, onMenu, onMark }: {
   height?: number; marks?: number[]; p: Project; media: Record<string, Media>; t: number; zoom: number; sel: Sel; setSel: (s: Sel) => void
   seek: (t: number) => void; setP: (p: Project) => void; commit: (p: Project, before?: Project) => void
   tool: ToolKind; flags: Flags; setFlags: (f: Flags) => void; snap: boolean; onRazor: (s: Sel, at: number) => void; zoomBy: (k: number) => void
-  onDrop: (mid: string, lane: Lane, at: number) => void; onMenu?: (x: number, y: number) => void
+  onDrop: (mid: string, lane: Lane, at: number) => void; onMenu?: (x: number, y: number) => void; onMark?: (id: string) => void
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const dur = total(p)
@@ -3868,6 +3953,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
     st.forEach((v, i) => { s.add(v); s.add(v + clipLen(p.clips[i])) })
     p.texts.forEach((x) => { s.add(x.start); s.add(x.start + x.dur) }); ovs.forEach((o) => { s.add(o.start); s.add(o.start + o.dur) })
     p.audio.forEach((a) => { s.add(a.start); s.add(a.start + a.out - a.in) })
+    ;(p.marks || []).forEach((m) => s.add(m.t))
     return Array.from(s)
   }, [p, t])
   const snapTo = (v: number, own: number[] = []) => {
@@ -3964,6 +4050,27 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
               <span key={s} className="absolute bottom-0 h-3 border-l border-[color:rgba(255,255,255,0.2)] text-[10px] tc text-[var(--nle-t3)] pointer-events-none" style={{ left: 8 + s * zoom }}>
                 <span className="absolute -top-3.5 left-1 whitespace-nowrap" style={{ opacity: Math.abs(s - t) * zoom < 62 ? 0 : 1 }}>{tc(s).slice(0, 8)}</span></span>
             ))}
+            {(p.marks || []).map((m) => (  // markers: click to go there, drag to move, double-click to edit
+              <button key={m.id} type="button" aria-label={`Marker ${m.name} at ${tc(m.t).slice(0, 8)}`} title={`${m.name}${m.note ? ' - ' + m.note : ''} (${tc(m.t).slice(0, 8)}). Drag to move, double-click to edit`}
+                className="absolute top-0 z-20 -translate-x-1/2 w-3.5 h-4 cursor-pointer" style={{ left: 8 + m.t * zoom }}
+                onDoubleClick={(e) => { e.stopPropagation(); onMark?.(m.id) }}
+                onPointerDown={(e) => {
+                  e.stopPropagation(); e.preventDefault()
+                  const before = p, ox = e.clientX
+                  let last = p
+                  const mv = (ev: PointerEvent) => {
+                    const nt = Math.max(0, snapTo(m.t + (ev.clientX - ox) / zoom, [m.t]))
+                    last = { ...before, marks: (before.marks || []).map((y) => (y.id === m.id ? { ...y, t: +nt.toFixed(3) } : y)) }; setP(last)
+                  }
+                  const up = () => {
+                    removeEventListener('pointermove', mv); removeEventListener('pointerup', up)
+                    if (last !== before) commit({ ...last, marks: [...(last.marks || [])].sort((a, b) => a.t - b.t) }, before); else seek(m.t)
+                  }
+                  addEventListener('pointermove', mv); addEventListener('pointerup', up)
+                }}>
+                <svg viewBox="0 0 14 16" className="w-full h-full drop-shadow"><path d="M1 1h12v9l-6 5-6-5z" fill={m.color} stroke="rgba(0,0,0,.5)" /></svg>
+              </button>
+            ))}
           </div>
           {/* text lane */}
           <div className={`relative mt-1 ${dim('T')}`} style={{ height: 36 }} {...laneProps('T')}>
@@ -4058,6 +4165,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
           {/* audio lane */}
           <div className={`relative mt-1 ${flags.A.mute ? 'opacity-50' : ''}`} style={{ height: laneH('A', 50, height) }} {...laneProps('A')}>
             {marks.map((m, k) => <span key={k} className="absolute top-0 bottom-0 w-px bg-amber-300/70 pointer-events-none z-10" style={{ left: 8 + m * zoom }} />)}
+            {(p.marks || []).map((m) => <span key={m.id} className="absolute top-0 bottom-0 w-px pointer-events-none z-10 opacity-60" style={{ left: 8 + m.t * zoom, background: m.color }} />)}
             {p.audio.map((a) => {
               const w = Math.max(6, (a.out - a.in) * zoom)
               return (

@@ -656,6 +656,14 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
             if isinstance(x, dict):
                 adjust.append({"id": str(x.get("id") or secrets.token_hex(4))[:12], "start": round(_num(x.get("start"), 0, 36000, 0), 3),
                                "dur": round(_num(x.get("dur"), 0.1, 36000, 3), 3), **{k: round(_num(x.get(k), lo, hi, d), 3) for k, (lo, hi, d) in ADJ_LAYER.items()}})
+        marks = []  # timeline markers: a time, a name, a colour and a note (editing only; not in the video)
+        for x in (body.get("marks", pr.get("marks")) or [])[:500]:
+            if isinstance(x, dict):
+                marks.append({"id": str(x.get("id") or secrets.token_hex(4))[:12], "t": round(_num(x.get("t"), 0, 36000, 0), 3),
+                              "name": str(x.get("name") or "").strip()[:60],
+                              "color": x.get("color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(x.get("color", ""))) else "#f5b301",
+                              "note": str(x.get("note") or "").strip()[:300]})
+        pr["marks"] = sorted(marks, key=lambda x: x["t"])
         pr.update(clips=clips, texts=texts, audio=audio, overlays=overlays, adjust=adjust, tracks=_tracks(body.get("tracks", pr.get("tracks"))),
                   cover=None if body.get("cover", pr.get("cover")) is None else round(_num(body.get("cover", pr.get("cover")), 0, 36000, 0), 3),
                   updated=time.time())

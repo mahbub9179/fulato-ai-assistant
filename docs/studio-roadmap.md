@@ -13,7 +13,7 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 
 ## B. Timeline and editing
 6. [x] Ripple, roll, slip and slide edit tools.
-7. [ ] Timeline markers with colour, notes and jump to next/previous.
+7. [x] Timeline markers with colour, notes and jump to next/previous.
 8. [ ] Track management for many layers: lock, hide, collapse, name, colour.
 9. [ ] Nested sequences: several timelines in a project, one used as a clip in another.
 10. [ ] Multicam: sync angles by audio, switch with one click.
