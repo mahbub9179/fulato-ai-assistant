@@ -16,6 +16,7 @@ import TRANSX_DATA from '../../assistant/transitions.json'
 import { Scan, Working } from './Working'
 import { ColorPanel, type CTab } from './ColorPanel'
 import { COLOR_PRESETS, FILTERS, Grader, gradeThumb, isGraded, withFilter, type Grade } from './grade'
+import { VEC_TARGETS, renderScope, vecPoint, type ScopeKind } from './scopes'
 import { Progress, Section, Seg, Slider } from './ui'
 
 // ── types ────────────────────────────────────────────────────────────────────
@@ -521,6 +522,88 @@ function Waveform({ mid, from, to, width, color = 'rgba(204,251,241,.85)' }: { m
   return <canvas ref={cv} className="absolute inset-x-0 bottom-0 h-[70%] w-full pointer-events-none" />
 }
 
+const SCOPES: [ScopeKind, string][] = [['wave', 'Waveform'], ['parade', 'Parade'], ['vector', 'Vector'], ['hist', 'Histogram']]
+/** The picture of the main clip at the playhead (after its colour grade), as pixels for the scopes. */
+function stagePixels(box: HTMLElement | null, work: HTMLCanvasElement) {
+  if (!box) return null
+  const layers = [...box.querySelectorAll<HTMLElement>('[data-clip-layer]')].filter((l) => l.style.visibility !== 'hidden')
+    .sort((a, b) => (+b.style.zIndex || 0) - (+a.style.zIndex || 0))
+  for (const l of layers) {
+    const cv = l.querySelector<HTMLCanvasElement>('canvas[data-grade]')  // the graded picture, when there is a grade
+    const v = [...l.querySelectorAll('video')].find((x) => x.style.display !== 'none' && x.readyState >= 2 && !x.style.filter.includes('blur'))
+    const im = [...l.querySelectorAll('img')].find((x) => x.complete && x.naturalWidth && !x.style.filter.includes('blur'))  // not the blurred backdrop
+    const src: CanvasImageSource | null = cv && cv.width > 1 ? cv : v || (im && im.complete && im.naturalWidth ? im : null)
+    if (!src) continue
+    const sw = src instanceof HTMLVideoElement ? src.videoWidth : src instanceof HTMLImageElement ? src.naturalWidth : (src as HTMLCanvasElement).width
+    const sh = src instanceof HTMLVideoElement ? src.videoHeight : src instanceof HTMLImageElement ? src.naturalHeight : (src as HTMLCanvasElement).height
+    if (!sw || !sh) continue
+    const k = Math.min(1, 240 / Math.max(sw, sh)), w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k))
+    work.width = w; work.height = h
+    const g = work.getContext('2d', { willReadFrequently: true })!
+    g.drawImage(src, 0, 0, w, h)
+    return { px: g.getImageData(0, 0, w, h).data, w, h }
+  }
+  return null
+}
+function Scopes({ box, t, playing }: { box: React.RefObject<HTMLElement | null>; t: number; playing: boolean }) {
+  const [kind, setKind] = useState<ScopeKind>(() => (localStorage.getItem('nle.scope') as ScopeKind) || 'wave')
+  const [msg, setMsg] = useState('')
+  const cv = useRef<HTMLCanvasElement>(null), work = useRef<HTMLCanvasElement | null>(null)
+  const draw = useCallback(() => {
+    const c = cv.current; if (!c) return
+    work.current = work.current || document.createElement('canvas')
+    let got: ReturnType<typeof stagePixels> = null
+    try { got = stagePixels(box.current, work.current) } catch { setMsg('This picture cannot be read.'); return }
+    const W = c.width, H = c.height, g = c.getContext('2d')!
+    if (!got) { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); setMsg('No picture at the playhead.'); return }
+    setMsg('')
+    const out = g.createImageData(W, H)
+    renderScope(got.px, got.w, got.h, kind, out)
+    g.putImageData(out, 0, 0)
+    // graticule
+    g.strokeStyle = 'rgba(255,255,255,.18)'; g.fillStyle = 'rgba(255,255,255,.45)'; g.font = '9px ui-monospace, monospace'; g.lineWidth = 1
+    if (kind === 'wave' || kind === 'parade') {
+      for (const q of [0, 25, 50, 75, 100]) { const y = Math.round((H - 1) * (1 - q / 100)) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); g.fillText(String(q), 2, Math.min(H - 2, Math.max(9, y - 2))) }
+      if (kind === 'parade') for (const x of [W / 3, (2 * W) / 3]) { g.beginPath(); g.moveTo(Math.round(x) + 0.5, 0); g.lineTo(Math.round(x) + 0.5, H); g.stroke() }
+    } else if (kind === 'vector') {
+      const R = Math.min(W, H) / 2 - 6, cx = (W - 1) / 2, cy = (H - 1) / 2
+      g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke()
+      g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.moveTo(cx, cy - R); g.lineTo(cx, cy + R); g.stroke()
+      g.strokeStyle = 'rgba(255,190,140,.5)'; g.beginPath(); g.moveTo(cx, cy)  // skin tone line
+      const sa = (123 * Math.PI) / 180; g.lineTo(cx + Math.cos(sa) * R, cy - Math.sin(sa) * R); g.stroke()
+      g.strokeStyle = 'rgba(255,255,255,.45)'
+      for (const [l, r, gg, b] of VEC_TARGETS) {
+        const [d, a] = vecPoint(r, gg, b), x = cx + Math.cos((a * Math.PI) / 180) * d * R, y = cy - Math.sin((a * Math.PI) / 180) * d * R
+        g.strokeRect(Math.round(x) - 4.5, Math.round(y) - 4.5, 9, 9); g.fillText(l, x + 6, y + 3)
+      }
+    }
+  }, [box, kind])
+  // while playing, about 8 times a second; when stopped, after each move of the playhead (and again once the frame has loaded)
+  useEffect(() => {
+    if (!playing) return
+    const h = window.setInterval(draw, 125)
+    return () => window.clearInterval(h)
+  }, [playing, draw])
+  useEffect(() => {
+    if (playing) return
+    draw(); const h = window.setTimeout(draw, 250), h2 = window.setTimeout(draw, 800)
+    return () => { window.clearTimeout(h); window.clearTimeout(h2) }
+  }, [t, playing, draw])
+  const sq = kind === 'vector'
+  return (
+    <div className="w-[248px] shrink-0 border-l border-[var(--nle-line)] flex flex-col gap-1.5 p-2 overflow-y-auto scroll-thin">
+      <div className="grid grid-cols-4 gap-0.5">{SCOPES.map(([k, l]) => (
+        <button key={k} className="nle-seg !h-6 !text-[10px] !px-0" aria-pressed={kind === k} onClick={() => { localStorage.setItem('nle.scope', k); setKind(k) }}>{l}</button>))}</div>
+      <canvas key={kind} ref={cv} width={sq ? 230 : 230} height={sq ? 230 : 150} className="w-full rounded bg-black" role="img"
+        aria-label={`${SCOPES.find(([k]) => k === kind)?.[1]} of the picture at the playhead`} />
+      <div className="text-[10px] text-[var(--nle-t3)] leading-snug">{msg || (kind === 'wave' ? 'Brightness across the picture, left to right. 0 is black, 100 is white; keep the picture between them.'
+        : kind === 'parade' ? 'Red, green and blue side by side. Even tops on something white or grey mean neutral white balance.'
+        : kind === 'vector' ? 'Colour direction and strength. Grey sits in the middle; skin tones fall near the orange line; the boxes are 75% colour.'
+        : 'How many pixels at each level, dark on the left. A pile against either edge means lost detail.')}</div>
+    </div>
+  )
+}
+
 function VuMeter({ on }: { on: boolean }) {
   const bars = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
   const peaks = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
@@ -873,6 +956,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   const [vsub, setVsub] = useState<VSub>('basic')
   const [busy, setBusy] = useState('')
   const [safe, setSafe] = useState(false)
+  const [scopes, setScopes] = useState(() => localStorage.getItem('nle.scopes') === '1')
   const [link, setLink] = useState(false)
   const [recOn, setRecOn] = useState(false)
   const recRef = useRef<{ r: MediaRecorder; chunks: Blob[]; at: number } | null>(null)
@@ -1725,6 +1809,8 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
               <ScanIcon size={13} /><span className="nle-tbl">Safe Zone</span></button>
             <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={compare} onClick={() => setCompare(!compare)} title="Before / after the colour grade, split down the middle (\\)" aria-label="Before and after">
               <Blend size={13} /><span className="nle-tbl">Before/After</span></button>
+            <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={scopes} onClick={() => { localStorage.setItem('nle.scopes', scopes ? '0' : '1'); setScopes(!scopes) }}
+              title="Scopes: waveform, RGB parade, vectorscope and histogram of the picture" aria-label="Scopes"><Activity size={13} /><span className="nle-tbl">Scopes</span></button>
             <select aria-label="Preview zoom" className="nle-tbw field !h-7 !min-h-0 !py-0 !w-20 !text-xs" value={String(pz)} onChange={(e) => setPz(e.target.value === 'fit' ? 'fit' : (+e.target.value as 0.5 | 1))}>
               <option value="fit">Fit</option><option value="0.5">50%</option><option value="1">100%</option>
             </select>
@@ -1733,6 +1819,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           <div className="flex-1 min-h-0 flex">
             <Stage p={p} media={media} t={t} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} grid={grid} pz={pz} flags={vflags} safe={safe} compare={compare} peek={peek}
               scan={ai?.status === 'running' ? ai.step || 'Working…' : ''} />
+            {scopes && !mob && <Scopes box={stageBox} t={t} playing={playing} />}
             {!mob && <VuMeter on={playing} />}
           </div>
           <div className="flex items-center gap-1 h-12 px-2 border-t border-[var(--nle-line)] shrink-0">
@@ -3279,7 +3366,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
   const filter = lookCss(c?.look, sc, gl)
   const op = `${(c?.fx ?? 0.5) * 100}% ${(c?.fy ?? 0.5) * 100}%`
   return (
-    <div className="absolute inset-0" style={{ visibility: show ? 'visible' : 'hidden', zIndex: z, mixBlendMode: c && tfOf(c).blend !== 'normal' ? (tfOf(c).blend as any) : undefined, ...style }}>
+    <div data-clip-layer="" className="absolute inset-0" style={{ visibility: show ? 'visible' : 'hidden', zIndex: z, mixBlendMode: c && tfOf(c).blend !== 'normal' ? (tfOf(c).blend as any) : undefined, ...style }}>
       <ClipAnim c={c || undefined} local={t - start} sc={sc}>
       <div className="absolute inset-0" style={{ transform: c ? motionOf(c, u) : undefined, transformOrigin: '50% 40%' }}>
        <EfxLayers efx={c?.efx} local={t - start} dur={c ? clipLen(c) : 0} sc={sc}>
@@ -3289,7 +3376,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
           : <img src={pic(c!.media)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />)}
         <video ref={v} playsInline preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: c?.fit || 'cover', objectPosition: op, filter: gl ? undefined : filter, display: isVid ? 'block' : 'none', opacity: gl ? 0 : 1 }} />
         {c && m?.kind === 'image' && <img ref={im} src={tfOf(c).key ? keyedUrl(c.media, tfOf(c).key, tfOf(c).keyStrength) : soundUrl(c.media, false, undefined, c.lut)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: c.fit, objectPosition: op, filter: gl ? undefined : filter, opacity: gl ? 0 : 1 }} />}
-        {gl && <canvas ref={cv} aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" style={{ filter: filter || undefined }} />}
+        {gl && <canvas ref={cv} data-grade="" aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" style={{ filter: filter || undefined }} />}
        </div>
        </EfxLayers>
       </div>
