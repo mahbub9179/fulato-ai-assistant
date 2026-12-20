@@ -12,7 +12,7 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 5. [x] Text to speech voice-over in many languages (was already in AI Tools: Kokoro voices, the on-device Bangla voice and a voice copied from a clip).
 
 ## B. Timeline and editing
-6. [ ] Ripple, roll, slip and slide edit tools.
+6. [x] Ripple, roll, slip and slide edit tools.
 7. [ ] Timeline markers with colour, notes and jump to next/previous.
 8. [ ] Track management for many layers: lock, hide, collapse, name, colour.
 9. [ ] Nested sequences: several timelines in a project, one used as a clip in another.

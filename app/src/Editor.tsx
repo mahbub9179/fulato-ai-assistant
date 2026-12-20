@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Eraser, Brush, Expand,
+  Eraser, Brush, Expand, MousePointer2, Slice, ChevronsLeftRight, ArrowLeftRight, Columns2, Hand,
   ArrowLeft, Copy, Download, ExternalLink, FolderOpen, Loader2, Minus, Music, Pause, Play, Plus, Redo2,
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
@@ -263,7 +263,17 @@ const tc = (t: number) => {
   const f = Math.max(0, Math.round(t * FPS)), s = Math.floor(f / FPS), p2 = (n: number) => String(n).padStart(2, '0')
   return `${p2(Math.floor(s / 3600))}:${p2(Math.floor(s / 60) % 60)}:${p2(s % 60)}:${p2(f % FPS)}`
 }
-type ToolKind = 'select' | 'razor' | 'hand' | 'zoom'
+type ToolKind = 'select' | 'razor' | 'roll' | 'slip' | 'slide' | 'hand' | 'zoom'
+/** Timeline tools: [kind, name, key, what it does]. Select trims with ripple on the main track (later clips move up). */
+const TOOLS: [ToolKind, string, string, string][] = [
+  ['select', 'Select', 'V', 'Move, and trim the ends (ripple: later clips on the main track move to close the gap)'],
+  ['razor', 'Razor', 'C', 'Click a clip to cut it there'],
+  ['roll', 'Roll', 'N', 'Drag the cut between two clips: one gets longer, the other shorter, the total stays the same'],
+  ['slip', 'Slip', 'Y', 'Drag a clip to show an earlier or later part of it, keeping its place and length'],
+  ['slide', 'Slide', 'U', 'Drag a clip along the main track: the clips before and after it get longer or shorter'],
+  ['hand', 'Hand', 'H', 'Drag to scroll the timeline'],
+  ['zoom', 'Zoom', 'Z', 'Click to zoom in, Alt+click to zoom out'],
+]
 type Lane = 'T' | 'O' | 'V' | 'A'
 type Flags = Record<Lane, { lock: boolean; mute: boolean; hide: boolean }>
 const FLAGS0: Flags = { T: { lock: false, mute: false, hide: false }, O: { lock: false, mute: false, hide: false }, V: { lock: false, mute: false, hide: false }, A: { lock: false, mute: false, hide: false } }
@@ -1043,6 +1053,9 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       else if (e.key.toLowerCase() === 'c') setTool('razor')
       else if (e.key.toLowerCase() === 'h') setTool('hand')
       else if (e.key.toLowerCase() === 'z') setTool('zoom')
+      else if (e.key.toLowerCase() === 'n') setTool('roll')
+      else if (e.key.toLowerCase() === 'y') setTool('slip')
+      else if (e.key.toLowerCase() === 'u') setTool('slide')
       else if (e.key.toLowerCase() === 't') addText()
       else if (e.key.toLowerCase() === 'q') acts.current.trim?.('l')
       else if (e.key.toLowerCase() === 'w') acts.current.trim?.('r')
@@ -1454,6 +1467,13 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           <button className="nle-icon" title="Redo (Ctrl+Y)" onClick={redo} disabled={!future.current.length}><Redo2 size={16} /></button>
           <span className="nle-sep" /></>}
           <button className="hud-btn !h-8 whitespace-nowrap" title={link ? 'Split every track at the playhead (S)' : 'Split at the playhead (S)'} onClick={() => split()}><Scissors size={15} />Split (S)</button>
+          <span className="nle-sep" />
+          <div className="flex items-center gap-0.5" role="radiogroup" aria-label="Edit tool">
+            {TOOLS.filter(([k]) => !mob || (k !== 'hand' && k !== 'zoom')).map(([k, name, key, what]) => {
+              const Ic = { select: MousePointer2, razor: Slice, roll: Columns2, slip: ArrowLeftRight, slide: ChevronsLeftRight, hand: Hand, zoom: ZoomIn }[k]
+              return <button key={k} role="radio" aria-checked={tool === k} aria-label={name} className={`nle-icon ${tool === k ? '!bg-[var(--nle-acc)]/25 !text-[var(--nle-acc-hi)]' : ''}`} title={`${name} (${key}): ${what}`} onClick={() => setTool(k)}><Ic size={16} /></button>
+            })}
+          </div>
           <span className="nle-sep" />
           <button className="nle-icon" title="Delete left: trim the start up to the playhead (Q)" onClick={() => trimTo('l')}><ArrowLeftToLine size={16} /></button>
           <button className="nle-icon" title="Delete right: trim the end from the playhead (W)" onClick={() => trimTo('r')}><ArrowRightToLine size={16} /></button>
@@ -3883,6 +3903,13 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
     return Math.abs(a - raw) <= Math.abs(b - raw) ? a : Math.max(0, b)
   }
 
+  /** Roll the cut after clip k by dt seconds: clip k and k+1 change length, the total stays the same. */
+  const roll = (b: Project, k: number, dt: number) => {
+    const a = b.clips[k], z = b.clips[k + 1], cut = st[k + 1]
+    const d0 = snapTo(cut + dt, [cut]) - cut
+    const d = Math.max(Math.max((a.in + 0.1 - a.out) / a.speed, -z.in / z.speed), Math.min(Math.min((maxOut(a) - a.out) / a.speed, (z.out - 0.1 - z.in) / z.speed), d0))
+    return { ...b, clips: b.clips.map((y, j) => (j === k ? { ...y, out: a.out + d * a.speed } : j === k + 1 ? { ...y, in: z.in + d * z.speed } : y)) }
+  }
   const Handle = ({ side, on }: { side: 'l' | 'r'; on: (e: React.PointerEvent) => void }) => (
     <span onPointerDown={on} className={`absolute top-0 bottom-0 w-2 cursor-ew-resize z-10 ${side === 'l' ? 'left-0 rounded-l' : 'right-0 rounded-r'} bg-white/0 hover:bg-white/40`} />
   )
@@ -3988,7 +4015,17 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
               return (
                 <div key={c.id} title={c.off ? 'Deactivated: not shown or heard' : undefined} className={`absolute top-0 bottom-0 rounded-[3px] overflow-hidden bg-[color:#2a2f45] border border-[color:#4b5170] cursor-grab ${ring(c.id)} ${c.off ? 'opacity-40 grayscale' : ''}`}
                   style={{ left: 8 + st[i] * zoom, width: Math.max(6, clipLen(c) * zoom), zIndex: i, backgroundImage: m && m.kind !== 'audio' ? `url(${thumb(c.media)})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x', backgroundPosition: '0 14px' }}
-                  onPointerDown={(e) => dragging(e, { kind: 'clip', id: c.id }, (b, _dt, cx) => {  // drag to reorder
+                  onPointerDown={(e) => tool === 'slip' ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => {
+                    const d = Math.max(-c.in, Math.min(maxOut(c) - c.out, dt * c.speed))  // the same length, another part of the source
+                    return { ...y, in: c.in + d, out: c.out + d }
+                  })) : tool === 'slide' ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => {
+                    const pv = b.clips[i - 1], nx = b.clips[i + 1]
+                    if (!pv) return b  // the first clip has nothing before it to give or take time
+                    let d = Math.max((pv.in + 0.1 - pv.out) / pv.speed, Math.min((maxOut(pv) - pv.out) / pv.speed, dt))
+                    if (nx) d = Math.max(-(nx.in) / nx.speed, Math.min((nx.out - 0.1 - nx.in) / nx.speed, d))
+                    d = snapTo(st[i] + d, [st[i]]) - st[i]
+                    return { ...b, clips: b.clips.map((y, k) => (k === i - 1 ? { ...y, out: pv.out + d * pv.speed } : k === i + 1 && nx ? { ...y, in: nx.in + d * nx.speed } : y)) }
+                  }) : dragging(e, { kind: 'clip', id: c.id }, (b, _dt, cx) => {  // drag to reorder
                     const at = toTime(cx), rest = b.clips.filter((y) => y.id !== c.id)
                     let acc = 0, k = 0
                     for (; k < rest.length; k++) { const l = clipLen(rest[k]); if (at < acc + l / 2) break; acc += l }
@@ -3996,8 +4033,10 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
                     return clips.map((y) => y.id).join() === b.clips.map((y) => y.id).join() ? b : { ...b, clips }
                   })}>
                   <div className="absolute inset-x-0 top-0 h-[14px] bg-black/55 text-[10px] text-[#d8d8d8] px-1.5 truncate leading-[14px]">{fx ? 'fx · ' : ''}{c.speed !== 1 ? `${c.speed}× · ` : ''}{m?.name}</div>
-                  <Handle side="l" on={(e) => dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => ({ ...y, in: Math.max(0, Math.min(c.out - 0.1, c.in + dt * c.speed)) })))} />
-                  <Handle side="r" on={(e) => dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => ({ ...y, out: Math.min(maxOut(c), Math.max(c.in + 0.1, c.out + dt * c.speed)) })))} />
+                  <Handle side="l" on={(e) => tool === 'roll' && i > 0 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i - 1, dt))
+                    : dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => ({ ...y, in: Math.max(0, Math.min(c.out - 0.1, c.in + dt * c.speed)) })))} />
+                  <Handle side="r" on={(e) => tool === 'roll' && i < p.clips.length - 1 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i, dt))
+                    : dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => ({ ...y, out: Math.min(maxOut(c), Math.max(c.in + 0.1, c.out + dt * c.speed)) })))} />
                 </div>
               )
             })}
