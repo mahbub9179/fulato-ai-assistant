@@ -603,11 +603,35 @@ function EfxLayers({ efx, local, dur, sc, children }: { efx?: Efx[]; local: numb
 }
 /** A person shape (original art) for body effect tiles: they follow the outline of a cut-out person. */
 const BODY_ART = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g fill="#d9c2ad"><circle cx="50" cy="34" r="13"/><path d="M24 100c0-22 11-40 26-40s26 18 26 40z" fill="#4f7cff"/></g></svg>')
+/** One shared clock for the library tiles that are on screen: every preview plays all the time (no pointing needed), ~30 frames a second. */
+const clockSubs = new Set<(t: number) => void>()
+let clockRaf = 0, clockLast = 0
+function clockTick(now: number) {
+  if (now - clockLast >= 33) { clockLast = now; clockSubs.forEach((f) => f(now / 1000)) }
+  clockRaf = clockSubs.size ? requestAnimationFrame(clockTick) : 0
+}
+function useTileClock<T extends Element>(on = true): [React.RefObject<T | null>, number] {
+  const ref = useRef<T>(null), [t, setT] = useState(0)
+  useEffect(() => {
+    const el = ref.current
+    if (!on || !el) return
+    const f = (v: number) => setT(v)
+    const io = new IntersectionObserver(([en]) => {
+      if (en.isIntersecting) { clockSubs.add(f); if (!clockRaf) clockRaf = requestAnimationFrame(clockTick) } else clockSubs.delete(f)
+    })
+    io.observe(el)
+    return () => { io.disconnect(); clockSubs.delete(f) }
+  }, [on])
+  return [ref, t]
+}
 function FxArt({ mid, id }: { mid?: string; id: string }) {
   const src = usePicSrc()(mid), e = EFX[id]
   const at = [e?.loop, ...(e?.ov || []).map((o) => o.loop)].find((l) => l?.at)?.at
   const body = !!e?.body
-  return <span className="nle-pic" style={body ? { background: '#1b2030' } : undefined}>{src || body ? <EfxLayers efx={[{ id, amt: 0.85 }]} local={at === 'out' ? 29.6 : 0.35} dur={30} sc={0.3}><img src={body ? BODY_ART : src} alt="" loading="lazy" style={body ? { objectFit: 'contain', padding: '14% 18% 0' } : undefined} /></EfxLayers> : <i className="nle-pic-ph" />}</span>
+  const moves = !!(e?.loop || e?.ov?.some((o) => o.loop))
+  const [box, now] = useTileClock<HTMLSpanElement>(moves)
+  const local = !moves ? 0.35 : at === 'out' ? 28 + (now % 2.4) : at === 'in' ? now % 2.4 : now % 30
+  return <span ref={box} className="nle-pic" style={body ? { background: '#1b2030' } : undefined}>{src || body ? <EfxLayers efx={[{ id, amt: 0.85 }]} local={local} dur={30} sc={0.3}><img src={body ? BODY_ART : src} alt="" loading="lazy" style={body ? { objectFit: 'contain', padding: '14% 18% 0' } : undefined} /></EfxLayers> : <i className="nle-pic-ph" />}</span>
 }
 
 /** How each word comes in when captions go word by word (the export: studio.WORD_MOVES). */
@@ -1939,17 +1963,12 @@ function GradePic({ mid, g, id }: { mid?: string; g: Grade; id: string }) {
 }
 function TrPic({ a, b, k }: { a?: string; b?: string; k: string }) {
   const scene = useContext(PicMode), src = usePicSrc(), A = src(a), B = scene ? src(b, true) : src(b)
-  const [hot, setHot] = useState(false), [u, setU] = useState(0)
-  const js = !!TRANSX[k]
-  useEffect(() => {
-    if (!hot || !js) return
-    let raf = 0; const t0 = performance.now()
-    const tick = () => { const ph = ((performance.now() - t0) / 1600) % 1; setU(Math.min(1, Math.max(0, (ph - 0.15) / 0.45))); raf = requestAnimationFrame(tick) }
-    raf = requestAnimationFrame(tick); return () => cancelAnimationFrame(raf)
-  }, [hot, js])
+  const js = !!TRANSX[k], hot = js
+  const [box, now] = useTileClock<HTMLSpanElement>(js)
+  const ph = (now / 1.6) % 1, u = Math.min(1, Math.max(0, (ph - 0.15) / 0.45))
   const st: React.CSSProperties = !scene && b === a ? { filter: 'hue-rotate(150deg) saturate(1.3)' } : {}
   const jsSt: React.CSSProperties = js ? (hot ? { ...txCss(TRANSX[k], u), opacity: (txCss(TRANSX[k], u).opacity as number) ?? 1, ...(st.filter && !TRANSX[k].from.filter ? { filter: st.filter } : {}) } : { opacity: 0 }) : st
-  return <span className={`nle-pic nle-tr ${js ? 'tr-js' : `tr-${k}`}`} onPointerEnter={() => { setU(0); setHot(true) }} onPointerLeave={() => setHot(false)}>
+  return <span ref={box} className={`nle-pic nle-tr ${js ? 'tr-js' : `tr-${k}`}`}>
     {A ? <img src={A} alt="" loading="lazy" /> : <i className="nle-pic-ph" />}{B && <img src={B} alt="" loading="lazy" className="b" style={jsSt} />}</span>
 }
 const FILTER_CATS: [string, string][] = [['portrait', 'Portrait'], ['life', 'Life'], ['landscape', 'Landscape'], ['night', 'Night'], ['mono', 'Mono'], ['movies', 'Movies'], ['film', 'Film'], ['retro', 'Retro'], ['food', 'Food'], ['editorial', 'Editorial']]
@@ -1996,6 +2015,31 @@ const TEXT_CAT: Record<string, string[]> = {
   Title: ['titles'], Subtitle: ['titles'], 'Lower third': ['labels', 'captions'], 'Caption box': ['captions'], 'Yellow pop': ['titles', 'bold'], 'Word by word': ['captions'], 'Serif quote': ['titles', 'elegant'], 'Code label': ['labels'],
   'Big headline': ['titles', 'bold'], 'Red alert': ['labels', 'bold'], 'Neon pink': ['titles', 'elegant'], 'Mint label': ['labels'], 'Sky title': ['titles', 'elegant'], 'Orange punch': ['bold'],
   'Clean caption': ['captions'], 'Yellow words': ['captions', 'bold'], 'Boxed caption': ['captions'], 'Purple box': ['labels'], 'Mono tag': ['labels'], 'Quiet note': ['elegant', 'captions'], 'Indic title': ['titles'], Countdown: ['bold', 'titles'],
+}
+// more original text styles: each of the five groups gets 10 colours x 3 looks
+const TEXT_TONES: [string, string, string][] = [['White', '#ffffff', '#111827'], ['Gold', '#facc15', '#422006'], ['Coral', '#fb7185', '#ffffff'], ['Sky', '#7dd3fc', '#0c4a6e'], ['Mint', '#6ee7b7', '#052e16'],
+  ['Lilac', '#c4b5fd', '#2e1065'], ['Orange', '#fb923c', '#ffffff'], ['Lime', '#a3e635', '#1a2e05'], ['Rose', '#f9a8d4', '#500724'], ['Ice', '#e0f2fe', '#0f172a']]
+const TEXT_LOOKS: [string, string, string, (c: string, d: string) => Partial<Txt>][] = [
+  ['titles', 'Title', 'Title', (c) => ({ size: 120, font: 'bold', y: 0.3, color: c, stroke: true, anim: 'pop' })],
+  ['titles', 'Headline', 'HEADLINE', (c) => ({ size: 140, font: 'bold', y: 0.35, color: c, stroke: true, anim: 'zoom' })],
+  ['titles', 'Heading', 'Heading', (c) => ({ size: 104, font: 'serif', y: 0.3, color: c, stroke: true, anim: 'fade' })],
+  ['captions', 'Caption', 'Your caption here', (c) => ({ size: 58, font: 'bold', y: 0.78, color: c, stroke: true, anim: 'fade' })],
+  ['captions', 'Words', 'Word by word', (c) => ({ size: 66, font: 'bold', y: 0.72, color: c, stroke: true, anim: 'words' })],
+  ['captions', 'Caption box', 'Boxed caption', (c, d) => ({ size: 56, font: 'sans', y: 0.8, color: d, bg: c, stroke: false, anim: 'pop' })],
+  ['labels', 'Label', 'Label', (c, d) => ({ size: 56, font: 'bold', y: 0.15, color: d, bg: c, stroke: false, anim: 'slide' })],
+  ['labels', 'Tag', '#tag', (c) => ({ size: 58, font: 'mono', y: 0.12, color: c, stroke: false, anim: 'words' })],
+  ['labels', 'Badge', 'NEW', (c, d) => ({ size: 64, font: 'bold', y: 0.18, color: d, bg: c, stroke: false, anim: 'bounce' })],
+  ['bold', 'Punch', 'WOW', (c) => ({ size: 160, font: 'bold', y: 0.5, color: c, stroke: true, anim: 'bounce' })],
+  ['bold', 'Shout', 'NOW!', (c) => ({ size: 170, font: 'bold', y: 0.45, color: c, stroke: true, anim: 'zoom' })],
+  ['bold', 'Impact', 'BOOM', (c) => ({ size: 150, font: 'bold', y: 0.5, color: c, stroke: true, anim: 'pop' })],
+  ['elegant', 'Serif', 'Elegant', (c) => ({ size: 96, font: 'serif', y: 0.4, color: c, stroke: false, anim: 'blur' })],
+  ['elegant', 'Quote', '“A quote”', (c) => ({ size: 80, font: 'serif', y: 0.45, color: c, stroke: false, anim: 'fade' })],
+  ['elegant', 'Whisper', 'softly', (c) => ({ size: 64, font: 'serif', y: 0.85, color: c, stroke: false, anim: 'blur' })],
+]
+for (const [cat, look, text, mk] of TEXT_LOOKS) for (const [tone, c, d] of TEXT_TONES) {
+  const n = `${tone} ${look.toLowerCase()}`
+  if (TEXT_CAT[n]) continue
+  TEXT_PRESETS.push([n, { text, ...mk(c, d) }]); TEXT_CAT[n] = [cat]
 }
 function TextPane({ p, commit, at, setSel }: { p: Project; commit: (p: Project) => void; at: number; setSel: (s: Sel) => void }) {
   return <Library store="text" cols={2} cats={[['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels'], ['bold', 'Bold'], ['elegant', 'Elegant'], ['effects', 'Text effects'], ...TFX_CATS.map(([k, l]) => ['fx-' + k, '· ' + l] as [string, string])]}
@@ -3121,20 +3165,15 @@ function TransEditor({ p, c, onNow, onLive, done }: { p: Project; c: Clip; onNow
 }
 
 const SWATCHES = ['#ffffff', '#000000', '#facc15', '#f97316', '#ef4444', '#ec4899', '#a855f7', '#3b82f6', '#22c55e']
-/** A motion tile: still "Aa" at rest, the real animation (the same maths as the stage) while pointed at. */
+/** A motion tile: the real animation (the same maths as the stage), always playing. */
 function MotionTile({ k, kind, on, pick, art }: { k: string; kind: 'in' | 'out' | 'loop' | 'combo'; on: boolean; pick: () => void; art?: boolean }) {
-  const [hot, setHot] = useState(false), [lt, setLt] = useState(0)
-  useEffect(() => {
-    if (!hot) return
-    let raf = 0; const t0 = performance.now()
-    const tick = () => { setLt(((performance.now() - t0) / 1000) % (kind === 'loop' ? 4 : kind === 'combo' ? 3.6 : 1.7)); raf = requestAnimationFrame(tick) }
-    raf = requestAnimationFrame(tick); return () => cancelAnimationFrame(raf)
-  }, [hot, kind])
+  const [box, now] = useTileClock<HTMLButtonElement>(k !== 'none'), hot = true
+  const lt = now % (kind === 'loop' ? 4 : kind === 'combo' ? 3.6 : 1.7)
   const cb = kind === 'combo' ? COMBO[k] : undefined
   const name = k === 'none' ? 'None' : k === 'words' ? 'Word by word' : cb ? cb.name : MOTION[kind as 'in'][k]?.name || k
   const m = cb ? { anim: cb.in, out: cb.out, loop: cb.loop } : kind === 'in' ? { anim: k === 'words' ? 'pop' : k, out: 'none' } : kind === 'out' ? { anim: 'none', out: k } : { anim: 'none', out: 'none', loop: k }
   const st = hot && k !== 'none' ? motionStyle(m, kind === 'out' ? lt - 0.4 : lt, kind === 'out' ? 0.9 : kind === 'loop' ? 60 : cb ? 3.4 : 9, 0.35) : { outer: {}, inner: {} }
-  return <button className="nle-tile" aria-pressed={on} onClick={pick} title={name} onPointerEnter={() => { setLt(0); setHot(true) }} onPointerLeave={() => setHot(false)}>
+  return <button ref={box} className="nle-tile" aria-pressed={on} onClick={pick} title={name}>
     <b className="grid place-items-center" style={{ perspective: 300 }}><span style={{ display: 'inline-block', ...st.outer }}><span style={{ display: 'inline-block', ...st.inner }}>{art ? <i className="nle-mini" /> : 'Aa'}</span></span></b>
     <span>{name}</span></button>
 }

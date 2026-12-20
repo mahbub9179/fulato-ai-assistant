@@ -25,7 +25,7 @@ assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
 8. ~~**Final check.**~~ Done 2026-12-20. Go through `docs/capcut-gap-list.md` again with CapCut open, test every panel and an
    export, update the list.
 
-## In progress (2026-12-20): mobile + pro UI + many more assets. Owner says "go" to continue.
+## Done (2026-12-20): mobile + pro UI + many more assets (see AGENTS.md). Next: build AI remove, AI expand and AI video on the downloaded models.
 
 Done and committed: phone layout (export on top, preview, timeline, tools bar at the bottom, panels as
 bottom sheets), centred workspace tabs, no cut-off labels, project names Fulato 1, 2, ...; 448 music
