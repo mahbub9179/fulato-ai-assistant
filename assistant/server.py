@@ -1025,6 +1025,18 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"media": studio.compound(pid, list(body.get("ids") or []), uid, admin, str(body.get("inside") or ""))})
 
+    @app.post("/api/video/studio/track")
+    async def studio_track(body: dict, request: Request):
+        """Follow an object or a face through a video (motion tracking)."""
+        uid, admin = _who(request)
+        box = body.get("box")
+        try:
+            box = [min(1.0, max(0.0, float(v))) for v in box] if isinstance(box, list) and len(box) == 4 else None
+        except (TypeError, ValueError):
+            box = None
+        return await asyncio.to_thread(_sp, lambda: studio.track(str(body.get("media") or ""), float(body.get("from") or 0),
+                                                                  float(body.get("to") or 0), box, bool(body.get("face")), uid, admin))
+
     @app.post("/api/video/studio/multicam")
     async def studio_multicam(body: dict, request: Request):
         """Angles of one scene lined up by their sound (multicam)."""

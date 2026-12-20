@@ -19,7 +19,7 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 10. [x] Multicam: sync angles by audio, switch with one click.
 11. [x] Proxy media for smooth 4K editing.
 12. [x] Optical-flow slow motion (frame interpolation).
-13. [ ] Motion tracking: text/stickers follow an object or face.
+13. [x] Motion tracking: text/stickers follow an object or face.
 14. [ ] Bezier keyframe easing (ease in/out curves).
 
 ## C. Audio

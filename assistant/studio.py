@@ -681,7 +681,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "",
                           **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
-                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t)})
+                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t), **_path(t.get("path"))})
         audio = []
         for a in (body.get("audio") or [])[:100]:
             it = m.get(str(a.get("media")))
@@ -707,7 +707,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                              "opacity": _num(o.get("opacity"), 0, 1, 1), "round": bool(o.get("round")),
                              "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", "volume": _num(o.get("volume"), 0, 2, 0),
                              "key": o.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("key", ""))) else "",
-                             "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look")), **_row(o)})
+                             "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look")), **_row(o), **_path(o.get("path"))})
         adjust = []
         for x in (body.get("adjust") or [])[:100]:
             if isinstance(x, dict):
@@ -1187,6 +1187,19 @@ def _off(trk: dict, kind: str, it: dict, flag: str) -> bool:
     return trk[kind][flag] if r == 0 else bool((trk.get("rows", {}).get(f"{kind}{r + 1}") or {}).get(flag))
 
 
+def _follow(sel: str, it: dict, w: int, h: int) -> list:
+    """A tracked text or overlay moves along its path (straight between the points, which come about 15 times a second)."""
+    pts = [q for q in it.get("path") or [] if q[0] <= it["dur"] + 0.001]
+    if len(pts) < 2:
+        return []
+    out = [f'tl.set("{sel}",{{left:{round(pts[0][1] * w)},top:{round(pts[0][2] * h)}}},{round(it["start"], 3)});']
+    for a, b in zip(pts, pts[1:]):
+        d = round(b[0] - a[0], 3)
+        if d > 0:
+            out.append(f'tl.to("{sel}",{{left:{round(b[1] * w)},top:{round(b[2] * h)},duration:{d},ease:"none"}},{round(it["start"] + a[0], 3)});')
+    return out
+
+
 def composition(pr: dict, folder: Path) -> Path:
     """Write the project as a HyperFrames project in `folder`; returns index.html."""
     trk = _tracks(pr.get("tracks"))
@@ -1355,8 +1368,9 @@ def composition(pr: dict, folder: Path) -> Path:
             sound = 'data-has-audio="true"' if it["has_audio"] and o.get("volume", 0) > 0 and not o.get("key") else "muted"
             el = (f'<video id="o{i}" class="clip" src="{src}" {timing} data-media-start="{o["in"]}" data-volume="{o.get("volume", 0)}" '
                   f'{sound} playsinline style="{rnd}"{grade(o.get("look"))}></video>')
-        els.append(f'<div class="ov" style="left:{round(o["x"] * w)}px;top:{round(o["y"] * h)}px;width:{round(o["w"] * w)}px;'
+        els.append(f'<div id="ov{i}" class="ov" style="left:{round(o["x"] * w)}px;top:{round(o["y"] * h)}px;width:{round(o["w"] * w)}px;'
                    f'z-index:{100 + i};opacity:{o["opacity"]}"><div id="o{i}i" class="ovi">{el}</div></div>')
+        tl += _follow(f"#ov{i}", o, w, h)
         tl += _anim_in(f'"#o{i}i"', o["anim"] if o["anim"] != "words" else "pop", o["start"])
         if o["anim"] != "none" and o["dur"] > 0.8:
             tl.append(f'tl.to("#o{i}i",{{opacity:0,duration:0.2,ease:"power1.in"}},{round(o["start"] + o["dur"] - 0.22, 3)});')
@@ -1382,6 +1396,7 @@ def composition(pr: dict, folder: Path) -> Path:
                    f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{200 + i}">'
                    f'<div id="t{i}i" class="ti" style="{sty}"><div id="t{i}l">{body}</div></div></div>')
         s0, e = x["start"], x["start"] + x["dur"]
+        tl += _follow(f"#t{i}", x, w, h)
         if k == "words":
             n = sum(1 for line in x["text"].split("\n") for wd in line.split(" ") if wd)
             gap = min(0.35, max(0.08, (x["dur"] - 0.3) / max(n, 1)))
@@ -1499,6 +1514,104 @@ def compound(pid: str, ids: list, uid: str, admin: bool, inside: str = "") -> di
         raise Problem("The compound clip could not be made.")
     m = add_media(out, uid)
     return {k: v for k, v in m.items() if k != "path"}
+
+
+def _path(v) -> dict:
+    """A motion-tracking path on a text or overlay: [seconds after its start, x, y] (share of the frame), in time order."""
+    if not isinstance(v, list):
+        return {}
+    pts = []
+    for q in v[:7200]:
+        if isinstance(q, (list, tuple)) and len(q) == 3:
+            try:
+                pts.append([round(_num(q[0], 0, 36000, 0), 3), round(_num(q[1], -1, 2, 0.5), 4), round(_num(q[2], -1, 2, 0.5), 4)])
+            except (TypeError, ValueError):
+                continue
+    pts.sort(key=lambda q: q[0])
+    return {"path": pts} if len(pts) >= 2 else {}
+
+
+def track(mid: str, t0: float, t1: float, box, face: bool, uid: str, admin: bool) -> dict:
+    """Follow an object (box: x, y, w, h as a share of the video) or a face through a video from t0 to t1 (at most 120 s).
+    Gives the centre about 15 times a second: [seconds in the video, x, y] as a share of the video."""
+    import cv2
+    if not may_use(mid, uid, admin):
+        raise Problem("Media not found.")
+    it = media().get(mid)
+    if not it or it["kind"] != "video":
+        raise Problem("Tracking works on video clips.")
+    t0 = max(0.0, min(float(t0), it["duration"] - 0.1))
+    t1 = max(t0 + 0.1, min(float(t1), it["duration"], t0 + 120))
+    cap = cv2.VideoCapture(str(it["path"]))
+    if not cap.isOpened():
+        raise Problem("That video could not be opened.")
+    cap.set(cv2.CAP_PROP_POS_MSEC, t0 * 1000)
+    det = trk = None
+    if face:
+        from mediapipe.tasks import python as mpt
+        from mediapipe.tasks.python import vision
+        from .studio_fix import MP_DIR
+        det = vision.FaceDetector.create_from_options(vision.FaceDetectorOptions(
+            base_options=mpt.BaseOptions(model_asset_path=str(MP_DIR / "blaze_face_short_range.tflite")), min_detection_confidence=0.4))
+    pts, last, lost, n, every = [], None, 0, 0, 1
+    try:
+        while True:
+            ok, fr = cap.read()
+            if not ok:
+                break
+            t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+            if t > t1 + 0.001:
+                break
+            h, w = fr.shape[:2]
+            sc = min(1.0, 960 / max(h, w))
+            small = cv2.resize(fr, (round(w * sc), round(h * sc)), interpolation=cv2.INTER_AREA) if sc < 1 else fr
+            sh, sw = small.shape[:2]
+            if n == 0:
+                fps = cap.get(cv2.CAP_PROP_FPS) or 30
+                every = max(1, round(fps / 15))
+            if face:
+                import mediapipe as mp
+                rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+                found = det.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)).detections
+                cs = [((d.bounding_box.origin_x + d.bounding_box.width / 2) / sw, (d.bounding_box.origin_y + d.bounding_box.height / 2) / sh,
+                       d.bounding_box.width * d.bounding_box.height) for d in found]
+                if cs:
+                    if last is None:  # the face nearest the box (or the biggest one)
+                        bx = (box[0] + box[2] / 2, box[1] + box[3] / 2) if box else None
+                        c = min(cs, key=lambda q: (q[0] - bx[0]) ** 2 + (q[1] - bx[1]) ** 2) if bx else max(cs, key=lambda q: q[2])
+                    else:  # the same face as before: the nearest one
+                        c = min(cs, key=lambda q: (q[0] - last[0]) ** 2 + (q[1] - last[1]) ** 2)
+                    cur = (c[0], c[1])
+                else:
+                    cur, lost = last, lost + 1
+            else:
+                if trk is None:
+                    if not box:
+                        raise Problem("Choose what to follow first.")
+                    bx = [max(0, round(box[0] * sw)), max(0, round(box[1] * sh)), max(8, round(box[2] * sw)), max(8, round(box[3] * sh))]
+                    trk = cv2.TrackerCSRT_create()
+                    trk.init(small, tuple(bx))
+                    cur = ((bx[0] + bx[2] / 2) / sw, (bx[1] + bx[3] / 2) / sh)
+                else:
+                    ok2, r = trk.update(small)
+                    if ok2:
+                        cur = ((r[0] + r[2] / 2) / sw, (r[1] + r[3] / 2) / sh)
+                    else:
+                        cur, lost = last, lost + 1
+            if cur is not None:
+                if last is not None:  # a little smoothing against jitter
+                    cur = (last[0] * 0.35 + cur[0] * 0.65, last[1] * 0.35 + cur[1] * 0.65)
+                last = cur
+                if n % every == 0:
+                    pts.append([round(t, 3), round(cur[0], 4), round(cur[1], 4)])
+            n += 1
+    finally:
+        cap.release()
+        if det:
+            det.close()
+    if len(pts) < 2:
+        raise Problem("No face was found in that part of the video." if face else "Nothing could be followed there.")
+    return {"pts": pts, "lost": round(lost / max(n, 1), 3)}
 
 
 def _mc(v, m: dict) -> dict:

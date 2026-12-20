@@ -5,7 +5,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, RefreshCw, Languages, Check, Zap, Wind, ScanFace,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace,
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
@@ -43,9 +43,13 @@ type KF = Partial<Record<KP, [number, number][]>>  // [time in the clip, value]
 type Ovl = {
   id: string; media: string; start: number; dur: number; in: number; x: number; y: number; w: number; opacity: number
   round: boolean; anim: string; volume: number; key: string; keyStrength: number; look?: Look; row?: number
+  /** motion tracking: [seconds after its start, x, y] (share of the frame) */
+  path?: [number, number, number][]
 }
 type Txt = {
   id: string; text: string; start: number; dur: number; x: number; y: number; size: number; color: string; bg: string
+  /** motion tracking: [seconds after its start, x, y] (share of the frame) */
+  path?: [number, number, number][]
   font: string; anim: string; stroke: boolean; cap?: boolean; out?: string; loop?: string
   /** a caption's second, translated line (bilingual captions) */
   tr?: boolean
@@ -140,6 +144,43 @@ function tfCss(c: Clip, local: number, aspect = 16 / 9): React.CSSProperties {
   return {
     transform: `translate(${kfAt(k.x, local, tf.x) * 100}%, ${kfAt(k.y, local, tf.y) * 100}%) rotate(${kfAt(k.r, local, tf.r)}deg) scale(${s * (tf.fh ? -1 : 1)}, ${s * (tf.fv ? -1 : 1)})`,
     opacity: kfAt(k.op, local, tf.op), clipPath: clip, ...maskCss(c.mk, aspect),
+  }
+}
+/** Where a text or overlay is at a moment: on its tracking path if it has one. */
+function posAt(it: { x: number; y: number; start: number; path?: [number, number, number][] }, now: number): [number, number] {
+  const ps = it.path
+  if (!ps || ps.length < 2) return [it.x, it.y]
+  const r = now - it.start
+  if (r <= ps[0][0]) return [ps[0][1], ps[0][2]]
+  if (r >= ps[ps.length - 1][0]) return [ps[ps.length - 1][1], ps[ps.length - 1][2]]
+  let lo = 0, hi = ps.length - 1
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (ps[mid][0] <= r) lo = mid; else hi = mid }
+  const a = ps[lo], b = ps[hi], k = (r - a[0]) / Math.max(1e-6, b[0] - a[0])
+  return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
+}
+/** Moves a text or overlay, and its whole tracking path with it. */
+function shiftItem<T extends { x: number; y: number; path?: [number, number, number][] }>(y: T, dx: number, dy: number): T {
+  return { ...y, x: Math.max(0, Math.min(1, y.x + dx)), y: Math.max(0, Math.min(1, y.y + dy)), ...(y.path ? { path: y.path.map(([t, a, b]) => [t, a + dx, b + dy] as [number, number, number]) } : {}) }
+}
+/** A clip's picture on the frame: video point (share of the video) <-> frame point (share of the frame), at a moment of the clip.
+ *  Follows fit, focus point, position and scale (not rotation). */
+function clipGeo(c: Clip, m: Media, W: number, H: number) {
+  const tf = tfOf(c), kf = c.kf || {}
+  const k = (c.fit === 'contain' ? Math.min : Math.max)(W / m.w, H / m.h)
+  const ox = (W - m.w * k) * (c.fx ?? 0.5), oy = (H - m.h * k) * (c.fy ?? 0.5)
+  const at = (local: number) => {
+    const s = kfAt(kf.s, local, tf.s)
+    return { sx: s * (tf.fh ? -1 : 1), sy: s * (tf.fv ? -1 : 1), tx: kfAt(kf.x, local, tf.x) * W, ty: kfAt(kf.y, local, tf.y) * H }
+  }
+  return {
+    toFrame: (u: number, v: number, local: number): [number, number] => {
+      const g = at(local), px = ox + u * m.w * k, py = oy + v * m.h * k
+      return [(W / 2 + g.tx + (px - W / 2) * g.sx) / W, (H / 2 + g.ty + (py - H / 2) * g.sy) / H]
+    },
+    toMedia: (x: number, y: number, local: number): [number, number] => {
+      const g = at(local), qx = W / 2 + (x * W - W / 2 - g.tx) / g.sx, qy = H / 2 + (y * H - H / 2 - g.ty) / g.sy
+      return [(qx - ox) / (m.w * k), (qy - oy) / (m.h * k)]
+    },
   }
 }
 /** Brightness, contrast and colour fixes read from a clip's picture (for Auto color). */
@@ -1003,6 +1044,33 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       audio: [...p.audio, { id: uid(), media: c.media, start: st[i], in: c.in, out: c.out, volume: c.volume || 1, denoise: c.denoise }] })
     toast('Sound moved to its own audio track')
   }
+  /** motion tracking: a text or overlay follows an object (what is under it) or a face in the video clip below it */
+  const trackItem = async (kind: 'text' | 'overlay', id: string, face: boolean) => {
+    const cur = pRef.current; if (!cur) return
+    const it: Txt | Ovl | undefined = kind === 'text' ? cur.texts.find((y) => y.id === id) : (cur.overlays || []).find((y) => y.id === id)
+    if (!it) return
+    const st = starts(cur), i = cur.clips.findIndex((c, k) => it.start >= st[k] - 0.001 && it.start < st[k] + clipLen(c) - 0.05)
+    const c = cur.clips[i], m = c && media[c.media]
+    if (!c || m?.kind !== 'video' || !m.w) return toast('Put it over a video clip on V1 first: tracking follows things in the video.', false)
+    const end = Math.min(it.start + it.dur, st[i] + clipLen(c)), l0 = it.start - st[i], g = clipGeo(c, m, cur.w, cur.h)
+    const [cx, cy] = it.path ? posAt(it, it.start) : [it.x, it.y]
+    const om = kind === 'overlay' ? media[(it as Ovl).media] : undefined
+    const bw = kind === 'overlay' ? (it as Ovl).w * 0.8 : 0.12 * Math.min(cur.w, cur.h) / cur.w
+    const bh = kind === 'overlay' && om?.w ? (it as Ovl).w * 0.8 * (om.h / om.w) * (cur.w / cur.h) : 0.12 * Math.min(cur.w, cur.h) / cur.h
+    const [u0, v0] = g.toMedia(cx - bw / 2, cy - bh / 2, l0), [u1, v1] = g.toMedia(cx + bw / 2, cy + bh / 2, l0)
+    const box = [Math.min(u0, u1), Math.min(v0, v1), Math.abs(u1 - u0), Math.abs(v1 - v0)].map((q) => Math.max(0, Math.min(1, q)))
+    if (!face && (box[2] < 0.005 || box[3] < 0.005)) return toast('Move it onto the picture first.', false)
+    setBusy(face ? 'Following the face…' : 'Following the object…')
+    try {
+      const r = await post('/api/video/studio/track', { media: c.media, from: c.in + l0 * c.speed, to: c.in + (end - st[i]) * c.speed, box, face })
+      const pts = (r.pts as [number, number, number][]).map(([mt, u, v]) => { const local = (mt - c.in) / c.speed; return [st[i] + local - it.start, ...g.toFrame(u, v, local)] as [number, number, number] })
+      const dx = cx - pts[0][1], dy = cy - pts[0][2]  // it keeps its place relative to what it follows
+      const path = pts.map(([t, x, y]) => [+t.toFixed(3), +(x + dx).toFixed(4), +(y + dy).toFixed(4)] as [number, number, number])
+      const now = pRef.current!
+      commit(kind === 'text' ? { ...now, texts: now.texts.map((y) => (y.id === id ? { ...y, path } : y)) } : { ...now, overlays: now.overlays.map((y) => (y.id === id ? { ...y, path } : y)) })
+      toast(r.lost > 0.2 ? 'Tracked, but it lost sight of it for a while. Check the result.' : face ? 'It follows the face now' : 'It follows the object now', r.lost <= 0.2)
+    } catch (e) { err(e) } finally { setBusy('') }
+  }
   /** multicam: angles lined up by their sound, put in as one clip that shows the first angle */
   const makeMulticam = async (ids: string[]) => {
     setBusy('Lining up the angles by sound…')
@@ -1635,7 +1703,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         </section>
         <MobSheet mob={mob} open={sheet === 'insp'} close={() => setSheet('')} title="Edit">
         <Inspector bare={mob} tab={itab} setTab={setItab} p={p} media={media} sel={sel} setP={setP} commit={commit} onSplit={() => split()} onDelete={remove} onDuplicate={duplicate}
-          t={t} vsub={vsub} setVsub={setVsub} busy={busy} onStab={stabilize} onAuto={autoColor} onCut={cutBg} onRamp={rampClip} onRenest={renest} onAngle={switchAngle} />
+          t={t} vsub={vsub} setVsub={setVsub} busy={busy} onStab={stabilize} onAuto={autoColor} onCut={cutBg} onRamp={rampClip} onRenest={renest} onAngle={switchAngle} onTrack={trackItem} />
         </MobSheet>
       </div>
 
@@ -3202,7 +3270,7 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted }: {
   const r = o.round ? 24 * sc : 0
   return (
     <div onPointerDown={onDown} className={`absolute cursor-move ${selected ? 'outline outline-2 outline-violet-400/80 outline-offset-2' : ''}`}
-      style={{ left: o.x * W, top: o.y * H, width: o.w * W, transform: 'translate(-50%,-50%)', opacity: o.opacity, zIndex: 6, visibility: show ? 'visible' : 'hidden' }}>
+      style={{ left: posAt(o, t)[0] * W, top: posAt(o, t)[1] * H, width: o.w * W, transform: 'translate(-50%,-50%)', opacity: o.opacity, zIndex: 6, visibility: show ? 'visible' : 'hidden' }}>
       <div style={{ ...animStyle(o.anim === 'words' ? 'pop' : o.anim, t - o.start, o.dur, sc), filter: lookCss(o.look, sc) || undefined }}>
         {m?.kind === 'video'
           ? <video ref={v} key={src} src={src} playsInline preload="auto" className="block w-full h-auto" style={{ borderRadius: r }} />
@@ -3274,9 +3342,10 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
     let last = p
     const move = (ev: PointerEvent) => {
       const nx = Math.max(0, Math.min(1, x0 + (ev.clientX - ox) / r.width)), ny = Math.max(0, Math.min(1, y0 + (ev.clientY - oy) / r.height))
+      const dx = nx - x0, dy = ny - y0  // a tracked item: its whole path moves with it
       last = kind === 'text'
-        ? { ...before, texts: before.texts.map((y) => (y.id === id ? { ...y, x: nx, y: ny } : y)) }
-        : { ...before, overlays: before.overlays.map((y) => (y.id === id ? { ...y, x: nx, y: ny } : y)) }
+        ? { ...before, texts: before.texts.map((y) => (y.id === id ? (y.path ? shiftItem(y, dx, dy) : { ...y, x: nx, y: ny }) : y)) }
+        : { ...before, overlays: before.overlays.map((y) => (y.id === id ? (y.path ? shiftItem(y, dx, dy) : { ...y, x: nx, y: ny }) : y)) }
       setP(last)
     }
     const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); if (last !== before) commit(last, before) }
@@ -3321,12 +3390,12 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
           <div key={x.id} aria-hidden className="absolute inset-0 pointer-events-none" style={{ zIndex: 5, backdropFilter: adjCss(x, sc), WebkitBackdropFilter: adjCss(x, sc) }} />))}
         {(p.overlays || []).filter((o) => !rowFlags(flags, 'O', rowOf(o)).hide).map((o) => (
           <OverlayLayer key={o.id} muted={rowFlags(flags, 'O', rowOf(o)).mute} o={o} m={media[o.media]} t={t} playing={playing} sc={sc} W={size.w} H={size.h} selected={sel?.id === o.id}
-            onDown={(e) => drag(e, 'overlay', o.id, o.x, o.y)} />
+            onDown={(e) => drag(e, 'overlay', o.id, ...posAt(o, t))} />
         ))}
         {p.texts.filter((x) => t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'T', rowOf(x)).hide).map((x) => (
-          <div key={x.id} onPointerDown={(e) => drag(e, 'text', x.id, x.x, x.y)}
+          <div key={x.id} onPointerDown={(e) => drag(e, 'text', x.id, ...posAt(x, t))}
             className={`absolute cursor-move text-center ${sel?.id === x.id ? 'outline outline-2 outline-cyan-400/80 outline-offset-4' : ''}`}
-            style={{ left: x.x * size.w, top: x.y * size.h, transform: 'translate(-50%,-50%)', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10 }}>
+            style={{ left: posAt(x, t)[0] * size.w, top: posAt(x, t)[1] * size.h, transform: 'translate(-50%,-50%)', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10 }}>
             {(() => { const mo = motionStyle(x, t - x.start, x.dur, sc); return (
               <div style={{ ...textStyle(x), ...mo.outer }}><div style={mo.inner}>{x.anim === 'words' ? words(x) : x.text}</div></div>) })()}
           </div>
@@ -3635,8 +3704,8 @@ function Swatches({ value, set, done, label }: { value: string; set: (v: string,
     <label className="nle-sw nle-sw-pick" title="Any colour"><input type="color" aria-label={`${label}: any colour`} value={value || '#ffffff'} onChange={(e) => set(e.target.value)} onBlur={done} /></label>
   </div>
 }
-function TextBody({ x, set, done, tools, onAllCaps }: {
-  x: Txt; set: (ch: Partial<Txt>, now?: boolean) => void; done: () => void; tools: React.ReactNode; onAllCaps?: () => void
+function TextBody({ x, set, done, tools, onAllCaps, track }: {
+  x: Txt; set: (ch: Partial<Txt>, now?: boolean) => void; done: () => void; tools: React.ReactNode; onAllCaps?: () => void; track?: React.ReactNode
 }) {
   const pct = (v: number) => `${Math.round(v * 100)}`
   return <>
@@ -3663,11 +3732,13 @@ function TextBody({ x, set, done, tools, onAllCaps }: {
           icon: <b className="nle-fxicon" style={{ fontFamily: FONT_CSS.bold, color: '#ffffff', ...tfxStyle(k, x.color === '#ffffff' ? '#ffd84a' : x.color) }}>Aa</b> }))]} />
       {x.tfx && <div className="text-[11px] text-[var(--nle-t3)]">Uses the text colour above where the effect has one. Replaces the outline and box.</div>}
     </Section>
-    <Section title="Position" onReset={() => set({ x: 0.5, y: 0.3 }, true)}>
+    <Section title="Position" onReset={() => set({ x: 0.5, y: 0.3, path: undefined }, true)}>
+      {track}
+      {x.path ? <div className="text-[11px] text-[var(--nle-t3)]">It follows the tracked motion. Drag it in the preview to move the whole path.</div> : <>
       <Seg label="Place" value={x.x === 0.5 && [0.15, 0.5, 0.8].includes(x.y) ? String(x.y) : ''} set={(v) => set({ x: 0.5, y: +v }, true)}
         items={[['0.15', 'Top'], ['0.5', 'Middle'], ['0.8', 'Bottom']]} />
       <Slider label="Position X" value={x.x} def={0.5} min={0} max={1} step={0.005} fmt={pct} onChange={(v) => set({ x: v })} onCommit={done} />
-      <Slider label="Position Y" value={x.y} def={0.3} min={0} max={1} step={0.005} fmt={pct} onChange={(v) => set({ y: v })} onCommit={done} />
+      <Slider label="Position Y" value={x.y} def={0.3} min={0} max={1} step={0.005} fmt={pct} onChange={(v) => set({ y: v })} onCommit={done} /></>}
     </Section>
     <Section title="Animation">
       <MotionPicker x={x} set={(ch) => set(ch, true)} />
@@ -3755,8 +3826,8 @@ function KfGraph({ kf, tf, len, local, set, done }: { kf: KF; tf: TF; len: numbe
   </div>
 }
 
-function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate, tab, setTab, t, vsub, setVsub, busy, onStab, onAuto, onCut, onRamp, onRenest, onAngle, bare }: {
-  bare?: boolean; onRenest?: (c: Clip) => void; onAngle?: (b: number) => void
+function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate, tab, setTab, t, vsub, setVsub, busy, onStab, onAuto, onCut, onRamp, onRenest, onAngle, onTrack, bare }: {
+  bare?: boolean; onRenest?: (c: Clip) => void; onAngle?: (b: number) => void; onTrack?: (kind: 'text' | 'overlay', id: string, face: boolean) => void
   p: Project; media: Record<string, Media>; sel: Sel; setP: (p: Project) => void; commit: (p: Project, before?: Project) => void
   onSplit: () => void; onDelete: () => void; onDuplicate: () => void; tab: ITab; setTab: (t: ITab) => void
   t: number; vsub: VSub; setVsub: (v: VSub) => void; busy: string; onStab: (c: Clip, on: boolean) => void; onAuto: (c: Clip, on: boolean) => void; onCut: (c: Clip, on: boolean) => void
@@ -4022,8 +4093,11 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       <div className="text-[13px] font-medium truncate flex items-center gap-1.5"><Layers size={14} className="text-violet-300" />{cm?.name || 'Overlay'}</div>
       <H>Transform</H>
       {slider('Scale', o.w, `${Math.round(o.w * 100)}%`, 0.05, 1.5, 0.01, (v) => upd('overlays', o.id, { w: v }), 0.4)}
+      {o.path ? <div className="text-[11px] text-[var(--nle-t3)]">It follows the tracked motion. Drag it in the preview to move the whole path.</div> : <>
       {slider('Position X', o.x, `${Math.round(o.x * 100)}`, 0, 1, 0.005, (v) => upd('overlays', o.id, { x: v }), 0.5)}
-      {slider('Position Y', o.y, `${Math.round(o.y * 100)}`, 0, 1, 0.005, (v) => upd('overlays', o.id, { y: v }), 0.5)}
+      {slider('Position Y', o.y, `${Math.round(o.y * 100)}`, 0, 1, 0.005, (v) => upd('overlays', o.id, { y: v }), 0.5)}</>}
+      <H>Track motion</H>
+      <TrackBox on={!!o.path} busy={!!busy} onTrack={(face) => onTrack?.('overlay', o.id, face)} onClear={() => upd('overlays', o.id, { path: undefined }, true)} />
       {slider('Opacity', o.opacity, `${Math.round(o.opacity * 100)}%`, 0, 1, 0.01, (v) => upd('overlays', o.id, { opacity: v }), 1)}
       <label className="flex items-center gap-2 text-[12px] text-[var(--nle-t2)]"><input type="checkbox" checked={o.round} onChange={(e) => upd('overlays', o.id, { round: e.target.checked }, true)} />Rounded corners</label>
       <H>Animation</H>
@@ -4044,6 +4118,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
   } else if (x) {
     const STY = ['color', 'bg', 'stroke', 'font', 'size', 'anim', 'y'] as const
     body = <TextBody x={x} set={(ch, now) => upd('texts', x.id, ch, now)} done={done} tools={tools()}
+      track={<TrackBox on={!!x.path} busy={!!busy} onTrack={(face) => onTrack?.('text', x.id, face)} onClear={() => upd('texts', x.id, { path: undefined }, true)} />}
       onAllCaps={() => commit({ ...p, texts: p.texts.map((y) => (y.cap ? { ...y, ...Object.fromEntries(STY.map((q) => [q, x[q]])) } : y)) })} />
   } else if (a) {
     body = <>
@@ -4101,6 +4176,18 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
 /** Extra timeline height goes to the video and audio lanes. */
 const laneH = (k: Lane, base: number, height: number) => base + Math.max(0, height - 262) * (k === 'V' ? 0.6 : k === 'A' ? 0.4 : 0)
 /** Every marker: go there, rename, recolour, add a note, delete; copy them as YouTube chapters. */
+/** Motion tracking buttons for a text or overlay. */
+function TrackBox({ on, busy, onTrack, onClear }: { on: boolean; busy: boolean; onTrack: (face: boolean) => void; onClear: () => void }) {
+  return <div className="space-y-1.5">
+    <div className="grid grid-cols-2 gap-1.5">
+      <button className="btn !h-8 text-[12px] justify-center" disabled={busy} onClick={() => onTrack(false)} title="Follow what is under it now"><Crosshair size={13} />Follow object</button>
+      <button className="btn !h-8 text-[12px] justify-center" disabled={busy} onClick={() => onTrack(true)} title="Follow the face nearest to it"><Smile size={13} />Follow face</button>
+    </div>
+    {on && <button className="hud-btn !h-7 w-full justify-center !text-[12px]" disabled={busy} onClick={onClear}><X size={12} />Stop following</button>}
+    <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Put it on the thing to follow (or near the face) at its first frame, then press. It keeps the same place relative to it while it shows.</div>
+  </div>
+}
+
 function MarkerList({ at, p, t, commit, seek, close, onAdd }: {
   at: { x: number; y: number; focus?: string }; p: Project; t: number; commit: (p: Project) => void; seek: (t: number) => void; close: () => void; onAdd: () => void
 }) {
