@@ -20,7 +20,7 @@ assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
    caption templates, caption search and replace.
 6. ~~**Timeline tools.**~~ Done 2026-12-20. Export only the selected clips or a range, save clip settings as a preset, record
    camera or screen into Media, edit inside a compound clip (open it, change, re-render).
-7. **Remaining AI tools.** Colour match between clips, remove flicker, motion blur, face retouch (smooth skin,
+7. ~~**Remaining AI tools.**~~ Done 2026-12-20. Colour match between clips, remove flicker, motion blur, face retouch (smooth skin,
    brighten face) on this PC.
 8. **Final check.** Go through `docs/capcut-gap-list.md` again with CapCut open, test every panel and an
    export, update the list.

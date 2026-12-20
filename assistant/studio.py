@@ -795,6 +795,30 @@ def derive(mid: str, op: str, at: float, uid: str, admin: bool, to: float = 0) -
                 raise
             except Exception as e:  # noqa: BLE001 - shown to the user
                 raise Problem(str(e)[:300] or "Could not remove the background.")
+    elif op == "deflicker":
+        if it["kind"] != "video":
+            raise Problem("Remove flicker works on video clips.")
+        out = folder / f"{stem} deflickered.mp4"
+        if not out.exists():  # evens out the brightness from frame to frame (lights on mains power, time-lapses)
+            _ff(["-i", str(src), "-vf", "deflicker=size=9:mode=pm,scale=trunc(iw/2)*2:trunc(ih/2)*2", *enc, *snd], out, "remove the flicker")
+    elif re.fullmatch(r"mblur-[2-8]", op):
+        if it["kind"] != "video":
+            raise Problem("Motion blur works on video clips.")
+        n = int(op[6:])
+        out = folder / f"{stem} motion blur {n}.mp4"
+        if not out.exists():  # each frame blended with its neighbours: movement smears, still parts stay sharp
+            w = " ".join(str(min(k + 1, n - k)) for k in range(n))
+            _ff(["-i", str(src), "-vf", f"tmix=frames={n}:weights='{w}',scale=trunc(iw/2)*2:trunc(ih/2)*2", *enc, *snd], out, "add motion blur")
+    elif re.fullmatch(r"retouch-\d{1,3}-\d{1,3}", op):
+        from . import studio_fix
+        if it["kind"] not in ("video", "image"):
+            raise Problem("Face retouch works on video and picture clips.")
+        sm, br = (min(100, int(v)) for v in op.split("-")[1:])
+        if not sm and not br:
+            raise Problem("Turn up Smooth skin or Brighten face first.")
+        out = folder / f"{stem} retouch {sm}-{br}.{'png' if it['kind'] == 'image' else 'mp4'}"
+        if not out.exists():
+            studio_fix.retouch(src, out, sm, br)
     elif op.startswith("ramp-") and op[5:] in RAMPS:
         if it["kind"] != "video":
             raise Problem("Curve speed works on video clips.")

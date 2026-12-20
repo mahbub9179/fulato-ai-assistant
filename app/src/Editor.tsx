@@ -4,7 +4,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronLeft, Languages, Check,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronLeft, Languages, Check, Zap, Wind, ScanFace,
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
@@ -1133,6 +1133,42 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     const cur = pRef.current!
     commit({ ...cur, clips: cur.clips.map((y) => (y.id === c.id ? { ...y, media: got[0], orig: c.orig || c.media } : y)) }); toast('Clip stabilised')
   }
+  /** Remove flicker, motion blur, face retouch: a new copy of the clip made on this PC (the original is kept for "Back to the original"). */
+  const fixClip = async (op: string) => {
+    const c = pickClip(); if (!c) return noClip()
+    if (op === 'off') { if (c.orig) { mapClip(c, (y) => ({ ...y, media: c.orig!, orig: '' })); toast('Back to the original clip') } return }
+    const m = media[c.media], fam = op.replace(/-.*/, '')
+    if (!m || m.kind === 'audio' || (m.kind === 'image' && fam !== 'retouch')) return toast(fam === 'retouch' ? 'Pick a video or picture clip.' : 'Pick a video clip.', false)
+    if (isCut(m)) return toast('Turn off Remove background first, then try again.', false)
+    // the same fix again (another strength) starts from the original instead of stacking on the last result
+    const same = { deflicker: /\sdeflickered\.mp4$/i, mblur: /\smotion blur \d\.mp4$/i, retouch: /\sretouch \d+-\d+\.(mp4|png)$/i }[fam]
+    const base = same?.test(m.name) && c.orig ? c.orig : c.media
+    const got = await derive(base, op, 0, fam === 'deflicker' ? 'Removing the flicker…' : fam === 'mblur' ? 'Adding motion blur…' : 'Retouching… about as long as the clip'); if (!got) return
+    const cur = pRef.current!
+    commit({ ...cur, clips: cur.clips.map((y) => (y.id === c.id ? { ...y, media: got[0], orig: c.orig || c.media } : y)) })
+    toast(fam === 'deflicker' ? 'Flicker removed' : fam === 'mblur' ? 'Motion blur added' : 'Face retouched')
+  }
+  /** Colour match: the selected clip (or every clip) gets a grade that makes it look like the reference clip. */
+  const matchColor = async (refId: string, all: boolean) => {
+    const cur = pRef.current!, ref = cur.clips.find((y) => y.id === refId); if (!ref) return
+    const ok = (y: Clip) => y.id !== refId && ['video', 'image'].includes(media[y.media]?.kind || '') && !isCut(media[y.media])
+    const one = all ? null : pickClip()
+    if (!all && !one) return noClip()
+    if (one && one.id === refId) return toast('Pick another clip as the reference.', false)
+    const list = all ? cur.clips.filter(ok) : [one!].filter(ok)
+    if (!list.length) return toast('Nothing to match.', false)
+    setBusy(`Matching the colours (${list.length} ${list.length === 1 ? 'clip' : 'clips'})…`)
+    try {
+      const got: Record<string, Record<string, number>> = {}
+      for (const y of list) {
+        const r = await post('/api/video/studio/match', { media: y.media, in: y.in, out: y.out, ref: ref.media, ref_in: ref.in, ref_out: ref.out, ref_adjust: ref.look?.adjust || {} })
+        got[y.id] = r.adjust
+      }
+      const now = pRef.current!
+      commit({ ...now, clips: now.clips.map((y) => (got[y.id] ? { ...y, look: { ...(y.look || {}), adjust: { ...(y.look?.adjust || {}), ...got[y.id] } } } : y)) })
+      toast(`Colours matched to ${media[ref.media]?.name || 'the reference'}${list.length > 1 ? ` on ${list.length} clips` : ''}. Fine-tune in Color.`)
+    } catch (e) { err(e) } finally { setBusy('') }
+  }
   /** On-device AI tools: voice and music apart, sharper copy, text read aloud. */
   const aiTool = async (op: AiOp, o: { keep?: 'voice' | 'music' | 'both'; text?: string; voice?: string; speed?: number } = {}) => {
     const needClip = op !== 'speak' || o.voice === 'clone'
@@ -1301,7 +1337,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       )}</AnimatePresence>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 p-2">
-        <LeftPanel tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} setPeek={setPeek}
+        <LeftPanel tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} setPeek={setPeek}
           p={p} ai={ai} run={runAi} commit={commit} beats={beats} seek={(v) => { setPlaying(false); seek(v) }} />
         <section ref={stageBox} className="nle-panel flex-1 min-w-0 min-h-[260px] flex flex-col overflow-hidden">
           <div className="nle-progbar flex items-center gap-2 px-3 h-11 border-b border-[var(--nle-line)] shrink-0 overflow-x-auto scroll-thin">
@@ -1729,7 +1765,8 @@ function Templates({ p, commit }: { p: Project; commit: (p: Project) => void }) 
   )
 }
 
-type LeftProps = React.ComponentProps<typeof MediaBin> & React.ComponentProps<typeof SmartTools> & { tab: LTab; setTab: (t: LTab) => void; sel: Sel; setSel: (s: Sel) => void; at: number; busy: string; onCut: (c: Clip, on: boolean) => void | Promise<void>; onAi: (op: AiOp, o?: any) => void; onOpenCut: () => void; setPeek: (p: Peek) => void }
+type LeftProps = React.ComponentProps<typeof MediaBin> & React.ComponentProps<typeof SmartTools> & { tab: LTab; setTab: (t: LTab) => void; sel: Sel; setSel: (s: Sel) => void; at: number; busy: string; onCut: (c: Clip, on: boolean) => void | Promise<void>; onAi: (op: AiOp, o?: any) => void; onOpenCut: () => void; setPeek: (p: Peek) => void
+  onFix: (op: string) => void; onMatch: (ref: string, all: boolean) => void }
 const RAIL: [LTab, string, React.ReactNode][] = [
   ['media', 'Media', <Film size={19} key="m" />], ['audio', 'Audio', <Music size={19} key="a" />], ['text', 'Text', <Type size={19} key="t" />],
   ['captions', 'Captions', <Captions size={19} key="c" />], ['effects', 'Effects', <Sparkles size={19} key="e" />], ['trans', 'Transitions', <Blend size={19} key="r" />],
@@ -2203,6 +2240,10 @@ const AI_TOOLS: [string, string, string, React.ReactNode, string][] = [
   ['separate', 'Voice and music apart', 'Split a voice from its music', <AudioLines size={20} key="f" />, 'audio'],
   ['clean', 'Clean voice', 'Remove hum, hiss and noise', <AudioLines size={20} key="g" />, 'voice'],
   ['tts', 'Text to speech', 'Read your text aloud', <Speech size={20} key="h" />, 'voice'],
+  ['match', 'Colour match', 'Same colours as another clip', <Palette size={20} key="i" />, 'video'],
+  ['flicker', 'Remove flicker', 'Steady light, no flashing', <Zap size={20} key="j" />, 'video'],
+  ['mblur', 'Motion blur', 'Smooth blur on movement', <Wind size={20} key="k" />, 'video'],
+  ['retouch', 'Face retouch', 'Smooth skin, brighter face', <ScanFace size={20} key="l" />, 'video'],
 ]
 /** AI tools as a tile grid by category; a tile opens that tool. */
 function AiPane(props: LeftProps) {
@@ -2219,6 +2260,7 @@ function AiPane(props: LeftProps) {
       <button className="flex items-center gap-1 text-[12px] text-[var(--nle-t2)] hover:text-[var(--nle-t1)]" onClick={() => setOpen('')}><ChevronLeft size={14} />All AI tools</button>
       {['bg', 'chroma'].includes(open) ? <AiLauncher onOpen={props.onOpenCut} only={open} />
         : ['upscale', 'separate', 'tts'].includes(open) ? <AiStudio busy={props.busy} onAi={props.onAi} media={props.media} only={open} />
+        : ['match', 'flicker', 'mblur', 'retouch'].includes(open) ? <FixTools only={open} p={props.p} media={props.media} sel={props.sel} at={props.at} busy={props.busy} onFix={props.onFix} onMatch={props.onMatch} />
           : <SmartTools {...props} part="ai" pick={open} />}
     </div> : <>
       <div className="text-[11px] text-[var(--nle-t3)] mb-2">Everything runs on this PC.</div>
@@ -2231,6 +2273,48 @@ function AiPane(props: LeftProps) {
           </div>))}</div>}
     </>}
   </CatPanel>
+}
+/** Colour match, remove flicker, motion blur and face retouch, on the selected clip (or the clip under the playhead). */
+function FixTools({ only, p, media, sel, at, busy, onFix, onMatch }: {
+  only: string; p: Project; media: Record<string, Media>; sel: Sel; at: number; busy: string; onFix: (op: string) => void; onMatch: (ref: string, all: boolean) => void
+}) {
+  const st = starts(p)
+  const c = (sel?.kind === 'clip' ? p.clips.find((y) => y.id === sel.id) : undefined) || p.clips.find((y, k) => at >= st[k] && at < st[k] + clipLen(y))
+  const pics = p.clips.filter((y) => ['video', 'image'].includes(media[y.media]?.kind || ''))
+  const [ref, setRef] = useState('')
+  const [blur, setBlur] = useState<'3' | '5' | '7'>('5')
+  const [sm, setSm] = useState(0.5)
+  const [br, setBr] = useState(0.3)
+  const refC = pics.find((y) => y.id === ref) || pics.find((y) => y.id !== c?.id)
+  const name = (y?: Clip) => (y ? `${p.clips.indexOf(y) + 1}. ${media[y.media]?.name || 'Clip'}` : '')
+  const fixed = !!c?.orig
+  const card = (icon: React.ReactNode, title: string, note: string, body: React.ReactNode) => (
+    <div className="fx-progress !gap-2">
+      <div className="flex items-center gap-2 font-semibold">{icon}{title}</div>
+      <div className="text-[12px] text-[var(--nle-t2)] leading-snug">{note}</div>
+      <div className="text-[11px] text-[var(--nle-t3)] truncate" title={name(c)}>{c ? `Clip: ${name(c)}` : 'Select a clip on the timeline (or move the playhead onto one).'}</div>
+      {body}
+      {fixed && only !== 'match' && <button className="text-[11px] text-[var(--nle-acc-hi)] hover:underline self-start" disabled={!!busy} onClick={() => onFix('off')}>Back to the original clip</button>}
+    </div>)
+  const ic = 'text-[var(--nle-acc-hi)]'
+  if (only === 'match') return card(<Palette size={15} className={ic} />, 'Colour match', 'Gives a clip the colours and brightness of another clip, so shots from different cameras fit together. It comes in as a normal grade: change it in Color, or undo it.',
+    pics.length < 2 ? <div className="text-[11px] text-[var(--nle-t3)]">Add at least two video or picture clips.</div> : <>
+      <label className="text-[11px] text-[var(--nle-t2)]">Look like
+        <select className="field !h-8 !text-xs w-full mt-1" value={refC?.id || ''} onChange={(e) => setRef(e.target.value)} aria-label="Reference clip">
+          {pics.map((y) => <option key={y.id} value={y.id}>{name(y)}</option>)}</select></label>
+      <div className="grid grid-cols-2 gap-1.5">
+        <button className="hud-btn justify-center !h-8" disabled={!!busy || !c || !refC || c.id === refC.id} onClick={() => refC && onMatch(refC.id, false)}>Match this clip</button>
+        <button className="hud-btn justify-center !h-8" disabled={!!busy || !refC} onClick={() => refC && onMatch(refC.id, true)}>Match every clip</button>
+      </div></>)
+  if (only === 'flicker') return card(<Zap size={15} className={ic} />, 'Remove flicker', 'Evens out the light from frame to frame: flickering lamps and screens, and time-lapses that pulse. Makes a new copy; the original is kept.',
+    <button className="hud-btn justify-center !h-8" disabled={!!busy || !c} onClick={() => onFix('deflicker')}>Remove flicker</button>)
+  if (only === 'mblur') return card(<Wind size={15} className={ic} />, 'Motion blur', 'Blends each frame with the ones next to it, so fast movement and quick pans look smooth, like a film camera. Still parts stay sharp.', <>
+    <Seg label="Strength" value={blur} set={setBlur} items={[['3', 'Light'], ['5', 'Medium'], ['7', 'Strong']]} />
+    <button className="hud-btn justify-center !h-8" disabled={!!busy || !c} onClick={() => onFix(`mblur-${blur}`)}>Add motion blur</button></>)
+  return card(<ScanFace size={15} className={ic} />, 'Face retouch', 'Smooths skin and brightens the face, keeping eyes, hair and edges sharp. Works on the skin tones in the picture, so hands and arms are smoothed too. Works on videos and pictures.', <>
+    <Slider label="Smooth skin" value={sm} min={0} max={1} step={0.05} unit="%" onChange={setSm} onCommit={() => {}} />
+    <Slider label="Brighten face" value={br} min={0} max={1} step={0.05} unit="%" onChange={setBr} onCommit={() => {}} />
+    <button className="hud-btn justify-center !h-8" disabled={!!busy || !c || (!sm && !br)} onClick={() => onFix(`retouch-${Math.round(sm * 100)}-${Math.round(br * 100)}`)}>Retouch</button></>)
 }
 function AiLauncher({ onOpen, only }: { onOpen: () => void; only?: string }) {
   return (

@@ -1104,6 +1104,16 @@ def create_app(hub: Hub, asst) -> FastAPI:
         body = await request.json()
         return await asyncio.to_thread(_sp, lambda: {"ai": studio_ai.start(pid, uid, admin, body)})
 
+    @app.post("/api/video/studio/match")
+    async def studio_match(request: Request):
+        """Colour match: the grade that makes one clip look like another (worked out on this PC)."""
+        from . import studio_fix
+        uid, admin = _who(request)
+        b = await request.json()
+        f = lambda k: float(b.get(k) or 0)  # noqa: E731
+        return await asyncio.to_thread(_sp, lambda: {"adjust": studio_fix.match(str(b.get("media", "")), f("in"), f("out"), str(b.get("ref", "")),
+                                                                                 f("ref_in"), f("ref_out"), b.get("ref_adjust") if isinstance(b.get("ref_adjust"), dict) else {}, uid, admin)})
+
     @app.post("/api/video/studio/translate-lines")
     async def studio_translate_lines(request: Request):
         from . import studio_ai
