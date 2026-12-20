@@ -847,6 +847,8 @@ def _clean_clips(raw: list, m: dict) -> list:
 
 def _snapshot(pr: dict, label: str = "", force: bool = False) -> None:
     """Keeps the project as it was: at most one version every HISTORY_GAP seconds, the newest HISTORY_KEEP."""
+    if not any(pr.get(k) for k in ("clips", "texts", "audio", "overlays", "adjust")):
+        return  # an empty project (a new one, or a template before it is filled in) is nothing to go back to
     folder = HISTORY / pr["id"]
     folder.mkdir(parents=True, exist_ok=True)
     have = sorted(folder.glob("*.json"))
