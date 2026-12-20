@@ -1025,6 +1025,12 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"media": studio.compound(pid, list(body.get("ids") or []), uid, admin, str(body.get("inside") or ""))})
 
+    @app.post("/api/video/studio/projects/{pid}/nest")
+    async def studio_nest(pid: str, body: dict, request: Request):
+        """Another project rendered into one clip for this project (a nested sequence)."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio.nest(pid, str(body.get("source") or ""), uid, admin))
+
     @app.post("/api/video/studio/tools/speak")
     async def studio_tools_speak(body: dict, request: Request):
         """Text read aloud on this PC (or in a voice copied from a clip): a new sound item."""

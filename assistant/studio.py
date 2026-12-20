@@ -586,7 +586,7 @@ def _clean_clips(raw: list, m: dict) -> list:
                       "mk": _mk(c.get("mk")),
                       "sub": _sub(c.get("sub")),
                       "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
-                      "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx"))})
+                      "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx")), **_seq(c.get("seq"))})
     for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
         tr = clips[i]["trans"]
         room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
@@ -1413,6 +1413,44 @@ def compound(pid: str, ids: list, uid: str, admin: bool, inside: str = "") -> di
         raise Problem("The compound clip could not be made.")
     m = add_media(out, uid)
     return {k: v for k, v in m.items() if k != "path"}
+
+
+def _seq(v) -> dict:
+    """A clip made from another project (a nested sequence): which project, its name then, and when it was made."""
+    if not isinstance(v, dict) or not re.fullmatch(r"[0-9a-f]{6,16}", str(v.get("id", ""))):
+        return {}
+    return {"seq": {"id": str(v["id"]), "name": str(v.get("name") or "")[:40], "at": round(_num(v.get("at"), 0, 1e11, 0), 3)}}
+
+
+def nest(pid: str, src: str, uid: str, admin: bool) -> dict:
+    """Another project (a sequence) rendered with everything in it - clips, text, overlays, sound - into one video,
+    to be used as a clip in this project. The clip keeps which project it came from, so it can be made again after
+    that project changes."""
+    if not HF_BIN.exists():
+        raise Problem("The HyperFrames renderer is not installed (tools\\hyperframes).")
+    if str(src) == str(pid):
+        raise Problem("A project can't be put inside itself.")
+    get(pid, uid, admin)  # this project must be yours too
+    pr = get(str(src), uid, admin)
+    if not pr.get("clips") and not pr.get("texts"):
+        raise Problem("That project is empty.")
+    tag = secrets.token_hex(4)
+    folder = RENDERS / f"nest-{tag}"
+    shutil.rmtree(folder, ignore_errors=True)
+    composition(pr, folder)
+    DERIVED.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r'[<>:"/\\|?*]+', "", pr["name"]).strip()[:30] or "project"
+    out = DERIVED / f"{safe} sequence {tag}.mp4"
+    try:
+        r = subprocess.run([str(HF_BIN), "render", "--quality", "looks", "--gpu", "-o", str(out)], cwd=folder, capture_output=True,
+                           text=True, encoding="utf-8", errors="ignore", env=_hf_env(), creationflags=NO_WINDOW, timeout=7200)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if r.returncode != 0 or not out.is_file():
+        raise Problem("That project could not be made into a clip.")
+    m = add_media(out, uid)
+    return {"media": {k: v for k, v in m.items() if k != "path"},
+            "seq": {"id": pr["id"], "name": pr["name"][:40], "at": round(float(pr.get("updated") or time.time()), 3)}}
 
 
 def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None) -> dict:

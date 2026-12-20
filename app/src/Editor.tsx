@@ -5,7 +5,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronLeft, Languages, Check, Zap, Wind, ScanFace,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, RefreshCw, Languages, Check, Zap, Wind, ScanFace,
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
@@ -28,6 +28,8 @@ type Clip = {
   ramp?: { name: string; in: number; out: number } | null
   /** compound clip: the clips it was made from (Break apart puts them back) */
   sub?: Clip[]
+  /** nested sequence: the project this clip was made from, its name then and when it was made */
+  seq?: { id: string; name: string; at: number }
 }
 /** Clip transform. x / y are a share of the frame (-1..1), r in degrees, op 0..1, crop insets 0..0.45. */
 type TF = {
@@ -981,6 +983,27 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       audio: [...p.audio, { id: uid(), media: c.media, start: st[i], in: c.in, out: c.out, volume: c.volume || 1, denoise: c.denoise }] })
     toast('Sound moved to its own audio track')
   }
+  /** another project rendered into one clip (a nested sequence), put in at the playhead */
+  const nestProject = async (src: string, name: string) => {
+    setBusy(`Making “${name}” into a clip…`)
+    try {
+      const r = await post(`/api/video/studio/projects/${pid}/nest`, { source: src })
+      const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m })); addMedia(id, m as Media, { seq: r.seq })
+      toast(`“${name}” added as a clip`)
+    } catch (e) { err(e) } finally { setBusy('') }
+  }
+  /** make a nested clip again from its project, after that project was changed */
+  const renest = async (c: Clip) => {
+    if (!c.seq) return
+    setBusy('Updating from the project…')
+    try {
+      const r = await post(`/api/video/studio/projects/${pid}/nest`, { source: c.seq.id })
+      const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m }))
+      const d = (m as Media).duration
+      mapClip(c, (y) => ({ ...y, media: id, seq: r.seq, in: Math.min(y.in, Math.max(0, d - 0.1)), out: Math.min(Math.max(y.out, y.in + 0.1), d) }))
+      toast('Clip updated from the project')
+    } catch (e) { err(e) } finally { setBusy('') }
+  }
   const rampClip = async (c: Clip, name: string | null) => {
     if (!name) { if (c.ramp && c.orig) mapClip(c, (y) => ({ ...y, media: c.orig!, orig: '', in: c.ramp!.in, out: c.ramp!.out, ramp: null })); return }
     const base = c.ramp && c.orig ? { media: c.orig, in: c.ramp.in, out: c.ramp.out } : { media: c.media, in: c.in, out: c.out }
@@ -1070,11 +1093,11 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     const x: Txt = { id: uid(), text: 'Your text', start: tRef.current, dur: 3, x: 0.5, y: 0.3, size: 80, color: '#ffffff', bg: '', font: 'bold', anim: 'pop', stroke: true }
     commit({ ...p, texts: [...p.texts, x] }); setSel({ kind: 'text', id: x.id })
   }
-  const addMedia = (mid: string, m: Media) => {
+  const addMedia = (mid: string, m: Media, extra?: Partial<Clip>) => {
     if (!p) return
     if (m.kind === 'audio') commit({ ...p, audio: [...p.audio, { id: uid(), media: mid, start: tRef.current, in: 0, out: m.duration, volume: 1 }] })
     else {  // video / picture: in at the playhead (cuts the clip there if needed)
-      const nc: Clip = { id: uid(), media: mid, in: 0, out: m.kind === 'image' ? 3 : m.duration, speed: 1, volume: 1, fit: 'cover' }
+      const nc: Clip = { id: uid(), media: mid, in: 0, out: m.kind === 'image' ? 3 : m.duration, speed: 1, volume: 1, fit: 'cover', ...extra }
       const st = starts(p), now = tRef.current, clips = [...p.clips]
       const i = p.clips.findIndex((c, k) => now > st[k] + 0.05 && now < st[k] + clipLen(c) - 0.05)
       if (i >= 0) {
@@ -1509,7 +1532,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
 
       <div className={`flex-1 min-h-0 flex ${mob ? 'flex-col p-1.5' : 'flex-row gap-2 p-2'}`}>
         <MobSheet mob={mob} open={sheet === 'left'} close={() => setSheet('')} title={(RAIL.find(([k]) => k === ltab)?.[1] as string) || 'AI Tools'}>
-        <LeftPanel bare={mob} tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} setPeek={setPeek}
+        <LeftPanel bare={mob} tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} pid={pid} onNest={nestProject} setPeek={setPeek}
           p={p} ai={ai} run={runAi} commit={commit} beats={beats} seek={(v) => { setPlaying(false); seek(v) }} />
         </MobSheet>
         <section ref={stageBox} className="nle-panel flex-1 min-w-0 min-h-[260px] flex flex-col overflow-hidden">
@@ -1551,7 +1574,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         </section>
         <MobSheet mob={mob} open={sheet === 'insp'} close={() => setSheet('')} title="Edit">
         <Inspector bare={mob} tab={itab} setTab={setItab} p={p} media={media} sel={sel} setP={setP} commit={commit} onSplit={() => split()} onDelete={remove} onDuplicate={duplicate}
-          t={t} vsub={vsub} setVsub={setVsub} busy={busy} onStab={stabilize} onAuto={autoColor} onCut={cutBg} onRamp={rampClip} />
+          t={t} vsub={vsub} setVsub={setVsub} busy={busy} onStab={stabilize} onAuto={autoColor} onCut={cutBg} onRamp={rampClip} onRenest={renest} />
         </MobSheet>
       </div>
 
@@ -2834,7 +2857,28 @@ function Recorder({ onFile }: { onFile: (f: File) => void }) {
     </div>)
 }
 
-function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
+/** Other projects of this account, to put one in as a clip (a nested sequence). */
+function NestPicker({ pid, onNest, busy }: { pid?: string; onNest: (src: string, name: string) => void; busy: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [list, setList] = useState<{ id: string; name: string; duration: number; updated: number }[] | null>(null)
+  useEffect(() => { if (open) api('/api/video/studio/projects').then((r) => setList((r.projects || []).filter((x: any) => x.id !== pid))).catch(() => setList([])) }, [open, pid])
+  return (
+    <div className="rounded-lg border border-[var(--nle-line)]">
+      <button className="w-full h-8 px-2.5 flex items-center gap-2 text-[12px]" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Layers size={14} className="text-[var(--nle-acc-hi)]" /><span className="flex-1 text-left">Use another project as a clip</span>
+        <ChevronDown size={13} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} /></button>
+      {open && <div className="px-1.5 pb-1.5 max-h-52 overflow-y-auto scroll-thin">
+        {list === null ? <div className="p-2 text-[11px] text-[var(--nle-t3)]">Loading…</div>
+          : !list.length ? <div className="p-2 text-[11px] text-[var(--nle-t3)]">No other projects yet.</div>
+          : list.map((x) => <button key={x.id} disabled={busy || !x.duration} title={x.duration ? `Put “${x.name}” in at the playhead, as one clip` : 'That project is empty'}
+              className="w-full flex items-center gap-2 px-2 h-8 rounded-md text-[12px] hover:bg-[var(--nle-card)] disabled:opacity-50" onClick={() => onNest(x.id, x.name)}>
+              <Film size={13} className="shrink-0 text-[var(--nle-t3)]" /><span className="truncate flex-1 text-left">{x.name}</span><span className="tc text-[11px] text-[var(--nle-t3)]">{fmt(x.duration || 0)}</span></button>)}
+      </div>}
+    </div>)
+}
+
+function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest, busy: working }: {
+  pid?: string; onNest?: (src: string, name: string) => void; busy?: string
   media: Record<string, Media>; setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void
   onAdd: (mid: string, m: Media) => void; onOverlay: (mid: string, m: Media) => void; onText: () => void; only?: 'audio'
 }) {
@@ -2883,6 +2927,7 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
           <button className="btn !h-9 text-[13px] justify-center" onClick={onText}><Type size={15} />Text</button>
         </div>
         {!only && <Recorder onFile={(f) => upload([f])} />}
+        {!only && onNest && <NestPicker pid={pid} onNest={onNest} busy={!!working} />}
         <div className="flex gap-1.5 items-center">
           <label className="nle-search flex-1 min-w-0"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search media" /></label>
           <select aria-label="Sort media" title="Sort" className="field !h-8 !min-h-0 !py-0 !text-xs !w-[84px] shrink-0" value={sort} onChange={(e) => setSort(e.target.value as any)}>
@@ -3614,8 +3659,8 @@ function KfGraph({ kf, tf, len, local, set, done }: { kf: KF; tf: TF; len: numbe
   </div>
 }
 
-function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate, tab, setTab, t, vsub, setVsub, busy, onStab, onAuto, onCut, onRamp, bare }: {
-  bare?: boolean
+function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate, tab, setTab, t, vsub, setVsub, busy, onStab, onAuto, onCut, onRamp, onRenest, bare }: {
+  bare?: boolean; onRenest?: (c: Clip) => void
   p: Project; media: Record<string, Media>; sel: Sel; setP: (p: Project) => void; commit: (p: Project, before?: Project) => void
   onSplit: () => void; onDelete: () => void; onDuplicate: () => void; tab: ITab; setTab: (t: ITab) => void
   t: number; vsub: VSub; setVsub: (v: VSub) => void; busy: string; onStab: (c: Clip, on: boolean) => void; onAuto: (c: Clip, on: boolean) => void; onCut: (c: Clip, on: boolean) => void
@@ -3721,7 +3766,11 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       <div className="sticky -top-3 z-[3] -mx-3 px-3 py-2 bg-[var(--nle-panel)] text-[13px] font-semibold">{title}</div>{b}</div>
     const head = <div className="flex items-start gap-2"><span className="mt-0.5 grid place-items-center w-7 h-7 rounded-md bg-[var(--nle-card)] text-[var(--nle-acc-hi)] shrink-0" aria-label={cm?.kind || 'clip'}>
       {cm?.kind === 'image' ? <ImageIcon size={15} /> : cm?.kind === 'audio' ? <Music size={15} /> : <Film size={15} />}</span><div className="min-w-0"><div className="text-[13px] font-medium truncate" title={cm?.name}>{cm?.name || 'Clip'}</div>
-      <div className="text-[11px] text-[var(--nle-t3)] tc">{fmt(c.in)} – {fmt(c.out)} of the source · {fmt(len)} on the timeline</div></div></div>
+      <div className="text-[11px] text-[var(--nle-t3)] tc">{fmt(c.in)} – {fmt(c.out)} of the source · {fmt(len)} on the timeline</div>
+      {c.seq && <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--nle-t2)]"><Layers size={12} className="shrink-0 text-[var(--nle-acc-hi)]" />
+        <span className="truncate flex-1" title={`Made from the project “${c.seq.name}”`}>From project “{c.seq.name}”</span>
+        <button className="hud-btn !h-6 !px-2 !text-[11px] shrink-0" disabled={!!busy} title="Make this clip again from the project, with its latest changes" onClick={() => onRenest?.(c)}><RefreshCw size={11} />Update</button></div>}
+      </div></div>
     const transform = sec('Transform', <>
       {prop('Scale', 's', 0.1, 4, 0.01, '%', 100, 1)}
       {prop('Position X', 'x', -1, 1, 0.001, '', p.w, 0)}
