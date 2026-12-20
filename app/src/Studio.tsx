@@ -89,8 +89,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
     setUp({ name: f.name, pct: 0 })
     try {
       const mid = await uploadMedia(f, (pct) => setUp({ name: f.name, pct }))
-      const base = f.name.replace(/\.[^.]+$/, '')
-      await newProject({ name: base, aspect: '9:16', media: [mid] }, tab)
+      await newProject({ aspect: '9:16', media: [mid] }, tab)
     } catch (e) { err(e) } finally { setUp(null) }
   }
   const job = jobs.find((j) => j.id === open)

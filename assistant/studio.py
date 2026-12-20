@@ -343,9 +343,24 @@ def get(pid: str, uid: str, admin: bool) -> dict:
     return pr
 
 
+def _next_name(uid: str) -> str:
+    """A short default name: Fulato 1, Fulato 2, ... (the next number this account has not used)."""
+    used = set()
+    for p in PROJECTS.glob("*.json"):
+        pr = _read(p)
+        if pr and pr.get("owner") == uid:
+            m = re.fullmatch(r"Fulato (\d+)", str(pr.get("name", "")).strip())
+            if m:
+                used.add(int(m.group(1)))
+    n = 1
+    while n in used:
+        n += 1
+    return f"Fulato {n}"
+
+
 def create(uid: str, name: str = "", aspect: str = "9:16", mids: list[str] | None = None, from_job: dict | None = None) -> dict:
     w, h = SIZES.get(aspect, SIZES["9:16"])
-    pr = {"id": secrets.token_hex(5), "owner": uid, "name": (name or "Untitled project").strip()[:60], "w": w, "h": h,
+    pr = {"id": secrets.token_hex(5), "owner": uid, "name": (name or "").strip()[:40] or _next_name(uid), "w": w, "h": h,
           "fps": 30, "bg": "#000000", "clips": [], "texts": [], "audio": [], "overlays": [], "created": time.time(),
           "updated": time.time(), "export": {}}
     if from_job:
@@ -371,7 +386,6 @@ def _from_job(pr: dict, job: dict) -> None:
     """Open an automatic edit by hand: its cuts become clips of the original, its captions become text items."""
     meta = _read(Path(job["output"]).with_suffix(".json"), {}) or {}
     src = add_media(job["input"], pr["owner"])
-    pr["name"] = f"{Path(job['input']).stem} ({job.get('style', 'edit')})"
     aspect = (job.get("opts") or {}).get("aspect")
     if aspect in SIZES:
         pr["w"], pr["h"] = SIZES[aspect]
@@ -589,7 +603,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
         pr = get(pid, uid, admin)
         used = _used(pr)
         m = {k: v for k, v in media().items() if admin or v.get("owner") == uid or k in used}  # never another account's files
-        pr["name"] = str(body.get("name") or pr["name"]).strip()[:60] or "Untitled project"
+        pr["name"] = str(body.get("name") or pr["name"]).strip()[:40] or pr["name"]
         if body.get("aspect") in SIZES:
             pr["w"], pr["h"] = SIZES[body["aspect"]]
         pr["bg"] = body.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(body.get("bg", ""))) else pr.get("bg", "#000000")
