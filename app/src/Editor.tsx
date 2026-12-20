@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Eraser, Brush,
+  Eraser, Brush, Expand,
   ArrowLeft, Copy, Download, ExternalLink, FolderOpen, Loader2, Minus, Music, Pause, Play, Plus, Redo2,
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
@@ -1216,8 +1216,13 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       toast(`Colours matched to ${media[ref.media]?.name || 'the reference'}${list.length > 1 ? ` on ${list.length} clips` : ''}. Fine-tune in Color.`)
     } catch (e) { err(e) } finally { setBusy('') }
   }
+  /** Where the playhead is inside a clip's own file, in seconds (its start if the playhead is elsewhere). */
+  const srcAt = (c: Clip) => {
+    const cur = pRef.current!, i = cur.clips.indexOf(c), st0 = starts(cur)[i] ?? 0
+    return +Math.max(c.in, Math.min(c.out - 0.05, c.in + Math.max(0, tRef.current - st0) * c.speed)).toFixed(2)
+  }
   /** On-device AI tools: voice and music apart, sharper copy, text read aloud. */
-  const aiTool = async (op: AiOp, o: { keep?: 'voice' | 'music' | 'both'; text?: string; voice?: string; speed?: number; mask?: string; clip?: string } = {}) => {
+  const aiTool = async (op: AiOp, o: { keep?: 'voice' | 'music' | 'both'; text?: string; voice?: string; speed?: number; mask?: string; clip?: string; shape?: string; prompt?: string } = {}) => {
     const needClip = op !== 'speak' || o.voice === 'clone'
     const c = needClip ? (o.clip && pRef.current!.clips.find((y) => y.id === o.clip)) || pickClip() : undefined
     if (needClip && !c) return noClip()
@@ -1225,11 +1230,12 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     if (op === 'separate' && k === 'image') return toast('Pick a clip with sound.', false)
     if (op === 'upscale' && k === 'audio') return toast('Pick a video or picture clip.', false)
     if (op === 'upscale' && isUp(media[c!.media])) return toast('This clip is already upscaled.', false)
-    if (op === 'remove' && k === 'audio') return toast('Pick a video or picture clip.', false)
-    setBusy(op === 'separate' ? 'Splitting voice and music…' : op === 'upscale' ? 'Making it sharper… about 15 frames a second' : op === 'remove' ? 'Removing it from every frame… about 6 frames a second' : (o.voice === 'clone' || o.voice === 'bn') ? 'Making the voice… about 10 seconds a sentence' : 'Making the voice…')
+    if ((op === 'remove' || op === 'expand') && k === 'audio') return toast('Pick a video or picture clip.', false)
+    setBusy(op === 'separate' ? 'Splitting voice and music…' : op === 'upscale' ? 'Making it sharper… about 15 frames a second' : op === 'remove' ? 'Removing it from every frame… about 6 frames a second' : op === 'expand' ? 'Making the new space around it… about 30 seconds' : (o.voice === 'clone' || o.voice === 'bn') ? 'Making the voice… about 10 seconds a sentence' : 'Making the voice…')
     try {
       const r = await post(`/api/video/studio/tools/${op}`, op === 'speak' ? { text: o.text, voice: o.voice, speed: o.speed, ref: c?.media || '' }
-        : op === 'remove' ? { media: c!.media, mask: o.mask, a: c!.in, b: c!.out } : { media: c!.media })
+        : op === 'remove' ? { media: c!.media, mask: o.mask, a: c!.in, b: c!.out }
+        : op === 'expand' ? { media: c!.media, shape: o.shape, prompt: o.prompt || '', t: srcAt(c!) } : { media: c!.media })
       if (r?.error) throw new Error(r.error)
       const put = (x: any) => { const { id, ...m } = x; setMedia((y) => ({ ...y, [id]: m })); return [id, m as Media] as [string, Media] }
       const cur = pRef.current!
@@ -1248,7 +1254,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       } else {
         const [id] = put(r.media)
         commit({ ...cur, clips: cur.clips.map((y) => (y.id === c!.id ? { ...y, media: id, orig: c!.orig || c!.media } : y)) })
-        toast(op === 'remove' ? 'Removed from the whole clip. Undo brings it back.' : 'Clip upscaled: twice as big and sharper')
+        toast(op === 'remove' ? 'Removed from the whole clip. Undo brings it back.' : op === 'expand' ? `Clip expanded to ${o.shape}. Undo brings it back.` : 'Clip upscaled: twice as big and sharper')
       }
     } catch (e) { err(e) } finally { setBusy('') }
   }
@@ -2255,16 +2261,16 @@ function FxPane({ p, sel, commit, setPeek, at, setSel, media, onCut }: { p: Proj
         onChange={(v) => setDraft({ ...draft, [k]: v })} onCommit={() => { const v = draft[k]; if (v != null) each((c) => setFx(c, g, k, v)); setDraft({}) }} />))}</div>} />
 }
 /** AI Tools launcher (left). Per-clip settings for these tools live in the inspector's Cutout tab. */
-type AiOp = 'separate' | 'upscale' | 'speak' | 'remove'
+type AiOp = 'separate' | 'upscale' | 'speak' | 'remove' | 'expand'
 type ToolSt = { installed: boolean; downloading?: boolean; done?: number; size?: number; error?: string; about: string }
 /** Status of the on-device AI tools (models download once, when asked). */
 function useTools() {
-  const [st, setSt] = useState<{ separate?: ToolSt; upscale?: ToolSt; remove?: ToolSt; voices: { id: string; name: string }[] } | null>(null)
+  const [st, setSt] = useState<{ separate?: ToolSt; upscale?: ToolSt; remove?: ToolSt; expand?: ToolSt; voices: { id: string; name: string }[] } | null>(null)
   const [msg, setMsg] = useState('')
-  const busy = !!(st?.separate?.downloading || st?.upscale?.downloading || st?.remove?.downloading)
+  const busy = !!(st?.separate?.downloading || st?.upscale?.downloading || st?.remove?.downloading || st?.expand?.downloading)
   useEffect(() => {
     let live = true, timer = 0
-    const poll = async () => { try { const s = await api('/api/video/studio/tools'); if (!live) return; setSt(s); if (s.separate?.downloading || s.upscale?.downloading || s.remove?.downloading) timer = window.setTimeout(poll, 1000) } catch { /* engine offline */ } }
+    const poll = async () => { try { const s = await api('/api/video/studio/tools'); if (!live) return; setSt(s); if (s.separate?.downloading || s.upscale?.downloading || s.remove?.downloading || s.expand?.downloading) timer = window.setTimeout(poll, 1000) } catch { /* engine offline */ } }
     poll(); return () => { live = false; clearTimeout(timer) }
   }, [busy])
   const get = async (k: string) => {
@@ -2288,6 +2294,8 @@ function AiStudio({ busy, onAi, media, only, p, sel, at }: { busy: string; onAi:
   const [text, setText] = useState('')
   const [voice, setVoice] = useState('auto')
   const [speed, setSpeed] = useState(1)
+  const [shape, setShape] = useState('')
+  const [hint, setHint] = useState('')
   const hasSound = Object.values(media).some((m) => m.kind !== 'image')
   if (!st) return null
   return (
@@ -2312,6 +2320,16 @@ function AiStudio({ busy, onAi, media, only, p, sel, at }: { busy: string; onAi:
         <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Paint over a thing (a sign, a cable, a person in the back) and it is filled in from what is around it, on every frame of the clip. Works best when the thing stays in one place.</div>
         <ToolGate t={st.remove} k="remove" get={get}>
           <RemovePaint p={p} sel={sel} at={at || 0} media={media} busy={busy} onAi={onAi} />
+        </ToolGate>
+      </div>}
+      {only === 'expand' && p && <div className="fx-progress !gap-2">
+        <div className="flex items-center gap-2 font-semibold"><Expand size={15} className="text-[var(--nle-acc-hi)]" />AI expand</div>
+        <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Gives the selected clip a new shape: it stays in the middle and AI makes up the space around it, so nothing is cut off. A video keeps moving in the middle; the space around it is made from the frame at the playhead.</div>
+        <ToolGate t={st.expand} k="expand" get={get}>
+          <Seg label="New shape" value={shape || aspectOf(p)} set={setShape} items={[['9:16', '9:16'], ['16:9', '16:9'], ['1:1', '1:1'], ['4:5', '4:5']]} />
+          <input className="field !h-8 !text-[12.5px] w-full" maxLength={300} placeholder="What should be around it? (optional)" value={hint} onChange={(e) => setHint(e.target.value)} aria-label="What should be around it" />
+          <button className="hud-btn justify-center !h-8" disabled={!!busy} onClick={() => onAi('expand', { shape: shape || aspectOf(p), prompt: hint })}>Expand the selected clip</button>
+          <div className="text-[11px] text-[var(--nle-t3)] leading-snug">About 30 seconds on this PC. Works best with a still camera.</div>
         </ToolGate>
       </div>}
       {(!only || only === 'tts') && <div className="fx-progress !gap-2">
@@ -2380,6 +2398,7 @@ function RemovePaint({ p, sel, at, media, busy, onAi }: { p: Project; sel?: Sel;
 }
 const AI_TOOLS: [string, string, string, React.ReactNode, string][] = [
   ['remove', 'AI remove', 'Paint over a thing to erase it', <Eraser size={20} key="r" />, 'video'],
+  ['expand', 'AI expand', 'New shape, AI fills the sides', <Expand size={20} key="x" />, 'video'],
   ['bg', 'Remove background', 'Keep the person, drop the rest', <Wand2 size={20} key="a" />, 'video'],
   ['chroma', 'Chroma key', 'Remove a green or blue screen', <Crop size={20} key="b" />, 'video'],
   ['upscale', 'Upscale', 'Twice the size, sharper detail', <ZoomIn size={20} key="c" />, 'video'],
@@ -2411,7 +2430,7 @@ function AiPane(props: LeftProps) {
     {tool ? <div className="space-y-2.5">
       <button className="flex items-center gap-1 text-[12px] text-[var(--nle-t2)] hover:text-[var(--nle-t1)]" onClick={() => setOpen('')}><ChevronLeft size={14} />All AI tools</button>
       {['bg', 'chroma'].includes(open) ? <AiLauncher onOpen={props.onOpenCut} only={open} />
-        : ['upscale', 'separate', 'tts', 'remove'].includes(open) ? <AiStudio busy={props.busy} onAi={props.onAi} media={props.media} only={open} p={props.p} sel={props.sel} at={props.at} />
+        : ['upscale', 'separate', 'tts', 'remove', 'expand'].includes(open) ? <AiStudio busy={props.busy} onAi={props.onAi} media={props.media} only={open} p={props.p} sel={props.sel} at={props.at} />
         : ['match', 'flicker', 'mblur', 'retouch'].includes(open) ? <FixTools only={open} p={props.p} media={props.media} sel={props.sel} at={props.at} busy={props.busy} onFix={props.onFix} onMatch={props.onMatch} />
           : <SmartTools {...props} part="ai" pick={open} />}
     </div> : <>

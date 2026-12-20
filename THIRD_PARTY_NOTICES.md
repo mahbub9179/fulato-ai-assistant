@@ -20,5 +20,7 @@ Video Studio AI: [onnx2torch](https://github.com/ENOT-AutoDL/onnx2torch) (Apache
 ## AI models (downloaded on request into data/models, not bundled)
 AI remove: [LaMa](https://github.com/advimman/lama) by Samsung AI Center (Apache-2.0), ONNX export
 [Carve/LaMa-ONNX](https://huggingface.co/Carve/LaMa-ONNX); pinned and SHA-256 checked before use.
+AI expand: [Stable Diffusion XL inpainting 0.1](https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1)
+(CreativeML Open RAIL++-M), pinned to one commit and checked file by file.
 Voice and music apart: [Demucs](https://github.com/facebookresearch/demucs) (MIT). Upscale:
 [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3-Clause).

@@ -997,6 +997,14 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.remove(
             str(body.get("media", "")), png, float(body.get("a") or 0), float(body.get("b") or 0), uid, admin)})
 
+    @app.post("/api/video/studio/tools/expand")
+    async def studio_tools_expand(body: dict, request: Request):
+        """A copy in a new shape with the new space made up by AI around the original."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.expand(
+            str(body.get("media", "")), str(body.get("shape", "")), str(body.get("prompt", "")), float(body.get("t") or 0), uid, admin)})
+
     @app.post("/api/video/studio/projects/{pid}/compound")
     async def studio_compound(pid: str, body: dict, request: Request):
         """Clips next to each other rendered into one video (compound clip)."""

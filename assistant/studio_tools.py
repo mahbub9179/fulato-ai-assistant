@@ -1,5 +1,5 @@
 """Video Studio AI tools that run on this PC: split a voice from its music, make a clip sharper and bigger,
-remove a painted-over thing (AI remove), and read text aloud (or in a voice copied from a clip). Models download only when asked, from pinned
+remove a painted-over thing (AI remove), give a clip a new shape (AI expand), and read text aloud (or in a voice copied from a clip). Models download only when asked, from pinned
 addresses, and are checked with SHA-256 before they are used. Results are new media items; originals stay."""
 from __future__ import annotations
 
@@ -59,6 +59,9 @@ def status() -> dict:
     out = {}
     for k, (_, _, _, _, size, note) in PACKS.items():
         out[k] = {**_state[k], "installed": _file(k).exists(), "size": size, "about": note}
+    for k in FOLDERS:
+        out[k] = {**_fstate[k], "installed": _fhave(k), "size": _fsize(k), "done": _fdone(k) if _fstate[k]["downloading"] else 0,
+                  "about": FOLDERS[k][4]}
     out["speak"] = {"installed": True, "about": "Kokoro and the on-device Bangla voice (already on this PC)"}
     return out
 
@@ -89,6 +92,9 @@ def _download(k: str) -> None:
 
 
 def install(k: str) -> dict:
+    if k in FOLDERS:
+        install_folder(k)
+        return status()
     if k not in PACKS:
         raise studio.Problem("Unknown tool.")
     with _lock:
@@ -533,4 +539,219 @@ def remove(mid: str, mask_png: bytes, a: float, b: float, uid: str, admin: bool)
             dec.kill()
             enc.kill()
             tmp.unlink(missing_ok=True)
+    return studio.add_media(out, uid)
+
+
+# ── models that are a whole folder (diffusers pipelines), pinned to one commit and checked file by file ──
+FOLDERS = {  # name: (folder, Hugging Face repo, commit, {file: (sha256, bytes)}, licence note)
+    "expand": ("sdxl-inpaint", "diffusers/stable-diffusion-xl-1.0-inpainting-0.1", "115134f363124c53c7d878647567d04daf26e41e", {
+        "model_index.json": ("308a792b15086bf89807b88729ef80d33d5b8264b14a96b57d2c92b5ab7f5a53", 690),
+        "scheduler/scheduler_config.json": ("a8e9a8517e8739938ea85819012bad195d41ccb3e11e2501cf196da64099b1f6", 479),
+        "text_encoder/config.json": ("46ae51fa8bde7817168d97faa0556cc0ac42ec0a7a53248bab4a52f8f5866f13", 746),
+        "text_encoder/model.fp16.safetensors": ("fc83cf401d930147807e7c44021c164bcc5508c9d4cc0ff35f4e354685ca9cd0", 246144867),
+        "text_encoder_2/config.json": ("fbcd3aad07a99e28d4c51550bd798903922083527ec69ad026f25699518af82d", 758),
+        "text_encoder_2/model.fp16.safetensors": ("a8622bd41f8d359df484fdf9de091edb9337a2fd747f0a5c9c320a62e24d1fd3", 1389382884),
+        "tokenizer/merges.txt": ("9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a", 524619),
+        "tokenizer/special_tokens_map.json": ("c4864a9376a8401918425bed71fc14fc0e81f9b59ec45c1cf96cccb2df508eac", 472),
+        "tokenizer/tokenizer_config.json": ("19d7b034cb0cc3ce9766c2231373ab8aa8991fc72e2c8f76558bfaae3de0d563", 737),
+        "tokenizer/vocab.json": ("e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349", 1059962),
+        "tokenizer_2/merges.txt": ("9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a", 524619),
+        "tokenizer_2/special_tokens_map.json": ("f118ab3a983206e4f32583448de6bd6aae4ee21869135cef1f5848a753cdaab6", 460),
+        "tokenizer_2/tokenizer_config.json": ("c9d23941f76a41cbd50eda9290f57be7828f0a7a677939e9ef181f7e12bd1bdf", 725),
+        "tokenizer_2/vocab.json": ("e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349", 1059962),
+        "unet/config.json": ("aaedf41fbcb29d2d8725241413b8525bd97005dea3f86d8056199469032537e9", 1932),
+        "unet/diffusion_pytorch_model.fp16.safetensors": ("6470840731e98cc16713ddf3ac7ee458c9fdbcb881a98c6727cd4a938f227d3f", 5135178560),
+        "vae/config.json": ("b822341e6125efedebffb8e3f35e7288aab06bb4c49853d50a16964bf104a727", 659),
+        "vae/diffusion_pytorch_model.fp16.safetensors": ("4ad62825e5c8b31eefb77355ba6693785619bf7d669d9b1a6fd9f19dec6d65b3", 167335338)
+    }, "Stable Diffusion XL inpainting 0.1 by Hugging Face diffusers / Stability AI, CreativeML Open RAIL++-M licence"),
+}
+_fstate = {k: {"downloading": False, "error": ""} for k in FOLDERS}
+
+
+def _fdir(k: str) -> Path:
+    return MODELS / FOLDERS[k][0]
+
+
+def _fsize(k: str) -> int:
+    return sum(n for _, n in FOLDERS[k][3].values())
+
+
+def _fhave(k: str) -> bool:
+    d = _fdir(k)
+    return all((d / f).is_file() and (d / f).stat().st_size == n for f, (_, n) in FOLDERS[k][3].items())
+
+
+def _fdone(k: str) -> int:
+    d = _fdir(k)
+    done = sum((d / f).stat().st_size for f in FOLDERS[k][3] if (d / f).is_file())
+    cache = d / ".cache" / "huggingface" / "download"
+    if cache.is_dir():
+        done += sum(p.stat().st_size for p in cache.rglob("*.incomplete"))
+    return min(done, _fsize(k))
+
+
+def _fdownload(k: str) -> None:
+    folder, repo, rev, files, note = FOLDERS[k]
+    try:
+        from huggingface_hub import snapshot_download
+        snapshot_download(repo, revision=rev, local_dir=str(_fdir(k)), allow_patterns=list(files))
+        _fchecked(k)
+        (_fdir(k) / "LICENCE.txt").write_text(f"{note}\nSource: https://huggingface.co/{repo} (commit {rev})\n", encoding="utf-8")
+    except Exception as e:  # noqa: BLE001 - shown in the app
+        _fstate[k]["error"] = str(e)[:200]
+    finally:
+        _fstate[k]["downloading"] = False
+
+
+def _fchecked(k: str) -> Path:
+    """The model folder, after every file matched its pinned SHA-256 (remembered until a file changes)."""
+    import json
+    d = _fdir(k)
+    if not _fhave(k):
+        raise studio.Problem("Download this AI tool first.")
+    seen_p = d / ".checked.json"
+    try:
+        seen = json.loads(seen_p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seen = {}
+    changed = False
+    for f, (sha, n) in FOLDERS[k][3].items():
+        st = (d / f).stat()
+        mark = f"{st.st_size}:{st.st_mtime_ns}:{sha}"
+        if seen.get(f) != mark:
+            if _sha(d / f) != sha:
+                raise studio.Problem("A model file was changed; remove the model folder and download it again.")
+            seen[f], changed = mark, True
+    if changed:
+        seen_p.write_text(json.dumps(seen), encoding="utf-8")
+    return d
+
+
+def install_folder(k: str) -> None:
+    with _lock:
+        if not _fstate[k]["downloading"] and not _fhave(k):
+            _fstate[k].update(downloading=True, error="")
+            threading.Thread(target=_fdownload, args=(k,), daemon=True).start()
+
+
+# ── AI expand: a bigger frame for a new shape, the new space made up to match (SDXL inpainting) ──
+SHAPES = {"9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1.0, "4:5": 4 / 5, "4:3": 4 / 3, "3:4": 3 / 4}
+EXPAND_PROMPT = "the same scene continued naturally, same light and colours, photorealistic, highly detailed"
+EXPAND_NEG = "text, letters, watermark, logo, border, frame, split screen, collage, blurry, distorted, extra people, duplicate"
+
+
+def _sizes(w: int, h: int, ar: float):
+    """Output canvas (longest side at most 1920, even), where the original sits in it, and the size to generate at."""
+    cw, ch = (round(h * ar), h) if ar > w / h else (w, round(w / ar))
+    s = min(1.0, 1920 / max(cw, ch))
+    ow, oh = int(cw * s) // 2 * 2, int(ch * s) // 2 * 2
+    iw, ih = int(w * s) // 2 * 2, int(h * s) // 2 * 2
+    ix, iy = (ow - iw) // 2, (oh - ih) // 2
+    g = (1024 * 1024 / (ow * oh)) ** 0.5
+    gw, gh = max(512, min(1536, round(ow * g / 8) * 8)), max(512, min(1536, round(oh * g / 8) * 8))
+    return (ow, oh), (ix, iy, iw, ih), (gw, gh)
+
+
+def _feather(w: int, h: int, edge: int):
+    """A white rectangle that fades to black over `edge` pixels at its sides."""
+    import numpy as np
+    from PIL import Image
+    x = np.minimum(np.arange(w), np.arange(w)[::-1]) / max(1, edge)
+    y = np.minimum(np.arange(h), np.arange(h)[::-1]) / max(1, edge)
+    a = np.clip(np.minimum(x[None, :], y[:, None]), 0, 1)
+    return Image.fromarray((a * 255).astype(np.uint8), "L")
+
+
+def _outpaint(frame, out, inner, gen, prompt: str):
+    """frame: the original picture (PIL). Returns the full new canvas (PIL, `out` size) with the original in place."""
+    import numpy as np
+    import torch
+    from PIL import Image, ImageFilter
+    (ow, oh), (ix, iy, iw, ih), (gw, gh) = out, inner, gen
+    sx, sy = gw / ow, gh / oh
+    gx, gy, giw, gih = round(ix * sx), round(iy * sy), max(8, round(iw * sx)), max(8, round(ih * sy))
+    small = frame.resize((giw, gih), Image.LANCZOS)
+    # start the new space from the stretched, blurred edge colours, so the model continues them
+    arr = np.asarray(small)
+    pad = np.pad(arr, ((gy, gh - gy - gih), (gx, gw - gx - giw), (0, 0)), mode="edge")
+    base = Image.fromarray(pad).filter(ImageFilter.GaussianBlur(max(gw, gh) / 40))
+    base.paste(small, (gx, gy))
+    ov = max(8, round(min(giw, gih) * 0.06))
+    mask = Image.new("L", (gw, gh), 255)
+    mask.paste(0, (gx + ov, gy + ov, gx + giw - ov, gy + gih - ov))
+    mask = mask.filter(ImageFilter.GaussianBlur(ov / 2))
+    from diffusers import StableDiffusionXLInpaintPipeline
+    pipe = StableDiffusionXLInpaintPipeline.from_pretrained(str(_fchecked("expand")), torch_dtype=torch.float16, variant="fp16",
+                                                            local_files_only=True, use_safetensors=True)
+    try:
+        pipe.set_progress_bar_config(disable=True)
+        pipe = pipe.to("cuda" if torch.cuda.is_available() else "cpu")
+        res = pipe(prompt=(prompt.strip() + ", " if prompt.strip() else "") + EXPAND_PROMPT, negative_prompt=EXPAND_NEG,
+                   image=base, mask_image=mask, width=gw, height=gh, num_inference_steps=30, guidance_scale=7.0, strength=0.99,
+                   generator=torch.Generator("cpu").manual_seed(7)).images[0]
+    finally:
+        del pipe
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    big = res.resize((ow, oh), Image.LANCZOS)
+    big.paste(frame.resize((iw, ih), Image.LANCZOS), (ix, iy), _feather(iw, ih, max(6, round(min(iw, ih) * 0.05))))
+    return big
+
+
+def expand(mid: str, shape: str, prompt: str, t: float, uid: str, admin: bool) -> dict:
+    """A copy in a new shape: the original in the middle and the new space around it made up by AI.
+    A video keeps moving in the middle; the space around it is made once, from the frame at t seconds."""
+    import hashlib
+    from PIL import Image
+    it = _media(mid, uid, admin)
+    if it["kind"] not in ("video", "image"):
+        raise studio.Problem("Pick a video or picture clip.")
+    if shape not in SHAPES:
+        raise studio.Problem("Pick a shape.")
+    prompt = " ".join(str(prompt or "").split())[:300]
+    src, stem = Path(it["path"]), Path(it["name"]).stem[:50]
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                        "-of", "csv=p=0", str(src)], capture_output=True, text=True, creationflags=NO_WINDOW)
+    try:
+        w, h = map(int, r.stdout.strip().split("\n")[0].split(",")[:2])
+    except ValueError:
+        raise studio.Problem("Could not read this clip.")
+    ar = SHAPES[shape]
+    if abs(ar - w / h) / ar < 0.03:
+        raise studio.Problem(f"This clip is already {shape}.")
+    if it["kind"] == "video" and float(it.get("duration") or 0) > 600:
+        raise studio.Problem("Use a clip shorter than 10 minutes.")
+    out_sz, inner, gen = _sizes(w, h, ar)
+    key = hashlib.sha1(f"v2|{shape}|{prompt}|{float(t or 0):.1f}".encode()).hexdigest()[:8]
+    folder = OUT / mid
+    folder.mkdir(parents=True, exist_ok=True)
+    tag = shape.replace(":", "x")
+    if it["kind"] == "image":
+        out = folder / f"{stem} expanded {tag} {key}.png"
+        if not out.exists():
+            with _gpu:
+                _outpaint(Image.open(src).convert("RGB"), out_sz, inner, gen, prompt).save(out)
+        return studio.add_media(out, uid)
+    out = folder / f"{stem} expanded {tag} {key}.mp4"
+    if not out.exists():
+        frame_p = folder / f"expand-frame-{key}.png"
+        _run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0.0, min(float(t or 0), float(it.get('duration') or 0) - 0.05)):.3f}",
+              "-i", str(src), "-frames:v", "1", str(frame_p)], "read that frame")
+        bg_p, mask_p, tmp = folder / f"expand-bg-{key}.png", folder / f"expand-mask-{key}.png", folder / "expand.part.mp4"
+        try:
+            with _gpu:
+                _outpaint(Image.open(frame_p).convert("RGB"), out_sz, inner, gen, prompt).save(bg_p)
+            (ow, oh), (ix, iy, iw, ih) = out_sz, inner
+            _feather(iw, ih, max(6, round(min(iw, ih) * 0.05))).save(mask_p)
+            dur = f"{float(it.get('duration') or 0) + 0.1:.3f}"  # looped pictures must end, or ffmpeg waits for them forever
+            _run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-t", dur, "-i", str(bg_p), "-i", str(src), "-loop", "1", "-t", dur, "-i", str(mask_p),
+                  "-filter_complex", f"[1:v]scale={iw}:{ih},format=rgba[v];[2:v]format=gray[m];[v][m]alphamerge[fg];"
+                                     f"[0:v][fg]overlay={ix}:{iy}:shortest=1,format=yuv420p[o]",
+                  "-map", "[o]", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "copy", str(tmp)],
+                 "make the expanded video")
+            os.replace(tmp, out)
+        finally:
+            for p in (frame_p, mask_p, tmp):
+                p.unlink(missing_ok=True)
+            bg_p.unlink(missing_ok=True)
     return studio.add_media(out, uid)
