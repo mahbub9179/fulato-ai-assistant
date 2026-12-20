@@ -883,7 +883,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     @app.post("/api/video/studio/projects/{pid}/export")
     def studio_export(pid: str, body: dict, request: Request):
-        return _sp(lambda: {"export": studio.export(pid, *_who(request), body.get("quality", "looks"))})
+        return _sp(lambda: {"export": studio.export(pid, *_who(request), body.get("quality", "looks"), body.get("range"))})
 
     @app.post("/api/video/studio/projects/{pid}/cancel")
     def studio_cancel(pid: str, request: Request):
@@ -974,7 +974,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     async def studio_compound(pid: str, body: dict, request: Request):
         """Clips next to each other rendered into one video (compound clip)."""
         uid, admin = _who(request)
-        return await asyncio.to_thread(_sp, lambda: {"media": studio.compound(pid, list(body.get("ids") or []), uid, admin)})
+        return await asyncio.to_thread(_sp, lambda: {"media": studio.compound(pid, list(body.get("ids") or []), uid, admin, str(body.get("inside") or ""))})
 
     @app.post("/api/video/studio/tools/speak")
     async def studio_tools_speak(body: dict, request: Request):

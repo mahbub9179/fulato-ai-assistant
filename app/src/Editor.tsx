@@ -4,7 +4,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronLeft, Languages,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronLeft, Languages, Check,
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
@@ -651,13 +651,21 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   }, [pid])
   useEffect(() => { if (evt && evt.project === pid) setP((x) => x && { ...x, export: evt.export }) }, [evt])
 
+  /** Inside a compound clip: the timeline shows its own clips; the project around it is kept here. */
+  const inside = useRef<{ outer: Project; id: string; orig: Clip[]; past: Project[]; future: Project[] } | null>(null)
+  const [insideOn, setInsideOn] = useState(false)
+  /** What is saved: the project itself, or (inside a compound clip) the project with that clip's own clips put back. */
+  const whole = (x: Project) => {
+    const n = inside.current, q = n ? { ...n.outer, clips: n.outer.clips.map((y) => (y.id === n.id ? { ...y, sub: x.clips } : y)) } : x
+    return { ...q, aspect: aspectOf(q) }
+  }
   const persist = useCallback((next: Project) => {
     setSaved('unsaved')
     clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(async () => {
       setSaved('saving')
       try {
-        const r = await post(`/api/video/studio/projects/${pid}`, { ...next, aspect: aspectOf(next) })
+        const r = await post(`/api/video/studio/projects/${pid}`, whole(next))
         setP((cur) => (cur ? { ...cur, export: r.project.export } : cur)); setSaved('saved')
       } catch (e) { err(e); setSaved('unsaved') }
     }, 700)
@@ -752,17 +760,26 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     attrs.current = a; toast('Attributes copied')
   }
   /** Paste copied attributes: every group, or only one (color, effects, mask...), onto one clip or every clip. */
-  const pasteAttrs = (c: Clip | null, group = '') => {
-    const a = attrs.current, cur = pRef.current
+  const [presets, setPresets] = useState<{ name: string; a: Partial<Clip> }[]>(() => { try { return JSON.parse(localStorage.getItem('studio.clipPresets') || '[]') } catch { return [] } })
+  const keepPresets = (x: { name: string; a: Partial<Clip> }[]) => { localStorage.setItem('studio.clipPresets', JSON.stringify(x)); setPresets(x) }
+  /** Clip preset: a clip's settings (colour, effects, mask, animation, transform, sound, speed) kept under a name, for any clip later. */
+  const savePreset = (c: Clip) => {
+    const name = prompt('Name for this preset', `Preset ${presets.length + 1}`)?.trim().slice(0, 40); if (!name) return
+    const a: Partial<Clip> = {}
+    for (const [, keys] of ATTR_GROUPS) for (const k of keys) if ((c as any)[k] !== undefined) (a as any)[k] = JSON.parse(JSON.stringify((c as any)[k]))
+    keepPresets([{ name, a }, ...presets.filter((x) => x.name !== name)].slice(0, 60)); toast(`Preset "${name}" saved`)
+  }
+  const pasteAttrs = (c: Clip | null, group = '', from?: Partial<Clip>, label = 'Attributes') => {
+    const a = from || attrs.current, cur = pRef.current
     if (!a || !cur) return
     const keys = group ? ATTR_GROUPS.find(([g]) => g === group)?.[1] || [] : ATTR_GROUPS.flatMap(([, k]) => k)
     const put = (y: Clip): Clip => {
       const o: any = { ...y }
-      for (const k of keys) { if (k === 'speed' && (y.ramp || media[y.media]?.kind === 'image')) continue; o[k] = (a as any)[k] }
+      for (const k of keys) { if (k === 'speed' && (y.ramp || media[y.media]?.kind === 'image' || (from && (a as any).speed === undefined))) continue; o[k] = (a as any)[k] }
       return o
     }
     commit({ ...cur, clips: cur.clips.map((y) => (!c || y.id === c.id ? put(y) : y)) })
-    toast(c ? 'Attributes pasted' : `Attributes pasted to ${cur.clips.length} clips`)
+    toast(from ? (c ? `${label} applied` : `${label} applied to ${cur.clips.length} clips`) : c ? 'Attributes pasted' : `Attributes pasted to ${cur.clips.length} clips`)
   }
   /** Compound clip: clips next to each other rendered into one video; the originals are kept for Break apart. */
   const compound = async (c: Clip, n: number) => {
@@ -771,7 +788,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     if (group.length < 2) return
     setBusy('Making the compound clip…')
     try {
-      await post(`/api/video/studio/projects/${pid}`, { ...cur, aspect: aspectOf(cur) })  // the server renders what is saved
+      await post(`/api/video/studio/projects/${pid}`, whole(cur))  // the server renders what is saved
       const r = await post(`/api/video/studio/projects/${pid}/compound`, { ids: group.map((y) => y.id) })
       const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m }))
       const now = pRef.current!, j = now.clips.findIndex((y) => y.id === c.id)
@@ -779,6 +796,36 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       const one: Clip = { id: uid(), media: id, in: 0, out: m.duration, speed: 1, volume: 1, fit: 'cover', trans: group[0].trans, sub: group }
       commit({ ...now, clips: [...now.clips.slice(0, j), one, ...now.clips.slice(j + group.length)] }); setSel({ kind: 'clip', id: one.id })
       toast(`${group.length} clips joined into one`)
+    } catch (e) { err(e) } finally { setBusy('') }
+  }
+  /** Open a compound clip: its own clips on the timeline, to change them; Done renders it again. */
+  const openCompound = (c: Clip) => {
+    const cur = pRef.current; if (!cur || !c.sub?.length || inside.current) return
+    clearTimeout(saveTimer.current)
+    inside.current = { outer: cur, id: c.id, orig: c.sub, past: past.current, future: future.current }
+    past.current = []; future.current = []
+    setP({ ...cur, clips: c.sub, texts: [], audio: [], overlays: [], adjust: [], cover: null }); setSel(null); setInsideOn(true); tRef.current = 0; setT(0)
+  }
+  const closeCompound = async (keep: boolean) => {
+    const n = inside.current, cur = pRef.current; if (!n || !cur) return
+    clearTimeout(saveTimer.current)
+    const host = n.outer.clips.find((y) => y.id === n.id)
+    const back = () => {
+      inside.current = null; setInsideOn(false); past.current = n.past; future.current = n.future
+      setSel(host ? { kind: 'clip', id: host.id } : null)
+    }
+    if (!keep || !host || JSON.stringify(cur.clips) === JSON.stringify(n.orig)) {  // nothing changed (or Discard): the project as it was
+      back(); setP(n.outer); persist(n.outer); return
+    }
+    if (!cur.clips.length) return toast('A compound clip needs at least one clip. Add one, or choose Discard.', false)
+    setBusy('Rendering the compound clip again…')
+    try {
+      await post(`/api/video/studio/projects/${pid}`, whole(cur))
+      const r = await post(`/api/video/studio/projects/${pid}/compound`, { inside: n.id })
+      const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m }))
+      const next = { ...n.outer, clips: n.outer.clips.map((y) => (y.id === n.id ? { ...y, media: id, in: 0, out: m.duration, sub: cur.clips, orig: '', ramp: null } : y)) }
+      back(); setP(n.outer); pRef.current = n.outer; commit(next, n.outer)
+      toast('Compound clip updated')
     } catch (e) { err(e) } finally { setBusy('') }
   }
   const breakApart = (c: Clip) => {
@@ -829,11 +876,17 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         { label: 'All attributes', run: () => pasteAttrs(c) }, '-',
         ...ATTR_GROUPS.map(([g]) => ({ label: g, run: () => pasteAttrs(c, g) })), '-',
         { label: 'All attributes to every clip', run: () => pasteAttrs(null) }] },
+      { label: 'Save settings as preset', run: () => savePreset(c) },
+      { label: 'Apply preset', dis: !presets.length, sub: [
+        ...presets.map((x) => ({ label: x.name, run: () => pasteAttrs(c, '', x.a, `Preset "${x.name}"`) })), '-',
+        { label: 'To every clip', sub: presets.map((x) => ({ label: x.name, run: () => pasteAttrs(null, '', x.a, `Preset "${x.name}"`) })) },
+        { label: 'Delete a preset', sub: presets.map((x) => ({ label: x.name, run: () => { keepPresets(presets.filter((y) => y.name !== x.name)); toast(`Preset "${x.name}" deleted`) } })) }] },
       { label: 'Replace clip', dis: !Object.values(media).some((x) => x.kind !== 'audio'), sub: (() => {
         const list = Object.entries(media).filter(([id, x]) => x.kind !== 'audio' && id !== c.media).slice(-24).reverse()
         return list.length ? list.map(([id, x]) => ({ label: `${x.kind === 'image' ? '🖼' : '🎬'} ${x.name.length > 34 ? x.name.slice(0, 33) + '…' : x.name}`, run: () => replaceClip(c, id) }))
           : [{ label: 'Add another picture or video first', dis: true }]
       })() },
+      ...(c.sub?.length ? [{ label: 'Edit compound clip', run: () => openCompound(c), dis: !!busy || insideOn }] as MenuItem[] : []),
       c.sub?.length ? { label: 'Break apart compound clip', run: () => breakApart(c), dis: !!busy }
         : { label: 'Create compound clip', dis: !!busy || p.clips.indexOf(c) >= p.clips.length - 1, sub: (() => {
           const left = p.clips.length - 1 - p.clips.indexOf(c)
@@ -904,7 +957,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   const runAi = async (tool: string, args: Record<string, any>) => {
     try {
       clearTimeout(saveTimer.current)
-      if (pRef.current) await post(`/api/video/studio/projects/${pid}`, { ...pRef.current, aspect: aspectOf(pRef.current) })
+      if (pRef.current) await post(`/api/video/studio/projects/${pid}`, whole(pRef.current))
       const r = await post(`/api/video/studio/projects/${pid}/ai`, { tool, ...args }); setAi(r.ai)
       const poll = async () => {
         try {
@@ -978,17 +1031,25 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   const dur = total(p)
   const ex = p.export || {}
   const exporting = ex.status === 'running'
-  const doExport = async (quality: string) => {
+  /** The time the selected item covers (export only the selection). */
+  const selSpan = (): [number, number] | null => {
+    if (!sel) return null
+    if (sel.kind === 'clip') { const i = p.clips.findIndex((y) => y.id === sel.id), c = p.clips[i]; if (!c) return null; const a = starts(p)[i]; return [a, a + (c.out - c.in) / c.speed] }
+    const x: any = sel.kind === 'text' ? p.texts.find((y) => y.id === sel.id) : sel.kind === 'audio' ? p.audio.find((y) => y.id === sel.id)
+      : sel.kind === 'overlay' ? p.overlays.find((y) => y.id === sel.id) : sel.kind === 'adjust' ? (p.adjust || []).find((y) => y.id === sel.id) : null
+    return x ? [x.start, x.start + (x.dur ?? x.out - x.in)] : null
+  }
+  const doExport = async (quality: string, range?: [number, number]) => {
     clearTimeout(saveTimer.current)
     try {
-      await post(`/api/video/studio/projects/${pid}`, { ...p, aspect: aspectOf(p) }); setSaved('saved')
-      const r = await post(`/api/video/studio/projects/${pid}/export`, { quality }); setP({ ...p, export: r.export }); setExCard(true)
+      await post(`/api/video/studio/projects/${pid}`, whole(p)); setSaved('saved')
+      const r = await post(`/api/video/studio/projects/${pid}/export`, { quality, ...(range ? { range: [+range[0].toFixed(3), +Math.min(range[1], dur).toFixed(3)] } : {}) }); setP({ ...p, export: r.export }); setExCard(true)
     } catch (e) { err(e) }
   }
   const hfPreview = async () => {
     const w = window.open('', '_blank')
     try {
-      await post(`/api/video/studio/projects/${pid}`, { ...p, aspect: aspectOf(p) })
+      await post(`/api/video/studio/projects/${pid}`, whole(p))
       const r = await post(`/api/video/studio/projects/${pid}/preview`, {})
       if (w) w.location.href = r.url; else window.open(r.url, '_blank')
     } catch (e) { w?.close(); err(e) }
@@ -1205,7 +1266,11 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         <button className="hud-btn hidden lg:inline-flex" title="Open the exact HyperFrames preview" onClick={hfPreview}><ExternalLink size={14} />Preview</button>
         {exporting
           ? <button className="hud-btn" onClick={() => post(`/api/video/studio/projects/${pid}/cancel`, {}).catch(err)}><XCircle size={15} />Stop export</button>
-          : <ExportMenu onPick={doExport} t={t} cover={p.cover} setCover={(v) => commit({ ...p, cover: v })} />}
+          : insideOn ? <div className="flex items-center gap-1.5">
+            <span className="hidden md:inline text-[12px] text-[var(--nle-acc-hi)]">Inside a compound clip</span>
+            <button className="hud-btn" disabled={!!busy} onClick={() => closeCompound(false)} title="Leave without the changes">Discard</button>
+            <button className="btn btn-primary !h-9 !px-4 text-sm" disabled={!!busy} onClick={() => closeCompound(true)}><Check size={15} />Done</button></div>
+          : <ExportMenu onPick={doExport} t={t} dur={dur} span={selSpan()} cover={p.cover} setCover={(v) => commit({ ...p, cover: v })} />}
       </header>
       <AnimatePresence>{(exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
         <motion.div key="exp" initial={{ opacity: 0, y: -12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12 }}
@@ -1343,20 +1408,39 @@ function splitAll(p: Project, now: number, media: Record<string, Media>): Projec
   return changed ? { ...p, clips, texts, overlays, audio } : p
 }
 
-function ExportMenu({ onPick, t, cover, setCover }: { onPick: (q: string) => void; t: number; cover?: number | null; setCover: (v: number | null) => void }) {
+function ExportMenu({ onPick, t, dur, span, cover, setCover }: {
+  onPick: (q: string, range?: [number, number]) => void; t: number; dur: number; span: [number, number] | null; cover?: number | null; setCover: (v: number | null) => void
+}) {
   const [open, setOpen] = useState(false)
+  const [part, setPart] = useState<'all' | 'sel' | 'range'>('all')
+  const [rg, setRg] = useState<[number, number]>([0, dur])
+  const r: [number, number] = [Math.min(rg[0], dur), Math.min(rg[1] || dur, dur)]
+  const range = part === 'sel' && span ? span : part === 'range' ? r : undefined
+  const bad = part === 'sel' ? !span : part === 'range' && r[1] - r[0] < 0.2
   return (
     <div className="relative">
       <button className="btn btn-primary !h-9 !px-4 text-sm" onClick={() => setOpen((v) => !v)}><Download size={15} />Export</button>
       {open && (
-        <div className="absolute right-0 top-11 z-20 w-56 rounded-xl bg-[color:#1c1f2a] ring-1 ring-[#262a38] p-1.5 shadow-2xl" onMouseLeave={() => setOpen(false)}>
+        <div className="absolute right-0 top-11 z-20 w-64 rounded-xl bg-[color:#1c1f2a] ring-1 ring-[#262a38] p-1.5 shadow-2xl" onMouseLeave={() => setOpen(false)}>
           {[['draft', 'Fast draft', 'Quick check'], ['looks', 'High quality', 'For sharing (recommended)'], ['delivery', 'Best quality', 'Largest file, slowest']].map(([q, l, d]) => (
-            <button key={q} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5" onClick={() => { setOpen(false); onPick(q) }}>
-              <div className="text-sm text-white">{l}</div><div className="text-[11px] text-slate-500">{d}</div>
+            <button key={q} disabled={bad} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 disabled:opacity-40" onClick={() => { setOpen(false); onPick(q, range) }}>
+              <div className="text-sm text-[var(--nle-t1)]">{l}</div><div className="text-[11px] text-slate-500">{d}</div>
             </button>
           ))}
-          <div className="mt-1 pt-2 px-3 pb-1 border-t border-white/10">
-            <div className="text-[12px] text-white">Cover picture</div>
+          <div className="mt-1 pt-2 px-3 pb-2 border-t border-white/10">
+            <div className="text-[12px] text-[var(--nle-t1)] mb-1.5">What to export</div>
+            <div className="grid grid-cols-3 gap-1">{([['all', 'All'], ['sel', 'Selection'], ['range', 'A range']] as const).map(([k, l]) => (
+              <button key={k} className="nle-seg !h-7 !text-[11px]" aria-pressed={part === k} onClick={() => setPart(k)}>{l}</button>))}</div>
+            {part === 'sel' && <div className="text-[11px] text-slate-500 mt-1.5">{span ? `${fmt(span[0])} to ${fmt(span[1])} (the selected item)` : 'Select a clip, text or sound on the timeline first.'}</div>}
+            {part === 'range' && <div className="mt-1.5 space-y-1">
+              <div className="text-[11px] text-slate-500">{fmt(r[0])} to {fmt(r[1])} · {(r[1] - r[0]).toFixed(1)} s</div>
+              <div className="flex gap-1.5">
+                <button className="hud-btn !h-7 flex-1 justify-center !text-[11px]" onClick={() => setRg([+t.toFixed(3), Math.max(r[1], t + 0.2)])}>Start at playhead</button>
+                <button className="hud-btn !h-7 flex-1 justify-center !text-[11px]" onClick={() => setRg([Math.min(r[0], Math.max(0, t - 0.2)), +t.toFixed(3)])}>End at playhead</button>
+              </div></div>}
+          </div>
+          <div className="pt-2 px-3 pb-1 border-t border-white/10">
+            <div className="text-[12px] text-[var(--nle-t1)]">Cover picture</div>
             <div className="text-[11px] text-slate-500 mb-1.5">{cover == null ? 'None. Saved as a .jpg beside the video.' : `Frame at ${fmt(cover)}, saved as a .jpg beside the video.`}</div>
             <div className="flex gap-1.5">
               <button className="hud-btn !h-7 flex-1 justify-center" onClick={() => setCover(+t.toFixed(3))}>Use playhead</button>
@@ -2272,6 +2356,43 @@ function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p:
 }
 
 // ── media bin ────────────────────────────────────────────────────────────────
+/** Record the camera or the screen straight into Media (the browser records; the PC turns it into a normal video). Kept outside
+ * the panel so a recording goes on while another tab is open. */
+const live: { cur: { kind: 'Camera' | 'Screen'; at: number; r: MediaRecorder } | null } = { cur: null }
+function Recorder({ onFile }: { onFile: (f: File) => void }) {
+  const [, tick] = useState(0)
+  const cur = live.cur
+  useEffect(() => { if (!cur) return; const h = setInterval(() => tick((x) => x + 1), 500); return () => clearInterval(h) }, [cur])
+  const start = async (kind: 'Camera' | 'Screen') => {
+    const streams: MediaStream[] = []
+    try {
+      if (kind === 'Camera') streams.push(await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: true }))
+      else {
+        const scr = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true }); streams.push(scr)
+        if (!scr.getAudioTracks().length) { try { streams.push(await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } })) } catch { /* the screen without sound */ } }
+      }
+    } catch { streams.forEach((x) => x.getTracks().forEach((y) => y.stop())); return toast(kind === 'Camera' ? 'The camera is not available. Allow it and try again.' : 'Screen recording did not start.', false) }
+    const mix = new MediaStream([...streams[0].getVideoTracks(), ...streams.flatMap((x) => x.getAudioTracks()).slice(0, 1)])
+    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((x) => MediaRecorder.isTypeSupported(x))
+    const r = new MediaRecorder(mix, mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined), chunks: Blob[] = []
+    r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
+    r.onstop = () => {
+      streams.forEach((x) => x.getTracks().forEach((y) => y.stop())); live.cur = null; tick((x) => x + 1)
+      if (chunks.length) onFile(new File(chunks, `${kind} ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.webm`, { type: 'video/webm' }))
+    }
+    mix.getVideoTracks()[0].onended = () => { if (r.state !== 'inactive') r.stop() }  // the browser's own "Stop sharing"
+    r.start(1000); live.cur = { kind, at: Date.now(), r }; tick((x) => x + 1)
+  }
+  if (cur) return (
+    <button className="w-full h-9 rounded-lg flex items-center justify-center gap-2 text-[13px] bg-rose-600/90 hover:bg-rose-600 text-white" onClick={() => cur.r.stop()}>
+      <span className="w-2.5 h-2.5 rounded-sm bg-white" />Stop {cur.kind.toLowerCase()} recording · {fmt((Date.now() - cur.at) / 1000)}</button>)
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <button className="btn !h-8 text-[12px] justify-center" title="Record from the camera into Media" onClick={() => start('Camera')}><Camera size={14} />Camera</button>
+      <button className="btn !h-8 text-[12px] justify-center" title="Record the screen (a window, a tab or the whole screen) into Media" onClick={() => start('Screen')}><Monitor size={14} />Screen</button>
+    </div>)
+}
+
 function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
   media: Record<string, Media>; setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void
   onAdd: (mid: string, m: Media) => void; onOverlay: (mid: string, m: Media) => void; onText: () => void; only?: 'audio'
@@ -2284,7 +2405,7 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
   const music = usePacks('music').packs
   const conn = useStore((s) => s.conn)
   const got = (r: any) => { const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m })); return [id, m] as [string, Media] }
-  const upload = async (files: FileList | null) => {
+  const upload = async (files: FileList | File[] | null) => {
     for (const f of Array.from(files || [])) {
       setBusy(f.name)
       try {
@@ -2317,6 +2438,7 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
           </label>
           <button className="btn !h-9 text-[13px] justify-center" onClick={onText}><Type size={15} />Text</button>
         </div>
+        {!only && <Recorder onFile={(f) => upload([f])} />}
         <div className="flex gap-1.5 items-center">
           <label className="nle-search flex-1 min-w-0"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search media" /></label>
           <select aria-label="Sort media" title="Sort" className="field !h-8 !min-h-0 !py-0 !text-xs !w-[84px] shrink-0" value={sort} onChange={(e) => setSort(e.target.value as any)}>

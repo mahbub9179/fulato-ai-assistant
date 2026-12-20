@@ -237,6 +237,8 @@ def add_media(path: str | Path, uid: str = "") -> dict:
     kind = "video" if ext in VIDEO_EXT else "audio" if ext in AUDIO_EXT else "image" if ext in IMAGE_EXT else ""
     if not kind:
         raise Problem("Only video, audio and picture files can be added.")
+    if kind == "video" and ext == ".webm" and p.name.split("-", 1)[-1].startswith(("Camera ", "Screen ")) and not probe(p)["duration"]:
+        p = _fix_recording(p)  # a browser recording (camera or screen) carries no length: made into a normal mp4 once
     with _lock:
         m = media()
         for mid, it in m.items():
@@ -249,6 +251,20 @@ def add_media(path: str | Path, uid: str = "") -> dict:
         m[mid] = {"path": str(p), "name": p.name, "kind": kind, **info, "added": time.time(), "owner": uid}
         _write(MEDIA, m)
     return {"id": mid, **m[mid]}
+
+
+def _fix_recording(p: Path) -> Path:
+    out = p.with_suffix(".mp4")
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(p), "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-r", "30",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                        "-movflags", "+faststart", str(out)], capture_output=True, creationflags=NO_WINDOW, timeout=3600)
+    if r.returncode or not out.is_file():
+        raise Problem("The recording could not be saved.")
+    try:
+        p.unlink()
+    except OSError:
+        pass
+    return out
 
 
 def _image_size(p: Path) -> dict:
@@ -531,6 +547,42 @@ def _kf(v, d: float) -> dict:
     return out
 
 
+def _clean_clips(raw: list, m: dict) -> list:
+    """Every value of every clip checked (the project's clips, and a compound clip's own clips when it is edited)."""
+    clips = []
+    for c in raw[:400]:
+        it = m.get(str(c.get("media")))
+        if not it or it["kind"] == "audio":
+            continue
+        top = it["duration"] if it["kind"] == "video" else 3600
+        a = _num(c.get("in"), 0, top, 0)
+        b = _num(c.get("out"), a + 0.05, top if it["kind"] == "video" else 3600, top)
+        clips.append({"id": str(c.get("id") or secrets.token_hex(4))[:12], "media": c["media"], "in": round(a, 3),
+                      "out": round(b, 3), "speed": _num(c.get("speed"), 0.25, 4, 1), "volume": _num(c.get("volume"), 0, 2, 1),
+                      "fit": "contain" if c.get("fit") == "contain" else "cover", "look": _look(c.get("look")),
+                      "motion": c.get("motion") if c.get("motion") in MOTIONS else "none", "bgblur": bool(c.get("bgblur")),
+                      "trans": _trans(c.get("trans")), "fx": _num(c.get("fx"), 0, 1, 0.5), "fy": _num(c.get("fy"), 0, 1, 0.5),
+                      "denoise": bool(c.get("denoise")) and it["kind"] == "video" and bool(it.get("has_audio")),
+                      "tf": _tf(c.get("tf")), "kf": _kf(c.get("kf"), (b - a) / _num(c.get("speed"), 0.25, 4, 1)),
+                      "orig": str(c.get("orig")) if str(c.get("orig", "")) in m else "",
+                      "fadeIn": round(_num(c.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(c.get("fadeOut"), 0, 10, 0), 2),
+                      "ca": {k: v for k, v in (("in", (c.get("ca") or {}).get("in")), ("out", (c.get("ca") or {}).get("out")),
+                                                   ("loop", (c.get("ca") or {}).get("loop")))
+                             if v and v in {"in": MOTION["in"], "out": MOTION["out"], "loop": MOTION["loop"]}[k]} if isinstance(c.get("ca"), dict) else {},
+                      "mk": _mk(c.get("mk")),
+                      "sub": _sub(c.get("sub")),
+                      "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
+                      "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx"))})
+    for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
+        tr = clips[i]["trans"]
+        room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
+                   (clips[i]["out"] - clips[i]["in"]) / clips[i]["speed"]) - 0.05
+        tr["dur"] = round(max(0.1, min(tr["dur"], room)), 3)
+    if clips:
+        clips[0]["trans"] = {"kind": "none", "dur": 0.5}
+    return clips
+
+
 def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
     """Store an edited project after checking every value."""
     with _lock:
@@ -541,37 +593,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
         if body.get("aspect") in SIZES:
             pr["w"], pr["h"] = SIZES[body["aspect"]]
         pr["bg"] = body.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(body.get("bg", ""))) else pr.get("bg", "#000000")
-        clips = []
-        for c in (body.get("clips") or [])[:400]:
-            it = m.get(str(c.get("media")))
-            if not it or it["kind"] == "audio":
-                continue
-            top = it["duration"] if it["kind"] == "video" else 3600
-            a = _num(c.get("in"), 0, top, 0)
-            b = _num(c.get("out"), a + 0.05, top if it["kind"] == "video" else 3600, top)
-            clips.append({"id": str(c.get("id") or secrets.token_hex(4))[:12], "media": c["media"], "in": round(a, 3),
-                          "out": round(b, 3), "speed": _num(c.get("speed"), 0.25, 4, 1), "volume": _num(c.get("volume"), 0, 2, 1),
-                          "fit": "contain" if c.get("fit") == "contain" else "cover", "look": _look(c.get("look")),
-                          "motion": c.get("motion") if c.get("motion") in MOTIONS else "none", "bgblur": bool(c.get("bgblur")),
-                          "trans": _trans(c.get("trans")), "fx": _num(c.get("fx"), 0, 1, 0.5), "fy": _num(c.get("fy"), 0, 1, 0.5),
-                          "denoise": bool(c.get("denoise")) and it["kind"] == "video" and bool(it.get("has_audio")),
-                          "tf": _tf(c.get("tf")), "kf": _kf(c.get("kf"), (b - a) / _num(c.get("speed"), 0.25, 4, 1)),
-                          "orig": str(c.get("orig")) if str(c.get("orig", "")) in m else "",
-                          "fadeIn": round(_num(c.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(c.get("fadeOut"), 0, 10, 0), 2),
-                          "ca": {k: v for k, v in (("in", (c.get("ca") or {}).get("in")), ("out", (c.get("ca") or {}).get("out")),
-                                                       ("loop", (c.get("ca") or {}).get("loop")))
-                                 if v and v in {"in": MOTION["in"], "out": MOTION["out"], "loop": MOTION["loop"]}[k]} if isinstance(c.get("ca"), dict) else {},
-                          "mk": _mk(c.get("mk")),
-                          "sub": _sub(c.get("sub")),
-                          "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
-                          "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx"))})
-        for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
-            tr = clips[i]["trans"]
-            room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
-                       (clips[i]["out"] - clips[i]["in"]) / clips[i]["speed"]) - 0.05
-            tr["dur"] = round(max(0.1, min(tr["dur"], room)), 3)
-        if clips:
-            clips[0]["trans"] = {"kind": "none", "dur": 0.5}
+        clips = _clean_clips(list(body.get("clips") or []), m)
         texts = []
         for t in (body.get("texts") or [])[:500]:
             txt = str(t.get("text") or "").strip()[:300]
@@ -1280,18 +1302,28 @@ def _sub(v) -> list:
     return v if len(json.dumps(v)) < 400_000 else []
 
 
-def compound(pid: str, ids: list, uid: str, admin: bool) -> dict:
-    """Render clips that sit next to each other into one video (a compound clip), with their effects, masks, transitions and sound."""
+def compound(pid: str, ids: list, uid: str, admin: bool, inside: str = "") -> dict:
+    """Render clips that sit next to each other into one video (a compound clip), with their effects, masks, transitions and sound.
+    With `inside` (a compound clip's id), its own clips are rendered again after they were edited."""
     if not HF_BIN.exists():
         raise Problem("The HyperFrames renderer is not installed (tools\\hyperframes).")
     pr = get(pid, uid, admin)
-    want = [str(x) for x in ids][:60]
-    idx = [i for i, c in enumerate(pr["clips"]) if c["id"] in want]
-    if len(idx) < 2:
-        raise Problem("Choose at least two clips.")
-    if idx != list(range(idx[0], idx[0] + len(idx))):
-        raise Problem("The clips must sit next to each other.")
-    clips = json.loads(json.dumps([pr["clips"][i] for i in idx]))
+    if inside:
+        host = next((c for c in pr["clips"] if c["id"] == str(inside)), None)
+        if not host or not host.get("sub"):
+            raise Problem("That compound clip is not in the project any more.")
+        mine = {k: v for k, v in media().items() if admin or v.get("owner") == uid or k in _used(pr)}
+        clips = _clean_clips(host["sub"], mine)
+        if not clips:
+            raise Problem("The compound clip is empty. Add a clip inside it first.")
+    else:
+        want = [str(x) for x in ids][:60]
+        idx = [i for i, c in enumerate(pr["clips"]) if c["id"] in want]
+        if len(idx) < 2:
+            raise Problem("Choose at least two clips.")
+        if idx != list(range(idx[0], idx[0] + len(idx))):
+            raise Problem("The clips must sit next to each other.")
+        clips = json.loads(json.dumps([pr["clips"][i] for i in idx]))
     clips[0]["trans"] = _trans(None)
     sub = {**pr, "clips": clips, "texts": [], "audio": [], "overlays": [], "adjust": [], "tracks": None}
     tag = secrets.token_hex(4)
@@ -1311,7 +1343,7 @@ def compound(pid: str, ids: list, uid: str, admin: bool) -> dict:
     return {k: v for k, v in m.items() if k != "path"}
 
 
-def export(pid: str, uid: str, admin: bool, quality: str = "looks") -> dict:
+def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None) -> dict:
     if not HF_BIN.exists():
         raise Problem("The HyperFrames renderer is not installed (tools\\hyperframes).")
     with _lock:
@@ -1330,12 +1362,19 @@ def export(pid: str, uid: str, admin: bool, quality: str = "looks") -> dict:
             n += 1
             out = OUT_DIR / f"{base}-studio-v{n}.mp4"
         q = quality if quality in ("draft", "looks", "delivery") else "looks"
+        rng = []
+        if isinstance(part, (list, tuple)) and len(part) == 2:  # only a part of the film: a range, or the selected clip
+            a, b = _num(part[0], 0, 36000, 0), _num(part[1], 0, 36000, 0)
+            if b - a < 0.2:
+                raise Problem("The part to export is too short.")
+            rng = [round(a, 3), round(b, 3)]
         log = (folder / "render.log").open("w", encoding="utf-8", errors="ignore")
-        proc = subprocess.Popen([str(HF_BIN), "render", "--quality", q, "--gpu", "-o", str(out)], cwd=folder,
+        proc = subprocess.Popen([str(HF_BIN), "render", "--quality", q, "--gpu", "-o", str(out),
+                                 *(["--start", str(rng[0]), "--end", str(rng[1])] if rng else [])], cwd=folder,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                 errors="ignore", env=_hf_env(), creationflags=NO_WINDOW)
         _renders[pid] = proc
-        pr["export"] = {"status": "running", "pct": 0, "step": "Starting", "output": str(out), "started": time.time()}
+        pr["export"] = {"status": "running", "pct": 0, "step": "Starting", "output": str(out), "started": time.time(), **({"range": rng} if rng else {})}
         _write(_pp(pid), pr)
     threading.Thread(target=_watch, args=(pid, proc, log, out), daemon=True).start()
     _emit(pr, project=pid, export=pr["export"])
@@ -1367,7 +1406,10 @@ def _watch(pid: str, proc: subprocess.Popen, log, out: Path) -> None:
     if code == 0 and out.exists() and out.stat().st_size > 0:
         cover = ""
         try:
-            at = (_read(_pp(pid)) or {}).get("cover")
+            cur = _read(_pp(pid)) or {}
+            at, rng = cur.get("cover"), (cur.get("export") or {}).get("range")
+            if at is not None and rng:  # a part was exported: the cover frame counts from its start, and must be inside it
+                at = at - rng[0] if rng[0] <= at < rng[1] else None
             if at is not None:  # the chosen cover frame, saved as a picture beside the video
                 jpg = out.with_name(out.stem + "-cover.jpg")
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(at), "-i", str(out), "-frames:v", "1", "-q:v", "2", str(jpg)],

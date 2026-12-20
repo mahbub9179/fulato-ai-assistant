@@ -18,7 +18,7 @@ assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
    characters grow to 40+.
 5. ~~**Captions.**~~ Done 2026-12-20. Bilingual captions (second line translated on this PC), lyrics mode for songs, 15+ more
    caption templates, caption search and replace.
-6. **Timeline tools.** Export only the selected clips or a range, save clip settings as a preset, record
+6. ~~**Timeline tools.**~~ Done 2026-12-20. Export only the selected clips or a range, save clip settings as a preset, record
    camera or screen into Media, edit inside a compound clip (open it, change, re-render).
 7. **Remaining AI tools.** Colour match between clips, remove flicker, motion blur, face retouch (smooth skin,
    brighten face) on this PC.
