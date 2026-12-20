@@ -22,5 +22,5 @@ assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
    camera or screen into Media, edit inside a compound clip (open it, change, re-render).
 7. ~~**Remaining AI tools.**~~ Done 2026-12-20. Colour match between clips, remove flicker, motion blur, face retouch (smooth skin,
    brighten face) on this PC.
-8. **Final check.** Go through `docs/capcut-gap-list.md` again with CapCut open, test every panel and an
+8. ~~**Final check.**~~ Done 2026-12-20. Go through `docs/capcut-gap-list.md` again with CapCut open, test every panel and an
    export, update the list.

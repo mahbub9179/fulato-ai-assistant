@@ -642,6 +642,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   const stageBox = useRef<HTMLElement>(null)
   const acts = useRef<{ trim?: (s: 'l' | 'r') => void }>({})
   const [ltab, setLtab] = useState<LTab>(startTab)
+  useEffect(() => { const f = () => setLtab('cutout'); window.addEventListener('nle-ai-open', f); return () => window.removeEventListener('nle-ai-open', f) }, [])
   const [peek, setPeek] = useState<Peek>(null)
   const [itab, setItab] = useState<ITab>('video')
   pRef.current = p
@@ -2245,10 +2246,14 @@ const AI_TOOLS: [string, string, string, React.ReactNode, string][] = [
   ['mblur', 'Motion blur', 'Smooth blur on movement', <Wind size={20} key="k" />, 'video'],
   ['retouch', 'Face retouch', 'Smooth skin, brighter face', <ScanFace size={20} key="l" />, 'video'],
 ]
+/** A tool asked for from elsewhere (the clip's Enhance tab): the AI Tools panel opens it. */
+let aiWant = ''
+const openAiTool = (k: string) => { aiWant = k; window.dispatchEvent(new CustomEvent('nle-ai-open', { detail: k })) }
 /** AI tools as a tile grid by category; a tile opens that tool. */
 function AiPane(props: LeftProps) {
   const [cat, setCat] = useState('all')
-  const [open, setOpen] = useState('')
+  const [open, setOpen] = useState(() => { const k = aiWant; aiWant = ''; return k })
+  useEffect(() => { const f = (e: Event) => { aiWant = ''; setCat('all'); setOpen((e as CustomEvent).detail) }; window.addEventListener('nle-ai-open', f); return () => window.removeEventListener('nle-ai-open', f) }, [])
   const [fav, star] = useFav('ai')
   const shown = AI_TOOLS.filter(([k, , , , c]) => cat === 'all' || (cat === 'fav' ? fav.includes(k) : c === cat))
   const tool = AI_TOOLS.find(([k]) => k === open)
@@ -2303,8 +2308,8 @@ function FixTools({ only, p, media, sel, at, busy, onFix, onMatch }: {
         <select className="field !h-8 !text-xs w-full mt-1" value={refC?.id || ''} onChange={(e) => setRef(e.target.value)} aria-label="Reference clip">
           {pics.map((y) => <option key={y.id} value={y.id}>{name(y)}</option>)}</select></label>
       <div className="grid grid-cols-2 gap-1.5">
-        <button className="hud-btn justify-center !h-8" disabled={!!busy || !c || !refC || c.id === refC.id} onClick={() => refC && onMatch(refC.id, false)}>Match this clip</button>
-        <button className="hud-btn justify-center !h-8" disabled={!!busy || !refC} onClick={() => refC && onMatch(refC.id, true)}>Match every clip</button>
+        <button className="hud-btn justify-center !h-8" disabled={!!busy || !c || !refC || c.id === refC.id} onClick={() => refC && onMatch(refC.id, false)}>This clip</button>
+        <button className="hud-btn justify-center !h-8" disabled={!!busy || !refC} onClick={() => refC && onMatch(refC.id, true)}>Every clip</button>
       </div></>)
   if (only === 'flicker') return card(<Zap size={15} className={ic} />, 'Remove flicker', 'Evens out the light from frame to frame: flickering lamps and screens, and time-lapses that pulse. Makes a new copy; the original is kept.',
     <button className="hud-btn justify-center !h-8" disabled={!!busy || !c} onClick={() => onFix('deflicker')}>Remove flicker</button>)
@@ -3456,6 +3461,11 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
         note={cm?.kind === 'video' || c.orig ? 'Smooths shaky footage. Makes a steady copy on this PC; your file is not changed.' : 'For video clips only.'} />
       {c.fit === 'contain' && <Switch on={!!c.bgblur} set={(v) => upd('clips', c.id, { bgblur: v }, true)} label="Blurred background" note="Fills the empty space with a blurred copy." />}
       {cm?.has_audio && <Switch on={!!c.denoise} set={(v) => upd('clips', c.id, { denoise: v }, true)} label="Clean voice" note="Removes background noise from the sound." />}
+      {cm?.kind !== 'audio' && <div className="pt-1">
+        <div className="text-[11px] text-[var(--nle-t3)] mb-1.5">More fixes (open in AI Tools)</div>
+        <div className="grid grid-cols-2 gap-1.5">{([['match', 'Colour match'], ['flicker', 'Remove flicker'], ['mblur', 'Motion blur'], ['retouch', 'Face retouch']] as const).map(([k, l]) => (
+          <button key={k} className="hud-btn justify-center !h-8 !text-xs" onClick={() => openAiTool(k)}>{l}</button>))}</div>
+      </div>}
     </>)
     const subs: [VSub, string][] = [['basic', 'Basic'], ['cutout', 'Cutout'], ['mask', 'Mask'], ['enhance', 'Enhance']]
     body = cur === 'audio' ? <>{head}
