@@ -5,7 +5,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace, History as HistoryIcon,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace, History as HistoryIcon, Keyboard,
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
@@ -953,6 +953,11 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   const [tool, setTool] = useState<ToolKind>('select')
   const [loop, setLoop] = useState(false)
   const loopRef = useRef(false); loopRef.current = loop
+  /** J/K/L shuttle: playback speed and direction (1 = normal play; other speeds show frames without sound) */
+  const [shuttle, setShuttle] = useState(1)
+  const shuttleRef = useRef(1); shuttleRef.current = shuttle
+  const [keysOpen, setKeysOpen] = useState(false)
+  const [keyMap, setKeyMap] = useState<KeyMap>(loadKeys)
   const [grid, setGrid] = useState(false)
   const [compare, setCompare] = useState(false)
   const [tlH, setTlH] = useState(() => Math.max(200, Math.min(640, +(localStorage.getItem('fulato.tlH') || 300))))
@@ -1427,45 +1432,32 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     } catch (e) { err(e) }
   }
 
-  // keyboard shortcuts
+  // keyboard shortcuts: every action has a key the user can change (KEY_ACTIONS, saved on this PC)
+  const keyRun: Record<string, () => void> = {
+    play: () => { startMeter(); setShuttle(1); setPlaying((v) => !v) }, back: () => shuttleGo(-1), stop: () => { setPlaying(false); setShuttle(1) }, fwd: () => shuttleGo(1),
+    frameL: () => seek(tRef.current - 1 / FPS), frameR: () => seek(tRef.current + 1 / FPS), secL: () => seek(tRef.current - 1), secR: () => seek(tRef.current + 1),
+    home: () => seek(0), end: () => seek(pRef.current ? total(pRef.current) : 0),
+    split, select: () => setTool('select'), razor: () => setTool('razor'), hand: () => setTool('hand'), zoom: () => setTool('zoom'),
+    roll: () => setTool('roll'), slip: () => setTool('slip'), slide: () => setTool('slide'), trimL: () => acts.current.trim?.('l'), trimR: () => acts.current.trim?.('r'),
+    text: () => addText(), mark: () => addMark(), markN: () => jumpMark(1), markP: () => jumpMark(-1),
+    del: () => remove(), copy: () => copySel(), cut: () => cutSel(), paste: () => paste(), dup: () => duplicate(),
+    attrC: () => { const c = sel?.kind === 'clip' ? p?.clips.find((y) => y.id === sel.id) : undefined; if (c) copyAttrs(c) },
+    attrV: () => { const c = sel?.kind === 'clip' ? p?.clips.find((y) => y.id === sel.id) : undefined; if (c) pasteAttrs(c) },
+    compare: () => setCompare((x) => !x), desel: () => setSel(null), keys: () => setKeysOpen(true),
+  }
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement)?.closest('input,textarea,select')
+      if (keysOpen) return  // the shortcut list is open (it may be waiting for a new key)
+      const typing = (e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"]')
       const mod = e.ctrlKey || e.metaKey
       if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return }
       if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return }
       if (typing) return
-      if (mod && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); copySel(); return }
-      if (mod && !e.altKey && e.key.toLowerCase() === 'x') { e.preventDefault(); cutSel(); return }
-      if (mod && !e.altKey && e.key.toLowerCase() === 'v') { e.preventDefault(); paste(); return }
-      if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicate(); return }
-      if (mod && e.altKey && sel?.kind === 'clip') {
-        const c = p?.clips.find((y) => y.id === sel.id)
-        if (c && e.key.toLowerCase() === 'c') { e.preventDefault(); copyAttrs(c); return }
-        if (c && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteAttrs(c); return }
-      }
-      if (e.key === ' ') { e.preventDefault(); startMeter(); setPlaying((v) => !v) }
-      else if (e.key.toLowerCase() === 's') split()
-      else if (e.key.toLowerCase() === 'v') setTool('select')
-      else if (e.key.toLowerCase() === 'c') setTool('razor')
-      else if (e.key.toLowerCase() === 'h') setTool('hand')
-      else if (e.key.toLowerCase() === 'z') setTool('zoom')
-      else if (e.key.toLowerCase() === 'm' && e.shiftKey) jumpMark(mod ? -1 : 1)
-      else if (e.key.toLowerCase() === 'm') addMark()
-      else if (!mod && /^[1-9]$/.test(e.key) && mcAt()) { e.preventDefault(); switchAngle(+e.key - 1) }
-      else if (e.key.toLowerCase() === 'n') setTool('roll')
-      else if (e.key.toLowerCase() === 'y') setTool('slip')
-      else if (e.key.toLowerCase() === 'u') setTool('slide')
-      else if (e.key.toLowerCase() === 't') addText()
-      else if (e.key.toLowerCase() === 'q') acts.current.trim?.('l')
-      else if (e.key.toLowerCase() === 'w') acts.current.trim?.('r')
-      else if (e.key === 'Home') seek(0)
-      else if (e.key === 'End') seek(pRef.current ? total(pRef.current) : 0)
-      else if (e.key === 'Delete' || e.key === 'Backspace') remove()
-      else if (e.key === 'ArrowLeft') seek(tRef.current - (e.shiftKey ? 1 : 1 / FPS))
-      else if (e.key === 'ArrowRight') seek(tRef.current + (e.shiftKey ? 1 : 1 / FPS))
-      else if (e.key === '\\') setCompare((x) => !x)
-      else if (e.key === 'Escape') setSel(null)
+      if (!mod && !e.altKey && /^[1-9]$/.test(e.key) && mcAt()) { e.preventDefault(); switchAngle(+e.key - 1); return }
+      const combo = comboOf(e)
+      const id = KEY_ACTIONS.find(([a]) => (keyMap[a] || []).includes(combo))?.[0]
+      if (!id || !keyRun[id]) return
+      e.preventDefault(); keyRun[id]()
     }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
@@ -1476,10 +1468,11 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     if (!playing || !p) return
     let raf = 0, last = performance.now()
     const end = total(p)
-    if (tRef.current >= end - 0.05) tRef.current = 0
+    if (tRef.current >= end - 0.05 && shuttleRef.current > 0) tRef.current = 0
     const tick = (now: number) => {
-      tRef.current += (now - last) / 1000; last = now
+      tRef.current += (now - last) / 1000 * shuttleRef.current; last = now
       if (tRef.current >= end) { if (loopRef.current && end > 0) tRef.current = 0; else { tRef.current = end; setPlaying(false) } }
+      if (tRef.current <= 0 && shuttleRef.current < 0) { tRef.current = 0; setPlaying(false) }
       setT(tRef.current)
       raf = requestAnimationFrame(tick)
     }
@@ -1516,7 +1509,14 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   }
 
   const aspect = aspectOf(p)
-  const playToggle = () => { startMeter(); setPlaying((v) => !v) }
+  const playToggle = () => { startMeter(); setShuttle(1); setPlaying((v) => !v) }
+  /** J (dir -1) and L (dir 1): start playing that way, or go faster (1x, 2x, 4x, 8x); K stops. */
+  const shuttleGo = (dir: 1 | -1) => {
+    startMeter()
+    const cur = playing ? shuttleRef.current : 0
+    const next = Math.sign(cur) === dir ? Math.min(8, Math.abs(cur) * 2) * dir : dir
+    setShuttle(next); setPlaying(true)
+  }
   const pickMode = (m: Mode) => { setMode(m); setLtab(MODES.find(([k]) => k === m)![2]); if (m === 'color') setItab('color'); if (m === 'audio') setItab('audio') }
   /** The selected clip, or the one under the playhead. */
   const pickClip = () => {
@@ -1769,6 +1769,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         <div className="hidden md:flex items-center rounded-lg border border-[var(--nle-line)] bg-[var(--nle-panel)] p-0.5">
           <button className="nle-icon" title="Undo (Ctrl+Z)" onClick={undo} disabled={!past.current.length}><Undo2 size={15} /></button>
           <button className="nle-icon" title="Redo (Ctrl+Y)" onClick={redo} disabled={!future.current.length}><Redo2 size={15} /></button>
+          <button className="nle-icon" title="Keyboard shortcuts (?)" onClick={() => setKeysOpen(true)}><Keyboard size={15} /></button>
           <HistoryMenu pid={pid} onRestore={(q) => { commit(q, p); toast('Went back to that version. Ctrl+Z brings your edit back.') }} />
         </div>
         {!mob && <button className="hud-btn hidden lg:inline-flex" title="Open the exact HyperFrames preview" onClick={hfPreview}><ExternalLink size={14} />Preview</button>}
@@ -1782,6 +1783,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
             lufs={p.master?.lufs} setLufs={(v) => commit({ ...p, master: v ? { lufs: v } : {} })} short={Math.min(p.w, p.h)} aspect={p.w * 16 === p.h * 9 ? '9:16' : p.w * 9 === p.h * 16 ? '16:9' : p.w === p.h ? '1:1' : p.w * 5 === p.h * 4 ? '4:5' : ''} />}
         </div>
       </header>
+      {keysOpen && <KeysPanel map={keyMap} set={(m) => { setKeyMap(m); saveKeys(m) }} close={() => setKeysOpen(false)} />}
       <AnimatePresence>{(exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
         <motion.div key="exp" initial={{ opacity: 0, y: -12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12 }}
           className="fixed right-3 sm:right-5 top-16 z-[80] w-[min(380px,calc(100vw-24px))] shadow-2xl shadow-black/60">
@@ -1835,7 +1837,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
             <span className="nle-tbw tc text-[12px] text-[var(--nle-t2)] pl-1 whitespace-nowrap">{tc(t)} <span className="text-[var(--nle-t3)]">/ {tc(dur)}</span></span>
           </div>
           <div className="flex-1 min-h-0 flex">
-            <Stage p={p} media={media} t={t} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} grid={grid} pz={pz} flags={vflags} safe={safe} compare={compare} peek={peek}
+            <Stage p={p} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={setP} commit={commit} grid={grid} pz={pz} flags={vflags} safe={safe} compare={compare} peek={peek}
               scan={ai?.status === 'running' ? ai.step || 'Working…' : ''} />
             {scopes && !mob && <Scopes box={stageBox} t={t} playing={playing} />}
             {!mob && <VuMeter on={playing} />}
@@ -1969,6 +1971,98 @@ function ExportSettings({ o, set, short }: { o: ExpOpts; set: (o: ExpOpts) => vo
     <div className="text-[11px] text-slate-500 leading-snug">{o.fmt === 'hevc' ? 'HEVC (H.265): about half the size at the same quality; plays on phones and new PCs.'
       : o.fmt === 'webm' ? 'WebM (VP9) for the web.' : o.fmt === 'gif' ? 'A looping GIF, 640 px wide, 15 frames a second, no sound.'
         : o.fmt === 'audio' ? 'Only the mixed sound, as an .m4a file.' : 'MP4 (H.264): plays everywhere.'}</div>
+  </div>
+}
+// ── keyboard shortcuts: a list of every action and its keys; any key can be changed (saved on this PC) ──
+type KeyMap = Record<string, string[]>
+const KEY_ACTIONS: [string, string, string, string[]][] = [
+  ['play', 'Play / pause', 'Playback', ['space']], ['back', 'Play backward (again: faster)', 'Playback', ['j']], ['stop', 'Stop', 'Playback', ['k']],
+  ['fwd', 'Play forward (again: faster)', 'Playback', ['l']], ['frameL', 'One frame back', 'Playback', ['arrowleft']], ['frameR', 'One frame forward', 'Playback', ['arrowright']],
+  ['secL', 'One second back', 'Playback', ['shift+arrowleft']], ['secR', 'One second forward', 'Playback', ['shift+arrowright']],
+  ['home', 'Go to the start', 'Playback', ['home']], ['end', 'Go to the end', 'Playback', ['end']],
+  ['split', 'Split at the playhead', 'Edit', ['s']], ['del', 'Delete', 'Edit', ['delete', 'backspace']], ['dup', 'Duplicate', 'Edit', ['ctrl+d']],
+  ['copy', 'Copy', 'Edit', ['ctrl+c']], ['cut', 'Cut', 'Edit', ['ctrl+x']], ['paste', 'Paste', 'Edit', ['ctrl+v']],
+  ['attrC', 'Copy clip look (effects, colour, motion)', 'Edit', ['ctrl+alt+c']], ['attrV', 'Paste clip look', 'Edit', ['ctrl+alt+v']],
+  ['trimL', 'Trim the start to the playhead', 'Edit', ['q']], ['trimR', 'Trim the end to the playhead', 'Edit', ['w']], ['text', 'Add text', 'Edit', ['t']],
+  ['select', 'Select tool', 'Tools', ['v']], ['razor', 'Blade tool', 'Tools', ['c']], ['hand', 'Hand tool', 'Tools', ['h']], ['zoom', 'Zoom tool', 'Tools', ['z']],
+  ['roll', 'Roll edit tool', 'Tools', ['n']], ['slip', 'Slip tool', 'Tools', ['y']], ['slide', 'Slide tool', 'Tools', ['u']],
+  ['mark', 'Add a marker', 'Markers and view', ['m']], ['markN', 'Next marker', 'Markers and view', ['shift+m']], ['markP', 'Previous marker', 'Markers and view', ['ctrl+shift+m']],
+  ['compare', 'Before / after', 'Markers and view', ['\\']], ['desel', 'Clear the selection', 'Markers and view', ['escape']], ['keys', 'Show this list', 'Markers and view', ['?']],
+]
+const KEY_DEFAULTS: KeyMap = Object.fromEntries(KEY_ACTIONS.map(([id, , , k]) => [id, k]))
+function loadKeys(): KeyMap {
+  try { return { ...KEY_DEFAULTS, ...JSON.parse(localStorage.getItem('nle.keys') || '{}') } } catch { return { ...KEY_DEFAULTS } }
+}
+function saveKeys(m: KeyMap) {  // only the changed ones are kept, so new defaults still arrive
+  const diff = Object.fromEntries(Object.entries(m).filter(([id, k]) => JSON.stringify(k) !== JSON.stringify(KEY_DEFAULTS[id])))
+  localStorage.setItem('nle.keys', JSON.stringify(diff))
+}
+/** "ctrl+shift+m", "space", "?": the same text for the same key press on any keyboard layout. */
+function comboOf(e: KeyboardEvent | React.KeyboardEvent) {
+  let k = e.key === ' ' ? 'space' : e.key.toLowerCase()
+  if (k === 'spacebar') k = 'space'
+  const letter = /^[a-z0-9]$/.test(k) || k.length > 1  // a symbol already shows its shift (? is shift+/)
+  return [(e.ctrlKey || e.metaKey) && 'ctrl', e.altKey && 'alt', e.shiftKey && letter && 'shift', k].filter(Boolean).join('+')
+}
+const KEY_NAMES: Record<string, string> = { arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓', space: 'Space', escape: 'Esc', delete: 'Del', backspace: 'Backspace', home: 'Home', end: 'End' }
+const keyLabel = (c: string) => c.split('+').map((x) => KEY_NAMES[x] || (x.length === 1 ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1))).join(' + ')
+function KeysPanel({ map, set, close }: { map: KeyMap; set: (m: KeyMap) => void; close: () => void }) {
+  const [q, setQ] = useState('')
+  const [wait, setWait] = useState('')  // the action waiting for its new key
+  const [note, setNote] = useState('')
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (!wait) { if (e.key === 'Escape') close(); return }
+      if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return
+      e.preventDefault(); e.stopPropagation()
+      if (e.key === 'Escape') { setWait(''); return }
+      const combo = comboOf(e)
+      if (['ctrl+z', 'ctrl+y', 'ctrl+shift+z'].includes(combo)) { setNote('Undo and redo keep Ctrl+Z and Ctrl+Y.'); setWait(''); return }
+      const next: KeyMap = {}
+      let took = ''
+      for (const [id] of KEY_ACTIONS) {
+        const had = map[id] || []
+        if (id !== wait && had.includes(combo)) took = KEY_ACTIONS.find(([a]) => a === id)![1]
+        next[id] = id === wait ? [combo] : had.filter((x) => x !== combo)
+      }
+      set(next); setWait('')
+      setNote(took ? `${keyLabel(combo)} was taken from "${took}", which now has ${next[KEY_ACTIONS.find(([, l]) => l === took)![0]].length ? 'its other key' : 'no key'}.` : '')
+    }
+    addEventListener('keydown', k, true)
+    return () => removeEventListener('keydown', k, true)
+  })
+  const groups = [...new Set(KEY_ACTIONS.map((a) => a[2]))]
+  const hit = (a: (typeof KEY_ACTIONS)[number]) => !q || (a[1] + ' ' + (map[a[0]] || []).join(' ')).toLowerCase().includes(q.toLowerCase())
+  const changed = KEY_ACTIONS.some(([id]) => JSON.stringify(map[id]) !== JSON.stringify(KEY_DEFAULTS[id]))
+  return <div className="fixed inset-0 z-[90] grid place-items-center bg-black/60 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) close() }}>
+    <div className="w-[min(620px,100%)] max-h-[85vh] flex flex-col rounded-2xl bg-[color:#171a23] ring-1 ring-[#262a38] shadow-2xl">
+      <div className="flex items-center gap-3 px-4 pt-4 pb-3 border-b border-white/10">
+        <Keyboard size={18} className="text-[var(--nle-acc-hi)]" />
+        <div className="flex-1"><div className="text-white font-medium">Keyboard shortcuts</div>
+          <div className="text-[11px] text-slate-400">Click a key to change it. Undo is Ctrl+Z, redo Ctrl+Y; 1 to 9 switch multicam angles.</div></div>
+        <button className="p-1 text-slate-400 hover:text-white" title="Close (Esc)" onClick={close}><X size={16} /></button>
+      </div>
+      <div className="px-4 py-2 flex items-center gap-2">
+        <label className="nle-search flex-1 min-w-0"><Search size={13} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an action or a key" aria-label="Find a shortcut" /></label>
+        <button className="hud-btn !h-8 !text-[12px]" disabled={!changed} onClick={() => { set({ ...KEY_DEFAULTS }); setNote('All keys are back to the defaults.') }}>Reset all</button>
+      </div>
+      {note && <div className="mx-4 mb-1 text-[11.5px] text-amber-300/90">{note}</div>}
+      <div className="overflow-y-auto scroll-thin px-4 pb-4">{groups.map((g) => {
+        const rows = KEY_ACTIONS.filter((a) => a[2] === g && hit(a))
+        return rows.length ? <div key={g} className="mt-2">
+          <div className="text-[10.5px] uppercase tracking-wider text-slate-500 mb-1">{g}</div>
+          {rows.map(([id, label]) => (
+            <div key={id} className="flex items-center gap-2 py-1.5 border-b border-white/5">
+              <span className="flex-1 text-[12.5px] text-slate-200">{label}</span>
+              <button className={`min-w-[88px] h-7 px-2 rounded-md text-[11.5px] font-mono ring-1 ${wait === id ? 'ring-[var(--nle-acc-hi)] text-[var(--nle-acc-hi)] animate-pulse' : 'ring-white/10 text-slate-200 hover:ring-white/30'}`}
+                title="Click, then press the new key (Esc to keep it)" onClick={() => { setWait(wait === id ? '' : id); setNote('') }}>
+                {wait === id ? 'Press a key…' : (map[id] || []).length ? (map[id] || []).map(keyLabel).join('  or  ') : 'None'}</button>
+              {JSON.stringify(map[id]) !== JSON.stringify(KEY_DEFAULTS[id]) && <button className="text-[11px] text-slate-500 hover:text-white" title="Back to the default key"
+                onClick={() => set({ ...map, [id]: KEY_DEFAULTS[id].filter((x) => !KEY_ACTIONS.some(([o]) => o !== id && (map[o] || []).includes(x))) })}>Default</button>}
+            </div>))}
+        </div> : null
+      })}</div>
+    </div>
   </div>
 }
 // ── version history: earlier versions kept from the autosaves (studio.history) ──
