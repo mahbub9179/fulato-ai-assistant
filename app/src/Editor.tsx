@@ -7,7 +7,7 @@ import {
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
   FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace, History as HistoryIcon, Keyboard,
 } from 'lucide-react'
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
 import MOTION_DATA from '../../assistant/motion.json'
 import TEXTFX_DATA from '../../assistant/textfx.json'
@@ -1913,7 +1913,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           <input aria-label="Timeline zoom" type="range" min={Math.log(6)} max={Math.log(300)} step={0.01} value={Math.log(zoom)} onChange={(e) => setZoom(Math.exp(+e.target.value))} className="w-28 shrink-0" />
           <button className="nle-icon" title="Zoom in" onClick={() => zoomBy(1.4)}><Plus size={15} /></button>
         </div>
-        <Timeline marks={beatMarks(p, beats)} p={p} media={media} t={t} zoom={zoom} sel={sel} setSel={setSel} seek={(v) => { setPlaying(false); seek(v) }} setP={setP} commit={commit}
+        <Timeline marks={beatMarks(p, beats)} p={p} media={media} t={t} playing={playing} zoom={zoom} sel={sel} setSel={setSel} seek={(v) => { setPlaying(false); seek(v) }} setP={setP} commit={commit}
           tool={tool} flags={flags} setFlags={setFlags} snap={snap} onRazor={razor} zoomBy={zoomBy} onDrop={dropMedia} height={mob ? 200 : tlH} onMenu={(x, y) => setMenu({ x, y })} onMark={openMarks} />
         {menu && sel && <CtxMenu x={menu.x} y={menu.y} close={() => setMenu(null)} items={menuItems()} />}
         {markList && <MarkerList at={markList} p={p} t={t} commit={commit} seek={(v) => { setPlaying(false); seek(v) }} close={() => setMarkList(null)} onAdd={addMark} />}
@@ -3841,7 +3841,8 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
         {flash > 0 && <div className="absolute inset-0 bg-white pointer-events-none" style={{ opacity: flash, zIndex: 5 }} />}
         {(p.adjust || []).filter((x) => t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'O', rowOf(x)).hide).map((x) => (
           <div key={x.id} aria-hidden className="absolute inset-0 pointer-events-none" style={{ zIndex: 5, backdropFilter: adjCss(x, sc), WebkitBackdropFilter: adjCss(x, sc) }} />))}
-        {(p.overlays || []).filter((o) => !rowFlags(flags, 'O', rowOf(o)).hide).map((o) => (
+        {/* only overlays near the playhead are mounted (3 s ahead so a video is loaded before it shows): 100+ layers stay light */}
+        {(p.overlays || []).filter((o) => !rowFlags(flags, 'O', rowOf(o)).hide && t >= o.start - 3 && t < o.start + o.dur + 1).map((o) => (
           <OverlayLayer key={o.id} muted={rowFlags(flags, 'O', rowOf(o)).mute} o={o} m={media[o.media]} t={t} playing={playing} sc={sc} W={size.w} H={size.h} selected={sel?.id === o.id}
             onDown={(e) => drag(e, 'overlay', o.id, ...posAt(o, t))} />
         ))}
@@ -4765,13 +4766,25 @@ function MarkerList({ at, p, t, commit, seek, close, onAdd }: {
     </div>
   )
 }
-function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = [], tool, flags, setFlags, snap, onRazor, zoomBy, onDrop, height = 262, onMenu, onMark }: {
-  height?: number; marks?: number[]; p: Project; media: Record<string, Media>; t: number; zoom: number; sel: Sel; setSel: (s: Sel) => void
+/** The red playhead line: the only part of the timeline that moves on every frame while playing. */
+type Live = { t: number; subs: Set<() => void> }
+function Playhead({ live, zoom }: { live: Live; zoom: number }) {
+  const t = useSyncExternalStore((f) => { live.subs.add(f); return () => { live.subs.delete(f) } }, () => live.t)
+  return <div className="absolute top-0 bottom-0 w-px bg-rose-500 pointer-events-none z-[600]" style={{ left: 8 + t * zoom }}>
+    <span className="absolute top-0.5 left-0 -translate-x-1/2 px-1.5 h-[18px] leading-[18px] rounded bg-rose-500 text-white text-[10px] tc whitespace-nowrap">{tc(t)}</span>
+  </div>
+}
+function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = [], tool, flags, setFlags, snap, onRazor, zoomBy, onDrop, height = 262, onMenu, onMark, playing = false }: {
+  playing?: boolean; height?: number; marks?: number[]; p: Project; media: Record<string, Media>; t: number; zoom: number; sel: Sel; setSel: (s: Sel) => void
   seek: (t: number) => void; setP: (p: Project) => void; commit: (p: Project, before?: Project) => void
   tool: ToolKind; flags: Flags; setFlags: (f: Flags) => void; snap: boolean; onRazor: (s: Sel, at: number) => void; zoomBy: (k: number) => void
   onDrop: (mid: string, lane: Lane, at: number) => void; onMenu?: (x: number, y: number) => void; onMark?: (id: string) => void
 }) {
   const scroller = useRef<HTMLDivElement>(null)
+  // while playing only the playhead moves: the tracks are drawn again when something else changes or playback stops
+  const live = useRef<Live>({ t, subs: new Set() }).current
+  live.t = t
+  useEffect(() => { live.subs.forEach((f) => f()) })
   const dur = total(p)
   const width = Math.max((dur + 5) * zoom, 600)
   const st = starts(p)
@@ -4879,7 +4892,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
     addEventListener('pointermove', mv); addEventListener('pointerup', up)
   }
 
-  return (
+  const view = useMemo(() => (
     <div className="flex items-start overflow-y-auto scroll-thin" style={{ height }}>
       {/* track headers */}
       <div className="w-[132px] shrink-0 border-r border-[var(--nle-line)] bg-[var(--nle-panel)] self-stretch min-h-max">
@@ -5061,11 +5074,10 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
           {/* markers: a line down every track */}
           {(p.marks || []).map((m) => <span key={m.id} className="absolute top-7 bottom-0 w-px pointer-events-none z-10 opacity-60" style={{ left: 8 + m.t * zoom, background: m.color }} />)}
           {/* playhead */}
-          <div className="absolute top-0 bottom-0 w-px bg-rose-500 pointer-events-none z-[600]" style={{ left: 8 + t * zoom }}>
-            <span className="absolute top-0.5 left-0 -translate-x-1/2 px-1.5 h-[18px] leading-[18px] rounded bg-rose-500 text-white text-[10px] tc whitespace-nowrap">{tc(t)}</span>
-          </div>
+          <Playhead live={live} zoom={zoom} />
         </div>
       </div>
     </div>
-  )
+  ), [p, media, zoom, sel, flags, snap, tool, height, marks.join(','), naming, playing ? -1 : t])  // eslint-disable-line react-hooks/exhaustive-deps
+  return view
 }

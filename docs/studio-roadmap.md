@@ -46,6 +46,6 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 29. [x] Storage use per project and clear cache.
 
 ## G. Testing
-30. [ ] Test on a real phone; keep the editor fast with 100+ layers.
+30. [ ] Test on a real phone (still to do: needs the owner and a phone); keep the editor fast with 100+ layers (done 2026-12-20).
 
 The owner's Bengali copy of this list: data/FULATO-Studio-Remaining-Work.pdf (not in git).
