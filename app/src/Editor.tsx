@@ -1188,12 +1188,12 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     if (!m || m.kind === 'audio' || (m.kind === 'image' && fam !== 'retouch')) return toast(fam === 'retouch' ? 'Pick a video or picture clip.' : 'Pick a video clip.', false)
     if (isCut(m)) return toast('Turn off Remove background first, then try again.', false)
     // the same fix again (another strength) starts from the original instead of stacking on the last result
-    const same = { deflicker: /\sdeflickered\.mp4$/i, mblur: /\smotion blur \d\.mp4$/i, retouch: /\sretouch \d+-\d+\.(mp4|png)$/i }[fam]
+    const same = { deflicker: /\sdeflickered\.mp4$/i, mblur: /\smotion blur \d\.mp4$/i, retouch: /\sretouch \d+-\d+(-[fsc]-\d+-\d+)?\.(mp4|png)$/i }[fam]
     const base = same?.test(m.name) && c.orig ? c.orig : c.media
     const got = await derive(base, op, 0, fam === 'deflicker' ? 'Removing the flicker…' : fam === 'mblur' ? 'Adding motion blur…' : 'Retouching… about as long as the clip'); if (!got) return
     const cur = pRef.current!
     commit({ ...cur, clips: cur.clips.map((y) => (y.id === c.id ? { ...y, media: got[0], orig: c.orig || c.media } : y)) })
-    toast(fam === 'deflicker' ? 'Flicker removed' : fam === 'mblur' ? 'Motion blur added' : 'Face retouched')
+    toast(fam === 'deflicker' ? 'Flicker removed' : fam === 'mblur' ? 'Motion blur added' : 'Retouched')
   }
   /** Colour match: the selected clip (or every clip) gets a grade that makes it look like the reference clip. */
   const matchColor = async (refId: string, all: boolean) => {
@@ -2466,7 +2466,7 @@ const AI_TOOLS: [string, string, string, React.ReactNode, string][] = [
   ['match', 'Colour match', 'Same colours as another clip', <Palette size={20} key="i" />, 'video'],
   ['flicker', 'Remove flicker', 'Steady light, no flashing', <Zap size={20} key="j" />, 'video'],
   ['mblur', 'Motion blur', 'Smooth blur on movement', <Wind size={20} key="k" />, 'video'],
-  ['retouch', 'Face retouch', 'Smooth skin, brighter face', <ScanFace size={20} key="l" />, 'video'],
+  ['retouch', 'Face & body', 'Smooth skin, slim face or body', <ScanFace size={20} key="l" />, 'video'],
 ]
 /** A tool asked for from elsewhere (the clip's Enhance tab): the AI Tools panel opens it. */
 let aiWant = ''
@@ -2512,6 +2512,9 @@ function FixTools({ only, p, media, sel, at, busy, onFix, onMatch }: {
   const [blur, setBlur] = useState<'3' | '5' | '7'>('5')
   const [sm, setSm] = useState(0.5)
   const [br, setBr] = useState(0.3)
+  const [where, setWhere] = useState('f')
+  const [slim, setSlim] = useState(0)
+  const [body, setBody] = useState(0)
   const refC = pics.find((y) => y.id === ref) || pics.find((y) => y.id !== c?.id)
   const name = (y?: Clip) => (y ? `${p.clips.indexOf(y) + 1}. ${media[y.media]?.name || 'Clip'}` : '')
   const fixed = !!c?.orig
@@ -2538,10 +2541,14 @@ function FixTools({ only, p, media, sel, at, busy, onFix, onMatch }: {
   if (only === 'mblur') return card(<Wind size={15} className={ic} />, 'Motion blur', 'Blends each frame with the ones next to it, so fast movement and quick pans look smooth, like a film camera. Still parts stay sharp.', <>
     <Seg label="Strength" value={blur} set={setBlur} items={[['3', 'Light'], ['5', 'Medium'], ['7', 'Strong']]} />
     <button className="hud-btn justify-center !h-8" disabled={!!busy || !c} onClick={() => onFix(`mblur-${blur}`)}>Add motion blur</button></>)
-  return card(<ScanFace size={15} className={ic} />, 'Face retouch', 'Smooths skin and brightens the face, keeping eyes, hair and edges sharp. Works on the skin tones in the picture, so hands and arms are smoothed too. Works on videos and pictures.', <>
+  const pc = (v: number) => Math.round(v * 100)
+  return card(<ScanFace size={15} className={ic} />, 'Face and body retouch', 'Finds faces and people in every frame and smooths skin, brightens faces and can slim the face or body, keeping eyes, hair and edges sharp. Works on videos and pictures; the original is kept.', <>
+    <Seg label="Smooth" value={where} set={setWhere} items={[['f', 'Faces'], ['s', 'Face + body'], ['c', 'All skin tones']]} />
     <Slider label="Smooth skin" value={sm} min={0} max={1} step={0.05} unit="%" onChange={setSm} onCommit={() => {}} />
     <Slider label="Brighten face" value={br} min={0} max={1} step={0.05} unit="%" onChange={setBr} onCommit={() => {}} />
-    <button className="hud-btn justify-center !h-8" disabled={!!busy || !c || (!sm && !br)} onClick={() => onFix(`retouch-${Math.round(sm * 100)}-${Math.round(br * 100)}`)}>Retouch</button></>)
+    <Slider label="Slim face" value={slim} min={0} max={1} step={0.05} unit="%" onChange={setSlim} onCommit={() => {}} />
+    <Slider label="Slim body" value={body} min={0} max={1} step={0.05} unit="%" onChange={setBody} onCommit={() => {}} />
+    <button className="hud-btn justify-center !h-8" disabled={!!busy || !c || (!sm && !br && !slim && !body)} onClick={() => onFix(`retouch-${pc(sm)}-${pc(br)}-${where}-${pc(slim)}-${pc(body)}`)}>Retouch</button></>)
 }
 function AiLauncher({ onOpen, only }: { onOpen: () => void; only?: string }) {
   return (
@@ -3684,7 +3691,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       {cm?.has_audio && <Switch on={!!c.denoise} set={(v) => upd('clips', c.id, { denoise: v }, true)} label="Clean voice" note="Removes background noise from the sound." />}
       {cm?.kind !== 'audio' && <div className="pt-1">
         <div className="text-[11px] text-[var(--nle-t3)] mb-1.5">More fixes (open in AI Tools)</div>
-        <div className="grid grid-cols-2 gap-1.5">{([['match', 'Colour match'], ['flicker', 'Remove flicker'], ['mblur', 'Motion blur'], ['retouch', 'Face retouch']] as const).map(([k, l]) => (
+        <div className="grid grid-cols-2 gap-1.5">{([['match', 'Colour match'], ['flicker', 'Remove flicker'], ['mblur', 'Motion blur'], ['retouch', 'Face & body']] as const).map(([k, l]) => (
           <button key={k} className="hud-btn justify-center !h-8 !text-xs" onClick={() => openAiTool(k)}>{l}</button>))}</div>
       </div>}
     </>)

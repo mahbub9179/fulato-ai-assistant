@@ -8,7 +8,7 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 1. [x] AI Remove: erase an object or person from video (LaMa).
 2. [x] AI Expand: outpaint the frame, e.g. 16:9 to 9:16 (SDXL inpaint).
 3. [x] AI Video: text to short clip (Wan2.1 1.3B).
-4. [ ] Face and body retouch: smooth skin, slim face/body (MediaPipe).
+4. [x] Face and body retouch: smooth skin, slim face/body (MediaPipe).
 5. [x] Text to speech voice-over in many languages (was already in AI Tools: Kokoro voices, the on-device Bangla voice and a voice copied from a clip).
 
 ## B. Timeline and editing

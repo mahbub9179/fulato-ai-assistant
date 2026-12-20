@@ -823,16 +823,19 @@ def derive(mid: str, op: str, at: float, uid: str, admin: bool, to: float = 0) -
         if not out.exists():  # each frame blended with its neighbours: movement smears, still parts stay sharp
             w = " ".join(str(min(k + 1, n - k)) for k in range(n))
             _ff(["-i", str(src), "-vf", f"tmix=frames={n}:weights='{w}',scale=trunc(iw/2)*2:trunc(ih/2)*2", *enc, *snd], out, "add motion blur")
-    elif re.fullmatch(r"retouch-\d{1,3}-\d{1,3}", op):
+    elif re.fullmatch(r"retouch-\d{1,3}-\d{1,3}(-[fsc]-\d{1,3}-\d{1,3})?", op):
         from . import studio_fix
         if it["kind"] not in ("video", "image"):
             raise Problem("Face retouch works on video and picture clips.")
-        sm, br = (min(100, int(v)) for v in op.split("-")[1:])
-        if not sm and not br:
-            raise Problem("Turn up Smooth skin or Brighten face first.")
-        out = folder / f"{stem} retouch {sm}-{br}.{'png' if it['kind'] == 'image' else 'mp4'}"
+        bits = op.split("-")[1:]
+        sm, br = (min(100, int(v)) for v in bits[:2])
+        where, slim, body = (bits[2], min(100, int(bits[3])), min(100, int(bits[4]))) if len(bits) == 5 else ("c", 0, 0)
+        if not (sm or br or slim or body):
+            raise Problem("Turn up one of the sliders first.")
+        tag = f"{sm}-{br}" if len(bits) == 2 else f"{sm}-{br}-{where}-{slim}-{body}"
+        out = folder / f"{stem} retouch {tag}.{'png' if it['kind'] == 'image' else 'mp4'}"
         if not out.exists():
-            studio_fix.retouch(src, out, sm, br)
+            studio_fix.retouch(src, out, sm, br, where, slim, body)
     elif op.startswith("ramp-") and op[5:] in RAMPS:
         if it["kind"] != "video":
             raise Problem("Curve speed works on video clips.")
