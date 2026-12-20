@@ -16,7 +16,7 @@ assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
 4. ~~**Audio library.**~~ Done 2026-12-20 (music is composed on this PC instead of downloaded; see AGENTS.md). Free CC0 music packs by mood (vlog, funny, calm, epic, love...) and more sound effects,
    downloaded only when asked and checked by SHA-256 (`assistant/asset_packs.py`); voice changer
    characters grow to 40+.
-5. **Captions.** Bilingual captions (second line translated on this PC), lyrics mode for songs, 15+ more
+5. ~~**Captions.**~~ Done 2026-12-20. Bilingual captions (second line translated on this PC), lyrics mode for songs, 15+ more
    caption templates, caption search and replace.
 6. **Timeline tools.** Export only the selected clips or a range, save clip settings as a preset, record
    camera or screen into Media, edit inside a compound clip (open it, change, re-render).
