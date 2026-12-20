@@ -62,6 +62,8 @@ type Txt = {
   tfx?: string
   /** bend along an arc, -1 (a bowl) .. 1 (a rainbow); 0 = straight */
   arc?: number
+  /** anchored by its left or right edge at x (centre when unset) */
+  al?: 'l' | 'r'
   row?: number
 }
 /** duck: dB this sound (music) is lowered while other sound (speech) plays; studio.speech_regions / _ducked do the same in the export */
@@ -2488,8 +2490,68 @@ for (const [cat, look, text, mk] of TEXT_LOOKS) for (const [tone, c, d] of TEXT_
   if (TEXT_CAT[n]) continue
   TEXT_PRESETS.push([n, { text, ...mk(c, d) }]); TEXT_CAT[n] = [cat]
 }
+// ── graphics templates: a few texts made to go together, placed at the playhead (sizes are for a 1080 px short side) ──
+type GPart = Partial<Txt> & { dt?: number }
+const LT = (name: Partial<Txt>, role: Partial<Txt>, al: 'l' | 'r' = 'l'): GPart[] => {
+  const x = al === 'l' ? 0.06 : 0.94
+  return [{ text: 'Your Name', x, y: 0.79, size: 58, font: 'bold', anim: al === 'l' ? 'slide-right' : 'slide-left', out: 'fade', stroke: false, al, ...name },
+    { text: 'Title or role', x, y: 0.855, size: 38, font: 'sans', anim: al === 'l' ? 'slide-right' : 'slide-left', out: 'fade', stroke: false, al, dt: 0.18, ...role }]
+}
+const GRAPHICS: [string, string, GPart[]][] = [
+  ['lower', 'Classic', LT({ color: '#ffffff', bg: '#111827' }, { color: '#111827', bg: '#ffffff' })],
+  ['lower', 'Red accent', LT({ color: '#ffffff', bg: '#e11d48' }, { color: '#ffffff', bg: '#111111' })],
+  ['lower', 'Indigo', LT({ color: '#ffffff', bg: '#4f46e5' }, { color: '#e0e7ff', bg: '#312e81' })],
+  ['lower', 'Minimal', LT({ color: '#ffffff', stroke: true, anim: 'fade' }, { color: '#e5e7eb', stroke: true, anim: 'fade' })],
+  ['lower', 'Neon', LT({ tfx: 'neon-blue', anim: 'flicker-in' }, { color: '#bae6fd', stroke: true, anim: 'fade' })],
+  ['lower', 'Gold', LT({ tfx: 'gold', font: 'serif', size: 64, anim: 'rise' }, { color: '#fef3c7', font: 'serif', stroke: true, anim: 'fade' })],
+  ['lower', 'Right side', LT({ color: '#ffffff', bg: '#0f766e' }, { color: '#ccfbf1', bg: '#134e4a' }, 'r')],
+  ['lower', 'Breaking news', [{ text: 'LIVE', x: 0.06, y: 0.8, size: 40, font: 'bold', color: '#ffffff', bg: '#dc2626', anim: 'pop', out: 'fade', stroke: false, al: 'l', loop: 'blink' },
+    { text: 'Your headline goes here', x: 0.06, y: 0.87, size: 50, font: 'bold', color: '#ffffff', bg: '#0b1220', anim: 'wipe', out: 'fade', stroke: false, al: 'l', dt: 0.2 }]],
+  ['title', 'Cinema', [{ text: 'The Title', y: 0.45, size: 130, font: 'serif', color: '#ffffff', anim: 'blur', out: 'fade', stroke: false },
+    { text: 'A  FILM  BY  YOUR  NAME', y: 0.57, size: 36, font: 'sans', color: '#d1d5db', anim: 'fade', out: 'fade', stroke: false, dt: 0.6 }]],
+  ['title', 'Big and bold', [{ text: 'BIG TITLE', y: 0.45, size: 170, font: 'bold', color: '#facc15', anim: 'zoom', out: 'zoom', stroke: true },
+    { text: 'with a short line under it', y: 0.58, size: 48, font: 'bold', color: '#111111', bg: '#ffffff', anim: 'rise', out: 'fade', stroke: false, dt: 0.3 }]],
+  ['title', 'Chapter', [{ text: 'CHAPTER 1', y: 0.4, size: 42, font: 'mono', color: '#facc15', anim: 'letters', out: 'fade', stroke: false },
+    { text: 'The Beginning', y: 0.5, size: 112, font: 'serif', color: '#ffffff', anim: 'rise', out: 'fade', stroke: true, dt: 0.5 }]],
+  ['title', 'Sunset', [{ text: 'Summer', y: 0.45, size: 160, font: 'bold', tfx: 'sunset', anim: 'pop', out: 'fade', stroke: false },
+    { text: 'memories', y: 0.57, size: 60, font: 'serif', color: '#ffffff', anim: 'fade', out: 'fade', stroke: true, dt: 0.4 }]],
+  ['title', 'Chrome', [{ text: 'CHROME', y: 0.47, size: 150, font: 'bold', tfx: 'chrome', anim: 'flip', out: 'fade', stroke: false },
+    { text: 'presents', y: 0.36, size: 44, font: 'sans', color: '#e5e7eb', anim: 'fade', out: 'fade', stroke: true }]],
+  ['title', 'Neon sign', [{ text: 'OPEN LATE', y: 0.47, size: 130, font: 'bold', tfx: 'neon-pink', anim: 'flicker-in', out: 'flicker-out', loop: 'flicker', stroke: false }]],
+  ['title', 'Arch', [{ text: 'ONCE UPON A TIME', y: 0.5, size: 90, font: 'serif', color: '#ffffff', anim: 'letters', wm: 'fade', out: 'fade', stroke: true, arc: 0.45 }]],
+  ['social', 'Subscribe', [{ text: 'SUBSCRIBE', y: 0.8, size: 64, font: 'bold', color: '#ffffff', bg: '#dc2626', anim: 'pop', out: 'pop', loop: 'pulse', stroke: false },
+    { text: '🔔', x: 0.72, y: 0.8, size: 72, font: 'sans', anim: 'pop', out: 'fade', loop: 'swing', stroke: false, dt: 0.4 },
+    { text: '👆', x: 0.56, y: 0.87, size: 70, font: 'sans', anim: 'rise', out: 'fade', stroke: false, dt: 0.8 }]],
+  ['social', 'Like and subscribe', [{ text: '👍 LIKE', x: 0.485, y: 0.8, size: 56, font: 'bold', color: '#ffffff', bg: '#2563eb', anim: 'slide-right', out: 'fade', stroke: false, al: 'r' },
+    { text: 'SUBSCRIBE', x: 0.515, y: 0.8, size: 56, font: 'bold', color: '#ffffff', bg: '#dc2626', anim: 'slide-left', out: 'fade', stroke: false, al: 'l', dt: 0.2, loop: 'pulse' }]],
+  ['social', 'Follow', [{ text: '+ FOLLOW', y: 0.78, size: 60, font: 'bold', color: '#ffffff', bg: '#ec4899', anim: 'bounce', out: 'pop', stroke: false },
+    { text: '@yourname', y: 0.86, size: 44, font: 'bold', color: '#ffffff', anim: 'fade', out: 'fade', stroke: true, dt: 0.3 }]],
+  ['social', 'Comment below', [{ text: '💬 Tell me in the comments', y: 0.8, size: 50, font: 'bold', color: '#111827', bg: '#ffffff', anim: 'rise', out: 'fade', loop: 'bob', stroke: false }]],
+  ['social', 'Swipe up', [{ text: '⬆', y: 0.8, size: 80, font: 'sans', color: '#ffffff', anim: 'fade', out: 'fade', loop: 'bob', stroke: true },
+    { text: 'SWIPE UP', y: 0.87, size: 48, font: 'bold', color: '#ffffff', anim: 'letters', out: 'fade', stroke: true, dt: 0.2 }]],
+  ['end', 'Thanks for watching', [{ text: 'Thanks for watching', y: 0.45, size: 100, font: 'serif', color: '#ffffff', anim: 'blur', out: 'fade', stroke: true },
+    { text: 'See you next time', y: 0.56, size: 50, font: 'sans', color: '#d1d5db', anim: 'fade', out: 'fade', stroke: true, dt: 0.5 }]],
+  ['end', 'Up next', [{ text: 'UP NEXT', y: 0.35, size: 54, font: 'bold', color: '#111111', bg: '#facc15', anim: 'pop', out: 'fade', stroke: false },
+    { text: 'Your next video', y: 0.45, size: 84, font: 'bold', color: '#ffffff', anim: 'rise', out: 'fade', stroke: true, dt: 0.25 }]],
+]
+const GRAPHICS_CATS: [string, string][] = [['lower', 'Lower thirds'], ['title', 'Title cards'], ['social', 'Subscribe & social'], ['end', 'End cards']]
+function newGraphic(p: Project, commit: (p: Project) => void, at: number, setSel: (s: Sel) => void, parts: GPart[]) {
+  const k = Math.min(p.w, p.h) / 1080, dur = 4
+  const made: Txt[] = parts.map(({ dt = 0, ...ch }) => ({ id: uid(), text: 'Text', x: 0.5, y: 0.5, color: '#ffffff', bg: '', font: 'bold', anim: 'pop', stroke: true,
+    ...ch, start: +(at + dt).toFixed(3), dur: +(dur - dt).toFixed(3), size: Math.round((ch.size || 60) * k) }))
+  commit({ ...p, texts: [...p.texts, ...made] }); setSel({ kind: 'text', id: made[0].id })
+}
+/** A small drawing of a template for its tile (the real styles, shrunk). */
+function GraphicArt({ parts }: { parts: GPart[] }) {
+  return <span className="nle-pic relative overflow-hidden block" style={{ background: 'linear-gradient(135deg,#334155,#0f172a)' }}>{parts.map((q, i) => (
+    <span key={i} className="absolute whitespace-nowrap" style={{ left: `${(q.x ?? 0.5) * 100}%`, top: `${(q.y ?? 0.5) * 100}%`, lineHeight: 1.1,
+      transform: (q.al === 'l' ? 'translate(0,-50%)' : q.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)') + (q.arc ? ` perspective(80px) rotateX(${q.arc * 25}deg)` : ''),
+      fontFamily: FONT_CSS[q.font || 'bold'], fontWeight: 800, fontSize: Math.max(5, (q.size || 60) * 0.085), color: q.color || '#fff',
+      background: q.bg && !q.tfx ? q.bg : undefined, padding: q.bg && !q.tfx ? '0.15em 0.45em' : undefined, borderRadius: '0.25em',
+      WebkitTextStroke: q.stroke && !q.tfx ? '0.3px #000' : undefined, ...tfxStyle(q.tfx, q.color || '#ffffff') }}>{q.text}</span>))}</span>
+}
 function TextPane({ p, commit, at, setSel }: { p: Project; commit: (p: Project) => void; at: number; setSel: (s: Sel) => void }) {
-  return <Library store="text" cols={2} cats={[['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels'], ['bold', 'Bold'], ['elegant', 'Elegant'], ['effects', 'Text effects'], ...TFX_CATS.map(([k, l]) => ['fx-' + k, '· ' + l] as [string, string])]}
+  return <Library store="text" cols={2} cats={[...GRAPHICS_CATS.map(([k, l]) => ['g-' + k, l] as [string, string]), ['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels'], ['bold', 'Bold'], ['elegant', 'Elegant'], ['effects', 'Text effects'], ...TFX_CATS.map(([k, l]) => ['fx-' + k, '· ' + l] as [string, string])]}
     top={<button className="btn btn-primary w-full justify-center !h-8 text-[12.5px]" onClick={() => newText(p, commit, at, setSel, {})}><Plus size={14} />Add text</button>}
     items={TEXT_PRESETS.map(([n, ch]) => ({
       id: n, name: n, cats: TEXT_CAT[n] || [], title: `Add “${n}” at the playhead`, apply: () => newText(p, commit, at, setSel, ch),
@@ -2498,6 +2560,9 @@ function TextPane({ p, commit, at, setSel }: { p: Project; commit: (p: Project) 
       id: 'fx-' + k, name: fx.name, cats: ['effects', 'fx-' + fx.cat], title: `Add text with the “${fx.name}” effect`,
       apply: () => newText(p, commit, at, setSel, { tfx: k, stroke: false, color: '#ffffff', size: 110, anim: 'pop' }),
       art: <span className="nle-pic nle-pic-text nle-fxart"><b style={{ fontFamily: FONT_CSS.bold, fontWeight: 900, color: '#ffffff', ...tfxStyle(k, '#ffd84a') }}>ART</b></span>,
+    }))).concat(GRAPHICS.map(([cat, n, parts]) => ({
+      id: 'g-' + n, name: n, cats: ['g-' + cat], title: `Add the “${n}” graphic at the playhead (${parts.length} text${parts.length > 1 ? 's' : ''}; edit each one)`,
+      apply: () => newGraphic(p, commit, at, setSel, parts), art: <GraphicArt parts={parts} />,
     })))} />
 }
 const STICKERS: [string, string][] = [
@@ -3591,7 +3656,8 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
         {p.texts.filter((x) => t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'T', rowOf(x)).hide).map((x) => (
           <div key={x.id} onPointerDown={(e) => drag(e, 'text', x.id, ...posAt(x, t))}
             className={`absolute cursor-move text-center ${sel?.id === x.id ? 'outline outline-2 outline-cyan-400/80 outline-offset-4' : ''}`}
-            style={{ left: posAt(x, t)[0] * size.w, top: posAt(x, t)[1] * size.h, transform: 'translate(-50%,-50%)', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10 }}>
+            style={{ left: posAt(x, t)[0] * size.w, top: posAt(x, t)[1] * size.h, transform: x.al === 'l' ? 'translate(0,-50%)' : x.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)',
+              textAlign: x.al === 'l' ? 'left' : x.al === 'r' ? 'right' : 'center', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10 }}>
             {(() => { const mo = motionStyle(x, t - x.start, x.dur, sc); return (
               <div style={{ ...textStyle(x), ...mo.outer }}><div style={mo.inner}>{x.anim === 'letters' || x.arc ? letters(x) : x.anim === 'words' ? words(x) : x.text}</div></div>) })()}
           </div>
@@ -3961,6 +4027,7 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
     <Section title="Position" onReset={() => set({ x: 0.5, y: 0.3, path: undefined }, true)}>
       {track}
       {x.path ? <div className="text-[11px] text-[var(--nle-t3)]">It follows the tracked motion. Drag it in the preview to move the whole path.</div> : <>
+      <Seg label="Anchor" value={x.al || 'c'} set={(v) => set({ al: v === 'c' ? undefined : v as 'l' | 'r' }, true)} items={[['l', 'Left edge'], ['c', 'Centre'], ['r', 'Right edge']]} />
       <Seg label="Place" value={x.x === 0.5 && [0.15, 0.5, 0.8].includes(x.y) ? String(x.y) : ''} set={(v) => set({ x: 0.5, y: +v }, true)}
         items={[['0.15', 'Top'], ['0.5', 'Middle'], ['0.8', 'Bottom']]} />
       <Slider label="Position X" value={x.x} def={0.5} min={0} max={1} step={0.005} fmt={pct} onChange={(v) => set({ x: v })} onCommit={done} />

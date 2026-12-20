@@ -705,7 +705,8 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
                           "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t), **_path(t.get("path")),
-                          **({"arc": round(_num(t.get("arc"), -1, 1, 0), 2)} if _num(t.get("arc"), -1, 1, 0) else {})})
+                          **({"arc": round(_num(t.get("arc"), -1, 1, 0), 2)} if _num(t.get("arc"), -1, 1, 0) else {}),
+                          **({"al": t["al"]} if t.get("al") in ("l", "r") else {})})
         audio = []
         for a in (body.get("audio") or [])[:100]:
             it = m.get(str(a.get("media")))
@@ -756,7 +757,9 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
         return pr
 
 
-LUFS_TARGETS = (-14, -16, -23)  # streaming / podcasts / TV
+LUFS_TARGETS = (-14, -16, -23)
+# text anchored by its left or right edge instead of its centre (lower thirds); the editor does the same
+ANCHOR = {"l": ";transform:translate(0,-50%);text-align:left", "r": ";transform:translate(-100%,-50%);text-align:right"}  # streaming / podcasts / TV
 
 
 def level_loudness(path: Path, lufs: int) -> dict:
@@ -1602,7 +1605,7 @@ def composition(pr: dict, folder: Path) -> Path:
             body = "<br>".join(html.escape(line) for line in x["text"].split("\n"))
         arca = f' data-arc="{x["arc"]}"' if x.get("arc") else ""
         els.append(f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" '
-                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{200 + i}">'
+                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{200 + i}{ANCHOR.get(x.get("al"), "")}">'
                    f'<div id="t{i}i" class="ti" style="{sty}"><div id="t{i}l"{arca}>{body}</div></div></div>')
         s0, e = x["start"], x["start"] + x["dur"]
         tl += _follow(f"#t{i}", x, w, h)

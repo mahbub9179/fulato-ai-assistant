@@ -32,7 +32,7 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 ## D. Colour and text
 20. [x] Scopes: waveform, vectorscope, histogram.
 21. [x] Text on a path, per-letter animation, more glow/metal/3D styles (now 6-12 each).
-22. [ ] Graphics templates: lower thirds, title cards, subscribe button.
+22. [x] Graphics templates: lower thirds, title cards, subscribe button.
 
 ## E. Export and saving
 23. [ ] Export settings: 720p-4K, 24/30/60 fps, bitrate, HEVC, GIF, audio only, in/out range (now MP4/WebM at 30 fps only).
