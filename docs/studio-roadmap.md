@@ -31,7 +31,7 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 
 ## D. Colour and text
 20. [x] Scopes: waveform, vectorscope, histogram.
-21. [ ] Text on a path, per-letter animation, more glow/metal/3D styles (now 6-12 each).
+21. [x] Text on a path, per-letter animation, more glow/metal/3D styles (now 6-12 each).
 22. [ ] Graphics templates: lower thirds, title cards, subscribe button.
 
 ## E. Export and saving

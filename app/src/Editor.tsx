@@ -60,6 +60,8 @@ type Txt = {
   hl?: string; hbg?: string; said?: string; wm?: string
   /** text effect style from assistant/textfx.json */
   tfx?: string
+  /** bend along an arc, -1 (a bowl) .. 1 (a rainbow); 0 = straight */
+  arc?: number
   row?: number
 }
 /** duck: dB this sound (music) is lowered while other sound (speech) plays; studio.speech_regions / _ducked do the same in the export */
@@ -896,6 +898,17 @@ function FxArt({ mid, id }: { mid?: string; id: string }) {
   return <span ref={box} className="nle-pic" style={body ? { background: '#1b2030' } : undefined}>{src || body ? <EfxLayers efx={[{ id, amt: 0.85 }]} local={local} dur={30} sc={0.3}><img src={body ? BODY_ART : src} alt="" loading="lazy" style={body ? { objectFit: 'contain', padding: '14% 18% 0' } : undefined} /></EfxLayers> : <i className="nle-pic-ph" />}</span>
 }
 
+let measureCv: CanvasRenderingContext2D | null = null
+/** Each letter's move and turn for text bent along an arc, at font size `size` (the export: studio._ARC_JS). */
+function arcLayout(chars: string[], font: string, size: number, bend: number): [number, number, number][] {
+  measureCv = measureCv || document.createElement('canvas').getContext('2d')
+  if (!measureCv || !bend) return chars.map(() => [0, 0, 0])
+  measureCv.font = `800 ${size}px ${font}`
+  const w = chars.map((c) => measureCv!.measureText(c).width), L = w.reduce((a, v) => a + v, 0), T = Math.abs(bend) * Math.PI * 1.5, R = L / T, g = bend > 0 ? 1 : -1
+  if (!(L > 0)) return chars.map(() => [0, 0, 0])
+  let x = 0
+  return w.map((wi) => { const at = x + wi / 2 - L / 2, th = at / R; x += wi; return [R * Math.sin(th) - at, g * R * (1 - Math.cos(th)), (g * th * 180) / Math.PI] })
+}
 /** How each word comes in when captions go word by word (the export: studio.WORD_MOVES). */
 const WORD_MOVES: Record<string, { d: number; ease: string; from: MState }> = {
   none: { d: 0, ease: 'none', from: {} }, pop: { d: 0.2, ease: 'back.out(2)', from: { o: 0, s: 0.6 } }, bounce: { d: 0.35, ease: 'bounce.out', from: { o: 0, y: -40 } },
@@ -3518,6 +3531,30 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
     ...(x.stroke && !x.tfx ? { textShadow: '0 0 6px #000, 0 3px 12px #000c', WebkitTextStroke: `${Math.max(1, 2 * sc)}px #000`, paintOrder: 'stroke fill' } : {}),
     ...tfxStyle(x.tfx, x.color),
   })
+  // letter by letter, and/or bent along an arc: one span per letter (the export: studio.py "ch" / "lt" spans)
+  const letters = (x: Txt) => {
+    const lines = x.arc ? [x.text.split('\n').join(' ')] : x.text.split('\n')
+    const all = lines.join(' ').split('').map((c) => (c === ' ' ? '\u00a0' : c))
+    const geo = x.arc ? arcLayout(all, FONT_CSS[x.font], x.size, x.arc) : null
+    const n = x.text.replace(/[ \n]/g, '').length, local = t - x.start, wm = WORD_MOVES[x.wm || 'pop'] || WORD_MOVES.pop
+    const lgap = Math.min(0.1, Math.max(0.02, ((x.dur - 0.5) * 0.5) / Math.max(n, 1)))
+    const nw = x.text.split(/\s+/).filter(Boolean).length, wgap = Math.min(0.35, Math.max(0.08, (x.dur - 0.3) / Math.max(nw, 1)))
+    let li = 0, wi = 0, k = 0, wj = -1, lastW = -1
+    return lines.map((line, ln) => (
+      <span key={ln}>{ln > 0 && <br />}{line.split('').map((ch, ci) => {
+        const g = geo ? geo[k] : null; k++
+        if (ch === ' ') { wi++; return <span key={ci} style={{ display: 'inline-block', whiteSpace: 'pre', transform: g ? `translate(${g[0] * sc}px,${g[1] * sc}px) rotate(${g[2]}deg)` : undefined }}>{'\u00a0'}</span> }
+        if (wi !== lastW) { lastW = wi; wj++ }
+        const at = x.anim === 'letters' ? li * lgap : x.anim === 'words' ? wj * wgap : -1
+        li++
+        const cur = { ...REST, clip: [0, 0, 0, 0] }
+        if (at >= 0 && wm.d) push(cur, wm.from, 1 - easeOf(wm.ease)(Math.min(1, Math.max(0, (local - at) / wm.d))))
+        const color = x.anim === 'words' && at >= 0 ? (local >= at && local < at + wgap && x.hl ? x.hl : local >= at + wgap && x.said ? x.said : undefined) : undefined
+        return <span key={ci} style={{ display: 'inline-block', whiteSpace: 'pre', transform: g ? `translate(${g[0] * sc}px,${g[1] * sc}px) rotate(${g[2]}deg)` : undefined }}>
+          <span style={{ display: 'inline-block', ...stateCss(cur, sc), color }}>{ch}</span></span>
+      })}{(() => { if (ln < lines.length - 1) { wi++; k++ } return null })()}</span>
+    ))
+  }
   const words = (x: Txt) => {
     const n = x.text.split(/\s+/).filter(Boolean).length
     const gap = Math.min(0.35, Math.max(0.08, (x.dur - 0.3) / Math.max(n, 1)))
@@ -3556,7 +3593,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
             className={`absolute cursor-move text-center ${sel?.id === x.id ? 'outline outline-2 outline-cyan-400/80 outline-offset-4' : ''}`}
             style={{ left: posAt(x, t)[0] * size.w, top: posAt(x, t)[1] * size.h, transform: 'translate(-50%,-50%)', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10 }}>
             {(() => { const mo = motionStyle(x, t - x.start, x.dur, sc); return (
-              <div style={{ ...textStyle(x), ...mo.outer }}><div style={mo.inner}>{x.anim === 'words' ? words(x) : x.text}</div></div>) })()}
+              <div style={{ ...textStyle(x), ...mo.outer }}><div style={mo.inner}>{x.anim === 'letters' || x.arc ? letters(x) : x.anim === 'words' ? words(x) : x.text}</div></div>) })()}
           </div>
         ))}
         {scan && <Scan label={scan} />}
@@ -3832,8 +3869,8 @@ function MotionTile({ k, kind, on, pick, art }: { k: string; kind: 'in' | 'out' 
   const [box, now] = useTileClock<HTMLButtonElement>(k !== 'none'), hot = true
   const lt = now % (kind === 'loop' ? 4 : kind === 'combo' ? 3.6 : 1.7)
   const cb = kind === 'combo' ? COMBO[k] : undefined
-  const name = k === 'none' ? 'None' : k === 'words' ? 'Word by word' : cb ? cb.name : MOTION[kind as 'in'][k]?.name || k
-  const m = cb ? { anim: cb.in, out: cb.out, loop: cb.loop } : kind === 'in' ? { anim: k === 'words' ? 'pop' : k, out: 'none' } : kind === 'out' ? { anim: 'none', out: k } : { anim: 'none', out: 'none', loop: k }
+  const name = k === 'none' ? 'None' : k === 'words' ? 'Word by word' : k === 'letters' ? 'Letter by letter' : cb ? cb.name : MOTION[kind as 'in'][k]?.name || k
+  const m = cb ? { anim: cb.in, out: cb.out, loop: cb.loop } : kind === 'in' ? { anim: k === 'words' || k === 'letters' ? 'pop' : k, out: 'none' } : kind === 'out' ? { anim: 'none', out: k } : { anim: 'none', out: 'none', loop: k }
   const st = hot && k !== 'none' ? motionStyle(m, kind === 'out' ? lt - 0.4 : lt, kind === 'out' ? 0.9 : kind === 'loop' ? 60 : cb ? 3.4 : 9, 0.35) : { outer: {}, inner: {} }
   return <button ref={box} className="nle-tile" aria-pressed={on} onClick={pick} title={name}>
     <b className="grid place-items-center" style={{ perspective: 300 }}><span style={{ display: 'inline-block', ...st.outer }}><span style={{ display: 'inline-block', ...st.inner }}>{art ? <i className="nle-mini" /> : 'Aa'}</span></span></b>
@@ -3873,10 +3910,10 @@ function ClipAnimPicker({ c, set }: { c: Clip; set: (ca: Clip['ca']) => void }) 
 function MotionPicker({ x, set }: { x: Pick<Txt, 'anim' | 'out' | 'loop'>; set: (ch: Partial<Txt>) => void }) {
   const [part, setPart] = useState<'in' | 'out' | 'loop'>('in')
   const [cat, setCat] = useState('all')
-  const keys = (part === 'in' ? ['none', ...IN_KEYS, 'words'] : part === 'out' ? ['none', ...OUT_KEYS] : ['none', ...LOOP_KEYS]).filter((k) => k === 'words' ? cat === 'all' || cat === 'basic' : inCat(part, cat)(k))
+  const keys = (part === 'in' ? ['none', ...IN_KEYS, 'words', 'letters'] : part === 'out' ? ['none', ...OUT_KEYS] : ['none', ...LOOP_KEYS]).filter((k) => k === 'words' || k === 'letters' ? cat === 'all' || cat === 'basic' : inCat(part, cat)(k))
   const cur = part === 'in' ? x.anim : part === 'out' ? (x.out || (x.anim !== 'none' ? 'fade' : 'none')) : (x.loop || 'none')
   return <>
-    <div className="nle-seg2 flex" role="tablist">{([['in', `In · ${IN_KEYS.length + 1}`], ['out', `Out · ${OUT_KEYS.length}`], ['loop', `Loop · ${LOOP_KEYS.length}`]] as const).map(([k, l]) => (
+    <div className="nle-seg2 flex" role="tablist">{([['in', `In · ${IN_KEYS.length + 2}`], ['out', `Out · ${OUT_KEYS.length}`], ['loop', `Loop · ${LOOP_KEYS.length}`]] as const).map(([k, l]) => (
       <button key={k} role="tab" aria-selected={part === k} aria-pressed={part === k} className="flex-1" onClick={() => setPart(k)}>{l}</button>))}</div>
     {part !== 'loop' && <MoCats kind={part} cat={cat} set={setCat} />}
     <div className="text-[11px] text-[var(--nle-t3)]">{part === 'in' ? 'How it comes on screen.' : part === 'out' ? 'How it leaves at the end.' : 'Keeps moving while it is on screen.'} Point at one to see it.</div>
@@ -3911,6 +3948,9 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
       <Switch on={x.stroke} set={(v) => set({ stroke: v }, true)} label="Outline" note="A dark edge so the text reads on any picture." />
       <Switch on={!!x.bg} set={(v) => set({ bg: v ? '#000000' : '' }, true)} label="Background box" />
       {x.bg && <Swatches value={x.bg} set={(v, now) => set({ bg: v }, now)} done={done} label="Box colour" />}
+      <Slider label="Curve" value={x.arc || 0} def={0} min={-1} max={1} step={0.05} fmt={(v) => (v ? `${v > 0 ? 'Arch' : 'Bowl'} ${Math.round(Math.abs(v) * 100)}` : 'Straight')}
+        onChange={(v) => set({ arc: Math.abs(v) < 0.025 ? undefined : +v.toFixed(2) })} onCommit={done} />
+      {!!x.arc && <div className="text-[11px] text-[var(--nle-t3)]">Bent text is kept on one line.</div>}
     </Section>
     <Section title="Text effect" onReset={x.tfx ? () => set({ tfx: undefined }, true) : undefined}>
       <NameGrid label="Text effects" value={x.tfx || ''} set={(k) => set({ tfx: k || undefined }, true)} cats={TFX_CATS}
@@ -3928,16 +3968,18 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
     </Section>
     <Section title="Animation">
       <MotionPicker x={x} set={(ch) => set(ch, true)} />
-      {x.anim === 'words' && <div className="space-y-2 pt-2 border-t border-[var(--nle-line)]">
-        <div className="text-[12px] font-semibold">Each word</div>
+      {(x.anim === 'words' || x.anim === 'letters') && <div className="space-y-2 pt-2 border-t border-[var(--nle-line)]">
+        <div className="text-[12px] font-semibold">{x.anim === 'letters' ? 'Each letter' : 'Each word'}</div>
         <div className="flex flex-wrap gap-1">{Object.keys(WORD_MOVES).map((k) => (
-          <button key={k} className="nle-chip capitalize" aria-pressed={(x.wm || 'pop') === k} onClick={() => set({ wm: k }, true)}>{k === 'none' ? 'All at once' : k}</button>))}</div>
+          <button key={k} className="nle-chip capitalize" aria-pressed={(x.wm || 'pop') === k} onClick={() => set({ wm: k }, true)}>{k === 'none' ? (x.anim === 'letters' ? 'Typed' : 'All at once') : k}</button>))}</div>
+        {x.anim === 'words' && <>
         <Switch on={!!x.hl} set={(v) => set({ hl: v ? '#facc15' : '' }, true)} label="Colour the spoken word" />
         {x.hl && <Swatches value={x.hl} set={(v, now) => set({ hl: v }, now)} done={done} label="Spoken word colour" />}
         <Switch on={!!x.hbg} set={(v) => set({ hbg: v ? '#7c3aed' : '' }, true)} label="Box behind the spoken word" />
         {x.hbg && <Swatches value={x.hbg} set={(v, now) => set({ hbg: v }, now)} done={done} label="Box colour" />}
         <Switch on={!!x.said} set={(v) => set({ said: v ? '#ffffff' : '' }, true)} label="New colour once said" />
         {x.said && <Swatches value={x.said} set={(v, now) => set({ said: v }, now)} done={done} label="Said colour" />}
+        {x.arc && x.hbg ? <div className="text-[11px] text-[var(--nle-t3)]">The box behind a word is not drawn on curved text.</div> : null}</>}
       </div>}
     </Section>
     <Section title="Timing">

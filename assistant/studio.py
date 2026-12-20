@@ -105,7 +105,7 @@ def _tfx_css(k: str, color: str) -> str:
     """CSS for a text effect; $c is the text's own colour."""
     fx = TEXTFX.get(k)
     return "".join(f"{p}:{str(v).replace('$c', color)};" for p, v in fx["css"].items()) if fx else ""
-ANIMS = ("none", "words", *MOTION["in"])
+ANIMS = ("none", "words", "letters", *MOTION["in"])
 OUTS = ("none", *MOTION["out"])
 # how each word comes in when captions go word by word (Editor.tsx WORD_MOVES): seconds, ease, from-state
 WORD_MOVES = {"none": (0, "none", {}), "pop": (0.2, "back.out(2)", {"o": 0, "s": 0.6}), "bounce": (0.35, "bounce.out", {"o": 0, "y": -40}),
@@ -704,7 +704,8 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "",
                           **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
-                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t), **_path(t.get("path"))})
+                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t), **_path(t.get("path")),
+                          **({"arc": round(_num(t.get("arc"), -1, 1, 0), 2)} if _num(t.get("arc"), -1, 1, 0) else {})})
         audio = []
         for a in (body.get("audio") or [])[:100]:
             it = m.get(str(a.get("media")))
@@ -1267,6 +1268,20 @@ def _ducked(a: dict, regions: list) -> Path | None:
     return out
 
 
+# text bent along an arc: each letter moved and turned. The editor has the same maths (Editor.tsx arcLayout).
+_ARC_JS = """document.querySelectorAll('[data-arc]').forEach(function (el) {
+  var b = +el.dataset.arc, cs = getComputedStyle(el), c = document.createElement('canvas').getContext('2d');
+  c.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+  var sp = Array.prototype.slice.call(el.querySelectorAll('.ch')), w = sp.map(function (s) { return c.measureText(s.textContent).width; });
+  var L = w.reduce(function (a, v) { return a + v; }, 0), T = Math.abs(b) * Math.PI * 1.5, R = L / T, g = b > 0 ? 1 : -1, x = 0;
+  if (!(L > 0) || !T) return;
+  sp.forEach(function (s, i) {
+    var at = x + w[i] / 2 - L / 2, th = at / R; x += w[i];
+    s.style.transform = 'translate(' + (R * Math.sin(th) - at).toFixed(2) + 'px,' + (g * R * (1 - Math.cos(th))).toFixed(2) + 'px) rotate(' + (g * th * 180 / Math.PI).toFixed(2) + 'deg)';
+  });
+});"""
+
+
 def _gs(st: dict) -> dict:
     """A motion.json state as GSAP properties."""
     m = {"o": "opacity", "x": "x", "y": "y", "s": "scale", "sx": "scaleX", "sy": "scaleY", "r": "rotation", "rx": "rotationX", "ry": "rotationY", "sk": "skewX"}
@@ -1558,7 +1573,22 @@ def composition(pr: dict, folder: Path) -> Path:
                + ("text-shadow:0 0 6px #000,0 3px 12px #000c;-webkit-text-stroke:2px #000;paint-order:stroke fill;" if x.get("stroke") and not x.get("tfx") else "")
                + _tfx_css(x.get("tfx", ""), x["color"]))
         k = x["anim"]
-        if k == "words":  # each word appears in turn
+        if k == "letters" or x.get("arc"):  # one span per letter: letter by letter, and/or bent along an arc (layout: _ARC_JS)
+            parts, wi, li_ = [], 0, 0
+            lines = [" ".join(x["text"].split("\n"))] if x.get("arc") else x["text"].split("\n")
+            for n_, line in enumerate(lines):
+                if n_:
+                    parts.append("<br>")
+                for ch in line:
+                    if ch == " ":
+                        wi += 1
+                        parts.append('<span class="ch"><span class="lt">&nbsp;</span></span>')
+                    else:
+                        parts.append(f'<span class="ch"><span class="lt w{wi}" id="t{i}c{li_}">{html.escape(ch)}</span></span>')
+                        li_ += 1
+                wi += 1
+            body = "".join(parts)
+        elif k == "words":  # each word appears in turn
             parts = []
             pad = ' style="padding:0 0.12em"' if x.get("hbg") else ""
             for li, line in enumerate(x["text"].split("\n")):
@@ -1570,12 +1600,35 @@ def composition(pr: dict, folder: Path) -> Path:
             body = "".join(parts)
         else:
             body = "<br>".join(html.escape(line) for line in x["text"].split("\n"))
+        arca = f' data-arc="{x["arc"]}"' if x.get("arc") else ""
         els.append(f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" '
                    f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{200 + i}">'
-                   f'<div id="t{i}i" class="ti" style="{sty}"><div id="t{i}l">{body}</div></div></div>')
+                   f'<div id="t{i}i" class="ti" style="{sty}"><div id="t{i}l"{arca}>{body}</div></div></div>')
         s0, e = x["start"], x["start"] + x["dur"]
         tl += _follow(f"#t{i}", x, w, h)
-        if k == "words":
+        spans = k == "letters" or bool(x.get("arc"))
+        if k == "letters":
+            n = sum(1 for ch in x["text"] if ch not in " \n")
+            gap = min(0.1, max(0.02, (x["dur"] - 0.5) * 0.5 / max(n, 1)))
+            wd, we, wf = WORD_MOVES.get(x.get("wm") or "pop", WORD_MOVES["pop"])
+            for j in range(n):
+                if wd:
+                    tl.append(f'tl.fromTo("#t{i}c{j}",{json.dumps(_gs(wf))},{{...{json.dumps(_rest(wf))},duration:{wd},ease:"{we}"}},{round(s0 + j * gap, 3)});')
+        elif k == "words" and spans:  # word by word on an arc: the letters of each word move together
+            n = sum(1 for line in x["text"].split("\n") for wd in line.split(" ") if wd)
+            gap = min(0.35, max(0.08, (x["dur"] - 0.3) / max(n, 1)))
+            wd, we, wf = WORD_MOVES.get(x.get("wm") or "pop", WORD_MOVES["pop"])
+            words_at = [w_ for w_, word in enumerate(" ".join(x["text"].split("\n")).split(" ")) if word]
+            for j, w_ in enumerate(words_at):
+                at = round(s0 + j * gap, 3)
+                if wd:
+                    tl.append(f'tl.fromTo("#t{i} .w{w_}",{json.dumps(_gs(wf))},{{...{json.dumps(_rest(wf))},duration:{wd},ease:"{we}"}},{at});')
+                if x.get("hl"):
+                    tl.append(f'tl.set("#t{i} .w{w_}",{json.dumps({"color": x["hl"]})},{at});')
+                    tl.append(f'tl.set("#t{i} .w{w_}",{json.dumps({"color": x.get("said") or x["color"]})},{round(at + gap, 3)});')
+                elif x.get("said"):
+                    tl.append(f'tl.set("#t{i} .w{w_}",{json.dumps({"color": x["said"]})},{round(at + gap, 3)});')
+        elif k == "words":
             n = sum(1 for line in x["text"].split("\n") for wd in line.split(" ") if wd)
             gap = min(0.35, max(0.08, (x["dur"] - 0.3) / max(n, 1)))
             wd, we, wf = WORD_MOVES.get(x.get("wm") or "pop", WORD_MOVES["pop"])
@@ -1596,7 +1649,7 @@ def composition(pr: dict, folder: Path) -> Path:
         if out != "none" and x["dur"] > 0.8:
             tl += _anim_out(f'"#t{i}i"', out, e)
         if x.get("loop") and x["loop"] != "none":
-            a_in = MOTION["in"].get(k, {"d": 0})["d"] if k != "words" else 0
+            a_in = MOTION["in"].get(k, {"d": 0})["d"] if k not in ("words", "letters") else 0
             tl += _anim_loop(f'"#t{i}l"', x["loop"], round(s0 + a_in, 3), x["dur"] - a_in)
 
     page = f"""<!doctype html>
@@ -1621,6 +1674,7 @@ html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg
 .txt {{ position: absolute; transform: translate(-50%, -50%); width: max-content; max-width: {round(w * 0.9)}px; text-align: center; }}
 .ti {{ display: inline-block; font-weight: 800; line-height: 1.15; white-space: pre-wrap; }}
 .wd {{ display: inline-block; border-radius: 0.18em; }}
+.ch, .lt {{ display: inline-block; white-space: pre; }}
 </style>
 </head>
 <body>
@@ -1629,6 +1683,7 @@ html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg
 {chr(10).join(els)}
 </div>
 <script>
+{_ARC_JS if any(x.get("arc") for x in pr["texts"]) else ""}
 const tl = gsap.timeline({{ paused: true }});
 {chr(10).join(tl)}
 window.__timelines["main"] = tl;
