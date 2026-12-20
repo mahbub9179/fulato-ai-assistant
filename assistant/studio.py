@@ -572,7 +572,7 @@ def _look(v) -> dict:
 
 def _ramp_info(v) -> dict | None:
     """Curve speed on a clip: the preset and the source range it was made from (to undo it)."""
-    if not isinstance(v, dict) or v.get("name") not in RAMPS:
+    if not isinstance(v, dict) or (v.get("name") not in RAMPS and v.get("name") not in SMOOTH):
         return None
     return {"name": v["name"], "in": round(_num(v.get("in"), 0, 36000, 0), 3), "out": round(_num(v.get("out"), 0, 36000, 0), 3)}
 
@@ -909,9 +909,38 @@ def derive(mid: str, op: str, at: float, uid: str, admin: bool, to: float = 0) -
         out = folder / f"{stem} {op} {a:.2f}-{b:.2f}.mp4"
         if not out.exists():
             _ramp(src, out, a, b, RAMPS[op[5:]], folder, enc, snd, bool(it.get("has_audio")))
+    elif op in SMOOTH:
+        if it["kind"] != "video":
+            raise Problem("Smooth slow motion works on video clips.")
+        k = SMOOTH[op]
+        a = max(0.0, min(float(at), it["duration"] - 0.2))
+        b = max(a + 0.2, min(float(to or it["duration"]), it["duration"], a + 20))
+        out = folder / f"{stem} smooth {k}x {a:.2f}-{b:.2f}.mp4"
+        if not out.exists():
+            fps = max(24, min(60, round(_fps(src) or 30)))
+            # new in-between frames from the optical flow between frames (RAFT on the GPU), so it plays smooth, not in steps
+            from . import studio_flow, studio_tools
+            with studio_tools._gpu:
+                try:
+                    studio_flow.slow(src, out, a, b, k, fps, bool(it.get("has_audio")), enc, ["-c:a", "aac", "-b:a", "192k"])
+                except studio_flow.FlowError as e:
+                    raise Problem(str(e))
     else:
         raise Problem("Unknown tool.")
     return add_media(out, uid)
+
+
+SMOOTH = {"smooth-2": 2, "smooth-4": 4, "smooth-8": 8}  # smooth slow motion: how many times slower (at most 20 s of the source)
+
+
+def _fps(src: Path) -> float:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0", str(src)],
+                       capture_output=True, text=True, creationflags=NO_WINDOW)
+    try:
+        n, d = (r.stdout.strip() or "0/1").split("/")
+        return float(n) / float(d or 1)
+    except (ValueError, ZeroDivisionError):
+        return 0.0
 
 
 # Curve speed presets: speed at evenly spaced points across the clip (smoothly joined).

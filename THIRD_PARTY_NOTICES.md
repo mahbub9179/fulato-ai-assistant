@@ -23,6 +23,7 @@ AI remove: [LaMa](https://github.com/advimman/lama) by Samsung AI Center (Apache
 AI expand: [Stable Diffusion XL inpainting 0.1](https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1)
 (CreativeML Open RAIL++-M), pinned to one commit and checked file by file.
 Face and body retouch: [MediaPipe](https://github.com/google-ai-edge/mediapipe) 1.5.0 (Apache-2.0) with its face landmarker and multiclass selfie segmenter models (Apache-2.0).
+Smooth slow motion: optical flow by RAFT (Teed and Deng, 2020) through torchvision (BSD-3-Clause), weights raft_large_C_T_SKHT_V2 from download.pytorch.org (BSD-3-Clause), checked by SHA-256 before use.
 AI video: [Wan2.1 T2V 1.3B](https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B-Diffusers) (Apache-2.0), pinned and checked file by file;
 it runs in its own process with [diffusers](https://github.com/huggingface/diffusers) 0.35.2 and
 [accelerate](https://github.com/huggingface/accelerate) (Apache-2.0), [ftfy](https://github.com/rspeer/python-ftfy) (Apache-2.0) and

@@ -1062,9 +1062,11 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     if (!name) { if (c.ramp && c.orig) mapClip(c, (y) => ({ ...y, media: c.orig!, orig: '', in: c.ramp!.in, out: c.ramp!.out, ramp: null })); return }
     const base = c.ramp && c.orig ? { media: c.orig, in: c.ramp.in, out: c.ramp.out } : { media: c.media, in: c.in, out: c.out }
     if (media[base.media]?.kind !== 'video') return toast('Curve speed works on video clips.', false)
-    const got = await derive(base.media, `ramp-${name}`, base.in, 'Changing the speed…', base.out); if (!got) return
+    const smooth = name.startsWith('smooth-')
+    if (smooth && base.out - base.in > 20.05) return toast('Smooth slow motion works on up to 20 seconds. Split the clip first.', false)
+    const got = await derive(base.media, smooth ? name : `ramp-${name}`, base.in, smooth ? 'Making new in-between frames on the graphics card…' : 'Changing the speed…', base.out); if (!got) return
     mapClip(c, (y) => ({ ...y, media: got[0], in: 0, out: got[1].duration, speed: 1, orig: base.media, ramp: { name, in: base.in, out: base.out }, kf: undefined }))
-    toast('Curve speed applied')
+    toast(smooth ? `Smooth slow motion: ${name.slice(7)}× slower` : 'Curve speed applied')
   }
   const menuItems = (): MenuItem[] => {
     if (!p || !sel) return []
@@ -3437,9 +3439,19 @@ function RampGraph({ pts, w = 112, h = 44 }: { pts: number[]; w?: number; h?: nu
 }
 /** Speed: constant (preview and export) or a curve preset (a speed-ramped copy made on this PC). */
 function SpeedBody({ c, video, busy, set, done, onRamp }: { c: Clip; video: boolean; busy: boolean; set: (v: number, now?: boolean) => void; done: () => void; onRamp: (n: string | null) => void }) {
-  const [mode, setMode] = useState<'normal' | 'curve'>(c.ramp ? 'curve' : 'normal')
+  const [mode, setMode] = useState<'normal' | 'curve' | 'smooth'>(c.ramp ? (c.ramp.name.startsWith('smooth-') ? 'smooth' : 'curve') : 'normal')
   return <>
-    <Seg label="Speed mode" value={mode} set={setMode} items={[['normal', 'Normal'], ['curve', 'Curve']]} />
+    <Seg label="Speed mode" value={mode} set={setMode} items={[['normal', 'Normal'], ['curve', 'Curve'], ['smooth', 'Smooth slow']]} />
+    {mode === 'smooth' ? <Section title="Smooth slow motion">
+      {!video ? <div className="text-[12px] text-[var(--nle-t2)]">Smooth slow motion works on video clips.</div> : <>
+        <div className="grid grid-cols-4 gap-1">
+          <button className="nle-chip" aria-pressed={!c.ramp} disabled={busy} onClick={() => onRamp(null)}>Off</button>
+          {[2, 4, 8].map((k) => <button key={k} className="nle-chip" aria-pressed={c.ramp?.name === `smooth-${k}`} disabled={busy} onClick={() => onRamp(`smooth-${k}`)}
+            title={`${k} times slower, with ${k - 1} new frame${k > 2 ? 's' : ''} made between each pair`}>{k}× slower</button>)}
+        </div>
+        <div className="text-[11.5px] text-[var(--nle-t3)] leading-snug">New in-between frames are made from the motion between frames (optical flow, on the graphics card), so the slow part plays smooth instead of stepping. Works on up to 20 seconds of the clip. Your file is not changed.</div>
+      </>}
+    </Section> : <>
     {mode === 'normal' ? <Section title="Constant speed">
       {c.ramp ? <div className="text-[12px] text-[var(--nle-t2)]">This clip has curve speed. Set the curve to None to use a constant speed.</div> : <>
         <Slider label="Speed" value={c.speed} def={1} min={0.25} max={4} step={0.05} fmt={(v) => `${v.toFixed(2)}×`} onChange={(v) => set(v)} onCommit={done} />
@@ -3458,7 +3470,7 @@ function SpeedBody({ c, video, busy, set, done, onRamp }: { c: Clip; video: bool
         </div>
         <div className="text-[11.5px] text-[var(--nle-t3)] leading-snug">Makes a speed-ramped copy on this PC (your file is not changed). The line shows speed over the clip: above the middle is faster.</div>
       </>}
-    </Section>}
+    </Section>}</>}
   </>
 }
 
