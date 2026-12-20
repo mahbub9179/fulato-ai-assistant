@@ -624,7 +624,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "",
                           **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
-                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else ""})
+                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t)})
         audio = []
         for a in (body.get("audio") or [])[:100]:
             it = m.get(str(a.get("media")))
@@ -635,7 +635,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "start": round(_num(a.get("start"), 0, 36000, 0), 3), "in": round(i, 3),
                           "out": round(_num(a.get("out"), i + 0.05, it["duration"], it["duration"]), 3),
                           "volume": _num(a.get("volume"), 0, 2, 1), "denoise": bool(a.get("denoise")), "voice": _voice_opts(a.get("voice")),
-                          "fadeIn": round(_num(a.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(a.get("fadeOut"), 0, 10, 0), 2)})
+                          "fadeIn": round(_num(a.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(a.get("fadeOut"), 0, 10, 0), 2), **_row(a)})
         overlays = []
         for o in (body.get("overlays") or [])[:100]:
             it = m.get(str(o.get("media")))
@@ -650,12 +650,12 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                              "opacity": _num(o.get("opacity"), 0, 1, 1), "round": bool(o.get("round")),
                              "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", "volume": _num(o.get("volume"), 0, 2, 0),
                              "key": o.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("key", ""))) else "",
-                             "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look"))})
+                             "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look")), **_row(o)})
         adjust = []
         for x in (body.get("adjust") or [])[:100]:
             if isinstance(x, dict):
                 adjust.append({"id": str(x.get("id") or secrets.token_hex(4))[:12], "start": round(_num(x.get("start"), 0, 36000, 0), 3),
-                               "dur": round(_num(x.get("dur"), 0.1, 36000, 3), 3), **{k: round(_num(x.get(k), lo, hi, d), 3) for k, (lo, hi, d) in ADJ_LAYER.items()}})
+                               "dur": round(_num(x.get("dur"), 0.1, 36000, 3), 3), **{k: round(_num(x.get(k), lo, hi, d), 3) for k, (lo, hi, d) in ADJ_LAYER.items()}, **_row(x)})
         marks = []  # timeline markers: a time, a name, a colour and a note (editing only; not in the video)
         for x in (body.get("marks", pr.get("marks")) or [])[:500]:
             if isinstance(x, dict):
@@ -1069,10 +1069,36 @@ def adj_css(x: dict) -> str:
     return " ".join(f)
 
 
+def _row(x: dict) -> dict:
+    """The track an item is on, within its kind (0 = the first: T1, O1, A1). Not written when 0."""
+    r = int(_num(x.get("row"), 0, MAX_ROWS - 1, 0))
+    return {"row": r} if r else {}
+
+
+MAX_ROWS = 50  # tracks per kind (text, overlay, audio)
+
+
 def _tracks(v) -> dict:
-    """Track switches saved with the project: lock (editing only), mute and hide (preview and export)."""
+    """Track switches saved with the project: lock (editing only), mute and hide (preview and export).
+    T/O/V/A are the first track of each kind (as before); `rows` holds every track's name, colour, collapse and,
+    for the second track on, its own lock / mute / hide (keys like "T2", "O3", "A2")."""
     v = v if isinstance(v, dict) else {}
-    return {k: {f: bool((v.get(k) or {}).get(f)) for f in ("lock", "mute", "hide")} for k in ("T", "O", "V", "A")}
+    out = {k: {f: bool((v.get(k) or {}).get(f)) for f in ("lock", "mute", "hide")} for k in ("T", "O", "V", "A")}
+    rows = {}
+    for k, x in (list(v["rows"].items())[:4 * MAX_ROWS] if isinstance(v.get("rows"), dict) else []):
+        if isinstance(x, dict) and re.fullmatch(r"[TOA]([1-9]|[1-4]\d|50)", str(k)):
+            rows[k] = {"name": str(x.get("name") or "").strip()[:24],
+                       "color": x.get("color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(x.get("color", ""))) else "",
+                       **{f: bool(x.get(f)) for f in ("lock", "mute", "hide", "collapse")}}
+    if rows:
+        out["rows"] = rows
+    return out
+
+
+def _off(trk: dict, kind: str, it: dict, flag: str) -> bool:
+    """Is this item's track muted / hidden? The first track uses the lane switch, the others their own."""
+    r = int(it.get("row") or 0)
+    return trk[kind][flag] if r == 0 else bool((trk.get("rows", {}).get(f"{kind}{r + 1}") or {}).get(flag))
 
 
 def composition(pr: dict, folder: Path) -> Path:
@@ -1082,16 +1108,13 @@ def composition(pr: dict, folder: Path) -> Path:
     if trk["V"]["mute"]:
         for c in pr["clips"]:
             c["volume"] = 0
-    if trk["O"]["mute"]:
-        for o in pr.get("overlays", []):
+    for o in pr.get("overlays") or []:
+        if _off(trk, "O", o, "mute"):
             o["volume"] = 0
-    if trk["O"]["hide"]:
-        pr["overlays"] = []
-        pr["adjust"] = []
-    if trk["T"]["hide"]:
-        pr["texts"] = []
-    if trk["A"]["mute"]:
-        pr["audio"] = []
+    pr["overlays"] = [o for o in pr.get("overlays") or [] if not _off(trk, "O", o, "hide")]
+    pr["adjust"] = [x for x in pr.get("adjust") or [] if not _off(trk, "O", x, "hide")]
+    pr["texts"] = [x for x in pr.get("texts") or [] if not _off(trk, "T", x, "hide")]
+    pr["audio"] = [a for a in pr.get("audio") or [] if not _off(trk, "A", a, "mute")]
     (folder / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy2(GSAP, folder / "assets" / "gsap.min.js")
     m = media()
