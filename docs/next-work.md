@@ -13,7 +13,7 @@ assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
 3. ~~**More effects and filters.**~~ Done 2026-12-20. Intro/outro effects, party, light, retro, distortion, decor: up to 120+
    effects in `assistant/effects.json`; filters split into CapCut-like categories (Life, Landscape, Portrait,
    Movies, Retro, Night, Food...). Body effects using the person cutout (glow outline, shadow copy, aura).
-4. **Audio library.** Free CC0 music packs by mood (vlog, funny, calm, epic, love...) and more sound effects,
+4. ~~**Audio library.**~~ Done 2026-12-20 (music is composed on this PC instead of downloaded; see AGENTS.md). Free CC0 music packs by mood (vlog, funny, calm, epic, love...) and more sound effects,
    downloaded only when asked and checked by SHA-256 (`assistant/asset_packs.py`); voice changer
    characters grow to 40+.
 5. **Captions.** Bilingual captions (second line translated on this PC), lyrics mode for songs, 15+ more

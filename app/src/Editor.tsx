@@ -1628,7 +1628,7 @@ function CatPanel({ cats, cat, setCat, children, label, onDrop }: {
 }) {
   const [drop, setDrop] = useState(false)
   return <>
-    <nav className="nle-cats" aria-label={label || 'Categories'}>{cats.map(([k, l, n]) => (
+    <nav className="nle-cats" aria-label={label || 'Categories'}>{cats.map(([k, l, n]) => k.startsWith('-') ? <div key={k} className="nle-cat-h">{l}</div> : (
       <button key={k} aria-current={cat === k ? 'true' : undefined} onClick={() => setCat(k)}>{k === 'fav' && <Star size={11} />}<span className="truncate">{l}</span>{n !== undefined && <span className="nle-cat-n">{n}</span>}</button>))}</nav>
     <div className={`flex-1 min-w-0 min-h-0 overflow-y-auto scroll-thin p-2.5 ${drop ? 'ring-2 ring-inset ring-[var(--nle-acc-hi)]' : ''}`}
       onDragOver={onDrop && ((e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrop(true) } })} onDragLeave={() => setDrop(false)}
@@ -1807,7 +1807,7 @@ const STICKERS: [string, string][] = [
 const EMOJI = STICKERS.flatMap(([, l]) => l.split(' '))
 const EMOJI_CAT: Record<string, string> = Object.fromEntries(STICKERS.flatMap(([c, l]) => l.split(' ').map((e) => [e, c])))
 // ── free asset packs: downloaded (checked by SHA-256) or made on this PC only when asked; see assistant/asset_packs.py ──
-type Pack = { id: string; name: string; kind: 'stickers' | 'sounds'; licence: string; credit: string; count: number; installed: boolean; size: number; items: { name: string; file: string }[] }
+type Pack = { id: string; name: string; kind: 'stickers' | 'sounds' | 'music'; licence: string; credit: string; count: number; installed: boolean; size: number; items: { name: string; file: string }[] }
 const packFile = (pid: string, f: string) => mediaUrl(`/api/video/studio/packs/${pid}/file/${encodeURIComponent(f)}`)
 function usePacks(kind: Pack['kind']) {
   const [packs, setPacks] = useState<Pack[]>([])
@@ -1833,24 +1833,25 @@ function PackOffers({ packs, busy, get }: { packs: Pack[]; busy: string; get: (i
         <div className="text-[12px] font-medium truncate">{k.name}</div>
         <div className="text-[10.5px] text-[var(--nle-t3)] truncate" title={k.credit}>{k.count} free{k.size ? ` · ${Math.round(k.size / 1024)} KB` : ' · made on this PC'} · {k.licence}</div>
       </div>
-      <button className="hud-btn !h-7 !px-2.5 !text-[11px] shrink-0" disabled={!!busy} onClick={() => get(k.id)} title={k.kind === 'sounds' ? 'Make these sounds on this PC' : `Download from ${k.credit}`}>
-        {busy === k.id ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}{busy === k.id ? (k.kind === 'sounds' ? 'Making…' : 'Downloading…') : k.kind === 'sounds' ? 'Make' : 'Download'}</button>
+      <button className="hud-btn !h-7 !px-2.5 !text-[11px] shrink-0" disabled={!!busy} onClick={() => get(k.id)} title={k.kind !== 'stickers' ? 'Make these on this PC' : `Download from ${k.credit}`}>
+        {busy === k.id ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}{busy === k.id ? (k.kind !== 'stickers' ? 'Making…' : 'Downloading…') : k.kind !== 'stickers' ? 'Make' : 'Download'}</button>
     </div>))}</div>
 }
-function SoundPack({ setMedia, onAdd, q, setQ }: { setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd: (mid: string, m: Media) => void; q: string; setQ: (v: string) => void }) {
-  const pk = usePacks('sounds'), k = pk.packs[0]
+/** Sound effects, or one music mood: listen, star, insert at the playhead. Both are made on this PC when asked. */
+function SoundPack({ setMedia, onAdd, q, setQ, kind = 'sounds', pid }: { setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd: (mid: string, m: Media) => void; q: string; setQ: (v: string) => void; kind?: 'sounds' | 'music'; pid?: string }) {
+  const pk = usePacks(kind), k = pid ? pk.packs.find((x) => x.id === pid) : pk.packs[0]
   const [playing, setPlaying] = useState('')
-  const [fav, star] = useFav('sfx')
+  const [fav, star] = useFav(kind === 'music' ? 'music' : 'sfx')
   const au = useRef<HTMLAudioElement | null>(null)
   useEffect(() => () => au.current?.pause(), [])
-  if (!k) return <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Loading sound effects…</div>
+  if (!k) return <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Loading…</div>
   const hear = (f: string) => { au.current?.pause(); if (playing === f) { setPlaying(''); return } const a = new Audio(packFile(k.id, f)); au.current = a; setPlaying(f); a.onended = () => setPlaying(''); a.play().catch(() => setPlaying('')) }
   const words = q.trim().toLowerCase()
   const items = k.items.filter((it) => !words || it.name.toLowerCase().includes(words)).sort((a, b) => +fav.includes(b.file) - +fav.includes(a.file))
   return <div className="space-y-2.5">
-    {!k.installed ? <PackOffers {...pk} /> : <>
-      <label className="nle-search"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search sounds" aria-label="Search sounds" /></label>
-      <div className="text-[11px] text-[var(--nle-t3)]">Sound effects · {items.length} · click to listen</div>
+    {!k.installed && <><PackOffers {...pk} packs={[k]} />{kind === 'music' && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Original music composed on this PC by Fulato. Free to use in any video, no credit needed.</div>}</>}{k.items.length > 0 && <>
+      <label className="nle-search"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={kind === 'music' ? 'Search music' : 'Search sounds'} aria-label={kind === 'music' ? 'Search music' : 'Search sounds'} /></label>
+      <div className="text-[11px] text-[var(--nle-t3)]">{kind === 'music' ? `${k.name} music` : 'Sound effects'} · {items.length} · click to listen</div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-1.5 gap-y-2">{items.map((it) => (
         <div key={it.file} className="nle-lib group">
           <button className="nle-lib-art nle-snd" aria-pressed={playing === it.file} title={`Listen to ${it.name}`} onClick={() => hear(it.file)}>
@@ -2212,6 +2213,7 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
   const [sort, setSort] = useState<'new' | 'name' | 'long'>('new')
   const [cat, setCat] = useState(only ? 'mine' : 'all')
   const [fav, star] = useFav(only ? 'audio' : 'media')
+  const music = usePacks('music').packs
   const conn = useStore((s) => s.conn)
   const got = (r: any) => { const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m })); return [id, m] as [string, Media] }
   const upload = async (files: FileList | null) => {
@@ -2233,13 +2235,13 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
   const fits = (k: string, mid: string, m: Media) => k === 'all' || k === 'mine' || (k === 'fav' ? fav.includes(mid) : m.kind === k)
   const count = (k: string) => all.filter(([mid, m]) => fits(k, mid, m)).length
   const cats: [string, React.ReactNode, number?][] = only
-    ? [['mine', 'My audio', count('mine')], ['fav', 'Favorites', count('fav')], ['sfx', 'Sound effects']]
+    ? [['mine', 'My audio', count('mine')], ['fav', 'Favorites', count('fav')], ['sfx', 'Sound effects'], ...(music.length ? [['-music', 'Music'] as [string, string]] : []), ...music.map((k) => ['m:' + k.id, k.name] as [string, string])]
     : [['all', 'All', count('all')], ['fav', 'Favorites', count('fav')], ['video', 'Videos', count('video')], ['image', 'Pictures', count('image')], ['audio', 'Audio', count('audio')]]
   const list = all.sort((a: any, b: any) => sort === 'name' ? a[1].name.localeCompare(b[1].name) : sort === 'long' ? b[1].duration - a[1].duration : (b[1].added || 0) - (a[1].added || 0))
     .filter(([mid, m]) => fits(cat, mid, m) && (!q.trim() || m.name.toLowerCase().includes(q.trim().toLowerCase())))
   return (
     <CatPanel cats={cats} cat={cat} setCat={setCat} label={only ? 'Audio' : 'Media'} onDrop={upload}>
-      {cat === 'sfx' ? <SoundPack setMedia={setMedia} onAdd={onAdd} q={q} setQ={setQ} /> : <div className="space-y-2.5">
+      {cat === 'sfx' ? <SoundPack setMedia={setMedia} onAdd={onAdd} q={q} setQ={setQ} /> : cat.startsWith('m:') ? <SoundPack key={cat} kind="music" pid={cat.slice(2)} setMedia={setMedia} onAdd={onAdd} q={q} setQ={setQ} /> : <div className="space-y-2.5">
         <div className="grid grid-cols-2 gap-2">
           <label className="btn btn-primary !h-9 text-[13px] cursor-pointer justify-center">
             {busy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}Import
@@ -2596,9 +2598,11 @@ const chip = (on: boolean) => `px-2 h-7 rounded-md text-xs border ${on ? 'bg-[co
 /** Audio settings shared by clips and audio tracks: volume, fades, clean voice. */
 const VOICE_FX: [string, string][] = [['', 'None'], ['chipmunk', 'Chipmunk'], ['high', 'Higher'], ['deep', 'Deeper'], ['giant', 'Giant'], ['robot', 'Robot'],
   ['telephone', 'Telephone'], ['radio', 'Radio'], ['megaphone', 'Megaphone'], ['echo', 'Echo'], ['hall', 'Big hall'],
-  ['bass', 'More bass'], ['treble', 'More treble'], ['bright', 'Bright voice'], ['warm', 'Warm voice'], ['enhance', 'Clear voice'], ['whisper', 'Whisper'], ['underwater', 'Underwater'], ['lofi', 'Lo-fi'], ['vinyl', 'Vinyl'], ['room', 'Small room'], ['stadium', 'Stadium'], ['cathedral', 'Cathedral'], ['distorted', 'Distorted'], ['alien', 'Alien'], ['monster', 'Monster'], ['tremolo', 'Wobble']]
+  ['bass', 'More bass'], ['treble', 'More treble'], ['bright', 'Bright voice'], ['warm', 'Warm voice'], ['enhance', 'Clear voice'], ['whisper', 'Whisper'], ['underwater', 'Underwater'], ['lofi', 'Lo-fi'], ['vinyl', 'Vinyl'], ['room', 'Small room'], ['stadium', 'Stadium'], ['cathedral', 'Cathedral'], ['distorted', 'Distorted'], ['alien', 'Alien'], ['monster', 'Monster'], ['tremolo', 'Wobble'],
+  ['kid', 'Kid'], ['old', 'Old man'], ['elf', 'Elf'], ['troll', 'Troll'], ['cyborg', 'Cyborg'], ['ghost', 'Ghost'], ['demon', 'Demon'], ['mouse', 'Mouse'], ['bee', 'Buzzy'], ['drunk', 'Dizzy'], ['astronaut', 'Astronaut'], ['announcer', 'Announcer'], ['walkie', 'Walkie-talkie'], ['choir', 'Choir'], ['flanger', 'Flanger'], ['phaser', 'Phaser'], ['8bit', '8-bit'], ['cave', 'Cave'], ['space', 'Space']]
 const VOICE_CAT: Record<string, string> = { chipmunk: 'char', high: 'char', deep: 'char', giant: 'char', robot: 'char', alien: 'char', monster: 'char', whisper: 'char',
-  echo: 'place', hall: 'place', room: 'place', stadium: 'place', cathedral: 'place', underwater: 'place' }
+  echo: 'place', hall: 'place', room: 'place', stadium: 'place', cathedral: 'place', underwater: 'place',
+  kid: 'char', old: 'char', elf: 'char', troll: 'char', cyborg: 'char', ghost: 'char', demon: 'char', mouse: 'char', bee: 'char', drunk: 'char', astronaut: 'char', choir: 'char', cave: 'place', space: 'place' }
 /** Named tiles with category chips and search: the look used across the editor's pickers. */
 function NameGrid({ items, value, set, cats, label, search = true }: {
   items: { k: string; name: string; cat?: string; icon?: React.ReactNode }[]; value: string; set: (k: string) => void

@@ -1513,7 +1513,8 @@ html body .nle input[type=range][aria-label="Timeline zoom"] { accent-color: #9a
 .nle .nle-cats button { display: flex; align-items: center; gap: 4px; text-align: left; padding: 6px 8px; border-radius: 3px; font-size: 11.5px; color: var(--nle-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nle .nle-cats button:hover { color: var(--nle-t1); background: #222; }
 .nle .nle-cats button[aria-current=true] { color: #fff; background: #2a2a2a; }
-.nle .nle-cats .nle-cat-n { margin-left: auto; padding-left: 4px; font-size: 10px; color: var(--nle-t3); }
+.nle .nle-cats .nle-cat-h { padding: 10px 8px 3px; font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--nle-t3); }
+.nle-cat-n { margin-left: auto; padding-left: 4px; font-size: 10px; color: var(--nle-t3); }
 .nle .nle-snd { aspect-ratio: 4/3; display: grid; place-items: center; color: #7dd3c0; background: linear-gradient(135deg, #1d3b3a, #22243f); }
 .nle .nle-snd[aria-pressed=true] { color: #fff; background: linear-gradient(135deg, #0f766e, #4338ca); }
 .nle .nle-snd-add { position: absolute; bottom: 21px; right: 3px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 4px; background: rgba(0,0,0,.6); color: #fff; opacity: 0; transition: opacity .12s; }
