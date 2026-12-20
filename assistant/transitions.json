@@ -1,0 +1,442 @@
+{
+ "_about": "Fulato transitions (original). GSAP properties on the incoming clip, from -> to; the preview (Editor.tsx txCss) and the export (studio.py) read this same file. filter / clipPath strings must have the same numbers in from and to.",
+ "iris-left": {
+  "name": "Circle from left",
+  "cats": [
+   "shape",
+   "wipe"
+  ],
+  "ease": "power2.inOut",
+  "from": {
+   "clipPath": "circle(0% at 0% 50%)"
+  },
+  "to": {
+   "clipPath": "circle(150% at 0% 50%)"
+  }
+ },
+ "iris-bottom": {
+  "name": "Circle from bottom",
+  "cats": [
+   "shape",
+   "wipe"
+  ],
+  "ease": "power2.inOut",
+  "from": {
+   "clipPath": "circle(0% at 50% 100%)"
+  },
+  "to": {
+   "clipPath": "circle(150% at 50% 100%)"
+  }
+ },
+ "slash": {
+  "name": "Slash open",
+  "cats": [
+   "shape",
+   "wipe"
+  ],
+  "ease": "power2.inOut",
+  "from": {
+   "clipPath": "polygon(60% 0%, 60% 0%, 40% 100%, 40% 100%)"
+  },
+  "to": {
+   "clipPath": "polygon(-40% 0%, 160% 0%, 140% 100%, -60% 100%)"
+  }
+ },
+ "round-box": {
+  "name": "Rounded box",
+  "cats": [
+   "shape"
+  ],
+  "ease": "power3.inOut",
+  "from": {
+   "clipPath": "inset(42% 42% 42% 42% round 50%)"
+  },
+  "to": {
+   "clipPath": "inset(0% 0% 0% 0% round 0%)"
+  }
+ },
+ "triangle": {
+  "name": "Triangle",
+  "cats": [
+   "shape"
+  ],
+  "ease": "power2.inOut",
+  "from": {
+   "clipPath": "polygon(50% 50%, 50% 50%, 50% 50%)"
+  },
+  "to": {
+   "clipPath": "polygon(50% -120%, 230% 160%, -130% 160%)"
+  }
+ },
+ "star": {
+  "name": "Star",
+  "cats": [
+   "shape"
+  ],
+  "ease": "power2.in",
+  "from": {
+   "clipPath": "polygon(50% 50%, 50% 50%, 50% 50%, 50% 50%, 50% 50%, 50% 50%, 50% 50%, 50% 50%, 50% 50%, 50% 50%)"
+  },
+  "to": {
+   "clipPath": "polygon(50% -120%, 97% -14.7%, 211.7% -2.5%, 126.1% 74.7%, 149.9% 187.5%, 50% 130%, -49.9% 187.5%, -26.1% 74.7%, -111.7% -2.5%, 3% -14.7%)"
+  }
+ },
+ "pull-up": {
+  "name": "Pull up",
+  "cats": [
+   "camera",
+   "slide"
+  ],
+  "ease": "expo.out",
+  "from": {
+   "scale": 0.3,
+   "yPercent": 40,
+   "opacity": 0
+  },
+  "to": {
+   "scale": 1,
+   "yPercent": 0,
+   "opacity": 1
+  }
+ },
+ "zoom-spin": {
+  "name": "Zoom spin",
+  "cats": [
+   "camera"
+  ],
+  "ease": "power3.out",
+  "from": {
+   "scale": 2,
+   "rotation": 30,
+   "opacity": 0
+  },
+  "to": {
+   "scale": 1,
+   "rotation": 0,
+   "opacity": 1
+  }
+ },
+ "dolly": {
+  "name": "Dolly in",
+  "cats": [
+   "camera",
+   "blur"
+  ],
+  "ease": "power2.out",
+  "from": {
+   "scale": 1.3,
+   "filter": "blur(8px)",
+   "opacity": 0
+  },
+  "to": {
+   "scale": 1,
+   "filter": "blur(0px)",
+   "opacity": 1
+  }
+ },
+ "roll-in": {
+  "name": "Roll in",
+  "cats": [
+   "slide",
+   "camera"
+  ],
+  "ease": "power3.out",
+  "from": {
+   "xPercent": -100,
+   "rotation": -180
+  },
+  "to": {
+   "xPercent": 0,
+   "rotation": 0
+  }
+ },
+ "flip-up": {
+  "name": "Flip up",
+  "cats": [
+   "camera"
+  ],
+  "ease": "power3.out",
+  "from": {
+   "rotationX": 90,
+   "opacity": 0,
+   "transformPerspective": 900
+  },
+  "to": {
+   "rotationX": 0,
+   "opacity": 1,
+   "transformPerspective": 900
+  }
+ },
+ "door": {
+  "name": "Door open",
+  "cats": [
+   "camera",
+   "shape"
+  ],
+  "ease": "power3.out",
+  "from": {
+   "rotationY": -100,
+   "transformPerspective": 900
+  },
+  "to": {
+   "rotationY": 0,
+   "transformPerspective": 900
+  },
+  "origin": "0% 50%"
+ },
+ "swing-in": {
+  "name": "Swing in",
+  "cats": [
+   "camera",
+   "slide"
+  ],
+  "ease": "elastic.out(1,0.45)",
+  "from": {
+   "rotation": -40,
+   "opacity": 0
+  },
+  "to": {
+   "rotation": 0,
+   "opacity": 1
+  },
+  "origin": "0% 0%"
+ },
+ "shake": {
+  "name": "Shake",
+  "cats": [
+   "camera",
+   "glitch"
+  ],
+  "ease": "elastic.out(1,0.15)",
+  "from": {
+   "xPercent": 9
+  },
+  "to": {
+   "xPercent": 0
+  }
+ },
+ "flash-in": {
+  "name": "Flash in",
+  "cats": [
+   "light"
+  ],
+  "ease": "power2.out",
+  "from": {
+   "opacity": 0,
+   "filter": "brightness(4)"
+  },
+  "to": {
+   "opacity": 1,
+   "filter": "brightness(1)"
+  }
+ },
+ "light-leak": {
+  "name": "Light leak",
+  "cats": [
+   "light"
+  ],
+  "ease": "power1.out",
+  "from": {
+   "opacity": 0,
+   "filter": "brightness(2.4) sepia(0.8) saturate(2.2)"
+  },
+  "to": {
+   "opacity": 1,
+   "filter": "brightness(1) sepia(0) saturate(1)"
+  }
+ },
+ "burn": {
+  "name": "Burn",
+  "cats": [
+   "light",
+   "blur"
+  ],
+  "ease": "power2.out",
+  "from": {
+   "opacity": 0,
+   "filter": "brightness(3) contrast(2) blur(10px)"
+  },
+  "to": {
+   "opacity": 1,
+   "filter": "brightness(1) contrast(1) blur(0px)"
+  }
+ },
+ "mono-fade": {
+  "name": "Mono fade",
+  "cats": [
+   "basic",
+   "light"
+  ],
+  "ease": "power1.inOut",
+  "from": {
+   "opacity": 0,
+   "filter": "grayscale(1)"
+  },
+  "to": {
+   "opacity": 1,
+   "filter": "grayscale(0)"
+  }
+ },
+ "colour-shift": {
+  "name": "Colour shift",
+  "cats": [
+   "light",
+   "glitch"
+  ],
+  "ease": "power2.out",
+  "from": {
+   "opacity": 0,
+   "filter": "hue-rotate(180deg) saturate(2)"
+  },
+  "to": {
+   "opacity": 1,
+   "filter": "hue-rotate(0deg) saturate(1)"
+  }
+ },
+ "rgb-glitch": {
+  "name": "RGB glitch",
+  "cats": [
+   "glitch"
+  ],
+  "ease": "steps(7)",
+  "from": {
+   "xPercent": 6,
+   "opacity": 0,
+   "filter": "hue-rotate(90deg) saturate(3)"
+  },
+  "to": {
+   "xPercent": 0,
+   "opacity": 1,
+   "filter": "hue-rotate(0deg) saturate(1)"
+  }
+ },
+ "pixelate": {
+  "name": "Pixel steps",
+  "cats": [
+   "glitch",
+   "blur"
+  ],
+  "ease": "steps(5)",
+  "from": {
+   "opacity": 0,
+   "filter": "blur(26px)"
+  },
+  "to": {
+   "opacity": 1,
+   "filter": "blur(0px)"
+  }
+ },
+ "snap-zoom": {
+  "name": "Snap zoom",
+  "cats": [
+   "glitch",
+   "camera"
+  ],
+  "ease": "steps(3)",
+  "from": {
+   "scale": 1.3
+  },
+  "to": {
+   "scale": 1
+  }
+ },
+ "blur-slide": {
+  "name": "Blur slide",
+  "cats": [
+   "blur",
+   "slide"
+  ],
+  "ease": "power3.out",
+  "from": {
+   "xPercent": 30,
+   "opacity": 0,
+   "filter": "blur(20px)"
+  },
+  "to": {
+   "xPercent": 0,
+   "opacity": 1,
+   "filter": "blur(0px)"
+  }
+ },
+ "spin-blur": {
+  "name": "Spin blur",
+  "cats": [
+   "blur",
+   "camera"
+  ],
+  "ease": "power3.out",
+  "from": {
+   "rotation": 45,
+   "scale": 1.3,
+   "opacity": 0,
+   "filter": "blur(18px)"
+  },
+  "to": {
+   "rotation": 0,
+   "scale": 1,
+   "opacity": 1,
+   "filter": "blur(0px)"
+  }
+ },
+ "blur-pop": {
+  "name": "Blur pop",
+  "cats": [
+   "blur"
+  ],
+  "ease": "back.out(1.6)",
+  "from": {
+   "scale": 0.5,
+   "opacity": 0,
+   "filter": "blur(20px)"
+  },
+  "to": {
+   "scale": 1,
+   "opacity": 1,
+   "filter": "blur(0px)"
+  }
+ },
+ "squeeze": {
+  "name": "Squeeze",
+  "cats": [
+   "shape"
+  ],
+  "ease": "expo.out",
+  "from": {
+   "scaleY": 0.02
+  },
+  "to": {
+   "scaleY": 1
+  }
+ },
+ "skew-slide": {
+  "name": "Skew slide",
+  "cats": [
+   "slide"
+  ],
+  "ease": "power3.out",
+  "from": {
+   "xPercent": 100,
+   "skewX": -30
+  },
+  "to": {
+   "xPercent": 0,
+   "skewX": 0
+  }
+ },
+ "drop-spin": {
+  "name": "Drop spin",
+  "cats": [
+   "slide",
+   "camera"
+  ],
+  "ease": "bounce.out",
+  "from": {
+   "yPercent": -100,
+   "rotation": 20
+  },
+  "to": {
+   "yPercent": 0,
+   "rotation": 0
+  }
+ }
+}

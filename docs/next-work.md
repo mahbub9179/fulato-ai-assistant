@@ -7,7 +7,7 @@ assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
 1. ~~**CapCut-style tile grids in every panel.**~~ Done 2026-12-20. Effects, Filters, Transitions, Stickers, Audio (music and
    sound effects), Captions, Media and AI Tools: named tiles, category list, search, favourites, same look
    as the Text effects grid. Check at 1024, 1280, 1440 and 1920 wide: nothing squashed, cut off or overlapping.
-2. **More animation and transitions.** Clip animation categories like CapCut (Basic, Light, Glitch, Mask, 3D,
+2. ~~**More animation and transitions.**~~ Done 2026-12-20. Clip animation categories like CapCut (Basic, Light, Glitch, Mask, 3D,
    Shake), about 30 more In/Out moves in `assistant/motion.json`; about 25 more transitions (mask wipes,
    light leaks, camera moves, glitch, blur) so there are 60+.
 3. **More effects and filters.** Intro/outro effects, party, light, retro, distortion, decor: up to 120+

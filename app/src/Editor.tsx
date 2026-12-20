@@ -11,6 +11,7 @@ import { api, mediaUrl, post, toast, useStore } from './api'
 import MOTION_DATA from '../../assistant/motion.json'
 import TEXTFX_DATA from '../../assistant/textfx.json'
 import EFX_DATA from '../../assistant/effects.json'
+import TRANSX_DATA from '../../assistant/transitions.json'
 import { Scan, Working } from './Working'
 import { ColorPanel, type CTab } from './ColorPanel'
 import { COLOR_PRESETS, FILTERS, Grader, gradeThumb, isGraded, withFilter, type Grade } from './grade'
@@ -185,11 +186,33 @@ const TRANS: [string, string][] = [['none', 'Cut'], ['fade', 'Crossfade'], ['bla
   ['slide-right', 'Slide right'], ['slide-down', 'Slide down'], ['wipe-right', 'Wipe right'], ['wipe-up', 'Wipe up'], ['wipe-down', 'Wipe down'], ['split-v', 'Open doors'], ['split-h', 'Open blinds'],
   ['iris', 'Iris'], ['diagonal', 'Diagonal'], ['zoom-out', 'Zoom out'], ['spin', 'Spin'], ['blur', 'Blur'], ['drop', 'Drop'], ['pop', 'Pop'], ['whip-left', 'Whip left'], ['whip-right', 'Whip right'],
   ['box', 'Box'], ['corner', 'Corner reveal'], ['diamond', 'Diamond'], ['flip', 'Flip'], ['turn', 'Turn'], ['zoom-blur', 'Zoom blur'], ['glitch', 'Glitch'], ['swirl', 'Swirl'], ['stretch', 'Stretch'], ['tilt', 'Tilt in'], ['bounce', 'Bounce']]
-const OVERLAP = ['fade', 'slide-left', 'slide-up', 'zoom', 'wipe', 'slide-right', 'slide-down', 'wipe-right', 'wipe-up', 'wipe-down', 'split-v', 'split-h', 'iris', 'diagonal', 'zoom-out', 'spin', 'blur', 'drop', 'pop', 'whip-left', 'whip-right', 'box', 'corner', 'diamond', 'flip', 'turn', 'zoom-blur', 'glitch', 'swirl', 'stretch', 'tilt', 'bounce']
+type TxDef = { name: string; cats: string[]; ease: string; from: Record<string, number | string>; to: Record<string, number | string>; origin?: string }
+const TRANSX = Object.fromEntries(Object.entries(TRANSX_DATA as Record<string, any>).filter(([k]) => !k.startsWith('_'))) as Record<string, TxDef>
+TRANS.push(...Object.entries(TRANSX).map(([k, v]) => [k, v.name] as [string, string]))
+const TX_REST: Record<string, number> = { opacity: 1, xPercent: 0, yPercent: 0, scale: 1, scaleX: 1, scaleY: 1, rotation: 0, rotationX: 0, rotationY: 0, skewX: 0, transformPerspective: 0 }
+/** The numbers of `b` moved from the matching numbers of `a` by k (CSS strings such as filter or clip-path). */
+const lerpStr = (a: string, b: string, k: number) => { const na = a.match(/-?\d*\.?\d+/g) || []; let i = 0; return b.replace(/-?\d*\.?\d+/g, (m) => { const f = +(na[i++] ?? m); return String(+(f + (+m - f) * k).toFixed(3)) }) }
+/** A transitions.json move at k (0..1) as CSS: the same GSAP values the export tweens. */
+function txCss(d: TxDef, k: number): React.CSSProperties {
+  const e = easeOf(d.ease)(k)
+  const v = (p: string) => { const a = d.from[p] ?? TX_REST[p], b = d.to[p] ?? TX_REST[p]; return (a as number) + ((b as number) - (a as number)) * e }
+  const has = (p: string) => p in d.from || p in d.to
+  const per = has('transformPerspective') ? `perspective(${v('transformPerspective')}px) ` : ''
+  const out: React.CSSProperties = {
+    transform: `${per}translate(${v('xPercent')}%,${v('yPercent')}%) rotate(${v('rotation')}deg) rotateY(${v('rotationY')}deg) rotateX(${v('rotationX')}deg) skewX(${v('skewX')}deg) scale(${v('scale') * v('scaleX')},${v('scale') * v('scaleY')})`,
+  }
+  if (has('opacity')) out.opacity = v('opacity')
+  if (d.from.filter) out.filter = lerpStr(String(d.from.filter), String(d.to.filter), e)
+  if (d.from.clipPath) out.clipPath = lerpStr(String(d.from.clipPath), String(d.to.clipPath), e)
+  if (d.origin) out.transformOrigin = d.origin
+  return out
+}
+const OVERLAP = [...Object.keys(TRANSX), 'fade', 'slide-left', 'slide-up', 'zoom', 'wipe', 'slide-right', 'slide-down', 'wipe-right', 'wipe-up', 'wipe-down', 'split-v', 'split-h', 'iris', 'diagonal', 'zoom-out', 'spin', 'blur', 'drop', 'pop', 'whip-left', 'whip-right', 'box', 'corner', 'diamond', 'flip', 'turn', 'zoom-blur', 'glitch', 'swirl', 'stretch', 'tilt', 'bounce']
 const backOut = (k: number) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2) }
 const bounceOut = (k: number) => { const n = 7.5625, d = 2.75; return k < 1 / d ? n * k * k : k < 2 / d ? n * (k -= 1.5 / d) * k + 0.75 : k < 2.5 / d ? n * (k -= 2.25 / d) * k + 0.9375 : n * (k -= 2.625 / d) * k + 0.984375 }
 /** Preview of the extra transitions; the export has the same tweens in studio.TRANS_TWEENS. k = 0..1 through the transition. */
 const TRANS_FX: Record<string, (k: number) => React.CSSProperties> = {
+  ...Object.fromEntries(Object.entries(TRANSX).map(([k, d]) => [k, (x: number) => txCss(d, x)])),
   'slide-right': (k) => ({ transform: `translateX(${-(1 - easeIO(k)) * 100}%)` }), 'slide-down': (k) => ({ transform: `translateY(${-(1 - easeIO(k)) * 100}%)` }),
   'wipe-right': (k) => ({ clipPath: `inset(0% 0% 0% ${(1 - easeIO(k)) * 100}%)` }), 'wipe-up': (k) => ({ clipPath: `inset(${(1 - easeIO(k)) * 100}% 0% 0% 0%)` }),
   'wipe-down': (k) => ({ clipPath: `inset(0% 0% ${(1 - easeIO(k)) * 100}% 0%)` }),
@@ -412,11 +435,19 @@ function followClips(before: Project, next: Project): Project {
 }
 
 // ── text motion: in / out / loop from assistant/motion.json (the export runs the same values through GSAP) ──
-type MState = { o?: number; x?: number; y?: number; s?: number; sx?: number; sy?: number; r?: number; rx?: number; ry?: number; sk?: number; b?: number; clip?: number[] }
-type MDef = { name: string; d: number; ease: string; from?: MState; to?: MState; yoyo?: boolean }
+type MState = { o?: number; x?: number; y?: number; s?: number; sx?: number; sy?: number; r?: number; rx?: number; ry?: number; sk?: number; b?: number; br?: number; clip?: number[] }
+type MDef = { name: string; d: number; ease: string; from?: MState; to?: MState; yoyo?: boolean; cat?: string }
 const MOTION = MOTION_DATA as unknown as { in: Record<string, MDef>; out: Record<string, MDef>; loop: Record<string, MDef> }
 const IN_KEYS = Object.keys(MOTION.in), OUT_KEYS = Object.keys(MOTION.out), LOOP_KEYS = Object.keys(MOTION.loop)
 const COMBO = (MOTION_DATA as any).combo as Record<string, { name: string; in: string; out: string; loop?: string }>
+const MO_CATS = (MOTION_DATA as any)._cats as [string, string][]
+/** Category pills over a motion grid (In / Out). */
+function MoCats({ kind, cat, set }: { kind: 'in' | 'out'; cat: string; set: (c: string) => void }) {
+  const used = MO_CATS.filter(([k]) => Object.values(MOTION[kind]).some((d) => d.cat === k))
+  return <div className="nle-pills" role="tablist" aria-label="Animation type">{[['all', 'All'] as [string, string], ...used].map(([k, l]) => (
+    <button key={k} role="tab" aria-selected={cat === k} aria-pressed={cat === k} onClick={() => set(k)}>{l}</button>))}</div>
+}
+const inCat = (kind: string, cat: string) => (k: string) => cat === 'all' || k === 'none' || (kind !== 'in' && kind !== 'out') || MOTION[kind as 'in'][k]?.cat === cat
 // ── text effect styles: assistant/textfx.json (export: studio._tfx_css) ──
 type TfxDef = { name: string; cat: string; css: Record<string, string> }
 const TFX_ALL = TEXTFX_DATA as unknown as Record<string, any>
@@ -454,8 +485,8 @@ function easeOf(n: string): (t: number) => number {
   const f = dir === 'in' ? fin : dir === 'inOut' ? (t: number) => (t < 0.5 ? fin(2 * t) / 2 : 1 - fin(2 - 2 * t) / 2) : outOf(fin)
   return (easeCache[n] = f)
 }
-const REST: Required<MState> = { o: 1, x: 0, y: 0, s: 1, sx: 1, sy: 1, r: 0, rx: 0, ry: 0, sk: 0, b: 0, clip: [0, 0, 0, 0] }
-const MULT = new Set(['o', 's', 'sx', 'sy'])
+const REST: Required<MState> = { o: 1, x: 0, y: 0, s: 1, sx: 1, sy: 1, r: 0, rx: 0, ry: 0, sk: 0, b: 0, br: 1, clip: [0, 0, 0, 0] }
+const MULT = new Set(['o', 's', 'sx', 'sy', 'br'])
 /** Move `cur` toward state `st` by k (0 = rest, 1 = st). */
 function push(cur: Required<MState>, st: MState | undefined, k: number) {
   for (const [key, v] of Object.entries(st || {})) {
@@ -466,7 +497,7 @@ function push(cur: Required<MState>, st: MState | undefined, k: number) {
 }
 function stateCss(c: Required<MState>, sc: number): React.CSSProperties {
   const tr = `${c.rx || c.ry ? 'perspective(600px) ' : ''}translate(${c.x * sc}px,${c.y * sc}px) rotate(${c.r}deg)${c.ry ? ` rotateY(${c.ry}deg)` : ''}${c.rx ? ` rotateX(${c.rx}deg)` : ''}${c.sk ? ` skewX(${c.sk}deg)` : ''} scale(${c.s * c.sx},${c.s * c.sy})`
-  return { opacity: Math.max(0, Math.min(1, c.o)), transform: tr, filter: c.b > 0.05 ? `blur(${c.b * sc}px)` : undefined, clipPath: c.clip.some(Boolean) ? `inset(${c.clip.map((v) => `${v}%`).join(' ')})` : undefined }
+  return { opacity: Math.max(0, Math.min(1, c.o)), transform: tr, filter: [c.b > 0.05 ? `blur(${c.b * sc}px)` : '', Math.abs(c.br - 1) > 0.005 ? `brightness(${c.br})` : ''].filter(Boolean).join(' ') || undefined, clipPath: c.clip.some(Boolean) ? `inset(${c.clip.map((v) => `${v}%`).join(' ')})` : undefined }
 }
 /** In and out on the outer box, loop on the inner one: the same split as the export (#t{i}i / #t{i}l). */
 function motionStyle(m: { anim: string; out?: string; loop?: string }, local: number, dur: number, sc = 1): { outer: React.CSSProperties; inner: React.CSSProperties } {
@@ -1669,7 +1700,18 @@ function GradePic({ mid, g, id }: { mid?: string; g: Grade; id: string }) {
 }
 function TrPic({ a, b, k }: { a?: string; b?: string; k: string }) {
   const scene = useContext(PicMode), src = usePicSrc(), A = src(a), B = scene ? src(b, true) : src(b)
-  return <span className={`nle-pic nle-tr tr-${k}`}>{A ? <img src={A} alt="" loading="lazy" /> : <i className="nle-pic-ph" />}{B && <img src={B} alt="" loading="lazy" className="b" style={!scene && b === a ? { filter: 'hue-rotate(150deg) saturate(1.3)' } : undefined} />}</span>
+  const [hot, setHot] = useState(false), [u, setU] = useState(0)
+  const js = !!TRANSX[k]
+  useEffect(() => {
+    if (!hot || !js) return
+    let raf = 0; const t0 = performance.now()
+    const tick = () => { const ph = ((performance.now() - t0) / 1600) % 1; setU(Math.min(1, Math.max(0, (ph - 0.15) / 0.45))); raf = requestAnimationFrame(tick) }
+    raf = requestAnimationFrame(tick); return () => cancelAnimationFrame(raf)
+  }, [hot, js])
+  const st: React.CSSProperties = !scene && b === a ? { filter: 'hue-rotate(150deg) saturate(1.3)' } : {}
+  const jsSt: React.CSSProperties = js ? (hot ? { ...txCss(TRANSX[k], u), opacity: (txCss(TRANSX[k], u).opacity as number) ?? 1, ...(st.filter && !TRANSX[k].from.filter ? { filter: st.filter } : {}) } : { opacity: 0 }) : st
+  return <span className={`nle-pic nle-tr ${js ? 'tr-js' : `tr-${k}`}`} onPointerEnter={() => { setU(0); setHot(true) }} onPointerLeave={() => setHot(false)}>
+    {A ? <img src={A} alt="" loading="lazy" /> : <i className="nle-pic-ph" />}{B && <img src={B} alt="" loading="lazy" className="b" style={jsSt} />}</span>
 }
 const FILTER_CATS: [string, string][] = [['portrait', 'Portrait'], ['life', 'Life'], ['landscape', 'Landscape'], ['night', 'Night'], ['mono', 'Mono'], ['movies', 'Movies'], ['film', 'Film'], ['retro', 'Retro'], ['editorial', 'Editorial']]
 const FILTER_CAT: Record<string, string[]> = {
@@ -1678,9 +1720,10 @@ const FILTER_CAT: Record<string, string[]> = {
   'bright-pop': ['life'], 'deep-contrast': ['editorial', 'night'], 'creator-camcorder': ['film'], 'vhs-playback': ['film'], 'home-movie-8mm': ['film'], 'editorial-halftone': ['editorial'], 'two-ink-print': ['editorial', 'mono'],
 }
 const TRANS_CAT: Record<string, string[]> = {
-  none: ['basic'], fade: ['basic'], black: ['basic', 'light'], white: ['light'], blur: ['light', 'camera'], 'slide-left': ['slide'], 'slide-up': ['slide'], 'slide-right': ['slide'], 'slide-down': ['slide'],
-  'whip-left': ['slide', 'camera'], 'whip-right': ['slide', 'camera'], drop: ['slide'], wipe: ['wipe'], 'wipe-right': ['wipe'], 'wipe-up': ['wipe'], 'wipe-down': ['wipe'], 'split-v': ['wipe', 'shape'], 'split-h': ['wipe', 'shape'],
-  iris: ['shape'], diagonal: ['shape', 'wipe'], zoom: ['camera'], 'zoom-out': ['camera'], spin: ['camera'], pop: ['camera', 'basic'], 'box': ['shape'], 'corner': ['shape', 'wipe'], 'diamond': ['shape'], 'flip': ['camera'], 'turn': ['camera', 'slide'], 'zoom-blur': ['camera', 'light'], 'glitch': ['light'], 'swirl': ['camera'], 'stretch': ['shape'], 'tilt': ['slide'], 'bounce': ['slide'],
+  ...Object.fromEntries(Object.entries(TRANSX).map(([k, d]) => [k, d.cats])),
+  none: ['basic'], fade: ['basic'], black: ['basic', 'light'], white: ['light'], blur: ['light', 'camera', 'blur'], 'slide-left': ['slide'], 'slide-up': ['slide'], 'slide-right': ['slide'], 'slide-down': ['slide'],
+  'whip-left': ['slide', 'camera', 'blur'], 'whip-right': ['slide', 'camera', 'blur'], drop: ['slide'], wipe: ['wipe'], 'wipe-right': ['wipe'], 'wipe-up': ['wipe'], 'wipe-down': ['wipe'], 'split-v': ['wipe', 'shape'], 'split-h': ['wipe', 'shape'],
+  iris: ['shape'], diagonal: ['shape', 'wipe'], zoom: ['camera'], 'zoom-out': ['camera'], spin: ['camera'], pop: ['camera', 'basic'], 'box': ['shape'], 'corner': ['shape', 'wipe'], 'diamond': ['shape'], 'flip': ['camera'], 'turn': ['camera', 'slide'], 'zoom-blur': ['camera', 'light', 'blur'], 'glitch': ['light', 'glitch'], 'swirl': ['camera'], 'stretch': ['shape'], 'tilt': ['slide'], 'bounce': ['slide'],
 }
 function newText(p: Project, commit: (p: Project) => void, at: number, setSel: (s: Sel) => void, ch: Partial<Txt>) {
   const x: Txt = { id: uid(), text: 'Your text', start: at, dur: 3, x: 0.5, y: 0.3, size: 80, color: '#ffffff', bg: '', font: 'bold', anim: 'pop', stroke: true, ...ch }
@@ -2133,7 +2176,7 @@ function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p:
   })
   const cur = target?.trans?.kind || 'none'
   const a = p.clips[Math.max(0, i - 1)]?.media || p.clips[0]?.media, b = target?.media || p.clips[1]?.media || a
-  return <Library store="trans" cats={[['basic', 'Basic'], ['light', 'Light'], ['slide', 'Slide'], ['wipe', 'Wipe'], ['shape', 'Shape'], ['camera', 'Camera']]}
+  return <Library store="trans" cats={[['basic', 'Basic'], ['light', 'Light'], ['slide', 'Slide'], ['wipe', 'Wipe'], ['shape', 'Shape'], ['camera', 'Camera'], ['glitch', 'Glitch'], ['blur', 'Blur']]}
     top={<div className="text-[11px] text-[var(--nle-t3)] leading-snug">{target ? 'Sets the transition into the selected clip.' : p.clips.length > 1 ? 'Sets the transition on every cut. Point at one to see it move.' : 'Split the video or add another clip to use transitions.'}</div>}
     items={TRANS.map(([k, n]) => ({
       id: k, name: n, cats: TRANS_CAT[k] || [], on: !!target && cur === k, disabled: p.clips.length < 2, apply: () => apply(k),
@@ -2764,15 +2807,17 @@ function ClipAnim({ c, local, sc, children }: { c?: Clip; local: number; sc: num
 }
 function ClipAnimPicker({ c, set }: { c: Clip; set: (ca: Clip['ca']) => void }) {
   const [part, setPart] = useState<'in' | 'out' | 'combo'>('in')
+  const [cat, setCat] = useState('all')
   const ca = c.ca || {}
   const combo = Object.entries(COMBO).find(([, v]) => v.in === ca.in && v.out === ca.out && (v.loop || '') === (ca.loop || ''))?.[0]
-  const keys = part === 'in' ? ['none', ...IN_KEYS] : part === 'out' ? ['none', ...OUT_KEYS] : ['none', ...Object.keys(COMBO), ...LOOP_KEYS.map((k) => 'loop:' + k)]
+  const keys = (part === 'in' ? ['none', ...IN_KEYS] : part === 'out' ? ['none', ...OUT_KEYS] : ['none', ...Object.keys(COMBO), ...LOOP_KEYS.map((k) => 'loop:' + k)]).filter(inCat(part, cat))
   const cur = part === 'in' ? ca.in || 'none' : part === 'out' ? ca.out || 'none' : combo || (ca.loop && !ca.in && !ca.out ? 'loop:' + ca.loop : 'none')
   const pick = (k: string) => set(k === 'none' ? (part === 'in' ? { ...ca, in: undefined } : part === 'out' ? { ...ca, out: undefined } : {})
     : part === 'in' ? { ...ca, in: k } : part === 'out' ? { ...ca, out: k } : k.startsWith('loop:') ? { loop: k.slice(5) } : { in: COMBO[k].in, out: COMBO[k].out, loop: COMBO[k].loop })
   return <>
     <div className="nle-seg2 flex" role="tablist">{([['in', `In · ${IN_KEYS.length}`], ['out', `Out · ${OUT_KEYS.length}`], ['combo', `Combo · ${Object.keys(COMBO).length + LOOP_KEYS.length}`]] as const).map(([k, l]) => (
       <button key={k} role="tab" aria-selected={part === k} aria-pressed={part === k} className="flex-1" onClick={() => setPart(k)}>{l}</button>))}</div>
+    {part !== 'combo' && <MoCats kind={part} cat={cat} set={setCat} />}
     <div className="text-[11px] text-[var(--nle-t3)]">{part === 'in' ? 'How the clip comes in.' : part === 'out' ? 'How the clip leaves at its end.' : 'A move for the whole clip.'} Point at one to see it.</div>
     <div className="grid grid-cols-[repeat(auto-fill,minmax(68px,1fr))] gap-1.5">{keys.map((k) => (
       <MotionTile key={k} art k={k.startsWith('loop:') ? k.slice(5) : k} kind={k.startsWith('loop:') ? 'loop' : part} on={cur === k} pick={() => pick(k)} />))}</div>
@@ -2780,11 +2825,13 @@ function ClipAnimPicker({ c, set }: { c: Clip; set: (ca: Clip['ca']) => void }) 
 }
 function MotionPicker({ x, set }: { x: Pick<Txt, 'anim' | 'out' | 'loop'>; set: (ch: Partial<Txt>) => void }) {
   const [part, setPart] = useState<'in' | 'out' | 'loop'>('in')
-  const keys = part === 'in' ? ['none', ...IN_KEYS, 'words'] : part === 'out' ? ['none', ...OUT_KEYS] : ['none', ...LOOP_KEYS]
+  const [cat, setCat] = useState('all')
+  const keys = (part === 'in' ? ['none', ...IN_KEYS, 'words'] : part === 'out' ? ['none', ...OUT_KEYS] : ['none', ...LOOP_KEYS]).filter((k) => k === 'words' ? cat === 'all' || cat === 'basic' : inCat(part, cat)(k))
   const cur = part === 'in' ? x.anim : part === 'out' ? (x.out || (x.anim !== 'none' ? 'fade' : 'none')) : (x.loop || 'none')
   return <>
     <div className="nle-seg2 flex" role="tablist">{([['in', `In · ${IN_KEYS.length + 1}`], ['out', `Out · ${OUT_KEYS.length}`], ['loop', `Loop · ${LOOP_KEYS.length}`]] as const).map(([k, l]) => (
       <button key={k} role="tab" aria-selected={part === k} aria-pressed={part === k} className="flex-1" onClick={() => setPart(k)}>{l}</button>))}</div>
+    {part !== 'loop' && <MoCats kind={part} cat={cat} set={setCat} />}
     <div className="text-[11px] text-[var(--nle-t3)]">{part === 'in' ? 'How it comes on screen.' : part === 'out' ? 'How it leaves at the end.' : 'Keeps moving while it is on screen.'} Point at one to see it.</div>
     <div className="grid grid-cols-4 gap-1.5">{keys.map((k) => (
       <MotionTile key={k} k={k} kind={part} on={cur === k} pick={() => set(part === 'in' ? { anim: k } : part === 'out' ? { out: k } : { loop: k === 'none' ? '' : k })} />))}</div>

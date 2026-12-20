@@ -45,6 +45,7 @@ FONTS = {"sans": "'Segoe UI', 'Nirmala UI', Arial, sans-serif", "bold": "'Arial 
          "bangla": "'Nirmala UI', 'Vrinda', 'Segoe UI', sans-serif"}
 # text motion shared with the preview (Editor.tsx reads the same file): in / out / loop
 MOTION = json.loads((Path(__file__).with_name("motion.json")).read_text(encoding="utf-8"))
+TRANSX = {k: v for k, v in json.loads((Path(__file__).with_name("transitions.json")).read_text(encoding="utf-8")).items() if not k.startswith("_")}
 # text effect styles (glow, metal, gradient, 3D, outline...): CSS in em units, the same in the preview and the export
 TEXTFX = {k: v for k, v in json.loads((Path(__file__).with_name("textfx.json")).read_text(encoding="utf-8")).items() if not k.startswith("_")}
 
@@ -126,7 +127,7 @@ FILTERS = {k: v for k, v in json.loads((Path(__file__).with_name("filters.json")
            if not k.startswith("_")}  # Fulato filter recipes, shared with the editor preview
 BLENDS = ("normal", "multiply", "screen", "overlay", "plus-lighter", "lighten", "darken", "soft-light", "hard-light", "color-dodge", "color-burn", "difference", "exclusion", "luminosity")
 KF_PROPS = {"s": (0.1, 4), "x": (-1, 1), "y": (-1, 1), "r": (-360, 360), "op": (0, 1)}
-TRANS = ("none", "fade", "black", "white", "slide-left", "slide-up", "zoom", "wipe", "slide-right", "slide-down", "wipe-right", "wipe-up", "wipe-down", "split-v", "split-h", "iris", "diagonal", "zoom-out", "spin", "blur", "drop", "pop", "whip-left", "whip-right", "box", "corner", "diamond", "flip", "turn", "zoom-blur", "glitch", "swirl", "stretch", "tilt", "bounce")
+TRANS = ("none", "fade", "black", "white", "slide-left", "slide-up", "zoom", "wipe", "slide-right", "slide-down", "wipe-right", "wipe-up", "wipe-down", "split-v", "split-h", "iris", "diagonal", "zoom-out", "spin", "blur", "drop", "pop", "whip-left", "whip-right", "box", "corner", "diamond", "flip", "turn", "zoom-blur", "glitch", "swirl", "stretch", "tilt", "bounce", *TRANSX)
 TRANS_TWEENS = {  # extra transitions: GSAP from / to / ease on the incoming clip (same as transStyle in Editor.tsx)
     "slide-right": ('{xPercent:-100}', '{xPercent:0}', "power3.inOut"),
     "slide-down": ('{yPercent:-100}', '{yPercent:0}', "power3.inOut"),
@@ -156,7 +157,7 @@ TRANS_TWEENS = {  # extra transitions: GSAP from / to / ease on the incoming cli
     "tilt": ('{yPercent:100,rotation:12}', '{yPercent:0,rotation:0}', "power3.out"),
     "bounce": ('{yPercent:-100}', '{yPercent:0}', "elastic.out(1,0.5)"),
 }
-OVERLAP = ("fade", "slide-left", "slide-up", "zoom", "wipe", *TRANS_TWEENS)  # these play both clips at once
+OVERLAP = ("fade", "slide-left", "slide-up", "zoom", "wipe", *TRANS_TWEENS, *TRANSX)  # these play both clips at once
 
 _lock = threading.RLock()
 _hub = None
@@ -932,8 +933,9 @@ def _gs(st: dict) -> dict:
     """A motion.json state as GSAP properties."""
     m = {"o": "opacity", "x": "x", "y": "y", "s": "scale", "sx": "scaleX", "sy": "scaleY", "r": "rotation", "rx": "rotationX", "ry": "rotationY", "sk": "skewX"}
     g = {m[k]: v for k, v in st.items() if k in m}
-    if "b" in st:
-        g["filter"] = f"blur({st['b']}px)"
+    fl = ([f"blur({st['b']}px)"] if "b" in st else []) + ([f"brightness({st['br']})"] if "br" in st else [])
+    if fl:
+        g["filter"] = " ".join(fl)
     if "clip" in st:
         t, r, b, l = st["clip"]
         g["clipPath"] = f"inset({t}% {r}% {b}% {l}%)"
@@ -944,7 +946,7 @@ def _gs(st: dict) -> dict:
 
 def _rest(st: dict) -> dict:
     """The resting values of the properties a state moves."""
-    base = {"o": 1, "x": 0, "y": 0, "s": 1, "sx": 1, "sy": 1, "r": 0, "rx": 0, "ry": 0, "sk": 0, "b": 0, "clip": [0, 0, 0, 0]}
+    base = {"o": 1, "x": 0, "y": 0, "s": 1, "sx": 1, "sy": 1, "r": 0, "rx": 0, "ry": 0, "sk": 0, "b": 0, "br": 1, "clip": [0, 0, 0, 0]}
     return _gs({k: base[k] for k in st})
 
 
@@ -1119,6 +1121,11 @@ def composition(pr: dict, folder: Path) -> Path:
                 tl.append(f'tl.fromTo("#w{i}",{{opacity:0,scale:1.35}},{{opacity:1,scale:1,duration:{td},ease:"power2.out"}},{t0});')
             elif k == "wipe":
                 tl.append(f'tl.fromTo("#w{i}",{{clipPath:"inset(0% 100% 0% 0%)"}},{{clipPath:"inset(0% 0% 0% 0%)",duration:{td},ease:"power2.inOut"}},{t0});')
+            elif k in TRANSX:  # assistant/transitions.json
+                x = TRANSX[k]
+                a = {**x["from"], **({"transformOrigin": x["origin"]} if x.get("origin") else {})}
+                b = {**x["to"], **({"transformOrigin": x["origin"]} if x.get("origin") else {}), "duration": td, "ease": x["ease"]}
+                tl.append(f'tl.fromTo("#w{i}",{json.dumps(a)},{json.dumps(b)},{t0});')
             elif k in TRANS_TWEENS:
                 a, b, ease = TRANS_TWEENS[k]
                 tl.append(f'tl.fromTo("#w{i}",{a},{{{b[1:-1]},duration:{td},ease:"{ease}"}},{t0});')
