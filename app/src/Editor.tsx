@@ -516,11 +516,12 @@ function motionStyle(m: { anim: string; out?: string; loop?: string }, local: nu
 }
 // ── picture effects from assistant/effects.json (the export draws the same: studio._efx_html) ──
 type Efx = { id: string; amt: number }
-type EfxOv = { bg: string; o?: number; size?: string; blend?: string; bf?: string; mask?: string; loop?: { o?: number[]; bgp?: string[]; d: number; ease: string; yoyo?: boolean } }
-type EfxDef = { name: string; cat: string; f?: [string, number, number][]; svg?: string; ov?: EfxOv[]; loop?: MDef }
+type EfxLoop = { d: number; ease: string; yoyo?: boolean; at?: 'in' | 'out' }
+type EfxOv = { bg: string; o?: number; size?: string; blend?: string; bf?: string; mask?: string; loop?: EfxLoop & { o?: number[]; bgp?: string[] } }
+type EfxDef = { name: string; cat: string; f?: [string, number, number][]; fs?: string; body?: boolean; svg?: string; ov?: EfxOv[]; loop?: EfxLoop & { to: MState } }
 const EFX_ALL = EFX_DATA as unknown as Record<string, any>
 const EFX: Record<string, EfxDef> = Object.fromEntries(Object.entries(EFX_ALL).filter(([k]) => !k.startsWith('_')))
-const EFX_CATS: [string, string][] = [['glitch', 'Glitch'], ['light', 'Light'], ['retro', 'Retro'], ['art', 'Art'], ['weather', 'Weather'], ['color', 'Colour']]
+const EFX_CATS: [string, string][] = [['intro', 'Intro'], ['outro', 'Outro'], ['party', 'Party'], ['body', 'Body'], ['glitch', 'Glitch'], ['light', 'Light'], ['retro', 'Retro'], ['distort', 'Distortion'], ['decor', 'Decor'], ['art', 'Art'], ['weather', 'Weather'], ['color', 'Colour']]
 const pxs = (t: string, sc: number) => t.replace(/\{(-?[\d.]+)\}/g, (_, n) => `${+(+n * sc).toFixed(2)}px`)
 let fxSvgDone = false
 function ensureFxSvg() {
@@ -535,9 +536,17 @@ function loopK(d: number, ease: string, yoyo: boolean, local: number, dur: numbe
   const n = Math.floor(dur / d), u = Math.min(local / d, n), it = Math.min(Math.floor(u), n - 1), fr = u - it, e = easeOf(ease)
   return yoyo && it % 2 === 1 ? e(1 - fr) : e(fr)
 }
+/** Where an effect's move is: repeating, or once at the clip's start (at: in) or end (at: out), 0..1. */
+function efxK(lp: EfxLoop, local: number, dur: number) {
+  if (!lp.at) return loopK(lp.d, lp.ease, lp.yoyo !== false, local, dur)
+  const d = Math.min(lp.d, dur), u = lp.at === 'in' ? local / d : (local - (dur - d)) / d
+  return easeOf(lp.ease)(Math.max(0, Math.min(1, u)))
+}
+const ONE_KEYS = ['s', 'sx', 'sy']
 const lerpNums = (a: string, b: string, k: number) => { const A = a.match(/-?[\d.]+/g) || [], B = b.match(/-?[\d.]+/g) || []; let i = 0; return a.replace(/-?[\d.]+/g, () => { const v = +A[i] + ((+B[i] || 0) - +A[i]) * k; i++; return String(+v.toFixed(2)) }) }
-function efxFilter(e: EfxDef, a: number) {
+function efxFilter(e: EfxDef, a: number, sc: number) {
   const f = (e.f || []).map(([fn, base, per]) => `${fn}(${+(base + per * a).toFixed(3)}${fn === 'blur' ? 'px' : fn === 'hue-rotate' ? 'deg' : ''})`)
+  if (e.fs) f.push(pxs(e.fs, sc * (0.4 + 0.6 * a)))
   if (e.svg) f.push(`url(#${e.svg})`)
   return f.join(' ') || undefined
 }
@@ -548,11 +557,11 @@ function EfxLayers({ efx, local, dur, sc, children }: { efx?: Efx[]; local: numb
   const ovs = efx.flatMap((x) => {
     const e = EFX[x.id]; if (!e) return []
     return (e.ov || []).map((o, j) => {
-      const lp = o.loop, k = lp ? loopK(lp.d, lp.ease, lp.yoyo !== false, local, dur) : 0
+      const lp = o.loop, k = lp ? efxK(lp, local, dur) : 0
       const base = (o.o ?? 1) * x.amt
       const st: React.CSSProperties = { background: pxs(o.bg, sc), opacity: lp?.o ? base * (lp.o[0] + (lp.o[1] - lp.o[0]) * k) : base, backgroundSize: o.size ? pxs(o.size, sc) : undefined,
         mixBlendMode: (o.blend as any) || undefined, backdropFilter: o.bf ? pxs(o.bf, sc) : undefined, WebkitBackdropFilter: o.bf ? pxs(o.bf, sc) : undefined,
-        maskImage: o.mask, WebkitMaskImage: o.mask }
+        maskImage: o.mask && pxs(o.mask, sc), WebkitMaskImage: o.mask && pxs(o.mask, sc) }
       if (lp?.bgp) st.backgroundPosition = lerpNums(pxs(lp.bgp[0], sc), pxs(lp.bgp[1], sc), k)
       return <div key={`${x.id}-${j}`} aria-hidden className="absolute inset-0 pointer-events-none" style={st} />
     })
@@ -563,16 +572,21 @@ function EfxLayers({ efx, local, dur, sc, children }: { efx?: Efx[]; local: numb
     let transform: string | undefined
     if (e.loop?.to) {
       const cur = { ...REST, clip: [0, 0, 0, 0] }, to: MState = {}
-      for (const [k, v] of Object.entries(e.loop.to)) (to as any)[k] = k === 's' ? 1 + ((v as number) - 1) * x.amt : (v as number) * x.amt
-      push(cur, to, loopK(e.loop.d, e.loop.ease, e.loop.yoyo !== false, local, dur)); transform = stateCss(cur, sc).transform as string
+      for (const [k, v] of Object.entries(e.loop.to)) (to as any)[k] = ONE_KEYS.includes(k) ? 1 + ((v as number) - 1) * x.amt : (v as number) * x.amt
+      const k = efxK(e.loop, local, dur)
+      push(cur, to, e.loop.at === 'in' ? 1 - k : k); transform = stateCss(cur, sc).transform as string
     }
-    node = <div className="absolute inset-0" style={{ filter: efxFilter(e, x.amt), transform }}>{node}</div>
+    node = <div className="absolute inset-0" style={{ filter: efxFilter(e, x.amt, sc), transform }}>{node}</div>
   }
   return <>{node}</>
 }
+/** A person shape (original art) for body effect tiles: they follow the outline of a cut-out person. */
+const BODY_ART = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g fill="#d9c2ad"><circle cx="50" cy="34" r="13"/><path d="M24 100c0-22 11-40 26-40s26 18 26 40z" fill="#4f7cff"/></g></svg>')
 function FxArt({ mid, id }: { mid?: string; id: string }) {
-  const src = usePicSrc()(mid)
-  return <span className="nle-pic">{src ? <EfxLayers efx={[{ id, amt: 0.85 }]} local={0.3} dur={30} sc={0.3}><img src={src} alt="" loading="lazy" /></EfxLayers> : <i className="nle-pic-ph" />}</span>
+  const src = usePicSrc()(mid), e = EFX[id]
+  const at = [e?.loop, ...(e?.ov || []).map((o) => o.loop)].find((l) => l?.at)?.at
+  const body = !!e?.body
+  return <span className="nle-pic" style={body ? { background: '#1b2030' } : undefined}>{src || body ? <EfxLayers efx={[{ id, amt: 0.85 }]} local={at === 'out' ? 29.6 : 0.35} dur={30} sc={0.3}><img src={body ? BODY_ART : src} alt="" loading="lazy" style={body ? { objectFit: 'contain', padding: '14% 18% 0' } : undefined} /></EfxLayers> : <i className="nle-pic-ph" />}</span>
 }
 
 /** How each word comes in when captions go word by word (the export: studio.WORD_MOVES). */
@@ -1563,7 +1577,7 @@ function Templates({ p, commit }: { p: Project; commit: (p: Project) => void }) 
   )
 }
 
-type LeftProps = React.ComponentProps<typeof MediaBin> & React.ComponentProps<typeof SmartTools> & { tab: LTab; setTab: (t: LTab) => void; sel: Sel; setSel: (s: Sel) => void; at: number; busy: string; onCut: (c: Clip, on: boolean) => void; onAi: (op: AiOp, o?: any) => void; onOpenCut: () => void; setPeek: (p: Peek) => void }
+type LeftProps = React.ComponentProps<typeof MediaBin> & React.ComponentProps<typeof SmartTools> & { tab: LTab; setTab: (t: LTab) => void; sel: Sel; setSel: (s: Sel) => void; at: number; busy: string; onCut: (c: Clip, on: boolean) => void | Promise<void>; onAi: (op: AiOp, o?: any) => void; onOpenCut: () => void; setPeek: (p: Peek) => void }
 const RAIL: [LTab, string, React.ReactNode][] = [
   ['media', 'Media', <Film size={19} key="m" />], ['audio', 'Audio', <Music size={19} key="a" />], ['text', 'Text', <Type size={19} key="t" />],
   ['captions', 'Captions', <Captions size={19} key="c" />], ['effects', 'Effects', <Sparkles size={19} key="e" />], ['trans', 'Transitions', <Blend size={19} key="r" />],
@@ -1588,7 +1602,7 @@ function LeftPanel(props: LeftProps) {
                 : tab === 'trans' ? <TransitionsPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} />
                   : tab === 'templates' ? <Templates p={props.p} commit={props.commit} />
                     : tab === 'filters' ? <EffectsPane p={props.p} sel={props.sel} commit={props.commit} openTemplates={() => setTab('templates')} setPeek={props.setPeek} />
-                      : tab === 'effects' ? <FxPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} at={props.at} setSel={props.setSel} />
+                      : tab === 'effects' ? <FxPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} at={props.at} setSel={props.setSel} media={props.media} onCut={props.onCut} />
                         : tab === 'text' ? <TextPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} />
                           : tab === 'stickers' ? <StickersPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} media={props.media} onOverlay={props.onOverlay} setMedia={props.setMedia} />
                             : <AiPane {...props} />}
@@ -1713,7 +1727,7 @@ function TrPic({ a, b, k }: { a?: string; b?: string; k: string }) {
   return <span className={`nle-pic nle-tr ${js ? 'tr-js' : `tr-${k}`}`} onPointerEnter={() => { setU(0); setHot(true) }} onPointerLeave={() => setHot(false)}>
     {A ? <img src={A} alt="" loading="lazy" /> : <i className="nle-pic-ph" />}{B && <img src={B} alt="" loading="lazy" className="b" style={jsSt} />}</span>
 }
-const FILTER_CATS: [string, string][] = [['portrait', 'Portrait'], ['life', 'Life'], ['landscape', 'Landscape'], ['night', 'Night'], ['mono', 'Mono'], ['movies', 'Movies'], ['film', 'Film'], ['retro', 'Retro'], ['editorial', 'Editorial']]
+const FILTER_CATS: [string, string][] = [['portrait', 'Portrait'], ['life', 'Life'], ['landscape', 'Landscape'], ['night', 'Night'], ['mono', 'Mono'], ['movies', 'Movies'], ['film', 'Film'], ['retro', 'Retro'], ['food', 'Food'], ['editorial', 'Editorial']]
 const FILTER_CAT: Record<string, string[]> = {
   '': ['portrait', 'life', 'night', 'mono', 'film', 'editorial'], 'warm-daylight': ['portrait', 'life'], 'clean-studio': ['portrait'], 'skin-soft': ['portrait'], 'food-pop': ['life'],
   'night-lift': ['night'], 'muted-editorial': ['editorial'], 'vintage-wash': ['film'], 'mono-clean': ['mono'], 'mono-fade': ['mono', 'film'], 'soft-boost': ['life', 'portrait'],
@@ -1898,7 +1912,7 @@ const FX_MOVE: [string, string, (len: number) => KF][] = [
   ['slow-zoom', 'Slow zoom', (l) => ({ s: [[0, 1], [l, 1.2]] })],
 ]
 const FX_ART: Record<string, string> = { vignette: 'fx-vig', blur: '', bloom: 'fx-glow', grain: 'fx-grain' }
-function FxPane({ p, sel, commit, setPeek, at, setSel }: { p: Project; sel: Sel; commit: (p: Project) => void; setPeek: (p: Peek) => void; at: number; setSel: (s: Sel) => void }) {
+function FxPane({ p, sel, commit, setPeek, at, setSel, media, onCut }: { p: Project; sel: Sel; commit: (p: Project) => void; setPeek: (p: Peek) => void; at: number; setSel: (s: Sel) => void; media: Record<string, Media>; onCut: (c: Clip, on: boolean) => void | Promise<void> }) {
   const addAdj = () => { const j: Adj = { id: uid(), start: +at.toFixed(3), dur: 3, ...ADJ0, w: 0.25, s: 1.1 }; commit({ ...p, adjust: [...(p.adjust || []), j] }); setSel({ kind: 'adjust', id: j.id }) }
   const one = sel?.kind === 'clip' ? p.clips.find((c) => c.id === sel.id) : undefined
   const first = one || p.clips[0]
@@ -1939,8 +1953,12 @@ function FxPane({ p, sel, commit, setPeek, at, setSel }: { p: Project; sel: Sel;
     ...Object.entries(EFX).map(([id, e]) => {
       const on = !!first.efx?.some((x) => x.id === id)
       const put = (c: Clip, add: boolean): Clip => ({ ...c, efx: add ? [...(c.efx || []).filter((x) => x.id !== id), { id, amt: 0.7 }].slice(-6) : (c.efx || []).filter((x) => x.id !== id) })
-      return { id: 'x-' + id, name: e.name, cats: [e.cat], on, title: on ? `Turn ${e.name} off` : `Add ${e.name}`, art: <FxArt mid={mid} id={id} />,
-        peek: (c: Clip) => (mine(c) ? put(c, true) : c), apply: () => each((c) => put(c, !on)) }
+      // body effects follow a person: adding one also removes the clip's background (AI Cutout) when it still has one
+      const uncut = () => p.clips.filter((c) => mine(c) && !isCut(media[c.media]) && ['video', 'image'].includes(media[c.media]?.kind || ''))
+      const apply = () => { each((c) => put(c, !on)); if (e.body && !on) { const l = uncut(); void (async () => { for (const c of l) await onCut(c, true) })() } }
+      return { id: 'x-' + id, name: e.name, cats: [e.cat], on, art: <FxArt mid={mid} id={id} />,
+        title: on ? `Turn ${e.name} off` : e.body ? `Add ${e.name}. It follows the person, so the background is removed first.` : `Add ${e.name}`,
+        peek: (c: Clip) => (mine(c) ? put(c, true) : c), apply }
     }),
   ]
   const liveX = first?.efx || []

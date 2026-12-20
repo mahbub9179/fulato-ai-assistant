@@ -1,6 +1,6 @@
 {
- "_about": "Fulato effects (original). Read by the preview (app/src/Editor.tsx) and the export (assistant/studio.py). f: CSS filter [fn, base, per-amount]; svg: a filter in _svg; ov: layers over the picture (bg CSS, {N} = N px at export size, o opacity x amount, loop o/bgp); loop: moves the picture like motion.json loops, scaled by amount.",
- "_svg": "<filter id=\"fx-rgbsplit\" x=\"-5%\" y=\"-5%\" width=\"110%\" height=\"110%\" primitiveUnits=\"objectBoundingBox\" color-interpolation-filters=\"sRGB\"><feColorMatrix in=\"SourceGraphic\" values=\"1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0\" result=\"r\"/><feOffset in=\"r\" dx=\"-0.0065\" result=\"r2\"/><feColorMatrix in=\"SourceGraphic\" values=\"0 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0\" result=\"c\"/><feOffset in=\"c\" dx=\"0.0065\" result=\"c2\"/><feBlend in=\"r2\" in2=\"c2\" mode=\"screen\"/></filter><filter id=\"fx-posterize\" color-interpolation-filters=\"sRGB\"><feComponentTransfer><feFuncR type=\"discrete\" tableValues=\"0 .33 .66 1\"/><feFuncG type=\"discrete\" tableValues=\"0 .33 .66 1\"/><feFuncB type=\"discrete\" tableValues=\"0 .33 .66 1\"/></feComponentTransfer></filter><filter id=\"fx-duotone\" color-interpolation-filters=\"sRGB\"><feColorMatrix values=\".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0\"/><feComponentTransfer><feFuncR type=\"table\" tableValues=\".12 1\"/><feFuncG type=\"table\" tableValues=\".05 .42\"/><feFuncB type=\"table\" tableValues=\".36 .62\"/></feComponentTransfer></filter><filter id=\"fx-sharpen\" color-interpolation-filters=\"sRGB\"><feConvolveMatrix order=\"3\" kernelMatrix=\"0 -1 0 -1 5 -1 0 -1 0\" preserveAlpha=\"true\"/></filter><filter id=\"fx-mblur\" x=\"-5%\" width=\"110%\" primitiveUnits=\"objectBoundingBox\"><feGaussianBlur stdDeviation=\"0.011 0\"/></filter><filter id=\"fx-halation\" primitiveUnits=\"objectBoundingBox\" color-interpolation-filters=\"sRGB\"><feColorMatrix in=\"SourceGraphic\" values=\"1 0 0 0 -.62 0 1 0 0 -.62 0 0 1 0 -.62 0 0 0 1 0\" result=\"hi\"/><feGaussianBlur in=\"hi\" stdDeviation=\"0.009\" result=\"bl\"/><feColorMatrix in=\"bl\" values=\"1.6 0 0 0 0 .35 .2 0 0 0 .1 0 .1 0 0 0 0 0 1 0\" result=\"red\"/><feBlend in=\"SourceGraphic\" in2=\"red\" mode=\"screen\"/></filter><filter id=\"fx-nightvision\" color-interpolation-filters=\"sRGB\"><feColorMatrix values=\".15 .35 .1 0 0 .4 1.05 .25 0 .04 .08 .2 .05 0 0 0 0 0 1 0\"/></filter><filter id=\"fx-thermal\" color-interpolation-filters=\"sRGB\"><feColorMatrix values=\".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0\"/><feComponentTransfer><feFuncR type=\"table\" tableValues=\"0 .15 .9 1 1\"/><feFuncG type=\"table\" tableValues=\"0 0 .25 .8 1\"/><feFuncB type=\"table\" tableValues=\".35 .85 .2 0 .7\"/></feComponentTransfer></filter><filter id=\"fx-emboss\" color-interpolation-filters=\"sRGB\"><feColorMatrix values=\".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0\"/><feConvolveMatrix order=\"3\" kernelMatrix=\"-2 -1 0 -1 0 1 0 1 2\" divisor=\"1\" bias=\"0.5\" preserveAlpha=\"true\"/></filter><filter id=\"fx-sketch\" color-interpolation-filters=\"sRGB\"><feColorMatrix values=\".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0\"/><feConvolveMatrix order=\"3\" kernelMatrix=\"-1 -1 -1 -1 8 -1 -1 -1 -1\" preserveAlpha=\"true\"/><feComponentTransfer><feFuncR type=\"linear\" slope=\"-2.2\" intercept=\"1\"/><feFuncG type=\"linear\" slope=\"-2.2\" intercept=\"1\"/><feFuncB type=\"linear\" slope=\"-2.2\" intercept=\"1\"/></feComponentTransfer></filter><filter id=\"fx-wavy\" x=\"-3%\" y=\"-3%\" width=\"106%\" height=\"106%\" primitiveUnits=\"objectBoundingBox\"><feTurbulence type=\"fractalNoise\" baseFrequency=\"6.5 45\" numOctaves=\"2\" seed=\"4\"/><feDisplacementMap in=\"SourceGraphic\" scale=\"0.02\" xChannelSelector=\"R\" yChannelSelector=\"G\"/></filter>",
+ "_about": "Fulato effects (original). Read by the preview (app/src/Editor.tsx) and the export (assistant/studio.py). f: CSS filter [fn, base, per-amount]; svg: a filter in _svg; ov: layers over the picture (bg CSS, {N} = N px at export size, o opacity x amount, loop o/bgp); loop: moves the picture like motion.json loops, scaled by amount. at: in/out plays a loop once at the start or end of the clip instead of repeating. fs: extra CSS filter with {N} px (body effects: drop-shadows that follow a cut-out person). body: needs the background removed.",
+ "_svg": "<filter id=\"fx-rgbsplit\" x=\"-5%\" y=\"-5%\" width=\"110%\" height=\"110%\" primitiveUnits=\"objectBoundingBox\" color-interpolation-filters=\"sRGB\"><feColorMatrix in=\"SourceGraphic\" values=\"1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0\" result=\"r\"/><feOffset in=\"r\" dx=\"-0.0065\" result=\"r2\"/><feColorMatrix in=\"SourceGraphic\" values=\"0 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0\" result=\"c\"/><feOffset in=\"c\" dx=\"0.0065\" result=\"c2\"/><feBlend in=\"r2\" in2=\"c2\" mode=\"screen\"/></filter><filter id=\"fx-posterize\" color-interpolation-filters=\"sRGB\"><feComponentTransfer><feFuncR type=\"discrete\" tableValues=\"0 .33 .66 1\"/><feFuncG type=\"discrete\" tableValues=\"0 .33 .66 1\"/><feFuncB type=\"discrete\" tableValues=\"0 .33 .66 1\"/></feComponentTransfer></filter><filter id=\"fx-duotone\" color-interpolation-filters=\"sRGB\"><feColorMatrix values=\".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0\"/><feComponentTransfer><feFuncR type=\"table\" tableValues=\".12 1\"/><feFuncG type=\"table\" tableValues=\".05 .42\"/><feFuncB type=\"table\" tableValues=\".36 .62\"/></feComponentTransfer></filter><filter id=\"fx-sharpen\" color-interpolation-filters=\"sRGB\"><feConvolveMatrix order=\"3\" kernelMatrix=\"0 -1 0 -1 5 -1 0 -1 0\" preserveAlpha=\"true\"/></filter><filter id=\"fx-mblur\" x=\"-5%\" width=\"110%\" primitiveUnits=\"objectBoundingBox\"><feGaussianBlur stdDeviation=\"0.011 0\"/></filter><filter id=\"fx-halation\" primitiveUnits=\"objectBoundingBox\" color-interpolation-filters=\"sRGB\"><feColorMatrix in=\"SourceGraphic\" values=\"1 0 0 0 -.62 0 1 0 0 -.62 0 0 1 0 -.62 0 0 0 1 0\" result=\"hi\"/><feGaussianBlur in=\"hi\" stdDeviation=\"0.009\" result=\"bl\"/><feColorMatrix in=\"bl\" values=\"1.6 0 0 0 0 .35 .2 0 0 0 .1 0 .1 0 0 0 0 0 1 0\" result=\"red\"/><feBlend in=\"SourceGraphic\" in2=\"red\" mode=\"screen\"/></filter><filter id=\"fx-nightvision\" color-interpolation-filters=\"sRGB\"><feColorMatrix values=\".15 .35 .1 0 0 .4 1.05 .25 0 .04 .08 .2 .05 0 0 0 0 0 1 0\"/></filter><filter id=\"fx-thermal\" color-interpolation-filters=\"sRGB\"><feColorMatrix values=\".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0\"/><feComponentTransfer><feFuncR type=\"table\" tableValues=\"0 .15 .9 1 1\"/><feFuncG type=\"table\" tableValues=\"0 0 .25 .8 1\"/><feFuncB type=\"table\" tableValues=\".35 .85 .2 0 .7\"/></feComponentTransfer></filter><filter id=\"fx-emboss\" color-interpolation-filters=\"sRGB\"><feColorMatrix values=\".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0\"/><feConvolveMatrix order=\"3\" kernelMatrix=\"-2 -1 0 -1 0 1 0 1 2\" divisor=\"1\" bias=\"0.5\" preserveAlpha=\"true\"/></filter><filter id=\"fx-sketch\" color-interpolation-filters=\"sRGB\"><feColorMatrix values=\".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0\"/><feConvolveMatrix order=\"3\" kernelMatrix=\"-1 -1 -1 -1 8 -1 -1 -1 -1\" preserveAlpha=\"true\"/><feComponentTransfer><feFuncR type=\"linear\" slope=\"-2.2\" intercept=\"1\"/><feFuncG type=\"linear\" slope=\"-2.2\" intercept=\"1\"/><feFuncB type=\"linear\" slope=\"-2.2\" intercept=\"1\"/></feComponentTransfer></filter><filter id=\"fx-wavy\" x=\"-3%\" y=\"-3%\" width=\"106%\" height=\"106%\" primitiveUnits=\"objectBoundingBox\"><feTurbulence type=\"fractalNoise\" baseFrequency=\"6.5 45\" numOctaves=\"2\" seed=\"4\"/><feDisplacementMap in=\"SourceGraphic\" scale=\"0.02\" xChannelSelector=\"R\" yChannelSelector=\"G\"/></filter><filter id=\"fx-glow\" primitiveUnits=\"objectBoundingBox\" color-interpolation-filters=\"sRGB\"><feGaussianBlur in=\"SourceGraphic\" stdDeviation=\"0.012\" result=\"b\"/><feColorMatrix in=\"b\" values=\"1.2 0 0 0 0 0 1.2 0 0 0 0 0 1.2 0 0 0 0 0 1 0\" result=\"g\"/><feBlend in=\"SourceGraphic\" in2=\"g\" mode=\"screen\"/></filter><filter id=\"fx-ripple\" x=\"-3%\" y=\"-3%\" width=\"106%\" height=\"106%\" primitiveUnits=\"objectBoundingBox\"><feTurbulence type=\"turbulence\" baseFrequency=\"1.2 9\" numOctaves=\"1\" seed=\"7\"/><feDisplacementMap in=\"SourceGraphic\" scale=\"0.025\" xChannelSelector=\"R\" yChannelSelector=\"B\"/></filter><filter id=\"fx-heat\" x=\"-3%\" y=\"-3%\" width=\"106%\" height=\"106%\" primitiveUnits=\"objectBoundingBox\"><feTurbulence type=\"fractalNoise\" baseFrequency=\"18 40\" numOctaves=\"2\" seed=\"11\"/><feDisplacementMap in=\"SourceGraphic\" scale=\"0.012\" xChannelSelector=\"R\" yChannelSelector=\"G\"/></filter><filter id=\"fx-frost\" x=\"-2%\" y=\"-2%\" width=\"104%\" height=\"104%\" primitiveUnits=\"objectBoundingBox\"><feTurbulence type=\"fractalNoise\" baseFrequency=\"160\" numOctaves=\"1\" seed=\"3\"/><feDisplacementMap in=\"SourceGraphic\" scale=\"0.018\" xChannelSelector=\"R\" yChannelSelector=\"G\"/></filter><filter id=\"fx-blocks\" x=\"0\" y=\"0\" width=\"100%\" height=\"100%\" primitiveUnits=\"objectBoundingBox\"><feFlood x=\"0.02\" y=\"0.02\" width=\"0.001\" height=\"0.001\"/><feComposite width=\"0.04\" height=\"0.04\"/><feTile result=\"t\"/><feComposite in=\"SourceGraphic\" in2=\"t\" operator=\"in\"/><feMorphology operator=\"dilate\" radius=\"0.02\"/></filter>",
  "chromatic": {
   "name": "Colour split",
   "cat": "glitch",
@@ -625,5 +625,1482 @@
     "o": 1
    }
   ]
+ },
+ "fade-from-black": {
+  "name": "Fade from black",
+  "cat": "intro",
+  "ov": [
+   {
+    "bg": "#000",
+    "o": 1,
+    "loop": {
+     "d": 0.8,
+     "ease": "power1.out",
+     "o": [
+      1,
+      0
+     ],
+     "at": "in"
+    }
+   }
+  ]
+ },
+ "fade-from-white": {
+  "name": "Fade from white",
+  "cat": "intro",
+  "ov": [
+   {
+    "bg": "#fff",
+    "o": 1,
+    "loop": {
+     "d": 0.7,
+     "ease": "power1.out",
+     "o": [
+      1,
+      0
+     ],
+     "at": "in"
+    }
+   }
+  ]
+ },
+ "flash-open": {
+  "name": "Flash open",
+  "cat": "intro",
+  "ov": [
+   {
+    "bg": "#fff",
+    "o": 1,
+    "loop": {
+     "d": 0.35,
+     "ease": "power2.out",
+     "o": [
+      1,
+      0
+     ],
+     "at": "in"
+    }
+   }
+  ],
+  "loop": {
+   "to": {
+    "s": 1.12
+   },
+   "d": 0.5,
+   "ease": "power3.out",
+   "at": "in"
+  }
+ },
+ "iris-open": {
+  "name": "Iris open",
+  "cat": "intro",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at center, transparent 0 18%, #000 19%)",
+    "o": 1,
+    "loop": {
+     "d": 0.9,
+     "ease": "power2.in",
+     "o": [
+      1,
+      0
+     ],
+     "at": "in"
+    }
+   }
+  ]
+ },
+ "zoom-open": {
+  "name": "Zoom open",
+  "cat": "intro",
+  "loop": {
+   "to": {
+    "s": 1.45
+   },
+   "d": 0.7,
+   "ease": "power3.out",
+   "at": "in"
+  }
+ },
+ "blur-open": {
+  "name": "Blur open",
+  "cat": "intro",
+  "ov": [
+   {
+    "bg": "transparent",
+    "o": 1,
+    "bf": "blur({14})",
+    "loop": {
+     "d": 0.8,
+     "ease": "power2.out",
+     "o": [
+      1,
+      0
+     ],
+     "at": "in"
+    }
+   }
+  ]
+ },
+ "slide-open": {
+  "name": "Curtain open",
+  "cat": "intro",
+  "ov": [
+   {
+    "bg": "linear-gradient(90deg,#000 0 50%,transparent 50%)",
+    "o": 1,
+    "size": "200% 100%",
+    "loop": {
+     "d": 0.8,
+     "ease": "power2.inOut",
+     "bgp": [
+      "100% 0%",
+      "0% 0%"
+     ],
+     "at": "in"
+    }
+   }
+  ]
+ },
+ "film-burn-in": {
+  "name": "Film burn in",
+  "cat": "intro",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at 70% 40%, #fff 0 10%, rgba(255,170,60,.95) 30%, rgba(200,40,0,.9) 60%, #000 85%)",
+    "o": 1,
+    "blend": "screen",
+    "loop": {
+     "d": 0.9,
+     "ease": "power1.in",
+     "o": [
+      1,
+      0
+     ],
+     "at": "in"
+    }
+   }
+  ]
+ },
+ "glitch-open": {
+  "name": "Glitch open",
+  "cat": "intro",
+  "svg": "fx-rgbsplit",
+  "ov": [
+   {
+    "bg": "#000",
+    "o": 1,
+    "loop": {
+     "d": 0.5,
+     "ease": "steps(5)",
+     "o": [
+      1,
+      0
+     ],
+     "at": "in"
+    }
+   }
+  ],
+  "loop": {
+   "to": {
+    "x": 30,
+    "sk": 10
+   },
+   "d": 0.5,
+   "ease": "steps(5)",
+   "at": "in"
+  }
+ },
+ "fade-to-black": {
+  "name": "Fade to black",
+  "cat": "outro",
+  "ov": [
+   {
+    "bg": "#000",
+    "o": 1,
+    "loop": {
+     "d": 0.8,
+     "ease": "power1.in",
+     "o": [
+      0,
+      1
+     ],
+     "at": "out"
+    }
+   }
+  ]
+ },
+ "fade-to-white": {
+  "name": "Fade to white",
+  "cat": "outro",
+  "ov": [
+   {
+    "bg": "#fff",
+    "o": 1,
+    "loop": {
+     "d": 0.7,
+     "ease": "power1.in",
+     "o": [
+      0,
+      1
+     ],
+     "at": "out"
+    }
+   }
+  ]
+ },
+ "iris-close": {
+  "name": "Iris close",
+  "cat": "outro",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at center, transparent 0 18%, #000 19%)",
+    "o": 1,
+    "loop": {
+     "d": 0.9,
+     "ease": "power2.out",
+     "o": [
+      0,
+      1
+     ],
+     "at": "out"
+    }
+   }
+  ]
+ },
+ "zoom-close": {
+  "name": "Zoom close",
+  "cat": "outro",
+  "loop": {
+   "to": {
+    "s": 1.45
+   },
+   "d": 0.7,
+   "ease": "power3.in",
+   "at": "out"
+  }
+ },
+ "blur-close": {
+  "name": "Blur close",
+  "cat": "outro",
+  "ov": [
+   {
+    "bg": "transparent",
+    "o": 1,
+    "bf": "blur({14})",
+    "loop": {
+     "d": 0.8,
+     "ease": "power2.in",
+     "o": [
+      0,
+      1
+     ],
+     "at": "out"
+    }
+   }
+  ]
+ },
+ "flash-close": {
+  "name": "Flash close",
+  "cat": "outro",
+  "ov": [
+   {
+    "bg": "#fff",
+    "o": 1,
+    "loop": {
+     "d": 0.35,
+     "ease": "power2.in",
+     "o": [
+      0,
+      1
+     ],
+     "at": "out"
+    }
+   }
+  ]
+ },
+ "curtain-close": {
+  "name": "Curtain close",
+  "cat": "outro",
+  "ov": [
+   {
+    "bg": "linear-gradient(90deg,#000 0 50%,transparent 50%)",
+    "o": 1,
+    "size": "200% 100%",
+    "loop": {
+     "d": 0.8,
+     "ease": "power2.inOut",
+     "bgp": [
+      "0% 0%",
+      "100% 0%"
+     ],
+     "at": "out"
+    }
+   }
+  ]
+ },
+ "tv-off": {
+  "name": "TV off",
+  "cat": "outro",
+  "ov": [
+   {
+    "bg": "radial-gradient(ellipse 60% 3% at center, #fff 0 40%, #000 100%)",
+    "o": 1,
+    "loop": {
+     "d": 0.45,
+     "ease": "power3.in",
+     "o": [
+      0,
+      1
+     ],
+     "at": "out"
+    }
+   }
+  ],
+  "loop": {
+   "to": {
+    "sy": 0.04
+   },
+   "d": 0.45,
+   "ease": "power3.in",
+   "at": "out"
+  }
+ },
+ "film-burn-out": {
+  "name": "Film burn out",
+  "cat": "outro",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at 30% 60%, #fff 0 10%, rgba(255,170,60,.95) 30%, rgba(200,40,0,.9) 60%, #000 85%)",
+    "o": 1,
+    "blend": "screen",
+    "loop": {
+     "d": 0.9,
+     "ease": "power1.out",
+     "o": [
+      0,
+      1
+     ],
+     "at": "out"
+    }
+   }
+  ]
+ },
+ "disco": {
+  "name": "Disco lights",
+  "cat": "party",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at 20% 30%, rgba(255,0,140,.7), transparent 30%), radial-gradient(circle at 80% 25%, rgba(0,200,255,.7), transparent 30%), radial-gradient(circle at 50% 80%, rgba(255,220,0,.6), transparent 30%)",
+    "o": 0.9,
+    "blend": "screen",
+    "size": "150% 150%",
+    "loop": {
+     "d": 1.2,
+     "ease": "sine.inOut",
+     "bgp": [
+      "0% 0%",
+      "100% 100%"
+     ]
+    }
+   }
+  ]
+ },
+ "rainbow": {
+  "name": "Rainbow wash",
+  "cat": "party",
+  "ov": [
+   {
+    "bg": "linear-gradient(90deg,#ff004c,#ff9900,#ffe600,#2bff00,#00c8ff,#7a00ff,#ff004c)",
+    "o": 0.45,
+    "blend": "soft-light",
+    "size": "300% 100%",
+    "loop": {
+     "d": 2.5,
+     "ease": "none",
+     "bgp": [
+      "0% 0%",
+      "100% 0%"
+     ],
+     "yoyo": false
+    }
+   }
+  ]
+ },
+ "colour-strobe": {
+  "name": "Colour strobe",
+  "cat": "party",
+  "ov": [
+   {
+    "bg": "linear-gradient(90deg,#ff0080 0 33%,#00e5ff 33% 66%,#ffe600 66%)",
+    "o": 0.55,
+    "blend": "screen",
+    "size": "300% 100%",
+    "loop": {
+     "d": 0.36,
+     "ease": "steps(3)",
+     "bgp": [
+      "0% 0%",
+      "150% 0%"
+     ],
+     "yoyo": false
+    }
+   }
+  ]
+ },
+ "spotlight": {
+  "name": "Spotlight",
+  "cat": "party",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at center, transparent 0 16%, rgba(0,0,0,.82) 30%)",
+    "o": 1,
+    "size": "200% 140%",
+    "loop": {
+     "d": 1.6,
+     "ease": "sine.inOut",
+     "bgp": [
+      "10% 50%",
+      "90% 50%"
+     ]
+    }
+   }
+  ]
+ },
+ "lasers": {
+  "name": "Lasers",
+  "cat": "party",
+  "ov": [
+   {
+    "bg": "repeating-conic-gradient(from 0deg at 50% 110%, rgba(0,255,120,.55) 0 1.2deg, transparent 1.2deg 9deg)",
+    "o": 0.8,
+    "blend": "screen",
+    "loop": {
+     "d": 0.6,
+     "ease": "steps(2)",
+     "o": [
+      0.4,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "confetti": {
+  "name": "Confetti",
+  "cat": "party",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at 12% 10%, #ff3d7f 0 {13}, transparent {14}), radial-gradient(circle at 38% 30%, #ffd23d 0 {13}, transparent {14}), radial-gradient(circle at 66% 6%, #3dd6ff 0 {13}, transparent {14}), radial-gradient(circle at 86% 40%, #7dff5a 0 {13}, transparent {14}), radial-gradient(circle at 24% 70%, #b36bff 0 {13}, transparent {14}), radial-gradient(circle at 74% 76%, #ff8a3d 0 {13}, transparent {14})",
+    "o": 1,
+    "size": "{340} {340}",
+    "loop": {
+     "d": 2.2,
+     "ease": "none",
+     "bgp": [
+      "{0} {0}",
+      "{50} {340}"
+     ],
+     "yoyo": false
+    }
+   }
+  ]
+ },
+ "glitter": {
+  "name": "Glitter",
+  "cat": "party",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle, rgba(255,255,255,.95) 0 {1}, transparent {2}), radial-gradient(circle, rgba(255,230,160,.9) 0 {1}, transparent {2})",
+    "o": 1,
+    "blend": "screen",
+    "size": "{37} {41}, {53} {29}",
+    "loop": {
+     "d": 0.18,
+     "ease": "steps(1)",
+     "o": [
+      0.3,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "club-pulse": {
+  "name": "Club pulse",
+  "cat": "party",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at center, transparent 30%, rgba(255,0,170,.55) 100%)",
+    "o": 1,
+    "blend": "screen",
+    "loop": {
+     "d": 0.25,
+     "ease": "power2.out",
+     "o": [
+      0,
+      1
+     ]
+    }
+   }
+  ],
+  "loop": {
+   "to": {
+    "s": 1.07
+   },
+   "d": 0.25,
+   "ease": "power2.out",
+   "yoyo": true
+  }
+ },
+ "party-flash": {
+  "name": "Party flash",
+  "cat": "party",
+  "ov": [
+   {
+    "bg": "linear-gradient(135deg,#ff00aa,#ffe600,#00e5ff)",
+    "o": 0.6,
+    "blend": "screen",
+    "loop": {
+     "d": 0.12,
+     "ease": "steps(1)",
+     "o": [
+      0,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "neon-beat": {
+  "name": "Neon beat",
+  "cat": "party",
+  "f": [
+   [
+    "saturate",
+    1,
+    0.9
+   ],
+   [
+    "contrast",
+    1,
+    0.2
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "linear-gradient(0deg, rgba(255,0,200,.5), transparent 40%, transparent 60%, rgba(0,220,255,.5))",
+    "o": 1,
+    "blend": "screen",
+    "loop": {
+     "d": 0.3,
+     "ease": "power1.inOut",
+     "o": [
+      0.3,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "sun-rays": {
+  "name": "Sun rays",
+  "cat": "light",
+  "ov": [
+   {
+    "bg": "repeating-conic-gradient(from 200deg at 85% -10%, rgba(255,240,200,.32) 0 3deg, transparent 3deg 9deg)",
+    "o": 1,
+    "blend": "screen",
+    "mask": "linear-gradient(200deg,#000,transparent 75%)",
+    "loop": {
+     "d": 4,
+     "ease": "sine.inOut",
+     "o": [
+      0.6,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "light-sweep": {
+  "name": "Light sweep",
+  "cat": "light",
+  "ov": [
+   {
+    "bg": "linear-gradient(110deg, transparent 40%, rgba(255,255,255,.55) 50%, transparent 60%)",
+    "o": 1,
+    "blend": "screen",
+    "size": "300% 100%",
+    "loop": {
+     "d": 1.8,
+     "ease": "power1.inOut",
+     "bgp": [
+      "100% 0%",
+      "0% 0%"
+     ],
+     "yoyo": false
+    }
+   }
+  ]
+ },
+ "warm-leak": {
+  "name": "Warm leak",
+  "cat": "light",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at 0% 50%, rgba(255,120,30,.85), transparent 55%)",
+    "o": 0.9,
+    "blend": "screen",
+    "size": "160% 160%",
+    "loop": {
+     "d": 3.5,
+     "ease": "sine.inOut",
+     "bgp": [
+      "0% 30%",
+      "0% 70%"
+     ]
+    }
+   }
+  ]
+ },
+ "cool-leak": {
+  "name": "Cool leak",
+  "cat": "light",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at 100% 20%, rgba(60,160,255,.8), transparent 50%)",
+    "o": 0.9,
+    "blend": "screen",
+    "size": "160% 160%",
+    "loop": {
+     "d": 3.5,
+     "ease": "sine.inOut",
+     "bgp": [
+      "100% 0%",
+      "100% 60%"
+     ]
+    }
+   }
+  ]
+ },
+ "rainbow-leak": {
+  "name": "Rainbow leak",
+  "cat": "light",
+  "ov": [
+   {
+    "bg": "linear-gradient(120deg, transparent 20%, rgba(255,0,80,.35) 35%, rgba(255,200,0,.35) 45%, rgba(0,255,150,.3) 55%, rgba(0,150,255,.35) 65%, transparent 80%)",
+    "o": 1,
+    "blend": "screen",
+    "size": "200% 200%",
+    "loop": {
+     "d": 3,
+     "ease": "sine.inOut",
+     "bgp": [
+      "0% 0%",
+      "100% 100%"
+     ]
+    }
+   }
+  ]
+ },
+ "bokeh": {
+  "name": "Bokeh",
+  "cat": "light",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle, rgba(255,220,150,.55) 0 {14}, transparent {18}), radial-gradient(circle, rgba(255,150,200,.4) 0 {22}, transparent {27})",
+    "o": 1,
+    "blend": "screen",
+    "size": "{190} {170}, {310} {260}",
+    "loop": {
+     "d": 6,
+     "ease": "sine.inOut",
+     "bgp": [
+      "{0} {0}, {0} {0}",
+      "{60} {-40}, {-50} {30}"
+     ]
+    }
+   }
+  ]
+ },
+ "glow": {
+  "name": "Soft glow",
+  "cat": "light",
+  "svg": "fx-glow"
+ },
+ "backlight": {
+  "name": "Backlight",
+  "cat": "light",
+  "ov": [
+   {
+    "bg": "radial-gradient(ellipse at 50% 0%, rgba(255,245,220,.75), transparent 60%)",
+    "o": 1,
+    "blend": "screen"
+   }
+  ]
+ },
+ "prism": {
+  "name": "Prism",
+  "cat": "light",
+  "svg": "fx-rgbsplit",
+  "ov": [
+   {
+    "bg": "linear-gradient(100deg, transparent 30%, rgba(255,0,100,.25) 42%, rgba(0,255,200,.25) 52%, rgba(120,80,255,.25) 60%, transparent 72%)",
+    "o": 1,
+    "blend": "screen"
+   }
+  ]
+ },
+ "sparkle": {
+  "name": "Sparkle",
+  "cat": "light",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle, #fff 0 {1}, rgba(255,255,255,.4) {2}, transparent {4}), radial-gradient(circle, #fff 0 {1}, transparent {3})",
+    "o": 1,
+    "blend": "screen",
+    "size": "{120} {140}, {170} {90}",
+    "loop": {
+     "d": 0.45,
+     "ease": "steps(2)",
+     "o": [
+      0.2,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "candle": {
+  "name": "Candle light",
+  "cat": "light",
+  "f": [
+   [
+    "sepia",
+    0,
+    0.25
+   ],
+   [
+    "saturate",
+    1,
+    0.2
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at 50% 70%, rgba(255,160,60,.45), transparent 60%)",
+    "o": 1,
+    "blend": "screen",
+    "loop": {
+     "d": 0.15,
+     "ease": "none",
+     "o": [
+      0.6,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "god-rays": {
+  "name": "God rays",
+  "cat": "light",
+  "ov": [
+   {
+    "bg": "repeating-linear-gradient(105deg, rgba(255,250,220,.22) 0 {16}, transparent {16} {60})",
+    "o": 1,
+    "blend": "screen",
+    "mask": "linear-gradient(180deg,#000,transparent 85%)",
+    "loop": {
+     "d": 5,
+     "ease": "sine.inOut",
+     "bgp": [
+      "{0} 0",
+      "{120} 0"
+     ]
+    }
+   }
+  ]
+ },
+ "tv-static": {
+  "name": "TV static",
+  "cat": "retro",
+  "f": [
+   [
+    "grayscale",
+    0,
+    0.9
+   ],
+   [
+    "contrast",
+    1,
+    0.2
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22220%22 height=%22220%22%3E%3Cfilter id=%22n%22%3E%3CfeTurbulence type=%22fractalNoise%22 baseFrequency=%22.85%22 numOctaves=%222%22 stitchTiles=%22stitch%22/%3E%3CfeColorMatrix values=%222.8 0 0 0 -.9 2.8 0 0 0 -.9 2.8 0 0 0 -.9 0 0 0 0 1%22/%3E%3C/filter%3E%3Crect width=%22100%25%22 height=%22100%25%22 filter=%22url(%23n)%22/%3E%3C/svg%3E')",
+    "o": 0.6,
+    "blend": "hard-light",
+    "loop": {
+     "d": 0.12,
+     "ease": "steps(3)",
+     "bgp": [
+      "{0} {0}",
+      "{110} {70}"
+     ],
+     "yoyo": false
+    }
+   },
+   {
+    "bg": "repeating-linear-gradient(0deg, rgba(0,0,0,.38) 0 {2}, transparent {2} {5})",
+    "o": 0.4
+   }
+  ]
+ },
+ "film-grain": {
+  "name": "Film grain",
+  "cat": "retro",
+  "ov": [
+   {
+    "bg": "url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22220%22 height=%22220%22%3E%3Cfilter id=%22n%22%3E%3CfeTurbulence type=%22fractalNoise%22 baseFrequency=%22.85%22 numOctaves=%222%22 stitchTiles=%22stitch%22/%3E%3CfeColorMatrix values=%222.8 0 0 0 -.9 2.8 0 0 0 -.9 2.8 0 0 0 -.9 0 0 0 0 1%22/%3E%3C/filter%3E%3Crect width=%22100%25%22 height=%22100%25%22 filter=%22url(%23n)%22/%3E%3C/svg%3E')",
+    "o": 0.55,
+    "blend": "overlay",
+    "loop": {
+     "d": 0.16,
+     "ease": "steps(4)",
+     "bgp": [
+      "{0} {0}",
+      "{140} {90}"
+     ],
+     "yoyo": false
+    }
+   }
+  ]
+ },
+ "super-8": {
+  "name": "Super 8",
+  "cat": "retro",
+  "f": [
+   [
+    "sepia",
+    0,
+    0.35
+   ],
+   [
+    "saturate",
+    1,
+    0.25
+   ],
+   [
+    "contrast",
+    1,
+    0.12
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22220%22 height=%22220%22%3E%3Cfilter id=%22n%22%3E%3CfeTurbulence type=%22fractalNoise%22 baseFrequency=%22.85%22 numOctaves=%222%22 stitchTiles=%22stitch%22/%3E%3CfeColorMatrix values=%222.8 0 0 0 -.9 2.8 0 0 0 -.9 2.8 0 0 0 -.9 0 0 0 0 1%22/%3E%3C/filter%3E%3Crect width=%22100%25%22 height=%22100%25%22 filter=%22url(%23n)%22/%3E%3C/svg%3E')",
+    "o": 0.45,
+    "blend": "overlay",
+    "loop": {
+     "d": 0.16,
+     "ease": "steps(4)",
+     "bgp": [
+      "{0} {0}",
+      "{140} {90}"
+     ],
+     "yoyo": false
+    }
+   },
+   {
+    "bg": "radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.75) 100%)",
+    "o": 1
+   },
+   {
+    "bg": "#000",
+    "o": 0.18,
+    "loop": {
+     "d": 0.08,
+     "ease": "none",
+     "o": [
+      0,
+      1
+     ]
+    }
+   }
+  ],
+  "loop": {
+   "to": {
+    "x": 2,
+    "y": 3
+   },
+   "d": 0.08,
+   "ease": "steps(1)"
+  }
+ },
+ "scratches": {
+  "name": "Scratches",
+  "cat": "retro",
+  "ov": [
+   {
+    "bg": "linear-gradient(90deg, transparent 0 {120}, rgba(255,255,255,.45) {120} {121}, transparent {121} {330}, rgba(0,0,0,.4) {330} {332}, transparent {332})",
+    "o": 1,
+    "size": "{520} 100%",
+    "loop": {
+     "d": 0.5,
+     "ease": "steps(5)",
+     "bgp": [
+      "{0} 0",
+      "{520} 0"
+     ],
+     "yoyo": false
+    }
+   }
+  ]
+ },
+ "camcorder": {
+  "name": "Camcorder",
+  "cat": "retro",
+  "f": [
+   [
+    "saturate",
+    1,
+    0.2
+   ],
+   [
+    "contrast",
+    1,
+    0.1
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "linear-gradient(#fff,#fff) {40} {40}/{40} {4} no-repeat, linear-gradient(#fff,#fff) {40} {40}/{4} {40} no-repeat, linear-gradient(#fff,#fff) right {40} top {40}/{40} {4} no-repeat, linear-gradient(#fff,#fff) right {40} top {40}/{4} {40} no-repeat, linear-gradient(#fff,#fff) left {40} bottom {40}/{40} {4} no-repeat, linear-gradient(#fff,#fff) left {40} bottom {40}/{4} {40} no-repeat, linear-gradient(#fff,#fff) right {40} bottom {40}/{40} {4} no-repeat, linear-gradient(#fff,#fff) right {40} bottom {40}/{4} {40} no-repeat",
+    "o": 0.85
+   },
+   {
+    "bg": "radial-gradient(circle at {70} {110}, #ff2a2a 0 {11}, transparent {12})",
+    "o": 1,
+    "loop": {
+     "d": 0.6,
+     "ease": "steps(1)",
+     "o": [
+      0,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "nineties": {
+  "name": "90s",
+  "cat": "retro",
+  "svg": "fx-posterize",
+  "f": [
+   [
+    "saturate",
+    1,
+    0.45
+   ],
+   [
+    "contrast",
+    1,
+    0.1
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "repeating-linear-gradient(0deg, rgba(0,0,0,.38) 0 {2}, transparent {2} {5})",
+    "o": 0.25
+   }
+  ]
+ },
+ "faded-print": {
+  "name": "Faded print",
+  "cat": "retro",
+  "f": [
+   [
+    "contrast",
+    1,
+    -0.25
+   ],
+   [
+    "saturate",
+    1,
+    -0.35
+   ],
+   [
+    "sepia",
+    0,
+    0.25
+   ],
+   [
+    "brightness",
+    1,
+    0.06
+   ]
+  ]
+ },
+ "old-tv": {
+  "name": "Old TV",
+  "cat": "retro",
+  "f": [
+   [
+    "grayscale",
+    0,
+    0.7
+   ],
+   [
+    "contrast",
+    1,
+    0.25
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.85) 100%), repeating-linear-gradient(0deg, rgba(0,0,0,.38) 0 {2}, transparent {2} {5})",
+    "o": 1
+   },
+   {
+    "bg": "linear-gradient(180deg, transparent 45%, rgba(255,255,255,.18) 50%, transparent 55%)",
+    "o": 1,
+    "size": "100% 300%",
+    "loop": {
+     "d": 2.4,
+     "ease": "none",
+     "bgp": [
+      "0% 100%",
+      "0% 0%"
+     ],
+     "yoyo": false
+    }
+   }
+  ]
+ },
+ "sepia-dream": {
+  "name": "Sepia dream",
+  "cat": "retro",
+  "f": [
+   [
+    "sepia",
+    0,
+    0.9
+   ],
+   [
+    "contrast",
+    1,
+    -0.08
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "radial-gradient(ellipse at center, rgba(255,240,210,.25), transparent 70%)",
+    "o": 1,
+    "blend": "screen"
+   },
+   {
+    "bg": "radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.75) 100%)",
+    "o": 0.8
+   }
+  ]
+ },
+ "ripple": {
+  "name": "Ripple",
+  "cat": "distort",
+  "svg": "fx-ripple"
+ },
+ "heat-haze": {
+  "name": "Heat haze",
+  "cat": "distort",
+  "svg": "fx-heat",
+  "loop": {
+   "to": {
+    "y": 2
+   },
+   "d": 0.3,
+   "ease": "sine.inOut"
+  }
+ },
+ "frosted": {
+  "name": "Frosted glass",
+  "cat": "distort",
+  "svg": "fx-frost",
+  "f": [
+   [
+    "brightness",
+    1,
+    0.05
+   ]
+  ]
+ },
+ "jelly": {
+  "name": "Jelly",
+  "cat": "distort",
+  "loop": {
+   "to": {
+    "sx": 1.06,
+    "sy": 0.95
+   },
+   "d": 0.22,
+   "ease": "sine.inOut"
+  }
+ },
+ "stretch": {
+  "name": "Stretch",
+  "cat": "distort",
+  "loop": {
+   "to": {
+    "sy": 1.12
+   },
+   "d": 0.5,
+   "ease": "power2.inOut"
+  }
+ },
+ "wobble": {
+  "name": "Wobble",
+  "cat": "distort",
+  "loop": {
+   "to": {
+    "r": 3,
+    "sk": 4
+   },
+   "d": 0.18,
+   "ease": "sine.inOut"
+  }
+ },
+ "drunk": {
+  "name": "Drunk",
+  "cat": "distort",
+  "svg": "fx-mblur",
+  "loop": {
+   "to": {
+    "x": 18,
+    "r": 3
+   },
+   "d": 1.1,
+   "ease": "sine.inOut"
+  }
+ },
+ "squash": {
+  "name": "Squash",
+  "cat": "distort",
+  "loop": {
+   "to": {
+    "sx": 1.12,
+    "sy": 0.9
+   },
+   "d": 0.3,
+   "ease": "power3.out"
+  }
+ },
+ "swing-cam": {
+  "name": "Swing cam",
+  "cat": "distort",
+  "loop": {
+   "to": {
+    "ry": 14
+   },
+   "d": 1.4,
+   "ease": "sine.inOut"
+  }
+ },
+ "tilt-cam": {
+  "name": "Tilt cam",
+  "cat": "distort",
+  "loop": {
+   "to": {
+    "rx": 12
+   },
+   "d": 1.4,
+   "ease": "sine.inOut"
+  }
+ },
+ "pixel-blocks": {
+  "name": "Pixel blocks",
+  "cat": "distort",
+  "svg": "fx-blocks"
+ },
+ "split-shift": {
+  "name": "Split shift",
+  "cat": "distort",
+  "svg": "fx-rgbsplit",
+  "loop": {
+   "to": {
+    "x": -12
+   },
+   "d": 0.25,
+   "ease": "steps(1)"
+  }
+ },
+ "white-frame": {
+  "name": "White frame",
+  "cat": "decor",
+  "ov": [
+   {
+    "bg": "linear-gradient(#fff,#fff) top/100% {28} no-repeat, linear-gradient(#fff,#fff) bottom/100% {28} no-repeat, linear-gradient(#fff,#fff) left/{28} 100% no-repeat, linear-gradient(#fff,#fff) right/{28} 100% no-repeat",
+    "o": 1
+   }
+  ]
+ },
+ "black-frame": {
+  "name": "Black frame",
+  "cat": "decor",
+  "ov": [
+   {
+    "bg": "linear-gradient(#000,#000) top/100% {28} no-repeat, linear-gradient(#000,#000) bottom/100% {28} no-repeat, linear-gradient(#000,#000) left/{28} 100% no-repeat, linear-gradient(#000,#000) right/{28} 100% no-repeat",
+    "o": 1
+   }
+  ]
+ },
+ "polaroid": {
+  "name": "Polaroid",
+  "cat": "decor",
+  "f": [
+   [
+    "sepia",
+    0,
+    0.15
+   ],
+   [
+    "contrast",
+    1,
+    -0.05
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "linear-gradient(#f6f2ea,#f6f2ea) top/100% {34} no-repeat, linear-gradient(#f6f2ea,#f6f2ea) bottom/100% {150} no-repeat, linear-gradient(#f6f2ea,#f6f2ea) left/{34} 100% no-repeat, linear-gradient(#f6f2ea,#f6f2ea) right/{34} 100% no-repeat",
+    "o": 1
+   }
+  ]
+ },
+ "film-strip": {
+  "name": "Film strip",
+  "cat": "decor",
+  "ov": [
+   {
+    "bg": "linear-gradient(#111,#111) left/{70} 100% no-repeat, linear-gradient(#111,#111) right/{70} 100% no-repeat",
+    "o": 1
+   },
+   {
+    "bg": "repeating-linear-gradient(180deg, #e8e4d8 0 {26}, transparent {26} {60}) left {22} top 0/{26} 100% no-repeat, repeating-linear-gradient(180deg, #e8e4d8 0 {26}, transparent {26} {60}) right {22} top 0/{26} 100% no-repeat",
+    "o": 1
+   }
+  ]
+ },
+ "neon-frame": {
+  "name": "Neon frame",
+  "cat": "decor",
+  "ov": [
+   {
+    "bg": "linear-gradient(#ff2bd6,#ff2bd6) top/100% {8} no-repeat, linear-gradient(#ff2bd6,#ff2bd6) bottom/100% {8} no-repeat, linear-gradient(#ff2bd6,#ff2bd6) left/{8} 100% no-repeat, linear-gradient(#ff2bd6,#ff2bd6) right/{8} 100% no-repeat",
+    "o": 1
+   },
+   {
+    "bg": "linear-gradient(90deg, rgba(255,43,214,.55), transparent {50}, transparent calc(100% - {50}), rgba(255,43,214,.55)), linear-gradient(0deg, rgba(0,229,255,.55), transparent {50}, transparent calc(100% - {50}), rgba(0,229,255,.55))",
+    "o": 1,
+    "blend": "screen",
+    "loop": {
+     "d": 0.8,
+     "ease": "sine.inOut",
+     "o": [
+      0.5,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "rounded-frame": {
+  "name": "Soft corners",
+  "cat": "decor",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at {60} {60}, transparent {58}, #000 {60}) top left/{60} {60} no-repeat, radial-gradient(circle at 0 {60}, transparent {58}, #000 {60}) top right/{60} {60} no-repeat, radial-gradient(circle at {60} 0, transparent {58}, #000 {60}) bottom left/{60} {60} no-repeat, radial-gradient(circle at 0 0, transparent {58}, #000 {60}) bottom right/{60} {60} no-repeat",
+    "o": 1
+   }
+  ]
+ },
+ "viewfinder": {
+  "name": "Viewfinder",
+  "cat": "decor",
+  "ov": [
+   {
+    "bg": "linear-gradient(rgba(255,255,255,.45),rgba(255,255,255,.45)) 33.33% 0/{2} 100% no-repeat, linear-gradient(rgba(255,255,255,.45),rgba(255,255,255,.45)) 66.66% 0/{2} 100% no-repeat, linear-gradient(rgba(255,255,255,.45),rgba(255,255,255,.45)) 0 33.33%/100% {2} no-repeat, linear-gradient(rgba(255,255,255,.45),rgba(255,255,255,.45)) 0 66.66%/100% {2} no-repeat",
+    "o": 1
+   },
+   {
+    "bg": "radial-gradient(circle at center, transparent {26}, rgba(255,255,255,.9) {27} {29}, transparent {30})",
+    "o": 1
+   }
+  ]
+ },
+ "stars": {
+  "name": "Twinkle stars",
+  "cat": "decor",
+  "ov": [
+   {
+    "bg": "conic-gradient(from 45deg at 50% 50%, transparent 0 80deg, #fff 85deg 95deg, transparent 100deg 170deg, #fff 175deg 185deg, transparent 190deg 260deg, #fff 265deg 275deg, transparent 280deg 350deg, #fff 355deg 5deg, transparent 10deg)",
+    "o": 1,
+    "blend": "screen",
+    "size": "{140} {160}",
+    "mask": "radial-gradient(circle, #000 0 {6}, transparent {9})",
+    "loop": {
+     "d": 0.6,
+     "ease": "sine.inOut",
+     "o": [
+      0.3,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "hearts-glow": {
+  "name": "Pink glow",
+  "cat": "decor",
+  "f": [
+   [
+    "saturate",
+    1,
+    0.15
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "radial-gradient(circle at 15% 85%, rgba(255,90,160,.6), transparent 40%), radial-gradient(circle at 85% 15%, rgba(255,140,200,.5), transparent 40%)",
+    "o": 1,
+    "blend": "screen",
+    "loop": {
+     "d": 1.5,
+     "ease": "sine.inOut",
+     "o": [
+      0.6,
+      1
+     ]
+    }
+   }
+  ]
+ },
+ "snow-globe": {
+  "name": "Snow globe",
+  "cat": "decor",
+  "f": [
+   [
+    "brightness",
+    1,
+    0.04
+   ],
+   [
+    "saturate",
+    1,
+    -0.1
+   ]
+  ],
+  "ov": [
+   {
+    "bg": "radial-gradient(circle, #fff 0 {3}, transparent {4}), radial-gradient(circle, rgba(255,255,255,.7) 0 {2}, transparent {3})",
+    "o": 0.9,
+    "size": "{160} {160}, {90} {110}",
+    "loop": {
+     "d": 4,
+     "ease": "none",
+     "bgp": [
+      "{0} {0}, {0} {0}",
+      "{-20} {160}, {15} {110}"
+     ],
+     "yoyo": false
+    }
+   },
+   {
+    "bg": "radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.75) 100%)",
+    "o": 0.6
+   }
+  ]
+ },
+ "bubbles": {
+  "name": "Bubbles",
+  "cat": "decor",
+  "ov": [
+   {
+    "bg": "radial-gradient(circle, transparent {9}, rgba(255,255,255,.7) {10} {11}, transparent {12}), radial-gradient(circle, transparent {5}, rgba(200,240,255,.6) {6} {7}, transparent {8})",
+    "o": 1,
+    "blend": "screen",
+    "size": "{150} {170}, {90} {120}",
+    "loop": {
+     "d": 3.5,
+     "ease": "none",
+     "bgp": [
+      "{0} {0}, {0} {0}",
+      "{20} {-170}, {-15} {-120}"
+     ],
+     "yoyo": false
+    }
+   }
+  ]
+ },
+ "body-glow": {
+  "name": "Glow outline",
+  "cat": "body",
+  "body": true,
+  "fs": "drop-shadow(0 0 {6} #fff) drop-shadow(0 0 {16} rgba(120,200,255,.9))"
+ },
+ "body-neon": {
+  "name": "Neon outline",
+  "cat": "body",
+  "body": true,
+  "fs": "drop-shadow(0 0 {3} #fff) drop-shadow(0 0 {10} #ff2bd6) drop-shadow(0 0 {24} #ff2bd6)"
+ },
+ "body-aura": {
+  "name": "Aura",
+  "cat": "body",
+  "body": true,
+  "fs": "drop-shadow(0 0 {22} rgba(255,200,60,.95)) drop-shadow(0 0 {50} rgba(255,120,0,.7))",
+  "loop": {
+   "to": {
+    "s": 1.015
+   },
+   "d": 0.6,
+   "ease": "sine.inOut"
+  }
+ },
+ "body-shadow": {
+  "name": "Shadow copy",
+  "cat": "body",
+  "body": true,
+  "fs": "drop-shadow({30} {14} 0 rgba(0,0,0,.6))"
+ },
+ "body-echo": {
+  "name": "Colour echo",
+  "cat": "body",
+  "body": true,
+  "fs": "drop-shadow({-24} 0 0 rgba(255,0,140,.75)) drop-shadow({24} 0 0 rgba(0,220,255,.75))"
+ },
+ "body-fire": {
+  "name": "Fire aura",
+  "cat": "body",
+  "body": true,
+  "fs": "drop-shadow(0 {-6} {8} #ffd23d) drop-shadow(0 {-14} {18} #ff6a00) drop-shadow(0 {-24} {30} rgba(220,30,0,.8))",
+  "loop": {
+   "to": {
+    "y": -2
+   },
+   "d": 0.12,
+   "ease": "none"
+  }
+ },
+ "body-ice": {
+  "name": "Ice outline",
+  "cat": "body",
+  "body": true,
+  "fs": "drop-shadow(0 0 {4} #e8fbff) drop-shadow(0 0 {14} #6fd3ff) drop-shadow(0 0 {30} rgba(40,120,255,.7))"
+ },
+ "body-pop": {
+  "name": "Sticker outline",
+  "cat": "body",
+  "body": true,
+  "fs": "drop-shadow({4} 0 0 #fff) drop-shadow({-4} 0 0 #fff) drop-shadow(0 {4} 0 #fff) drop-shadow(0 {-4} 0 #fff) drop-shadow({8} {10} {6} rgba(0,0,0,.45))"
  }
 }

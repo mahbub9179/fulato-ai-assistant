@@ -861,6 +861,8 @@ def _px(t: str, sc: float = 1) -> str:
 def _efx_filter(e: dict, a: float) -> str:
     units = {"blur": "px", "hue-rotate": "deg"}
     f = [f"{fn}({round(base + per * a, 3)}{units.get(fn, '')})" for fn, base, per in e.get("f", [])]
+    if e.get("fs"):  # body effects: drop-shadows in px, bigger with the amount
+        f.append(_px(e["fs"], 0.4 + 0.6 * a))
     if e.get("svg"):
         f.append(f"url(#{e['svg']})")
     return " ".join(f)
@@ -879,8 +881,14 @@ def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]
             tl.append(f'tl.set("#k{i}_0",{{visibility:"hidden"}},{round(t0 + d, 4)});')
         cl = "</div>" + cl
         lp = e.get("loop")
-        if lp and d >= lp["d"] * 2:
-            to = {k: (v - (1 if k == "s" else 0)) * a + (1 if k == "s" else 0) for k, v in lp["to"].items()}
+        one = ("s", "sx", "sy")
+        if lp and lp.get("at") in ("in", "out"):  # once at the start or the end of the clip
+            to = {k: (v - (1 if k in one else 0)) * a + (1 if k in one else 0) for k, v in lp["to"].items()}
+            dd = round(min(lp["d"], d), 4)
+            a0, a1 = (_gs(to), _rest(to)) if lp["at"] == "in" else (_rest(to), _gs(to))
+            tl.append(f'tl.fromTo("#k{i}_{n}",{json.dumps(a0)},{{...{json.dumps(a1)},duration:{dd},ease:"{lp["ease"]}"}},{t0 if lp["at"] == "in" else round(t0 + d - dd, 4)});')
+        elif lp and d >= lp["d"] * 2:
+            to = {k: (v - (1 if k in one else 0)) * a + (1 if k in one else 0) for k, v in lp["to"].items()}
             rep_n = int(d / lp["d"]) - 1
             tl.append(f'tl.fromTo("#k{i}_{n}",{json.dumps(_rest(to))},{{...{json.dumps(_gs(to))},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{",yoyo:true" if lp.get("yoyo", True) else ""}}},{t0});')
     lay = ""
@@ -896,18 +904,23 @@ def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]
             if o.get("bf"):
                 st += f"backdrop-filter:{_px(o['bf'])};-webkit-backdrop-filter:{_px(o['bf'])};"
             if o.get("mask"):
-                st += f"mask-image:{o['mask']};-webkit-mask-image:{o['mask']};"
+                st += f"mask-image:{_px(o['mask'])};-webkit-mask-image:{_px(o['mask'])};"
             lay += f'<div class="fq" id="{sid}" style="{st}"></div>'
             lp = o.get("loop")
-            if lp and d >= lp["d"] * 2:
-                rep_n = int(d / lp["d"]) - 1
-                yo = ",yoyo:true" if lp.get("yoyo", True) else ""
+            once = bool(lp) and lp.get("at") in ("in", "out")
+            if lp and (once or d >= lp["d"] * 2):
+                rep_n = 0 if once else int(d / lp["d"]) - 1
+                yo = ",yoyo:true" if lp.get("yoyo", True) and not once else ""
+                s0 = t0
+                if once:
+                    lp = {**lp, "d": round(min(lp["d"], d), 4)}
+                    s0 = t0 if lp["at"] == "in" else round(t0 + d - lp["d"], 4)
                 if "o" in lp:
                     lo, hi = (round(v * o.get("o", 1) * a, 3) for v in lp["o"])
-                    tl.append(f'tl.fromTo("#{sid}",{{opacity:{lo}}},{{opacity:{hi},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{yo}}},{t0});')
+                    tl.append(f'tl.fromTo("#{sid}",{{opacity:{lo}}},{{opacity:{hi},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{yo}}},{s0});')
                 if "bgp" in lp:
                     a0, a1 = (_px(v) for v in lp["bgp"])
-                    tl.append(f'tl.fromTo("#{sid}",{{backgroundPosition:"{a0}"}},{{backgroundPosition:"{a1}",duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{yo}}},{t0});')
+                    tl.append(f'tl.fromTo("#{sid}",{{backgroundPosition:"{a0}"}},{{backgroundPosition:"{a1}",duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{yo}}},{s0});')
     return op, lay + cl
 
 

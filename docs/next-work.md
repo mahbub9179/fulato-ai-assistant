@@ -10,7 +10,7 @@ assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
 2. ~~**More animation and transitions.**~~ Done 2026-12-20. Clip animation categories like CapCut (Basic, Light, Glitch, Mask, 3D,
    Shake), about 30 more In/Out moves in `assistant/motion.json`; about 25 more transitions (mask wipes,
    light leaks, camera moves, glitch, blur) so there are 60+.
-3. **More effects and filters.** Intro/outro effects, party, light, retro, distortion, decor: up to 120+
+3. ~~**More effects and filters.**~~ Done 2026-12-20. Intro/outro effects, party, light, retro, distortion, decor: up to 120+
    effects in `assistant/effects.json`; filters split into CapCut-like categories (Life, Landscape, Portrait,
    Movies, Retro, Night, Food...). Body effects using the person cutout (glow outline, shadow copy, aura).
 4. **Audio library.** Free CC0 music packs by mood (vlog, funny, calm, epic, love...) and more sound effects,
