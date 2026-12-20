@@ -974,6 +974,29 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.upscale(str(body.get("media", "")), uid, admin)})
 
+    @app.get("/api/video/studio/tools/still/{mid}")
+    async def studio_tools_still(mid: str, request: Request, t: float = 0):
+        """One frame of a clip to paint on for AI remove."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: FileResponse(studio_tools.still(mid, t, uid, admin), media_type="image/jpeg"))
+
+    @app.post("/api/video/studio/tools/remove")
+    async def studio_tools_remove(body: dict, request: Request):
+        """A copy with the painted-over area filled in from around it (body.mask: a PNG data URL, white or opaque = remove)."""
+        import base64
+        from . import studio_tools
+        uid, admin = _who(request)
+        raw = str(body.get("mask") or "")
+        if len(raw) > 12_000_000:
+            return fail(Problem("The painted area is too big."))
+        try:
+            png = base64.b64decode(raw.split(",", 1)[-1], validate=False)
+        except ValueError:
+            return fail(Problem("Paint over what to remove first."))
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.remove(
+            str(body.get("media", "")), png, float(body.get("a") or 0), float(body.get("b") or 0), uid, admin)})
+
     @app.post("/api/video/studio/projects/{pid}/compound")
     async def studio_compound(pid: str, body: dict, request: Request):
         """Clips next to each other rendered into one video (compound clip)."""

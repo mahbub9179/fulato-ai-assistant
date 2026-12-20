@@ -5,11 +5,11 @@ What the studio still needs to match Premiere Pro, DaVinci Resolve and CapCut. W
 Already there: multi-track timeline, keyframes (linear), masks, chroma key, stabilise, speed curves, reverse, freeze, crop, PIP, LUT and colour, blend modes, compound clips, background removal, denoise, auto captions, translation, camera and screen recording, beats, undo/redo; 320 filters, 500 effects, 257 transitions, 448 music tracks, 288 sounds. All optional AI models are downloaded in data/models.
 
 ## A. AI tools (models already downloaded)
-1. [ ] AI Remove: erase an object or person from video (LaMa).
+1. [x] AI Remove: erase an object or person from video (LaMa).
 2. [ ] AI Expand: outpaint the frame, e.g. 16:9 to 9:16 (SDXL inpaint).
 3. [ ] AI Video: text to short clip (Wan2.1 1.3B).
 4. [ ] Face and body retouch: smooth skin, slim face/body (MediaPipe).
-5. [ ] Text to speech voice-over in many languages.
+5. [x] Text to speech voice-over in many languages (was already in AI Tools: Kokoro voices, the on-device Bangla voice and a voice copied from a clip).
 
 ## B. Timeline and editing
 6. [ ] Ripple, roll, slip and slide edit tools.

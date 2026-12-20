@@ -1,5 +1,5 @@
 """Video Studio AI tools that run on this PC: split a voice from its music, make a clip sharper and bigger,
-and read text aloud (or in a voice copied from a clip). Models download only when asked, from pinned
+remove a painted-over thing (AI remove), and read text aloud (or in a voice copied from a clip). Models download only when asked, from pinned
 addresses, and are checked with SHA-256 before they are used. Results are new media items; originals stay."""
 from __future__ import annotations
 
@@ -30,6 +30,10 @@ PACKS = {
                 "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
                 "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292", 4885111,
                 "Real-ESRGAN general v3 by Xintao Wang et al., BSD-3-Clause licence"),
+    "remove": ("lama", "lama_fp32.onnx",
+               "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx",
+               "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6", 208044816,
+               "LaMa inpainting by Samsung AI (Suvorov et al.), ONNX export by Carve, Apache-2.0 licence"),
 }
 _lock = threading.Lock()
 _state = {k: {"downloading": False, "done": 0, "error": ""} for k in PACKS}
@@ -356,5 +360,177 @@ def speak(text: str, voice: str, ref: str, speed: float, uid: str, admin: bool) 
             atempo = [] if voice not in ("bn", "clone", "auto") or abs(speed - 1) < 0.01 else ["-af", f"atempo={speed}"]
             _run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), *atempo, "-c:a", "aac", "-b:a", "160k", str(out)], "save the voice")
         finally:
+            tmp.unlink(missing_ok=True)
+    return studio.add_media(out, uid)
+
+
+# ── AI remove: paint over a thing, it is filled in from what is around it (LaMa) ──
+def _lama():
+    if "remove" not in _models:
+        import onnx
+        import onnx2torch
+        import torch
+        m = onnx2torch.convert(onnx.load(str(_checked("remove"))))
+        dev = "cuda" if torch.cuda.is_available() else "cpu"
+        _models["remove"] = m.to(dev).eval()
+    return _models["remove"]
+
+
+def still(mid: str, t: float, uid: str, admin: bool) -> Path:
+    """One frame of a video (or the picture itself) at t seconds, at most 960 pixels wide, to paint on."""
+    it = _media(mid, uid, admin)
+    if it["kind"] == "audio":
+        raise studio.Problem("Pick a video or picture clip.")
+    t = max(0.0, min(float(t or 0), max(0.0, float(it.get("duration") or 0) - 0.05)))
+    folder = OUT / mid
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"still-{t:.2f}.jpg"
+    if not out.exists():
+        _run(["ffmpeg", "-v", "error", "-y", *([] if it["kind"] == "image" else ["-ss", f"{t:.3f}"]), "-i", it["path"],
+              "-frames:v", "1", "-vf", "scale='min(960,iw)':-2", "-q:v", "3", str(out)], "read that frame")
+    return out
+
+
+def _area(mask_png: bytes, w: int, h: int):
+    """The painted picture as a 0/1 array the size of the clip, a little wider so edges go too, and its box."""
+    import io
+    import numpy as np
+    from PIL import Image, ImageFilter
+    try:
+        im = Image.open(io.BytesIO(mask_png))
+        im.load()
+    except Exception:  # noqa: BLE001 - any broken picture
+        raise studio.Problem("Paint over what to remove first.")
+    if im.width * im.height > 4096 * 4096:
+        raise studio.Problem("The painted area is too big.")
+    # a transparent PNG: painted = opaque; otherwise painted = white
+    m = np.asarray(im.convert("RGBA"))[..., 3] if "A" in im.getbands() else np.asarray(im.convert("L"))
+    m = Image.fromarray(((m > 40) * 255).astype(np.uint8)).resize((w, h), Image.NEAREST)
+    grow = max(3, round(max(w, h) / 160)) | 1
+    m = np.asarray(m.filter(ImageFilter.MaxFilter(grow))) > 127
+    ys, xs = np.nonzero(m)
+    if not len(xs):
+        raise studio.Problem("Paint over what to remove first.")
+    if m.mean() > 0.6:
+        raise studio.Problem("Paint a smaller area: AI remove fills in from what is around it.")
+    return m, (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)
+
+
+def _window(box, w: int, h: int):
+    """A square-ish part of the frame around the painted box, with room around it to borrow from."""
+    x0, y0, x1, y1 = box
+    side = min(max(w, h), max(x1 - x0, y1 - y0) * 2 + 96, max(512, max(x1 - x0, y1 - y0) + 64))
+    side = max(side, min(w, h, 256))
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    sw, sh = min(w, side), min(h, side)
+    ax = int(max(0, min(w - sw, cx - sw / 2)))
+    ay = int(max(0, min(h - sh, cy - sh / 2)))
+    return ax, ay, ax + int(sw), ay + int(sh)
+
+
+def _fill(frames, m, win):
+    """uint8 N,H,W,3 (torch, cpu) -> the same frames with the painted area filled in."""
+    import torch
+    import torch.nn.functional as F
+    model = _lama()
+    dev = next((p.device for p in model.parameters()), torch.device("cpu"))
+    ax, ay, bx, by = win
+    part = frames[:, ay:by, ax:bx].to(dev).permute(0, 3, 1, 2).float() / 255.0
+    mk = torch.from_numpy(m[ay:by, ax:bx].astype("float32"))[None, None].to(dev)
+    hh, ww = part.shape[2:]
+    x = F.interpolate(part, size=(512, 512), mode="bilinear", align_corners=False, antialias=True)
+    k = (F.interpolate(mk, size=(512, 512), mode="bilinear", align_corners=False) > 0.01).float().expand(len(x), 1, 512, 512)
+    with torch.no_grad():
+        y = model(x, k).float() / 255.0
+    y = F.interpolate(y.clamp(0, 1), size=(hh, ww), mode="bicubic", align_corners=False).clamp(0, 1)
+    soft = F.avg_pool2d(mk, 7, 1, 3).clamp(0, 1)  # soft edge so the seam does not show
+    soft = torch.maximum(soft, mk)
+    out = part * (1 - soft) + y * soft
+    frames = frames.clone()
+    frames[:, ay:by, ax:bx] = (out * 255).round().clamp(0, 255).to(torch.uint8).permute(0, 2, 3, 1).cpu()
+    return frames
+
+
+def remove(mid: str, mask_png: bytes, a: float, b: float, uid: str, admin: bool) -> dict:
+    """A copy with the painted area filled in from its surroundings, on every frame from a to b seconds."""
+    import hashlib
+    import numpy as np
+    import torch
+    it = _media(mid, uid, admin)
+    if it["kind"] not in ("video", "image"):
+        raise studio.Problem("Pick a video or picture clip.")
+    src, stem = Path(it["path"]), Path(it["name"]).stem[:50]
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate",
+                        "-of", "csv=p=0", str(src)], capture_output=True, text=True, creationflags=NO_WINDOW)
+    try:
+        w, h, fr = r.stdout.strip().split("\n")[0].split(",")[:3]
+        w, h = int(w), int(h)
+    except ValueError:
+        raise studio.Problem("Could not read this clip.")
+    m, box = _area(mask_png, w, h)
+    win = _window(box, w, h)
+    dur = float(it.get("duration") or 0)
+    a, b = max(0.0, float(a or 0)), float(b or dur or 0)
+    if it["kind"] == "video":
+        if dur > 600:
+            raise studio.Problem("Use a clip shorter than 10 minutes.")
+        b = min(dur, b) if b > a else dur
+    key = hashlib.sha1(m.tobytes() + f"{w}x{h}|{a:.3f}|{b:.3f}".encode()).hexdigest()[:8]
+    folder = OUT / mid
+    folder.mkdir(parents=True, exist_ok=True)
+    if it["kind"] == "image":
+        out = folder / f"{stem} removed {key}.png"
+        if not out.exists():
+            from PIL import Image
+            im = np.asarray(Image.open(src).convert("RGB"))
+            with _gpu:
+                y = _fill(torch.from_numpy(im.copy())[None], m, win)[0].numpy()
+            Image.fromarray(y).save(out)
+        return studio.add_media(out, uid)
+    out = folder / f"{stem} removed {key}.mp4"
+    if not out.exists():
+        try:
+            num, den = (fr.split("/") + ["1"])[:2]
+            fps = float(num) / float(den or 1)
+        except (ValueError, ZeroDivisionError):
+            fps = 30.0
+        f0, f1 = int(a * fps), int(np.ceil(b * fps))
+        tmp = folder / "remove.part.mp4"
+        dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(src), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                               stdout=subprocess.PIPE, creationflags=NO_WINDOW)
+        enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", fr,
+                                "-i", "-", "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast",
+                                "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest", str(tmp)],
+                               stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+        n, i, batch = w * h * 3, 0, []
+
+        def flush():
+            if batch:
+                f = torch.from_numpy(np.frombuffer(b"".join(batch), dtype=np.uint8).reshape(len(batch), h, w, 3).copy())
+                enc.stdin.write(_fill(f, m, win).numpy().tobytes())
+                batch.clear()
+        try:
+            with _gpu:
+                while True:
+                    buf = dec.stdout.read(n)
+                    if len(buf) < n:
+                        break
+                    if f0 <= i <= f1:
+                        batch.append(buf)
+                        if len(batch) >= 8:
+                            flush()
+                    else:
+                        flush()
+                        enc.stdin.write(buf)
+                    i += 1
+                flush()
+            enc.stdin.close()
+            err = enc.stderr.read().decode("utf-8", "ignore")
+            if enc.wait() or not tmp.exists():
+                raise studio.Problem("Could not save the video: " + err[-200:])
+            os.replace(tmp, out)
+        finally:
+            dec.kill()
+            enc.kill()
             tmp.unlink(missing_ok=True)
     return studio.add_media(out, uid)
