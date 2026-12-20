@@ -1,0 +1,51 @@
+# Video Studio roadmap (2026-12-20)
+
+What the studio still needs to match Premiere Pro, DaVinci Resolve and CapCut. Work in this order unless the owner picks another number. Tick an item only after it is tested in the running app and committed.
+
+Already there: multi-track timeline, keyframes (linear), masks, chroma key, stabilise, speed curves, reverse, freeze, crop, PIP, LUT and colour, blend modes, compound clips, background removal, denoise, auto captions, translation, camera and screen recording, beats, undo/redo; 320 filters, 500 effects, 257 transitions, 448 music tracks, 288 sounds. All optional AI models are downloaded in data/models.
+
+## A. AI tools (models already downloaded)
+1. [ ] AI Remove: erase an object or person from video (LaMa).
+2. [ ] AI Expand: outpaint the frame, e.g. 16:9 to 9:16 (SDXL inpaint).
+3. [ ] AI Video: text to short clip (Wan2.1 1.3B).
+4. [ ] Face and body retouch: smooth skin, slim face/body (MediaPipe).
+5. [ ] Text to speech voice-over in many languages.
+
+## B. Timeline and editing
+6. [ ] Ripple, roll, slip and slide edit tools.
+7. [ ] Timeline markers with colour, notes and jump to next/previous.
+8. [ ] Track management for many layers: lock, hide, collapse, name, colour.
+9. [ ] Nested sequences: several timelines in a project, one used as a clip in another.
+10. [ ] Multicam: sync angles by audio, switch with one click.
+11. [ ] Proxy media for smooth 4K editing.
+12. [ ] Optical-flow slow motion (frame interpolation).
+13. [ ] Motion tracking: text/stickers follow an object or face.
+14. [ ] Bezier keyframe easing (ease in/out curves).
+
+## C. Audio
+15. [ ] EQ with presets.
+16. [ ] Compressor and limiter.
+17. [ ] Auto ducking of music under speech.
+18. [ ] Loudness normalise (-14 LUFS).
+19. [ ] Reverb, echo, voice clean-up, master meter.
+
+## D. Colour and text
+20. [ ] Scopes: waveform, vectorscope, histogram.
+21. [ ] Text on a path, per-letter animation, more glow/metal/3D styles (now 6-12 each).
+22. [ ] Graphics templates: lower thirds, title cards, subscribe button.
+
+## E. Export and saving
+23. [ ] Export settings: 720p-4K, 24/30/60 fps, bitrate, HEVC, GIF, audio only, in/out range (now MP4/WebM at 30 fps only).
+24. [ ] Export queue and one-click 9:16 + 1:1 + 16:9.
+25. [ ] Version history from autosaves.
+26. [ ] Keyboard shortcut list and custom shortcuts (J/K/L, C).
+
+## F. Home page
+27. [ ] Template gallery.
+28. [ ] Project folders, trash with restore, search, sort, rename old long names.
+29. [ ] Storage use per project and clear cache.
+
+## G. Testing
+30. [ ] Test on a real phone; keep the editor fast with 100+ layers.
+
+The owner's Bengali copy of this list: data/FULATO-Studio-Remaining-Work.pdf (not in git).
