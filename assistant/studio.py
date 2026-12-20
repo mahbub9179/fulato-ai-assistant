@@ -31,6 +31,8 @@ RENDERS = DATA / "render"
 HISTORY = DATA / "history"  # earlier versions of each project, taken from the autosaves
 HISTORY_GAP = 120  # seconds between two kept versions while editing
 HISTORY_KEEP = 40
+TEMPLATES = Path(__file__).with_name("studio_templates.json")
+TPL_DIR = DATA / "templates"  # the generated template backgrounds
 PROXIES = DATA / "proxies"  # small copies of big videos (over 1920 px), for smooth editing; export always uses the original
 THUMBS = DATA / "thumbs"
 MEDIA = DATA / "media.json"
@@ -104,10 +106,15 @@ def mask_css(mk: dict, aspect: float) -> str:
     return f"-webkit-mask-image:{u};mask-image:{u};-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;"
 
 
-def _tfx_css(k: str, color: str) -> str:
+def _tfx_css(k: str, color: str, skip: tuple = ()) -> str:
     """CSS for a text effect; $c is the text's own colour."""
     fx = TEXTFX.get(k)
-    return "".join(f"{p}:{str(v).replace('$c', color)};" for p, v in fx["css"].items()) if fx else ""
+    return "".join(f"{p}:{str(v).replace('$c', color)};" for p, v in fx["css"].items() if p not in skip) if fx else ""
+
+
+def _tfx_fill(k: str) -> bool:
+    """A gradient or picture fill cut to the letter shapes: it must sit on each letter once the text is split."""
+    return ((TEXTFX.get(k) or {}).get("css") or {}).get("background-clip") == "text"
 ANIMS = ("none", "words", "letters", *MOTION["in"])
 OUTS = ("none", *MOTION["out"])
 # how each word comes in when captions go word by word (Editor.tsx WORD_MOVES): seconds, ease, from-state
@@ -420,7 +427,33 @@ def _next_name(uid: str) -> str:
     return f"Fulato {n}"
 
 
-def create(uid: str, name: str = "", aspect: str = "9:16", mids: list[str] | None = None, from_job: dict | None = None) -> dict:
+def templates() -> list[dict]:
+    """The project starters shown on the Studio home page."""
+    d = _read(TEMPLATES) or {}
+    return [{"id": k, **v} for k, v in d.items() if not k.startswith("_") and isinstance(v, dict)]
+
+
+def _tpl_bg(tid: str, t: dict) -> Path:
+    """A template's background: an original two-colour gradient with a soft vignette, made once."""
+    w, h = SIZES.get(t.get("aspect"), SIZES["9:16"])
+    c0, c1 = (list(t.get("bg") or []) + ["0x111827", "0x334155"])[:2]
+    if not all(re.fullmatch(r"0x[0-9a-fA-F]{6}", c) for c in (c0, c1)):
+        c0, c1 = "0x111827", "0x334155"
+    out = TPL_DIR / f"{tid}-{w}x{h}.png"
+    if not out.exists():
+        TPL_DIR.mkdir(parents=True, exist_ok=True)
+        _ff(["-f", "lavfi", "-i", f"gradients=s={w}x{h}:c0={c0}:c1={c1}:x0=0:y0=0:x1={w}:y1={h}:nb_colors=2,vignette=PI/5",
+             "-frames:v", "1"], out, "the template background")
+    return out
+
+
+def create(uid: str, name: str = "", aspect: str = "9:16", mids: list[str] | None = None, from_job: dict | None = None,
+           template: str = "") -> dict:
+    tpl = next((t for t in templates() if t["id"] == template), None) if template else None
+    if template and not tpl:
+        raise Problem("That template is not there.")
+    if tpl:
+        aspect, name = tpl["aspect"], name or tpl["name"]
     w, h = SIZES.get(aspect, SIZES["9:16"])
     pr = {"id": secrets.token_hex(5), "owner": uid, "name": (name or "").strip()[:40] or _next_name(uid), "w": w, "h": h,
           "fps": 30, "bg": "#000000", "clips": [], "texts": [], "audio": [], "overlays": [], "created": time.time(),
@@ -430,6 +463,16 @@ def create(uid: str, name: str = "", aspect: str = "9:16", mids: list[str] | Non
     for mid in mids or []:
         _append(pr, mid)  # the server passes only ids this account may use (may_use)
     _write(_pp(pr["id"]), pr)
+    if tpl:  # background clip + texts, then saved through the same checks as any edit
+        dur = float(tpl.get("dur") or 5)
+        mid = add_media(_tpl_bg(tpl["id"], tpl), uid)["id"]
+        pr["clips"] = [{"id": secrets.token_hex(4), "media": mid, "in": 0, "out": dur, "speed": 1, "volume": 1, "fit": "cover"}]
+        pr["texts"] = []
+        for t in tpl.get("texts") or []:
+            st = float(t.get("start") or 0)
+            pr["texts"].append({"x": 0.5, "y": 0.5, "size": 60, "color": "#ffffff", "bg": "", "font": "bold", "anim": "pop", "stroke": True, **t,
+                                "id": secrets.token_hex(3), "start": st, "dur": float(t.get("dur") or dur - st)})
+        return save(pr["id"], pr, uid, False)
     return pr
 
 
@@ -1625,8 +1668,10 @@ def composition(pr: dict, folder: Path) -> Path:
         sty = (f"font-family:{FONTS[x['font']]};font-size:{x['size']}px;color:{x['color']};"
                + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:0.25em;" if x["bg"] and not x.get("tfx") else "")
                + ("text-shadow:0 0 6px #000,0 3px 12px #000c;-webkit-text-stroke:2px #000;paint-order:stroke fill;" if x.get("stroke") and not x.get("tfx") else "")
-               + _tfx_css(x.get("tfx", ""), x["color"]))
+               + ("" if (fill := _tfx_fill(x.get("tfx", "")) and (x["anim"] in ("letters", "words") or bool(x.get("arc"))))
+                  else _tfx_css(x.get("tfx", ""), x["color"])))
         k = x["anim"]
+        pre = f'<style>#t{i} .lt,#t{i} .wd{{{_tfx_css(x["tfx"], x["color"], ("padding",))}}}</style>' if fill else ""
         if k == "letters" or x.get("arc"):  # one span per letter: letter by letter, and/or bent along an arc (layout: _ARC_JS)
             parts, wi, li_ = [], 0, 0
             lines = [" ".join(x["text"].split("\n"))] if x.get("arc") else x["text"].split("\n")
@@ -1655,7 +1700,7 @@ def composition(pr: dict, folder: Path) -> Path:
         else:
             body = "<br>".join(html.escape(line) for line in x["text"].split("\n"))
         arca = f' data-arc="{x["arc"]}"' if x.get("arc") else ""
-        els.append(f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" '
+        els.append(pre + f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" '
                    f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{200 + i}{ANCHOR.get(x.get("al"), "")}">'
                    f'<div id="t{i}i" class="ti" style="{sty}"><div id="t{i}l"{arca}>{body}</div></div></div>')
         s0, e = x["start"], x["start"] + x["dur"]

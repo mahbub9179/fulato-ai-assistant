@@ -866,8 +866,14 @@ def create_app(hub: Hub, asst) -> FastAPI:
             if body.get("job") and (not job or job.get("status") != "done"):
                 raise studio.Problem("That edit is not finished yet.")
             return {"project": studio.create(uid, body.get("name", ""), body.get("aspect", "9:16"),
-                                             [str(m) for m in body.get("media") or [] if studio.may_use(str(m), uid, admin)], job)}
+                                             [str(m) for m in body.get("media") or [] if studio.may_use(str(m), uid, admin)], job,
+                                             str(body.get("template") or ""))}
         return await asyncio.to_thread(_sp, make)
+
+    @app.get("/api/video/studio/templates")
+    def studio_templates(request: Request):
+        _who(request)  # signed in only, like the rest of the studio
+        return {"templates": studio.templates()}
 
     @app.get("/api/video/studio/projects/{pid}")
     def studio_get(pid: str, request: Request):

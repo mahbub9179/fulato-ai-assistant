@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, getSession, mediaUrl, post, toast, useStore, videoUrl, type VideoJob } from './api'
-import Editor from './Editor'
+import Editor, { TemplateArt, type StudioTemplate } from './Editor'
 import { Scan, Wave, Working } from './Working'
 
 type Proj = { id: string; name: string; duration: number; updated: number; thumb?: string; clips?: number; w?: number; h?: number }
@@ -60,6 +60,7 @@ export default function Studio({ onClose }: { onClose: () => void }) {
   const [view, setView] = useState<View>('home')
   const [q, setQ] = useState('')
   const [up, setUp] = useState<{ name: string; pct: number } | null>(null)
+  const [tpls, setTpls] = useState<StudioTemplate[]>([])
   const pick = useRef<HTMLInputElement>(null)
   const pickFor = useRef<'media' | 'smart'>('media')
   const loadProjects = () => api('/api/video/studio/projects').then((r) => setProjects(r.projects)).catch(() => {})
@@ -68,6 +69,7 @@ export default function Studio({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     api('/api/video/jobs').then((r) => setJobs(r.jobs)).catch(err); loadProjects()
+    api('/api/video/studio/templates').then((r) => setTpls(r.templates)).catch(() => {})
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[data-editor]')) setOpen((o) => { if (!o) onClose(); return '' }) }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
@@ -146,6 +148,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
                       </button>))}</div>
                   </section>
                 </div>
+                {tpls.length > 0 && <Templates list={tpls} onPick={(t) => newProject({ template: t.id })} />}
                 <section>
                   <h2 className="text-[12px] font-semibold tracking-[.12em] text-[var(--nle-t3)] uppercase mb-3">Smart tools</h2>
                   <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">{QUICK.map(([t, sub, note, ic, tab]) => (
@@ -172,6 +175,29 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
       </div>
       {editing && <div data-editor><Editor pid={editing} startTab={startTab} onClose={() => { setEditing(''); loadProjects() }} /></div>}
     </motion.div>
+  )
+}
+
+/** Start from a template: project starters by kind, each drawn with its real styles; one click opens it ready to edit. */
+function Templates({ list, onPick }: { list: StudioTemplate[]; onPick: (t: StudioTemplate) => void }) {
+  const cats = ['All', ...new Set(list.map((t) => t.cat))]
+  const [cat, setCat] = useState('All')
+  const [busy, setBusy] = useState('')
+  const shown = list.filter((t) => cat === 'All' || t.cat === cat)
+  return (
+    <section>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <h2 className="text-[12px] font-semibold tracking-[.12em] text-[var(--nle-t3)] uppercase mr-2">Start from a template</h2>
+        {cats.map((c) => <button key={c} onClick={() => setCat(c)} className={`h-7 px-3 rounded-full text-[12px] border transition ${cat === c ? 'bg-[var(--nle-acc)] border-transparent text-white' : 'border-[var(--nle-line)] text-[var(--nle-t2)] hover:text-white'}`}>{c}</button>)}
+      </div>
+      <div className="flex gap-4 overflow-x-auto scroll-thin pb-2">{shown.map((t) => (
+        <button key={t.id} disabled={!!busy} onClick={() => { setBusy(t.id); onPick(t); setTimeout(() => setBusy(''), 4000) }} title={`Open “${t.name}” as a new project (${t.aspect}, ${t.dur} s); every text can be changed`}
+          className="group shrink-0 text-left rounded-xl p-2 bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[var(--nle-acc-hi)] transition disabled:opacity-60">
+          <span className="block relative transition group-hover:scale-[1.02]"><TemplateArt t={t} h={170} />
+            {busy === t.id && <span className="absolute inset-0 grid place-items-center bg-black/50 rounded-lg text-[12px]">Opening…</span>}</span>
+          <span className="flex items-center gap-2 mt-2 px-0.5"><span className="text-[13px] font-medium truncate flex-1">{t.name}</span><span className="text-[11px] text-[var(--nle-t3)]">{t.aspect}</span></span>
+        </button>))}</div>
+    </section>
   )
 }
 

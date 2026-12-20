@@ -740,6 +740,9 @@ type TfxDef = { name: string; cat: string; css: Record<string, string> }
 const TFX_ALL = TEXTFX_DATA as unknown as Record<string, any>
 const TFX: Record<string, TfxDef> = Object.fromEntries(Object.entries(TFX_ALL).filter(([k]) => !k.startsWith('_')))
 const TFX_CATS = TFX_ALL._cats as [string, string][]
+/** A gradient fill cut to the letters must sit on each letter once the text is split (letters, words, arc). */
+const tfxFill = (x: Txt) => !!x.tfx && TFX[x.tfx]?.css['background-clip'] === 'text' && (x.anim === 'letters' || x.anim === 'words' || !!x.arc)
+const tfxLetter = (x: Txt): React.CSSProperties => (tfxFill(x) ? { ...tfxStyle(x.tfx, x.color), padding: undefined } : {})
 function tfxStyle(k: string | undefined, color: string): React.CSSProperties {
   const fx = k ? TFX[k] : undefined
   if (!fx) return {}
@@ -2715,6 +2718,20 @@ function newGraphic(p: Project, commit: (p: Project) => void, at: number, setSel
     ...ch, start: +(at + dt).toFixed(3), dur: +(dur - dt).toFixed(3), size: Math.round((ch.size || 60) * k) }))
   commit({ ...p, texts: [...p.texts, ...made] }); setSel({ kind: 'text', id: made[0].id })
 }
+/** A project starter (studio_templates.json) drawn small for the home page: its gradient and texts with the real styles. */
+export type StudioTemplate = { id: string; name: string; cat: string; aspect: string; dur: number; bg: string[]; texts: GPart[] }
+export function TemplateArt({ t, h }: { t: StudioTemplate; h: number }) {
+  const [a, b] = t.aspect.split(':').map(Number), w = Math.round((h * a) / b), k = Math.min(w, h) / 1080
+  const col = (c?: string) => '#' + String(c || '0x111827').slice(2)
+  return <span style={{ position: 'relative', overflow: 'hidden', display: 'block', borderRadius: 8, width: w, height: h, background: `radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(0,0,0,.35)), linear-gradient(${Math.atan2(h, w) * 180 / Math.PI + 90}deg, ${col(t.bg[0])}, ${col(t.bg[1])})` }}>
+    {t.texts.map((q, i) => (
+      <span key={i} style={{ position: 'absolute', whiteSpace: 'pre-wrap', left: `${(q.x ?? 0.5) * 100}%`, top: `${(q.y ?? 0.5) * 100}%`, lineHeight: 1.12, maxWidth: w * 0.9, width: 'max-content',
+        transform: (q.al === 'l' ? 'translate(0,-50%)' : q.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)') + (q.arc ? ` perspective(${h}px) rotateX(${q.arc * 25}deg)` : ''),
+        textAlign: q.al === 'l' ? 'left' : q.al === 'r' ? 'right' : 'center', fontFamily: FONT_CSS[q.font || 'bold'], fontWeight: 800, fontSize: Math.max(4, (q.size || 60) * k), color: q.color || '#fff',
+        background: q.bg && !q.tfx ? q.bg : undefined, padding: q.bg && !q.tfx ? '0.15em 0.45em' : undefined, borderRadius: '0.25em',
+        WebkitTextStroke: q.stroke && !q.tfx ? '0.4px #000' : undefined, ...tfxStyle(q.tfx, q.color || '#ffffff') }}>{q.text}</span>))}
+  </span>
+}
 /** A small drawing of a template for its tile (the real styles, shrunk). */
 function GraphicArt({ parts }: { parts: GPart[] }) {
   return <span className="nle-pic relative overflow-hidden block" style={{ background: 'linear-gradient(135deg,#334155,#0f172a)' }}>{parts.map((q, i) => (
@@ -3768,7 +3785,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
     fontSize: x.size * sc, color: x.color,
     ...(x.bg && !x.tfx ? { background: x.bg, padding: '0.15em 0.45em', borderRadius: '0.25em' } : {}),
     ...(x.stroke && !x.tfx ? { textShadow: '0 0 6px #000, 0 3px 12px #000c', WebkitTextStroke: `${Math.max(1, 2 * sc)}px #000`, paintOrder: 'stroke fill' } : {}),
-    ...tfxStyle(x.tfx, x.color),
+    ...(tfxFill(x) ? {} : tfxStyle(x.tfx, x.color)),
   })
   // letter by letter, and/or bent along an arc: one span per letter (the export: studio.py "ch" / "lt" spans)
   const letters = (x: Txt) => {
@@ -3779,6 +3796,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
     const lgap = Math.min(0.1, Math.max(0.02, ((x.dur - 0.5) * 0.5) / Math.max(n, 1)))
     const nw = x.text.split(/\s+/).filter(Boolean).length, wgap = Math.min(0.35, Math.max(0.08, (x.dur - 0.3) / Math.max(nw, 1)))
     let li = 0, wi = 0, k = 0, wj = -1, lastW = -1
+    const fx = tfxLetter(x)
     return lines.map((line, ln) => (
       <span key={ln}>{ln > 0 && <br />}{line.split('').map((ch, ci) => {
         const g = geo ? geo[k] : null; k++
@@ -3790,14 +3808,14 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
         if (at >= 0 && wm.d) push(cur, wm.from, 1 - easeOf(wm.ease)(Math.min(1, Math.max(0, (local - at) / wm.d))))
         const color = x.anim === 'words' && at >= 0 ? (local >= at && local < at + wgap && x.hl ? x.hl : local >= at + wgap && x.said ? x.said : undefined) : undefined
         return <span key={ci} style={{ display: 'inline-block', whiteSpace: 'pre', transform: g ? `translate(${g[0] * sc}px,${g[1] * sc}px) rotate(${g[2]}deg)` : undefined }}>
-          <span style={{ display: 'inline-block', ...stateCss(cur, sc), color }}>{ch}</span></span>
+          <span style={{ display: 'inline-block', ...fx, ...stateCss(cur, sc), color: color ?? fx.color }}>{ch}</span></span>
       })}{(() => { if (ln < lines.length - 1) { wi++; k++ } return null })()}</span>
     ))
   }
   const words = (x: Txt) => {
     const n = x.text.split(/\s+/).filter(Boolean).length
     const gap = Math.min(0.35, Math.max(0.08, (x.dur - 0.3) / Math.max(n, 1)))
-    const wm = WORD_MOVES[x.wm || 'pop'] || WORD_MOVES.pop, local = t - x.start
+    const wm = WORD_MOVES[x.wm || 'pop'] || WORD_MOVES.pop, local = t - x.start, fx = tfxLetter(x)
     let j = -1
     return x.text.split('\n').map((line, li) => (
       <span key={li}>{li > 0 && <br />}{line.split(' ').filter(Boolean).map((w, wi) => {
@@ -3806,7 +3824,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
         const cur = { ...REST, clip: [0, 0, 0, 0] }
         if (wm.d) push(cur, wm.from, 1 - easeOf(wm.ease)(Math.min(1, Math.max(0, (local - at) / wm.d))))
         const color = now && x.hl ? x.hl : said && x.said ? x.said : undefined
-        return <span key={wi} style={{ display: 'inline-block', ...stateCss(cur, sc), color, background: now && x.hbg ? x.hbg : undefined, borderRadius: '0.18em', padding: x.hbg ? '0 0.12em' : undefined, marginRight: '0.25em' }}>{w}</span>
+        return <span key={wi} style={{ display: 'inline-block', ...fx, ...stateCss(cur, sc), color: color ?? fx.color, background: now && x.hbg ? x.hbg : fx.background, borderRadius: '0.18em', padding: x.hbg ? '0 0.12em' : undefined, marginRight: '0.25em' }}>{w}</span>
       })}</span>
     ))
   }

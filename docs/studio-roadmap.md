@@ -41,7 +41,7 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 26. [x] Keyboard shortcut list and custom shortcuts (J/K/L, C).
 
 ## F. Home page
-27. [ ] Template gallery.
+27. [x] Template gallery.
 28. [ ] Project folders, trash with restore, search, sort, rename old long names.
 29. [ ] Storage use per project and clear cache.
 
