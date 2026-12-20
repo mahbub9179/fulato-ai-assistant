@@ -584,7 +584,7 @@ def _clean_clips(raw: list, m: dict) -> list:
                                                    ("loop", (c.get("ca") or {}).get("loop")))
                              if v and v in {"in": MOTION["in"], "out": MOTION["out"], "loop": MOTION["loop"]}[k]} if isinstance(c.get("ca"), dict) else {},
                       "mk": _mk(c.get("mk")),
-                      "sub": _sub(c.get("sub")),
+                      "sub": _sub(c.get("sub")), **_mc(c.get("mc"), m),
                       "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
                       "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx")), **_seq(c.get("seq"))})
     for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
@@ -1413,6 +1413,55 @@ def compound(pid: str, ids: list, uid: str, admin: bool, inside: str = "") -> di
         raise Problem("The compound clip could not be made.")
     m = add_media(out, uid)
     return {k: v for k, v in m.items() if k != "path"}
+
+
+def _mc(v, m: dict) -> dict:
+    """A multicam clip: its angles (media and how many seconds after the first angle each one started) and which one shows."""
+    if not isinstance(v, dict) or not isinstance(v.get("angles"), list):
+        return {}
+    angles = [{"media": str(a.get("media")), "off": round(_num(a.get("off"), -36000, 36000, 0), 3)}
+              for a in v["angles"][:9] if isinstance(a, dict) and m.get(str(a.get("media")), {}).get("kind") == "video"]
+    if len(angles) < 2:
+        return {}
+    return {"mc": {"angles": angles, "a": int(_num(v.get("a"), 0, len(angles) - 1, 0))}}
+
+
+def _pcm(path: str, sr: int, secs: float):
+    import numpy as np
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-t", str(secs), "-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                         capture_output=True, creationflags=NO_WINDOW, timeout=600)
+    a = np.frombuffer(out.stdout, dtype=np.float32).astype(np.float64)
+    return a - a.mean() if a.size else a
+
+
+def multicam(ids: list, uid: str, admin: bool) -> dict:
+    """Angles of one scene lined up by their sound: for each, how many seconds after the first angle it started
+    (cross-correlation of the sound, 8 kHz, first 10 minutes), and how sure that is (0..1)."""
+    import numpy as np
+    mine = {k: v for k, v in media().items() if admin or v.get("owner") == uid}
+    ids = [str(x) for x in ids][:9]
+    if len(ids) < 2 or len(set(ids)) != len(ids):
+        raise Problem("Choose two to nine different video clips.")
+    for i in ids:
+        it = mine.get(i)
+        if not it or it["kind"] != "video":
+            raise Problem("Every angle must be one of your video clips.")
+        if not it.get("has_audio"):
+            raise Problem(f"“{it.get('name', 'A clip')}” has no sound, so it can't be lined up by sound.")
+    sr, secs = 8000, 600
+    base = _pcm(mine[ids[0]]["path"], sr, secs)
+    out = [{"media": ids[0], "off": 0.0, "sure": 1.0}]
+    for i in ids[1:]:
+        b = _pcm(mine[i]["path"], sr, secs)
+        if base.size < sr or b.size < sr:
+            raise Problem("A clip is too short to line up (less than one second of sound).")
+        n = 1 << int(math.ceil(math.log2(base.size + b.size)))
+        c = np.fft.irfft(np.fft.rfft(base, n) * np.conj(np.fft.rfft(b, n)), n)
+        k = int(np.argmax(c))
+        lag = k if k < n - b.size else k - n  # base[t] ~ b[t - lag]: the angle started lag samples after the first
+        norm = float(np.sqrt((base ** 2).sum() * (b ** 2).sum())) or 1.0
+        out.append({"media": i, "off": round(lag / sr, 3), "sure": round(max(0.0, min(1.0, float(c[k]) / norm)), 3)})
+    return {"angles": out}
 
 
 def _seq(v) -> dict:

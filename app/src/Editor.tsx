@@ -30,6 +30,8 @@ type Clip = {
   sub?: Clip[]
   /** nested sequence: the project this clip was made from, its name then and when it was made */
   seq?: { id: string; name: string; at: number }
+  /** multicam: every angle (media, seconds after the first angle it started) and the one this part shows */
+  mc?: { angles: { media: string; off: number }[]; a: number }
 }
 /** Clip transform. x / y are a share of the frame (-1..1), r in degrees, op 0..1, crop insets 0..0.45. */
 type TF = {
@@ -983,6 +985,40 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       audio: [...p.audio, { id: uid(), media: c.media, start: st[i], in: c.in, out: c.out, volume: c.volume || 1, denoise: c.denoise }] })
     toast('Sound moved to its own audio track')
   }
+  /** multicam: angles lined up by their sound, put in as one clip that shows the first angle */
+  const makeMulticam = async (ids: string[]) => {
+    setBusy('Lining up the angles by sound…')
+    try {
+      const r = await post('/api/video/studio/multicam', { media: ids })
+      const angles = (r.angles as { media: string; off: number; sure: number }[])
+      addMedia(ids[0], media[ids[0]], { mc: { angles: angles.map(({ media: m, off }) => ({ media: m, off })), a: 0 } })
+      const weak = angles.filter((x) => x.sure < 0.2).map((x) => angles.indexOf(x) + 1)
+      toast(weak.length ? `Multicam added. Angle ${weak.join(', ')} may not match: its sound is too different.` : `Multicam added: ${angles.length} angles. Press 1-${angles.length} to switch at the playhead.`, !weak.length)
+    } catch (e) { err(e) } finally { setBusy('') }
+  }
+  /** the multicam clip under the playhead */
+  const mcAt = () => {
+    const cur = pRef.current; if (!cur) return null
+    const st = starts(cur), now = tRef.current
+    const i = cur.clips.findIndex((c, k) => !!c.mc && now >= st[k] - 0.001 && now < st[k] + clipLen(c) - 0.001)
+    return i < 0 ? null : { i, st: st[i] }
+  }
+  /** show another angle from the playhead to the end of this part (cuts there, same moment in the other angle) */
+  const switchAngle = (b: number) => {
+    const cur = pRef.current, hit = mcAt()
+    if (!cur || !hit) return toast('Put the playhead on a multicam clip.', false)
+    const c = cur.clips[hit.i], mc = c.mc!, A = mc.angles[b]
+    if (!A || b === mc.a) return
+    const local = tRef.current - hit.st, cut = c.in + local * c.speed
+    const shift = mc.angles[mc.a].off - A.off, nin = cut + shift, nout = Math.min(c.out + shift, media[A.media]?.duration ?? 0)
+    if (nin < 0 || nout - nin < 0.1) return toast(`Angle ${b + 1} has no picture at this point.`, false)
+    const right: Clip = { ...c, id: uid(), media: A.media, in: +nin.toFixed(3), out: +nout.toFixed(3), mc: { ...mc, a: b }, kf: undefined, orig: undefined, ramp: undefined, trans: undefined }
+    const clips = [...cur.clips]
+    if (local < 0.05) clips.splice(hit.i, 1, { ...right, id: c.id, trans: c.trans, kf: c.kf })
+    else if (c.out - cut < 0.1) return
+    else clips.splice(hit.i, 1, { ...c, out: +cut.toFixed(3), kf: kfCut(c.kf, local, true) }, right)
+    commit({ ...cur, clips }); toast(`Angle ${b + 1}`)
+  }
   /** another project rendered into one clip (a nested sequence), put in at the playhead */
   const nestProject = async (src: string, name: string) => {
     setBusy(`Making “${name}” into a clip…`)
@@ -1175,6 +1211,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       else if (e.key.toLowerCase() === 'z') setTool('zoom')
       else if (e.key.toLowerCase() === 'm' && e.shiftKey) jumpMark(mod ? -1 : 1)
       else if (e.key.toLowerCase() === 'm') addMark()
+      else if (!mod && /^[1-9]$/.test(e.key) && mcAt()) { e.preventDefault(); switchAngle(+e.key - 1) }
       else if (e.key.toLowerCase() === 'n') setTool('roll')
       else if (e.key.toLowerCase() === 'y') setTool('slip')
       else if (e.key.toLowerCase() === 'u') setTool('slide')
@@ -1532,7 +1569,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
 
       <div className={`flex-1 min-h-0 flex ${mob ? 'flex-col p-1.5' : 'flex-row gap-2 p-2'}`}>
         <MobSheet mob={mob} open={sheet === 'left'} close={() => setSheet('')} title={(RAIL.find(([k]) => k === ltab)?.[1] as string) || 'AI Tools'}>
-        <LeftPanel bare={mob} tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} pid={pid} onNest={nestProject} setPeek={setPeek}
+        <LeftPanel bare={mob} tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} pid={pid} onNest={nestProject} onMulticam={makeMulticam} setPeek={setPeek}
           p={p} ai={ai} run={runAi} commit={commit} beats={beats} seek={(v) => { setPlaying(false); seek(v) }} />
         </MobSheet>
         <section ref={stageBox} className="nle-panel flex-1 min-w-0 min-h-[260px] flex flex-col overflow-hidden">
@@ -1574,7 +1611,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         </section>
         <MobSheet mob={mob} open={sheet === 'insp'} close={() => setSheet('')} title="Edit">
         <Inspector bare={mob} tab={itab} setTab={setItab} p={p} media={media} sel={sel} setP={setP} commit={commit} onSplit={() => split()} onDelete={remove} onDuplicate={duplicate}
-          t={t} vsub={vsub} setVsub={setVsub} busy={busy} onStab={stabilize} onAuto={autoColor} onCut={cutBg} onRamp={rampClip} onRenest={renest} />
+          t={t} vsub={vsub} setVsub={setVsub} busy={busy} onStab={stabilize} onAuto={autoColor} onCut={cutBg} onRamp={rampClip} onRenest={renest} onAngle={switchAngle} />
         </MobSheet>
       </div>
 
@@ -2857,6 +2894,30 @@ function Recorder({ onFile }: { onFile: (f: File) => void }) {
     </div>)
 }
 
+/** Two to nine videos of one scene, lined up by their sound into one multicam clip. */
+function MulticamPicker({ media, onMake, busy }: { media: Record<string, Media>; onMake: (ids: string[]) => void; busy: boolean }) {
+  const [open, setOpen] = useState(false), [pick, setPick] = useState<string[]>([])
+  const vids = Object.entries(media).filter(([, m]) => m.kind === 'video' && m.has_audio)
+  return (
+    <div className="rounded-lg border border-[var(--nle-line)]">
+      <button className="w-full h-8 px-2.5 flex items-center gap-2 text-[12px]" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Clapperboard size={14} className="text-[var(--nle-acc-hi)]" /><span className="flex-1 text-left">Multicam: line up angles by sound</span>
+        <ChevronDown size={13} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} /></button>
+      {open && <div className="px-1.5 pb-1.5">
+        {vids.length < 2 ? <div className="p-2 text-[11px] text-[var(--nle-t3)]">Import two or more videos with sound of the same scene.</div> : <>
+          <div className="px-1 pb-1 text-[11px] text-[var(--nle-t3)]">Tick the angles in order. The first one is shown first.</div>
+          <div className="max-h-44 overflow-y-auto scroll-thin">{vids.map(([id, m]) => {
+            const k = pick.indexOf(id)
+            return <label key={id} className="flex items-center gap-2 px-2 h-8 rounded-md text-[12px] hover:bg-[var(--nle-card)] cursor-pointer">
+              <input type="checkbox" checked={k >= 0} disabled={k < 0 && pick.length >= 9} onChange={() => setPick(k >= 0 ? pick.filter((x) => x !== id) : [...pick, id])} />
+              <span className="truncate flex-1">{m.name}</span><span className="tc text-[11px] text-[var(--nle-t3)]">{k >= 0 ? `Angle ${k + 1}` : fmt(m.duration)}</span></label>
+          })}</div>
+          <button className="btn btn-primary !h-8 w-full justify-center text-[12px] mt-1.5" disabled={busy || pick.length < 2} onClick={() => { onMake(pick); setPick([]); setOpen(false) }}>
+            Line up {pick.length >= 2 ? pick.length + ' angles' : ''} and add</button></>}
+      </div>}
+    </div>)
+}
+
 /** Other projects of this account, to put one in as a clip (a nested sequence). */
 function NestPicker({ pid, onNest, busy }: { pid?: string; onNest: (src: string, name: string) => void; busy: boolean }) {
   const [open, setOpen] = useState(false)
@@ -2877,8 +2938,8 @@ function NestPicker({ pid, onNest, busy }: { pid?: string; onNest: (src: string,
     </div>)
 }
 
-function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest, busy: working }: {
-  pid?: string; onNest?: (src: string, name: string) => void; busy?: string
+function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest, onMulticam, busy: working }: {
+  pid?: string; onNest?: (src: string, name: string) => void; busy?: string; onMulticam?: (ids: string[]) => void
   media: Record<string, Media>; setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void
   onAdd: (mid: string, m: Media) => void; onOverlay: (mid: string, m: Media) => void; onText: () => void; only?: 'audio'
 }) {
@@ -2928,6 +2989,7 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest
         </div>
         {!only && <Recorder onFile={(f) => upload([f])} />}
         {!only && onNest && <NestPicker pid={pid} onNest={onNest} busy={!!working} />}
+        {!only && onMulticam && <MulticamPicker media={media} onMake={onMulticam} busy={!!working} />}
         <div className="flex gap-1.5 items-center">
           <label className="nle-search flex-1 min-w-0"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search media" /></label>
           <select aria-label="Sort media" title="Sort" className="field !h-8 !min-h-0 !py-0 !text-xs !w-[84px] shrink-0" value={sort} onChange={(e) => setSort(e.target.value as any)}>
@@ -3659,8 +3721,8 @@ function KfGraph({ kf, tf, len, local, set, done }: { kf: KF; tf: TF; len: numbe
   </div>
 }
 
-function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate, tab, setTab, t, vsub, setVsub, busy, onStab, onAuto, onCut, onRamp, onRenest, bare }: {
-  bare?: boolean; onRenest?: (c: Clip) => void
+function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate, tab, setTab, t, vsub, setVsub, busy, onStab, onAuto, onCut, onRamp, onRenest, onAngle, bare }: {
+  bare?: boolean; onRenest?: (c: Clip) => void; onAngle?: (b: number) => void
   p: Project; media: Record<string, Media>; sel: Sel; setP: (p: Project) => void; commit: (p: Project, before?: Project) => void
   onSplit: () => void; onDelete: () => void; onDuplicate: () => void; tab: ITab; setTab: (t: ITab) => void
   t: number; vsub: VSub; setVsub: (v: VSub) => void; busy: string; onStab: (c: Clip, on: boolean) => void; onAuto: (c: Clip, on: boolean) => void; onCut: (c: Clip, on: boolean) => void
@@ -3770,6 +3832,11 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       {c.seq && <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--nle-t2)]"><Layers size={12} className="shrink-0 text-[var(--nle-acc-hi)]" />
         <span className="truncate flex-1" title={`Made from the project “${c.seq.name}”`}>From project “{c.seq.name}”</span>
         <button className="hud-btn !h-6 !px-2 !text-[11px] shrink-0" disabled={!!busy} title="Make this clip again from the project, with its latest changes" onClick={() => onRenest?.(c)}><RefreshCw size={11} />Update</button></div>}
+      {c.mc && <div className="mt-2" role="group" aria-label="Multicam angles">
+        <div className="text-[11px] text-[var(--nle-t3)] mb-1">Multicam · switch at the playhead (keys 1-{c.mc.angles.length})</div>
+        <div className="flex flex-wrap gap-1">{c.mc.angles.map((a, k) => <button key={k} aria-pressed={k === c.mc!.a} title={`Show ${media[a.media]?.name || 'this angle'} from the playhead`}
+          className={'h-7 px-2 rounded-md text-[11px] border max-w-[120px] truncate ' + (k === c.mc!.a ? 'border-[var(--nle-acc)] bg-[var(--nle-acc)]/20 text-[var(--nle-t1)]' : 'border-[var(--nle-line)] text-[var(--nle-t2)] hover:bg-[var(--nle-card)]')}
+          onClick={() => onAngle?.(k)}>{k + 1} · {media[a.media]?.name || 'Angle'}</button>)}</div></div>}
       </div></div>
     const transform = sec('Transform', <>
       {prop('Scale', 's', 0.1, 4, 0.01, '%', 100, 1)}

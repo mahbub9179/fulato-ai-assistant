@@ -1025,6 +1025,12 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"media": studio.compound(pid, list(body.get("ids") or []), uid, admin, str(body.get("inside") or ""))})
 
+    @app.post("/api/video/studio/multicam")
+    async def studio_multicam(body: dict, request: Request):
+        """Angles of one scene lined up by their sound (multicam)."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio.multicam(list(body.get("media") or []), uid, admin))
+
     @app.post("/api/video/studio/projects/{pid}/nest")
     async def studio_nest(pid: str, body: dict, request: Request):
         """Another project rendered into one clip for this project (a nested sequence)."""
