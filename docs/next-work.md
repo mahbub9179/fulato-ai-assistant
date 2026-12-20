@@ -40,3 +40,7 @@ Left to do, in order:
 3. Effects (154) and transitions (63): each category 30+ (variants of existing recipes).
 4. Text presets (72) toward 200, each category 30+.
 5. Test on 375 px and 1280 px, one export, AGENTS.md row, commit (no push), reply in Bengali.
+6. Optional AI models are downloading to data/models via `scripts/get-models.py` (re-run it to resume):
+   stickers, MediaPipe face / landmarks / selfie multiclass, LaMa ONNX (AI remove), SDXL inpainting fp16
+   (AI expand), Wan2.1 T2V 1.3B (AI video). Build those tools on them; in the app each model must be an
+   optional per-user download (never bundled).
