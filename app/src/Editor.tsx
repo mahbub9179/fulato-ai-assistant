@@ -4,7 +4,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronLeft,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronLeft, Languages,
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
@@ -42,6 +42,8 @@ type Ovl = {
 type Txt = {
   id: string; text: string; start: number; dur: number; x: number; y: number; size: number; color: string; bg: string
   font: string; anim: string; stroke: boolean; cap?: boolean; out?: string; loop?: string
+  /** a caption's second, translated line (bilingual captions) */
+  tr?: boolean
   /** word by word: spoken-word colour, its box, colour once said, how each word comes in */
   hl?: string; hbg?: string; said?: string; wm?: string
   /** text effect style from assistant/textfx.json */
@@ -1389,8 +1391,33 @@ const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
   ['subtle', 'Subtle', { color: '#ffffff', bg: '#000000', font: 'sans', stroke: false, anim: 'fade', size: 46 }],
   ['float', 'Floating', { color: '#ffffff', bg: '', font: 'bold', stroke: true, anim: 'rise', size: 66, loop: 'float' }],
   ['typer', 'One by one', { color: '#ffffff', wm: 'fade', bg: '', font: 'mono', stroke: true, anim: 'words', size: 60 }],
+  ['lyric', 'Lyrics', { color: '#ffffff', hl: '#f9a8d4', said: '#f9a8d4', wm: 'fade', bg: '', font: 'serif', stroke: true, anim: 'words', size: 62 }],
+  ['glow', 'Glow', { color: '#ffffff', bg: '', font: 'bold', stroke: false, anim: 'pop', size: 68, tfx: 'glow' }],
+  ['neon-blue', 'Neon blue', { color: '#ffffff', wm: 'fade', bg: '', font: 'bold', stroke: false, anim: 'words', size: 70, tfx: 'neon-blue' }],
+  ['neon-pink', 'Neon pink', { color: '#ffffff', wm: 'fade', bg: '', font: 'bold', stroke: false, anim: 'words', size: 70, tfx: 'neon-pink' }],
+  ['gold', 'Gold', { color: '#ffffff', bg: '', font: 'bold', stroke: false, anim: 'pop', size: 72, tfx: 'gold' }],
+  ['fire', 'Fire', { color: '#ffffff', wm: 'slam', bg: '', font: 'bold', stroke: false, anim: 'words', size: 76, tfx: 'fire' }],
+  ['comic', 'Comic', { color: '#fde047', wm: 'bounce', bg: '', font: 'bold', stroke: false, anim: 'words', size: 74, tfx: 'comic' }],
+  ['sticker', 'Sticker', { color: '#ffffff', wm: 'pop', bg: '', font: 'bold', stroke: false, anim: 'words', size: 70, tfx: 'sticker' }],
+  ['3d-pop', '3D pop', { color: '#ffffff', wm: 'slam', bg: '', font: 'bold', stroke: false, anim: 'words', size: 78, tfx: '3d-pop' }],
+  ['outline', 'Outline', { color: '#ffffff', bg: '', font: 'bold', stroke: false, anim: 'fade', size: 72, tfx: 'outline' }],
+  ['sunset', 'Sunset', { color: '#ffffff', wm: 'rise', bg: '', font: 'bold', stroke: false, anim: 'words', size: 72, tfx: 'sunset' }],
+  ['rainbow', 'Rainbow', { color: '#ffffff', bg: '', font: 'bold', stroke: false, anim: 'pop', size: 72, tfx: 'rainbow' }],
+  ['chrome', 'Chrome', { color: '#ffffff', bg: '', font: 'bold', stroke: false, anim: 'pop', size: 72, tfx: 'chrome' }],
+  ['glitch', 'Glitch', { color: '#ffffff', wm: 'none', bg: '', font: 'bold', stroke: false, anim: 'words', size: 70, tfx: 'glitch', loop: 'flicker' }],
+  ['blue-box', 'Blue box', { color: '#ffffff', hl: '#ffffff', hbg: '#2563eb', wm: 'none', bg: '', font: 'bold', stroke: true, anim: 'words', size: 68 }],
+  ['pink-box', 'Pink box', { color: '#ffffff', hl: '#ffffff', hbg: '#ec4899', wm: 'pop', bg: '', font: 'bold', stroke: true, anim: 'words', size: 68 }],
+  ['cyan', 'Cyan pop', { color: '#ffffff', hl: '#22d3ee', wm: 'pop', bg: '', font: 'bold', stroke: true, anim: 'words', size: 76 }],
+  ['news', 'News bar', { color: '#ffffff', bg: '#1d4ed8', font: 'sans', stroke: false, anim: 'fade', size: 52 }],
+  ['white-box', 'White box', { color: '#111111', bg: '#ffffff', font: 'bold', stroke: false, anim: 'pop', size: 58 }],
+  ['minimal', 'Minimal', { color: '#ffffff', bg: '', font: 'sans', stroke: false, anim: 'fade', size: 46, tfx: 'soft-shadow' }],
 ] as [CapStyle, string, Partial<Txt>][]).map(([k, l, v]) => [k, l, { ...CAP0, ...v }])
-const capStyle = (s: CapStyle) => CAP_STYLES.find(([k]) => k === s)![2]
+const capStyle = (s: CapStyle) => (CAP_STYLES.find(([k]) => k === s) || CAP_STYLES[0])[2]
+/** The translated line under a caption: smaller, plain, no per-word moves (keeps the caption's colours and effect). */
+const trLine = (c: Txt, text: string, h: number): Txt => ({ ...c, id: uid(), text, tr: true, size: Math.round(c.size * 0.62), anim: 'fade', wm: 'none', hl: '', hbg: '', said: '',
+  y: Math.min(0.97, c.y + (c.size * 1.25) / h), out: '', loop: '' })
+const LANGS: [string, string][] = [['en', 'English'], ['bn', 'Bengali'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
+  ['pt', 'Portuguese'], ['ru', 'Russian'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['ko', 'Korean'], ['id', 'Indonesian'], ['tr', 'Turkish'], ['it', 'Italian']]
 type Tpl = { name: string; note: string; look: Look; motion: 'none' | 'zoom' | 'pan' | 'slow'; trans: Trans; cap: CapStyle; mine?: boolean }
 const TEMPLATES: Tpl[] = [
   { name: 'Reel Pop', note: 'Punchy colour, zooms, word-by-word captions', look: { preset: 'bright-pop', intensity: 0.8 }, motion: 'zoom', trans: { kind: 'zoom', dur: 0.3 }, cap: 'yellow' },
@@ -1460,7 +1487,23 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
   const [pos, setPos] = useState(0.78)
   const [music, setMusic] = useState('')
   const busy = ai?.status === 'running'
-  const caps = p.texts.filter((x) => x.cap).sort((a, b) => a.start - b.start)
+  const caps = p.texts.filter((x) => x.cap).sort((a, b) => a.start - b.start || +!!a.tr - +!!b.tr)
+  const mains = caps.filter((x) => !x.tr), trs = caps.filter((x) => x.tr)
+  const songs = p.audio.filter((a) => media[a.media])
+  const [tlang, setTlang] = useState('en')
+  const [tbusy, setTbusy] = useState(false)
+  const [find, setFind] = useState('')
+  const [repl, setRepl] = useState('')
+  const rx = find ? new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') : null
+  const hits = rx ? caps.filter((x) => x.text.match(rx)) : caps
+  const translate = async () => {
+    setTbusy(true)
+    try {
+      const r = await post('/api/video/studio/translate-lines', { lines: mains.map((x) => x.text), target: tlang, name: LANGS.find(([k]) => k === tlang)?.[1] })
+      const add = mains.map((c, i) => trLine(c, r.lines[i] || '', p.h)).filter((x) => x.text)
+      commit({ ...p, texts: [...p.texts.filter((x) => !x.tr), ...add] }); toast(`${add.length} translated lines added (${r.by})`)
+    } catch (e) { err(e) } finally { setTbusy(false) }
+  }
   const talk = p.clips.filter((c) => media[c.media]?.kind === 'video' && media[c.media]?.has_audio)
   const cleaned = talk.filter((c) => c.denoise).length
   const tracks = Array.from(new Set(p.audio.map((a) => a.media)))
@@ -1468,12 +1511,17 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
   const now = (tool: string) => busy && ai?.tool === tool
   const pill = (on: boolean) => `h-7 px-2 rounded-md text-[11px] ${on ? 'bg-[var(--nle-acc)] text-white' : 'bg-[var(--nle-card)] border border-[var(--nle-line)] text-[var(--nle-t1)] hover:border-[var(--nle-acc-hi)]'}`
   const [ccat, setCcat] = useState('auto')
-  const restyle = (k: CapStyle) => { setStyle(k); if (caps.length) commit({ ...p, texts: p.texts.map((x) => (x.cap ? { ...x, ...capStyle(k), y: x.y } : x)) }) }
+  const restyle = (k: CapStyle) => {
+    setStyle(k); if (!caps.length) return
+    const main = new Map<string, Txt>()
+    const texts = p.texts.map((x) => { if (!x.cap || x.tr) return x; const y = { ...x, ...capStyle(k), y: x.y }; main.set(`${x.start}`, y); return y })
+    commit({ ...p, texts: texts.map((x) => { const m = x.tr && main.get(`${x.start}`); return m ? { ...trLine(m, x.text, p.h), id: x.id } : x }) })
+  }
   const capArt = (s: Partial<Txt>, big = false) => (
     <span className={`nle-an-${s.anim}`} style={{ fontFamily: FONT_CSS[s.font!], fontSize: big ? 13 : 12, fontWeight: 700, color: s.color, ...(s.bg ? { background: s.bg, padding: '1px 5px', borderRadius: 3 } : { textShadow: '0 1px 3px #000', WebkitTextStroke: s.stroke ? '0.5px #000' : undefined }) }}>
-      <span style={{ color: s.hl || s.color, background: s.hbg || undefined, padding: s.hbg ? '0 3px' : undefined, borderRadius: 3 }}>Your</span> words</span>)
+      <span style={{ ...tfxStyle(s.tfx, s.hl || s.color!), color: s.hl || s.color, background: s.hbg || undefined, padding: s.hbg ? '0 3px' : undefined, borderRadius: 3 }}>Your</span> <span style={tfxStyle(s.tfx, s.color!)}>words</span></span>)
   if (part === 'captions') return (
-    <CatPanel label="Captions" cat={ccat} setCat={setCcat} cats={[['auto', 'Auto captions'], ['styles', 'Styles', CAP_STYLES.length], ['edit', 'Edit words', caps.length]]}>
+    <CatPanel label="Captions" cat={ccat} setCat={setCcat} cats={[['auto', 'Auto captions'], ['lyrics', 'Lyrics'], ['bi', 'Bilingual', trs.length || undefined], ['styles', 'Styles', CAP_STYLES.length], ['edit', 'Edit words', caps.length]]}>
       {busy && ai?.tool === 'captions' && <div className="mb-2.5"><Working compact title="Making captions" step={ai?.step} /></div>}
       {ccat === 'auto' && <Tool icon={<Captions size={16} />} title="Auto captions" note="Listens to the speech and writes timed captions in any language." busy={now('captions')}>
         <div className="flex gap-1">{[['auto', 'Detect language'], ['en', 'English']].map(([k, l]) => <button key={k} className={`${pill(lang === k)} flex-1`} onClick={() => setLang(k)}>{l}</button>)}</div>
@@ -1489,6 +1537,19 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
         {!talk.length && <div className="text-[10px] text-[var(--nle-t2)]">Add a video with sound first.</div>}
         {caps.length > 0 && <button className="text-[11px] text-[var(--nle-acc-hi)] hover:underline" onClick={() => setCcat('edit')}>{caps.length} captions made · edit the words</button>}
       </Tool>}
+      {ccat === 'lyrics' && <Tool icon={<Music size={16} />} title="Song lyrics" note="Listens to the song on the audio track and writes its words line by line, in time with the singing." busy={now('captions')}>
+        <div className="flex gap-1">{[['auto', 'Detect language'], ['en', 'English']].map(([k, l]) => <button key={k} className={`${pill(lang === k)} flex-1`} onClick={() => setLang(k)}>{l}</button>)}</div>
+        <button className={runBtn} disabled={busy || !songs.length} onClick={() => run('captions', { source: 'music', lang, words: 9, style: style === 'words' ? 'lyric' : style, pos })}>
+          <Sparkles size={13} />Write the lyrics</button>
+        <div className="text-[10px] text-[var(--nle-t2)] leading-snug">{songs.length ? `From ${media[songs[0].media]?.name}${songs.length > 1 ? ` and ${songs.length - 1} more` : ''}. Replaces the captions that are there now. Clear singing works best.` : 'Add a song in Audio first.'}</div>
+      </Tool>}
+      {ccat === 'bi' && <Tool icon={<Languages size={16} />} title="Bilingual captions" note="Adds a second, translated line under every caption. Translated on this PC: an offline language pack from Translate, or a local AI model." busy={tbusy}>
+        <select className="field !h-8 !text-xs w-full" value={tlang} onChange={(e) => setTlang(e.target.value)} aria-label="Second language">
+          {LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <button className={runBtn} disabled={tbusy || !mains.length} onClick={translate}>{tbusy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}{trs.length ? 'Translate again' : 'Add translated line'}</button>
+        {trs.length > 0 && <button className="hud-btn w-full justify-center !text-[11px] text-rose-300" onClick={() => commit({ ...p, texts: p.texts.filter((x) => !x.tr) })}>Remove the translated lines</button>}
+        <div className="text-[10px] text-[var(--nle-t2)]">{mains.length ? `${mains.length} captions${trs.length ? ` · ${trs.length} translated` : ''}. Fix any line in Edit words.` : 'Make captions or lyrics first.'}</div>
+      </Tool>}
       {ccat === 'styles' && <>
         <div className="text-[11px] text-[var(--nle-t3)] mb-2">{caps.length ? 'Click a style: every caption changes at once.' : 'Click a style for the next captions you make.'}</div>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-1.5 gap-y-2">{CAP_STYLES.map(([k, l, st]) => (
@@ -1496,14 +1557,21 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
             <div className="nle-lib-name">{l}</div></div>))}</div>
       </>}
       {ccat === 'edit' && (caps.length ? <div className="space-y-2">
-        <div className="space-y-1">{caps.map((x) => (
+        <div className="grid grid-cols-[1fr_1fr_auto] gap-1">
+          <label className="nle-search !h-7"><Search size={12} /><input dir="auto" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find" aria-label="Find in captions" /></label>
+          <input dir="auto" className="field !h-7 !text-xs" value={repl} onChange={(e) => setRepl(e.target.value)} placeholder="Replace with" aria-label="Replace with" />
+          <button className="hud-btn !h-7 !text-[11px]" disabled={!rx || !hits.length} title="Replace in every caption"
+            onClick={() => { commit({ ...p, texts: p.texts.map((y) => (y.cap && rx && y.text.match(rx) ? { ...y, text: y.text.replace(rx, repl).trim() || y.text } : y)) }); toast(`Replaced in ${hits.length} captions`) }}>Replace{rx ? ` (${hits.length})` : ''}</button>
+        </div>
+        {rx && !hits.length && <div className="text-[11px] text-[var(--nle-t3)]">Not found.</div>}
+        <div className="space-y-1">{hits.map((x) => (
           <div key={x.id} className="flex items-start gap-1.5">
             <button className="text-[10px] text-[var(--nle-acc-hi)] tabular-nums pt-1.5 w-9 shrink-0 text-left hover:underline" title="Go to this caption" onClick={() => seek(x.start + 0.01)}>{fmt(x.start)}</button>
-            <input dir="auto" className="field bn !h-7 !text-xs flex-1" defaultValue={x.text} aria-label={`Caption at ${fmt(x.start)}`}
+            <input key={x.text} dir="auto" className={`field bn !h-7 !text-xs flex-1 ${x.tr ? 'opacity-75' : ''}`} defaultValue={x.text} aria-label={`${x.tr ? 'Translated line' : 'Caption'} at ${fmt(x.start)}`}
               onBlur={(e) => e.target.value.trim() !== x.text && commit({ ...p, texts: p.texts.map((y) => (y.id === x.id ? { ...y, text: e.target.value.trim() || y.text } : y)) })} />
           </div>))}</div>
         <div className="flex gap-1">
-          <button className="hud-btn flex-1 justify-center !text-[11px]" onClick={() => commit({ ...p, texts: p.texts.map((x) => (x.cap ? { ...x, ...capStyle(style), y: pos } : x)) })}>Restyle all</button>
+          <button className="hud-btn flex-1 justify-center !text-[11px]" onClick={() => restyle(style)}>Restyle all</button>
           <button className="hud-btn !text-[11px] text-rose-300" onClick={() => commit({ ...p, texts: p.texts.filter((x) => !x.cap) })}>Remove all</button>
         </div>
       </div> : <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">No captions yet. Make them in Auto captions.</div>)}

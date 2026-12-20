@@ -1104,6 +1104,13 @@ def create_app(hub: Hub, asst) -> FastAPI:
         body = await request.json()
         return await asyncio.to_thread(_sp, lambda: {"ai": studio_ai.start(pid, uid, admin, body)})
 
+    @app.post("/api/video/studio/translate-lines")
+    async def studio_translate_lines(request: Request):
+        from . import studio_ai
+        _who(request)
+        body = await request.json()
+        return await asyncio.to_thread(_sp, lambda: studio_ai.translate_lines(asst, body.get("lines") or [], str(body.get("target") or ""), str(body.get("name") or "")))
+
     @app.get("/api/video/studio/projects/{pid}/ai")
     async def studio_ai_state(pid: str, request: Request):
         from . import studio_ai

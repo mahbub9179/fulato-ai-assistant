@@ -584,7 +584,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "bg": t.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("bg", ""))) else "",
                           "font": t.get("font") if t.get("font") in FONTS else "sans",
                           "anim": t.get("anim") if t.get("anim") in ANIMS else "fade", "stroke": bool(t.get("stroke")),
-                          "cap": bool(t.get("cap")),
+                          "cap": bool(t.get("cap")), **({"tr": True} if t.get("tr") else {}),
                           "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "",
                           **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",

@@ -91,7 +91,79 @@ def group(words: list[tuple[float, float, str]], n: int = 3) -> list[dict]:
     return out
 
 
+def _lyrics(pid: str, pr: dict, body: dict) -> dict:
+    """Lyrics mode: captions from the songs on the audio tracks, one sung line at a time."""
+    m = studio.media()
+    songs = [a for a in pr.get("audio") or [] if a["media"] in m and a.get("volume", 1) > 0]
+    if not songs:
+        raise Problem("Add a song to the audio track first.")
+    lang = str(body.get("lang") or "auto")
+    cache: dict[str, list] = {}
+    for k, mid in enumerate(dict.fromkeys(a["media"] for a in songs)):
+        _step(pid, f"Listening to the song {m[mid]['name']} ({k + 1})…")
+        cache[mid] = words_of(mid, lang)
+    words = []
+    for a in songs:
+        for w in cache.get(a["media"], []):
+            if a["in"] <= w["s"] < a["out"]:
+                words.append((a["start"] + w["s"] - a["in"], a["start"] + min(w["e"], a["out"]) - a["in"], w["w"]))
+    words.sort()
+    n = max(3, min(12, int(body.get("words") or 9)))
+    lines: list[list] = []
+    for w in words:  # a new line after a breath (0.6 s), the end of a sentence, or when the line is full
+        if not lines or len(lines[-1]) >= n or w[0] - lines[-1][-1][1] > 0.6 or lines[-1][-1][2].rstrip()[-1:] in ".!?;":
+            lines.append([])
+        lines[-1].append(w)
+    out = []
+    for k, g in enumerate(lines):
+        nxt = lines[k + 1][0][0] if k + 1 < len(lines) else g[-1][1] + 1.0
+        end = min(nxt, g[-1][1] + 0.8)
+        out.append({"text": " ".join(x[2] for x in g).strip(), "start": round(g[0][0], 3), "dur": round(max(0.4, end - g[0][0]), 3)})
+    return {"captions": out, "count": len(words)}
+
+
+def translate_lines(asst, lines: list, target: str, target_name: str = "") -> dict:
+    """The second caption line: every line translated on this PC (an offline Argos pack, else a local model)."""
+    from . import translate as tr
+    from . import workspace as wsp
+    lines = [str(x or "").strip()[:300] for x in lines][:500]
+    tgt = tr._valid_code(target)
+    if not tgt:
+        raise Problem("Pick a language.")
+    if not lines:
+        return {"lines": [], "by": ""}
+    res = [tr.translate_with_argos(x, "auto", tgt) for x in lines[:1]]
+    if res[0]:  # an offline pack for this pair is installed
+        res += [tr.translate_with_argos(x, "auto", tgt) for x in lines[1:]]
+        if all(res):
+            return {"lines": [r[0] for r in res], "by": res[0][2]}
+    main = asst.brain.model if asst.brain else ""
+    local = [x["value"] for x in wsp.models(main, online=False) if x["value"] != "auto" and not x.get("online")
+             and "coder" not in x["value"] and "embed" not in x["value"]]
+    use = main if main in local else (local[0] if local else "")
+    if not use:
+        raise Problem("No translator on this PC. Download an offline language pack in Translate, or add a local model.")
+    name = (target_name or tgt).strip()
+    out: list[str] = []
+    for i in range(0, len(lines), 40):
+        part = lines[i:i + 40]
+        msgs = [{"role": "system", "content": "You translate video captions. Translate each numbered line on its own, short and natural, "
+                 'keeping the numbering. Reply ONLY with JSON: {"lines": ["...", "..."]} with exactly one entry per input line.'},
+                {"role": "user", "content": f"Translate into {name} ({tgt}):\n" + "\n".join(f"{k + 1}. {x}" for k, x in enumerate(part))}]
+        raw = tr._run_chat(asst, use, msgs)
+        got = tr._parse_json_reply(raw, "lines").get("lines")
+        if not isinstance(got, list) or len(got) != len(part):
+            import re
+            got = [re.sub(r"^\s*\d+[.)]\s*", "", x) for x in raw.splitlines() if re.match(r"^\s*\d+[.)]", x)]
+        if len(got) != len(part):
+            raise Problem("The translation came back incomplete. Try again.")
+        out += [str(x).strip() for x in got]
+    return {"lines": out, "by": use}
+
+
 def _captions(pid: str, pr: dict, body: dict) -> dict:
+    if body.get("source") == "music":
+        return _lyrics(pid, pr, body)
     m = studio.media()
     clips = [c for c in pr["clips"] if c["media"] in m]
     st = studio.clip_starts(clips)
