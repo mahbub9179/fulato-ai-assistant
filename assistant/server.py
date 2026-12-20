@@ -1114,13 +1114,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.clean(mid)))
 
     @app.get("/api/video/studio/media/{mid}/voice")
-    async def studio_voice(mid: str, request: Request, fx: str = "", ch: str = "", loud: int = 0, clean: int = 0, lut: str = "", lamt: float = 1):
+    async def studio_voice(mid: str, request: Request, fx: str = "", ch: str = "", loud: int = 0, clean: int = 0, lut: str = "", lamt: float = 1,
+                           eq: str = "", comp: float = 0, rev: float = 0, echo: float = 0, lim: int = 0, vclean: int = 0):
         own_media(request, mid)
         from . import studio_ai
         uid, admin = _who(request)
         if lut and not any(x["id"] == lut for x in studio_ai.luts(uid, admin)):
             return fail(Problem("LUT not found."))
-        return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.voice(mid, bool(clean), {"fx": fx, "ch": ch, "loud": bool(loud)},
+        mix = {"eq": eq.split(",")[:3] if eq else None, "comp": comp, "rev": rev, "echo": echo, "lim": bool(lim), "vclean": bool(vclean)}
+        return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.voice(mid, bool(clean), {"fx": fx, "ch": ch, "loud": bool(loud), **mix},
                                                                                  {"id": lut, "amt": lamt} if lut else None)))
 
     @app.get("/api/video/studio/luts")

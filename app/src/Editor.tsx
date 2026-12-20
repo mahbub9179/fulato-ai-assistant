@@ -63,7 +63,9 @@ type Txt = {
 }
 type Aud = { id: string; media: string; start: number; in: number; out: number; volume: number; denoise?: boolean; voice?: Voice; fadeIn?: number; fadeOut?: number; row?: number }
 /** Sound processing made on this PC (studio_ai.voice): the same copy plays in the preview and goes into the export. */
-type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean }
+/** Sound settings, made into a copy on this PC (studio_ai.voice): voice effect, channels, loudness, and mixing:
+ *  eq = bass / mid / treble in dB, comp / rev / echo = amount 0..1, lim = limiter, vclean = voice clean-up */
+type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean; eq?: [number, number, number]; comp?: number; rev?: number; echo?: number; lim?: boolean; vclean?: boolean }
 /** A .cube colour table the user imported, baked into a copy of the clip on this PC (studio_ai.voice) for the preview and the export. */
 type Lut = { id: string; amt: number }
 type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready' }
@@ -553,9 +555,11 @@ const PROXY = { on: localStorage.getItem('nle.proxy') !== '0', ready: new Set<st
 const pic = (mid: string) => (PROXY.on && PROXY.ready.has(mid) ? mediaUrl(`/api/video/studio/media/${mid}/proxy`) : file(mid))
 const thumb = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/thumb`)
 const cleanUrl = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/clean`)
-const hasVoice = (v?: Voice) => !!(v && (v.fx || v.ch || v.loud))
+const hasVoice = (v?: Voice) => !!(v && (v.fx || v.ch || v.loud || v.eq?.some((g) => g) || v.comp || v.rev || v.echo || v.lim || v.vclean))
+const mixQs = (v?: Voice) => (v?.eq?.some((g) => g) ? `&eq=${v.eq.join(',')}` : '') + (v?.comp ? `&comp=${v.comp}` : '') + (v?.rev ? `&rev=${v.rev}` : '')
+  + (v?.echo ? `&echo=${v.echo}` : '') + (v?.lim ? '&lim=1' : '') + (v?.vclean ? '&vclean=1' : '')
 const soundUrl = (mid: string, denoise?: boolean, v?: Voice, lut0?: Lut) => { const lut = lut0?.id ? lut0 : undefined; return !hasVoice(v) && !lut ? (denoise ? cleanUrl(mid) : pic(mid))
-  : mediaUrl(`/api/video/studio/media/${mid}/voice?fx=${v?.fx || ''}&ch=${v?.ch || ''}&loud=${v?.loud ? 1 : 0}&clean=${denoise ? 1 : 0}${lut ? `&lut=${lut.id}&lamt=${lut.amt}` : ''}`) }
+  : mediaUrl(`/api/video/studio/media/${mid}/voice?fx=${v?.fx || ''}&ch=${v?.ch || ''}&loud=${v?.loud ? 1 : 0}&clean=${denoise ? 1 : 0}${mixQs(v)}${lut ? `&lut=${lut.id}&lamt=${lut.amt}` : ''}`) }
 const keyedUrl = (mid: string, color: string, s: number) => mediaUrl(`/api/video/studio/media/${mid}/keyed?color=${encodeURIComponent(color)}&strength=${s}`)
 
 const overlapOf = (clips: Clip[], i: number) => (i > 0 && clips[i].trans && OVERLAP.includes(clips[i].trans!.kind) ? clips[i].trans!.dur : 0)
@@ -3493,6 +3497,25 @@ function AudioBody({ vol, fi, fo, len, clean, canClean, voice = {}, set, done }:
         <Switch on={clean} set={(v) => set({ denoise: v }, true)} label="Reduce noise" note="Removes hum, hiss and background noise." />
         <Switch on={!!voice.loud || clean} disabled={clean} set={(v) => set({ voice: { ...voice, loud: v } }, true)} label="Normalize loudness"
           note={clean ? 'Already done by Reduce noise.' : 'Brings the sound to a steady, standard loudness (−14 LUFS).'} />
+        <Switch on={!!voice.vclean} set={(v) => set({ voice: { ...voice, vclean: v || undefined } }, true)} label="Voice clean-up"
+          note="Takes out rumble, lowers background noise, softens sharp “s” sounds and evens the level." />
+      </Section>
+      <Section title="Equalizer" onReset={voice.eq?.some((g) => g) ? () => set({ voice: { ...voice, eq: undefined } }, true) : undefined}>
+        <div className="flex flex-wrap gap-1">{EQ_PRESETS.map(([l, g]) => <button key={l} className="nle-chip !h-6 !px-2 !text-[11px]"
+          aria-pressed={(voice.eq || [0, 0, 0]).every((x, i) => x === g[i])} onClick={() => set({ voice: { ...voice, eq: g.some((x) => x) ? g : undefined } }, true)}>{l}</button>)}</div>
+        {(['Bass', 'Mid', 'Treble'] as const).map((l, i) => <MixSlider key={l} label={l} value={(voice.eq || [0, 0, 0])[i]} min={-12} max={12} step={0.5} def={0}
+          fmt={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`} set={(v) => { const g = [...(voice.eq || [0, 0, 0])] as [number, number, number]; g[i] = v; set({ voice: { ...voice, eq: g.some((x) => x) ? g : undefined } }, true) }} />)}
+        <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Bass below 250 Hz, mid around 1 kHz, treble above 5 kHz.</div>
+      </Section>
+      <Section title="Dynamics" onReset={voice.comp || voice.lim ? () => set({ voice: { ...voice, comp: undefined, lim: undefined } }, true) : undefined}>
+        <MixSlider label="Compressor" value={voice.comp || 0} min={0} max={1} step={0.05} def={0} fmt={(v) => (v ? `${Math.round(v * 100)}%` : 'Off')}
+          set={(v) => set({ voice: { ...voice, comp: v || undefined } }, true)} />
+        <div className="text-[11px] text-[var(--nle-t3)] leading-snug -mt-1">Brings loud and quiet parts closer together.</div>
+        <Switch on={!!voice.lim} set={(v) => set({ voice: { ...voice, lim: v || undefined } }, true)} label="Limiter" note="Keeps peaks under about −1 dB, so nothing clips." />
+      </Section>
+      <Section title="Space" onReset={voice.rev || voice.echo ? () => set({ voice: { ...voice, rev: undefined, echo: undefined } }, true) : undefined}>
+        <MixSlider label="Reverb" value={voice.rev || 0} min={0} max={1} step={0.05} def={0} fmt={(v) => (v ? `${Math.round(v * 100)}%` : 'Off')} set={(v) => set({ voice: { ...voice, rev: v || undefined } }, true)} />
+        <MixSlider label="Echo" value={voice.echo || 0} min={0} max={1} step={0.05} def={0} fmt={(v) => (v ? `${Math.round(v * 100)}%` : 'Off')} set={(v) => set({ voice: { ...voice, echo: v || undefined } }, true)} />
       </Section>
       <Section title="Voice changer" onReset={voice.fx ? () => set({ voice: { ...voice, fx: undefined } }, true) : undefined}>
         <NameGrid label="Voice changer" value={voice.fx || ''} set={(k) => set({ voice: { ...voice, fx: k || undefined } }, true)}
@@ -3509,6 +3532,14 @@ function AudioBody({ vol, fi, fo, len, clean, canClean, voice = {}, set, done }:
   </>
 }
 
+const EQ_PRESETS: [string, [number, number, number]][] = [['Flat', [0, 0, 0]], ['Voice clarity', [-3, 2, 4]], ['Podcast', [2, -1, 3]], ['Bass boost', [6, 0, 0]],
+  ['Warm', [3, 0, -3]], ['Bright', [-1, 0, 5]], ['Cut rumble', [-8, 0, 0]], ['Music', [3, -1, 2]]]
+/** A slider whose change is applied when it is let go (each change makes a new sound file). */
+function MixSlider({ label, value, min, max, step, def, fmt, set }: { label: string; value: number; min: number; max: number; step: number; def: number; fmt: (v: number) => string; set: (v: number) => void }) {
+  const [v, setV] = useState(value)
+  useEffect(() => setV(value), [value])
+  return <Slider label={label} value={v} def={def} min={min} max={max} step={step} fmt={fmt} onChange={setV} onCommit={() => { if (v !== value) set(+v.toFixed(2)) }} />
+}
 const RAMP_PRESETS: [string, string, number[]][] = [
   ['montage', 'Montage', [1, 3, 0.4, 3, 1]], ['hero', 'Hero', [2.5, 2.5, 0.3, 2.5, 2.5]], ['bullet', 'Bullet', [3, 0.25, 0.25, 0.25, 3]],
   ['jump', 'Jump cut', [1, 1, 6, 1, 1]], ['flash-in', 'Flash in', [5, 2, 1, 1, 1]], ['flash-out', 'Flash out', [1, 1, 1, 2, 5]],

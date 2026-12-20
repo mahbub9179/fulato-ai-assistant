@@ -23,8 +23,8 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 14. [x] Bezier keyframe easing (ease in/out curves).
 
 ## C. Audio
-15. [ ] EQ with presets.
-16. [ ] Compressor and limiter.
+15. [x] EQ with presets.
+16. [x] Compressor and limiter.
 17. [ ] Auto ducking of music under speech.
 18. [ ] Loudness normalise (-14 LUFS).
 19. [ ] Reverb, echo, voice clean-up, master meter.

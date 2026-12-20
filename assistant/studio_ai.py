@@ -415,6 +415,47 @@ def voice_opts(v) -> dict:
         out["ch"] = v["ch"]
     if v.get("loud"):
         out["loud"] = True
+    # mixing: 3-band EQ (dB), compressor and reverb / echo amounts (0..1), limiter and voice clean-up switches
+    eq = v.get("eq")
+    if isinstance(eq, (list, tuple)) and len(eq) == 3:
+        try:
+            g = [round(max(-12.0, min(12.0, float(x))), 1) for x in eq]
+        except (TypeError, ValueError):
+            g = [0, 0, 0]
+        if any(g):
+            out["eq"] = g
+    for k in ("comp", "rev", "echo"):
+        try:
+            a = round(max(0.0, min(1.0, float(v.get(k) or 0))), 2)
+        except (TypeError, ValueError):
+            a = 0
+        if a:
+            out[k] = a
+    for k in ("lim", "vclean"):
+        if v.get(k):
+            out[k] = True
+    return out
+
+
+def mix_chain(v: dict) -> list[str]:
+    """The mixing filters of a voice setting, in playing order (after the voice effect, before loudness)."""
+    out = []
+    if v.get("vclean"):  # voice clean-up: rumble off, noise down, softer "s", steadier level
+        out.append("highpass=f=80,afftdn=nf=-25,deesser=i=0.4,acompressor=threshold=-22dB:ratio=2.5:attack=8:release=120:makeup=1.5")
+    if v.get("eq"):
+        lo, mid, hi = v["eq"]
+        out.append(f"bass=g={lo}:f=250,equalizer=f=1000:t=q:w=1:g={mid},treble=g={hi}:f=5000")
+    if v.get("comp"):
+        a = v["comp"]
+        out.append(f"acompressor=threshold={round(-10 - 20 * a, 1)}dB:ratio={round(1.5 + 6.5 * a, 2)}:attack=10:release=150:makeup={round(1 + 3 * a, 2)}")
+    if v.get("rev"):  # a room: many close echoes that fade
+        a = v["rev"]
+        taps = [23, 37, 53, 71, 97, 131, 173, 229]
+        dec = [round(x * a, 3) for x in (0.42, 0.36, 0.31, 0.26, 0.21, 0.17, 0.13, 0.1)]
+        out.append(f"aecho=0.9:0.9:{'|'.join(map(str, taps))}:{'|'.join(map(str, dec))}")
+    if v.get("echo"):
+        a = v["echo"]
+        out.append(f"aecho=0.8:0.9:320|640|960:{round(0.5 * a, 3)}|{round(0.28 * a, 3)}|{round(0.14 * a, 3)}")
     return out
 
 
@@ -491,9 +532,11 @@ def voice(mid: str, denoise: bool, v: dict, lut: dict | None = None) -> Path:
     v, lut = voice_opts(v), lut_opts(lut)
     if not v and not lut:
         return clean(mid) if denoise else studio.media_path(mid)
-    chain = [f for f in (VOICE_CH.get(v.get("ch", "")), DENOISE if denoise else "", VOICE_FX.get(v.get("fx", "")),
-                         LOUD if v.get("loud") and not denoise else "") if f]
-    tag = "-".join(x for x in ["clean" if denoise else "", v.get("ch", ""), v.get("fx", ""), "loud" if v.get("loud") else "",
+    chain = [f for f in (VOICE_CH.get(v.get("ch", "")), DENOISE if denoise else "", VOICE_FX.get(v.get("fx", "")), *mix_chain(v),
+                         LOUD if v.get("loud") and not denoise else "", "alimiter=limit=0.75:level=disabled" if v.get("lim") else "") if f]
+    mix = "".join([f"e{'_'.join(map(str, v['eq']))}" if v.get("eq") else "", *(f"{k[0]}{v[k]}" for k in ("comp", "rev", "echo") if v.get(k)),
+                   "L" if v.get("lim") else "", "V" if v.get("vclean") else ""])
+    tag = "-".join(x for x in ["clean" if denoise else "", v.get("ch", ""), v.get("fx", ""), "loud" if v.get("loud") else "", mix,
                                 f"lut{lut['id']}x{round(lut['amt'] * 100)}" if lut else ""] if x)
     it = studio.media().get(mid) or {}
     src = studio.media_path(mid)
