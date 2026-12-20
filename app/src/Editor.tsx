@@ -2265,12 +2265,12 @@ type AiOp = 'separate' | 'upscale' | 'speak' | 'remove' | 'expand'
 type ToolSt = { installed: boolean; downloading?: boolean; done?: number; size?: number; error?: string; about: string }
 /** Status of the on-device AI tools (models download once, when asked). */
 function useTools() {
-  const [st, setSt] = useState<{ separate?: ToolSt; upscale?: ToolSt; remove?: ToolSt; expand?: ToolSt; voices: { id: string; name: string }[] } | null>(null)
+  const [st, setSt] = useState<{ separate?: ToolSt; upscale?: ToolSt; remove?: ToolSt; expand?: ToolSt; video?: ToolSt; voices: { id: string; name: string }[] } | null>(null)
   const [msg, setMsg] = useState('')
-  const busy = !!(st?.separate?.downloading || st?.upscale?.downloading || st?.remove?.downloading || st?.expand?.downloading)
+  const busy = !!(st?.separate?.downloading || st?.upscale?.downloading || st?.remove?.downloading || st?.expand?.downloading || st?.video?.downloading)
   useEffect(() => {
     let live = true, timer = 0
-    const poll = async () => { try { const s = await api('/api/video/studio/tools'); if (!live) return; setSt(s); if (s.separate?.downloading || s.upscale?.downloading || s.remove?.downloading || s.expand?.downloading) timer = window.setTimeout(poll, 1000) } catch { /* engine offline */ } }
+    const poll = async () => { try { const s = await api('/api/video/studio/tools'); if (!live) return; setSt(s); if (s.separate?.downloading || s.upscale?.downloading || s.remove?.downloading || s.expand?.downloading || s.video?.downloading) timer = window.setTimeout(poll, 1000) } catch { /* engine offline */ } }
     poll(); return () => { live = false; clearTimeout(timer) }
   }, [busy])
   const get = async (k: string) => {
@@ -2288,7 +2288,8 @@ function ToolGate({ t, k, get, children }: { t?: ToolSt; k: string; get: (k: str
       <div className="text-[11px] text-[var(--nle-t3)] leading-snug">{t.about}. Runs on this PC; nothing is uploaded.</div>
       {t.error && <div className="text-[11px] text-rose-300">{t.error}</div>}</>
 }
-function AiStudio({ busy, onAi, media, only, p, sel, at }: { busy: string; onAi: (op: AiOp, o?: any) => void; media: Record<string, Media>; only?: string; p?: Project; sel?: Sel; at?: number }) {
+function AiStudio({ busy, onAi, media, only, p, sel, at, setMedia, onAdd }: { busy: string; onAi: (op: AiOp, o?: any) => void; media: Record<string, Media>; only?: string; p?: Project; sel?: Sel; at?: number
+  setMedia?: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd?: (mid: string, m: Media) => void }) {
   const { st, msg, get } = useTools()
   const [keep, setKeep] = useState<'voice' | 'music' | 'both'>('voice')
   const [text, setText] = useState('')
@@ -2332,6 +2333,13 @@ function AiStudio({ busy, onAi, media, only, p, sel, at }: { busy: string; onAi:
           <div className="text-[11px] text-[var(--nle-t3)] leading-snug">About 30 seconds on this PC. Works best with a still camera.</div>
         </ToolGate>
       </div>}
+      {only === 'video' && p && setMedia && onAdd && <div className="fx-progress !gap-2">
+        <div className="flex items-center gap-2 font-semibold"><Clapperboard size={15} className="text-[var(--nle-acc-hi)]" />AI video</div>
+        <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Describe a shot and a new video clip is made on this PC (Wan2.1), then put on the timeline at the playhead. No sound; add music or a voice after.</div>
+        <ToolGate t={st.video} k="video" get={get}>
+          <AiVideo p={p} setMedia={setMedia} onAdd={onAdd} />
+        </ToolGate>
+      </div>}
       {(!only || only === 'tts') && <div className="fx-progress !gap-2">
         <div className="flex items-center gap-2 font-semibold"><Speech size={15} className="text-[var(--nle-acc-hi)]" />Text to speech</div>
         <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Reads your text aloud on this PC and puts it at the playhead. All languages; or copy the voice of the person in the selected clip.</div>
@@ -2346,6 +2354,53 @@ function AiStudio({ busy, onAi, media, only, p, sel, at }: { busy: string; onAi:
       {msg && <div className="text-[11px] text-rose-300">{msg}</div>}
     </div>
   )
+}
+/** AI video jobs started in this window that still need to go on the timeline (kept if the panel closes). */
+const vWait = new Set<string>()
+type VJob = { id: string; status: 'running' | 'done' | 'error'; step: number; n: number; seconds: number; error?: string; media?: any; prompt?: string }
+/** Text to a new video clip (Wan2.1, a few minutes): progress is polled; the clip goes on the timeline when it is ready. */
+function AiVideo({ p, setMedia, onAdd }: { p: Project; setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd: (mid: string, m: Media) => void }) {
+  const [text, setText] = useState('')
+  const [shape, setShape] = useState(aspectOf(p) === '16:9' ? '16:9' : aspectOf(p) === '1:1' ? '1:1' : '9:16')
+  const [secs, setSecs] = useState('3')
+  const [job, setJob] = useState<VJob | null>(null)
+  const [msg, setMsg] = useState('')
+  const add = useRef(onAdd); add.current = onAdd
+  useEffect(() => {
+    let live = true, timer = 0
+    const poll = async () => {
+      try {
+        const r = await api('/api/video/studio/tools/video'); if (!live) return
+        const j: VJob | null = r.job || null; setJob(j)
+        if (j?.status === 'running') timer = window.setTimeout(poll, 2000)
+        else if (j?.status === 'done' && j.media && vWait.has(j.id)) {
+          vWait.delete(j.id)
+          const { id, ...m } = j.media; setMedia((y) => ({ ...y, [id]: m })); add.current(id, m as Media); toast('AI video added at the playhead')
+        }
+      } catch { /* engine offline */ }
+    }
+    poll(); return () => { live = false; clearTimeout(timer) }
+  }, [job?.status === 'running'])
+  const go = async () => {
+    setMsg('')
+    try {
+      const r = await post('/api/video/studio/tools/video', { prompt: text, shape, seconds: +secs })
+      if (r?.error) return setMsg(r.error)
+      vWait.add(r.job.id); setJob(r.job)
+    } catch (e: any) { setMsg(e?.message || 'Could not start.') }
+  }
+  const run = job?.status === 'running'
+  const mins = Math.max(1, Math.round((+secs / 3) * 3))
+  return <>
+    <textarea className="field w-full !min-h-[64px] !text-[12.5px] !py-1.5" maxLength={500} disabled={run} placeholder="For example: a red fox walking through a snowy forest at sunrise, slow camera move" value={text} onChange={(e) => setText(e.target.value)} aria-label="Describe the video" />
+    <Seg label="Shape" value={shape} set={setShape} items={[['9:16', '9:16'], ['16:9', '16:9'], ['1:1', '1:1']]} />
+    <Seg label="Length" value={secs} set={setSecs} items={[['2', '2 s'], ['3', '3 s'], ['5', '5 s']]} />
+    {run ? <Progress title={job!.step ? 'Making the video' : 'Loading the model'} pct={job!.n ? (job!.step / job!.n) * 100 : 0} note={job!.step ? `Step ${job!.step} of ${job!.n}` : 'About 30 seconds'} />
+      : <button className="hud-btn justify-center !h-8" disabled={!text.trim()} onClick={go}>Make the video</button>}
+    <div className="text-[11px] text-[var(--nle-t3)] leading-snug">About {mins} min for {secs} s on this PC. You can keep editing while it works.</div>
+    {job?.status === 'error' && <div className="text-[11px] text-rose-300">{job.error}</div>}
+    {msg && <div className="text-[11px] text-rose-300">{msg}</div>}
+  </>
 }
 /** Paint over what AI remove should take away, on a still of the clip at the playhead. */
 function RemovePaint({ p, sel, at, media, busy, onAi }: { p: Project; sel?: Sel; at: number; media: Record<string, Media>; busy: string; onAi: (op: AiOp, o?: any) => void }) {
@@ -2399,6 +2454,7 @@ function RemovePaint({ p, sel, at, media, busy, onAi }: { p: Project; sel?: Sel;
 const AI_TOOLS: [string, string, string, React.ReactNode, string][] = [
   ['remove', 'AI remove', 'Paint over a thing to erase it', <Eraser size={20} key="r" />, 'video'],
   ['expand', 'AI expand', 'New shape, AI fills the sides', <Expand size={20} key="x" />, 'video'],
+  ['video', 'AI video', 'Describe a shot, get a clip', <Clapperboard size={20} key="v" />, 'video'],
   ['bg', 'Remove background', 'Keep the person, drop the rest', <Wand2 size={20} key="a" />, 'video'],
   ['chroma', 'Chroma key', 'Remove a green or blue screen', <Crop size={20} key="b" />, 'video'],
   ['upscale', 'Upscale', 'Twice the size, sharper detail', <ZoomIn size={20} key="c" />, 'video'],
@@ -2430,7 +2486,7 @@ function AiPane(props: LeftProps) {
     {tool ? <div className="space-y-2.5">
       <button className="flex items-center gap-1 text-[12px] text-[var(--nle-t2)] hover:text-[var(--nle-t1)]" onClick={() => setOpen('')}><ChevronLeft size={14} />All AI tools</button>
       {['bg', 'chroma'].includes(open) ? <AiLauncher onOpen={props.onOpenCut} only={open} />
-        : ['upscale', 'separate', 'tts', 'remove', 'expand'].includes(open) ? <AiStudio busy={props.busy} onAi={props.onAi} media={props.media} only={open} p={props.p} sel={props.sel} at={props.at} />
+        : ['upscale', 'separate', 'tts', 'remove', 'expand', 'video'].includes(open) ? <AiStudio busy={props.busy} onAi={props.onAi} media={props.media} only={open} p={props.p} sel={props.sel} at={props.at} setMedia={props.setMedia} onAdd={props.onAdd} />
         : ['match', 'flicker', 'mblur', 'retouch'].includes(open) ? <FixTools only={open} p={props.p} media={props.media} sel={props.sel} at={props.at} busy={props.busy} onFix={props.onFix} onMatch={props.onMatch} />
           : <SmartTools {...props} part="ai" pick={open} />}
     </div> : <>

@@ -1,5 +1,5 @@
 """Video Studio AI tools that run on this PC: split a voice from its music, make a clip sharper and bigger,
-remove a painted-over thing (AI remove), give a clip a new shape (AI expand), and read text aloud (or in a voice copied from a clip). Models download only when asked, from pinned
+remove a painted-over thing (AI remove), give a clip a new shape (AI expand), make a clip from text (AI video), and read text aloud (or in a voice copied from a clip). Models download only when asked, from pinned
 addresses, and are checked with SHA-256 before they are used. Results are new media items; originals stay."""
 from __future__ import annotations
 
@@ -564,6 +564,27 @@ FOLDERS = {  # name: (folder, Hugging Face repo, commit, {file: (sha256, bytes)}
         "vae/config.json": ("b822341e6125efedebffb8e3f35e7288aab06bb4c49853d50a16964bf104a727", 659),
         "vae/diffusion_pytorch_model.fp16.safetensors": ("4ad62825e5c8b31eefb77355ba6693785619bf7d669d9b1a6fd9f19dec6d65b3", 167335338)
     }, "Stable Diffusion XL inpainting 0.1 by Hugging Face diffusers / Stability AI, CreativeML Open RAIL++-M licence"),
+    "video": ("wan2.1-t2v-1.3b", "Wan-AI/Wan2.1-T2V-1.3B-Diffusers", "0fad780a534b6463e45facd96134c9f345acfa5b", {
+        "model_index.json": ("b8b28e022329acf975e027579a1d2dc3de44dba28f4c909b98a880fbf5b0de7d", 400),
+        "scheduler/scheduler_config.json": ("3fed2abbd9bbc301a74db01947198057ec5049808910dccab320925bf27bea6e", 751),
+        "text_encoder/config.json": ("4087b6192155a4643f6d29fd326c4610103130674011ef4d0a53f8bce5de967d", 854),
+        "text_encoder/model-00001-of-00005.safetensors": ("c0ef3a140898e228a3520c9adec60743d2e8e5b3d229651bb37f1a3921919f99", 4972389712),
+        "text_encoder/model-00002-of-00005.safetensors": ("75e6adf309abcdcf32790fd68a11fc2def120edc1bc821e3420c397b10eabf5a", 4899225672),
+        "text_encoder/model-00003-of-00005.safetensors": ("0ad3c38fa02074fa6435e820b5438baa704a33189d4df7304cf41d2168f914d4", 4966309504),
+        "text_encoder/model-00004-of-00005.safetensors": ("a29979c05ecbed98c3845aa85db4535b83e024863d80fc79a1132bc1ddc70b3b", 4999880704),
+        "text_encoder/model-00005-of-00005.safetensors": ("7e76e18d224531b8197a46231cb53daf7f2f6ca707130252becf933026ac4eea", 2885866152),
+        "text_encoder/model.safetensors.index.json": ("8af791f24a6447aa30c95786f40adf23d3c9df97470d2f36159c8f1113f120b4", 22476),
+        "tokenizer/special_tokens_map.json": ("456b58fd240a06c743a7c2cf8008bec501240d68ebd1fc4018ea569505fea270", 7079),
+        "tokenizer/spiece.model": ("e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458", 4548313),
+        "tokenizer/tokenizer.json": ("20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef", 16837459),
+        "tokenizer/tokenizer_config.json": ("1d8d2a216bf8e70ac15b7ddcea566c4dd0433c024b39a58ca5e4c66bd78defbd", 61758),
+        "transformer/config.json": ("0b093fa072e9ff28763febe9b964ee582f566733a6d6709deb9dfba1bde16b81", 465),
+        "transformer/diffusion_pytorch_model-00001-of-00002.safetensors": ("d64ea94d7baf5756f16b5b12f3910bffee04409f2de013e9242ceac4bd97edc6", 4998781576),
+        "transformer/diffusion_pytorch_model-00002-of-00002.safetensors": ("b92ec2309b1f239af6f746431815a881afcc938abb26a4f08d9a2fd6c892f872", 677289072),
+        "transformer/diffusion_pytorch_model.safetensors.index.json": ("dcbcf3497134a3f50557ff069dd7d2c84b5c4d8c5932472f6bdb780fb4016589", 73296),
+        "vae/config.json": ("f0c1cc1d7decb5badc384f54691746a27a9aeff49f7ebca974e583389342d527", 724),
+        "vae/diffusion_pytorch_model.safetensors": ("d6e524b3fffede1787a74e81b30976dce5400c4439ba64222168e607ed19e793", 507591892)
+    }, "Wan2.1 text-to-video 1.3B by the Wan team (Alibaba), Apache-2.0 licence"),
 }
 _fstate = {k: {"downloading": False, "error": ""} for k in FOLDERS}
 
@@ -755,3 +776,107 @@ def expand(mid: str, shape: str, prompt: str, t: float, uid: str, admin: bool) -
                 p.unlink(missing_ok=True)
             bg_p.unlink(missing_ok=True)
     return studio.add_media(out, uid)
+
+
+# ── AI video: text to a short clip (Wan2.1 1.3B), in its own process with a newer diffusers ──
+RUNTIME = DATA / "runtime" / "wan"
+RUNTIME_PKGS = [  # pinned with the wheel hashes from PyPI; installed with --no-deps (the rest is already in .venv)
+    ("diffusers==0.35.2", "d50d5e74fdd6dcf55e5c1d304bc52cc7c2659abd1752740d736d7b54078b4db5"),
+    ("accelerate==1.10.1", "3621cff60b9a27ce798857ece05e2b9f56fcc71631cfb31ccf71f0359c311f11"),
+    ("ftfy==6.3.1", "7c70eb532015cd2f9adb53f101fb6c7945988d023a085d127d1573dc49dd0083"),
+    ("wcwidth==0.2.13", "3da69048e4540d84af32131829ff948f1e022c1c6bdb8d6102117aac784f6859"),
+]
+VIDEO_SIZES = {"16:9": (832, 480), "9:16": (480, 832), "1:1": (624, 624)}
+VIDEO_FRAMES = {2: 33, 3: 49, 5: 81}  # 16 frames a second
+VIDEO_NEG = ("blurry, low quality, worst quality, distorted, deformed, bad anatomy, extra limbs, text, letters, watermark, "
+             "logo, static picture, still frame, overexposed, jpeg artifacts")
+_vjobs: dict[str, dict] = {}
+
+
+def _runtime_ok() -> bool:
+    import importlib.metadata as md
+    try:
+        found = {d.metadata["Name"].lower(): d.version for d in md.distributions(path=[str(RUNTIME)])}
+    except Exception:  # noqa: BLE001
+        return False
+    return all(found.get(p.split("==")[0]) == p.split("==")[1] for p, _ in RUNTIME_PKGS)
+
+
+def _runtime() -> Path:
+    """The newer diffusers for Wan, in data/runtime/wan (only this video process uses it)."""
+    if _runtime_ok():
+        return RUNTIME
+    import shutil
+    uv = shutil.which("uv") or next((str(p) for p in (Path.home() / ".local" / "bin" / "uv.exe",
+                                                    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "uv" / "uv.exe") if p.is_file()), "")
+    if not uv:
+        raise studio.Problem("The AI video helper needs uv (it comes with FULATO's installer). Run the installer again.")
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    req = RUNTIME.parent / "wan-requirements.txt"
+    req.write_text("".join(f"{p} --hash=sha256:{h}\n" for p, h in RUNTIME_PKGS), encoding="utf-8")
+    r = subprocess.run([uv, "pip", "install", "--python", sys.executable, "--target", str(RUNTIME), "--no-deps", "--require-hashes",
+                        "-r", str(req)], capture_output=True, text=True, creationflags=NO_WINDOW)
+    if r.returncode or not _runtime_ok():
+        raise studio.Problem("Could not set up the AI video helper: " + (r.stderr.strip()[-200:] or "unknown error"))
+    return RUNTIME
+
+
+def video_job(uid: str) -> dict | None:
+    j = _vjobs.get(uid)
+    return {k: v for k, v in j.items() if k != "proc"} if j else None
+
+
+def make_video(prompt: str, shape: str, seconds: int, uid: str, admin: bool) -> dict:
+    """Start making a clip from text; poll video_job for progress. One at a time on this PC."""
+    import hashlib
+    import json
+    import secrets
+    import time
+    prompt = " ".join(str(prompt or "").split())[:500]
+    if len(prompt) < 3:
+        raise studio.Problem("Describe the video first.")
+    if shape not in VIDEO_SIZES or int(seconds) not in VIDEO_FRAMES:
+        raise studio.Problem("Pick a shape and a length.")
+    if any(j["status"] == "running" for j in _vjobs.values()):
+        raise studio.Problem("Another AI video is being made on this PC. Try again when it is done.")
+    model = _fchecked("video")
+    rt = _runtime()
+    w, h = VIDEO_SIZES[shape]
+    frames, steps = VIDEO_FRAMES[int(seconds)], 25
+    key = hashlib.sha1(f"{prompt}|{shape}|{seconds}".encode()).hexdigest()[:8]
+    folder = OUT / "aivideo"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = "".join(ch if ch.isalnum() or ch in " -" else " " for ch in prompt[:32]).strip() or "clip"
+    out = folder / f"AI video {name} {key}.mp4"
+    job = {"id": secrets.token_hex(6), "status": "running", "step": 0, "n": steps, "seconds": int(seconds), "prompt": prompt,
+           "error": "", "media": None, "started": time.time()}
+    _vjobs[uid] = job
+
+    def run():
+        try:
+            if not out.exists():
+                tmp = folder / f"{key}.part.mp4"
+                env = {**os.environ, "PYTHONPATH": str(rt) + os.pathsep + os.environ.get("PYTHONPATH", ""), "HF_HUB_OFFLINE": "1",
+                       "PYTHONIOENCODING": "utf-8"}
+                with _gpu:
+                    proc = subprocess.Popen([sys.executable, "-m", "assistant.wan_run"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, text=True, env=env, cwd=str(Path(__file__).resolve().parent.parent),
+                                            creationflags=NO_WINDOW)
+                    proc.stdin.write(json.dumps({"model": str(model), "prompt": prompt, "negative": VIDEO_NEG, "w": w, "h": h,
+                                                 "frames": frames, "steps": steps, "seed": int(key, 16) % 100000, "out": str(tmp)}))
+                    proc.stdin.close()
+                    for line in proc.stdout:
+                        bits = line.split()
+                        if len(bits) == 3 and bits[0] == "step":
+                            job["step"], job["n"] = int(bits[1]), int(bits[2])
+                    err = proc.stderr.read()
+                    if proc.wait() or not tmp.exists():
+                        tmp.unlink(missing_ok=True)
+                        raise studio.Problem("Could not make the video: " + (err.strip().splitlines() or ["unknown error"])[-1][:200])
+                os.replace(tmp, out)
+            job["media"] = studio.add_media(out, uid)
+            job["status"] = "done"
+        except Exception as e:  # noqa: BLE001 - shown in the app
+            job["status"], job["error"] = "error", (str(e) or "Could not make the video.")[:240]
+    threading.Thread(target=run, daemon=True).start()
+    return video_job(uid)
