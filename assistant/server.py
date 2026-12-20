@@ -329,6 +329,10 @@ def create_app(hub: Hub, asst) -> FastAPI:
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
         resp.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
+        # no other site may frame the app, load plugins or change where links point
+        resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+        if request.url.scheme == "https":
+            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return resp
 
     def fail(e: Exception, code: int = 400):
@@ -411,7 +415,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.post("/api/auth/password")
     def password(body: dict, request: Request):
         try:
-            accounts.change_password(request.state.user["id"], body.get("old", ""), body.get("new", ""))
+            accounts.change_password(request.state.user["id"], body.get("old", ""), body.get("new", ""), keep=request.headers.get("x-session"))
         except Problem as e:
             return fail(e)
         return {"ok": True}

@@ -149,7 +149,8 @@ def _check_password(p: str) -> str:
         raise Problem("Password must be at least 8 characters.")
     if len(p) > 128:
         raise Problem("Password is too long (128 characters at most).")
-    if p.isdigit() or p.lower() in ("password", "password1", "12345678", "qwerty123"):
+    if p.isdigit() or len(set(p)) < 4 or p.lower() in ("password", "password1", "password123", "12345678", "123456789", "qwerty123",
+                                                    "qwertyuiop", "iloveyou", "11111111", "abcd1234", "admin123", "letmein1", "welcome1"):
         raise Problem("Please choose a stronger password (mix letters and numbers).")
     return p
 
@@ -269,10 +270,13 @@ def login(email, password, ip: str = "") -> dict:
     email = str(email or "").strip().lower()
     key = f"{ip}|{email}"
     # one email: 6 wrong tries per 10 minutes; one device: 40 (so a guesser can't lock everyone else out)
-    if _throttled(key) or _throttled("ip|" + ip, 40):
+    # and one email from anywhere: 20 per 10 minutes, so many devices together can't keep guessing one password
+    if _throttled(key) or _throttled("ip|" + ip, 40) or _throttled("email|" + email, 20):
         raise Problem("Too many attempts. Please wait 10 minutes and try again.")
     with _lock:
         u = _find(users(), email=email)
+    if not u or not u.get("hash"):
+        _hash(str(password or ""), b"0" * 16)  # same time as a real check, so the answer's speed can't tell which emails exist
     if not u or not u.get("hash") or not _check(str(password or ""), u["salt"], u["hash"]):
         # Allow local PC sign-in (or open sign-up) to authenticate against FULATO Cloud Auth
         cloud = None
@@ -294,6 +298,7 @@ def login(email, password, ip: str = "") -> dict:
         else:
             _fails.setdefault(key, []).append(time.time())
             _fails.setdefault("ip|" + ip, []).append(time.time())
+            _fails.setdefault("email|" + email, []).append(time.time())
             if u and u.get("role") == "admin" and not u.get("hash") and ip in ("", "127.0.0.1", "::1", "localhost"):
                 raise Problem(f"The admin password is not set yet. On this PC run: {SET_ADMIN}")
             raise Problem("Wrong email or password.")
@@ -303,7 +308,7 @@ def login(email, password, ip: str = "") -> dict:
     return u
 
 
-def change_password(uid: str, old: str, new: str) -> None:
+def change_password(uid: str, old: str, new: str, keep: str | None = None) -> None:
     new = _check_password(new)
     with _lock:
         us = users()
@@ -314,6 +319,7 @@ def change_password(uid: str, old: str, new: str) -> None:
             raise Problem("Your current password is not correct.")
         u["salt"], u["hash"] = _hash(new)
         _save_users(us)
+    _drop_sessions(uid, but=keep)  # a new password signs out every other device (someone may know the old one)
     if u.get("role") == "admin":
         seal_admin_note()
 
@@ -380,10 +386,12 @@ def end_session(token: str | None) -> None:
             _write(SESSIONS, ss)
 
 
-def _drop_sessions(uid: str) -> None:
+def _drop_sessions(uid: str, but: str | None = None) -> None:
+    """Sign this person out everywhere (except the session `but`, the one they are using now)."""
+    mine = _token_key(but) if but else None
     with _lock:
         ss = _read(SESSIONS, {})
-        keep = {k: v for k, v in ss.items() if v.get("uid") != uid}
+        keep = {k: v for k, v in ss.items() if v.get("uid") != uid or k == mine}
         if len(keep) != len(ss):
             _write(SESSIONS, keep)
 
