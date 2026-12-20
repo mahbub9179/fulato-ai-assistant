@@ -39,7 +39,9 @@ type TF = {
   crop: { l: number; t: number; r: number; b: number }; mask: 'rect' | 'ellipse'; key: string; keyStrength: number; auto: boolean
 }
 type KP = 's' | 'x' | 'y' | 'r' | 'op'
-type KF = Partial<Record<KP, [number, number][]>>  // [time in the clip, value]
+/** [time in the clip, value] and, for the move to the next keyframe: nothing (straight), -1 (hold) or a cubic Bézier x1, y1, x2, y2 */
+type KPt = [number, number, ...number[]]
+type KF = Partial<Record<KP, KPt[]>>
 type Ovl = {
   id: string; media: string; start: number; dur: number; in: number; x: number; y: number; w: number; opacity: number
   round: boolean; anim: string; volume: number; key: string; keyStrength: number; look?: Look; row?: number
@@ -88,22 +90,38 @@ const tfOf = (c?: Clip | null): TF => ({ ...TF0, ...(c?.tf || {}), crop: { ...TF
 const BLEND_MODES: [string, string][] = [['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay'], ['plus-lighter', 'Add'], ['lighten', 'Lighten'], ['darken', 'Darken'],
   ['soft-light', 'Soft light'], ['hard-light', 'Hard light'], ['color-dodge', 'Dodge'], ['color-burn', 'Burn'], ['difference', 'Difference'], ['exclusion', 'Exclusion'], ['luminosity', 'Luminosity']]
 /** Value of a keyframed property at time t (straight lines between keyframes), or d when it has none. */
-function kfAt(pts: [number, number][] | undefined, t: number, d: number) {
+/** cubic Bézier easing (like CSS cubic-bezier): progress 0..1 in, eased progress out */
+function bez(x1: number, y1: number, x2: number, y2: number, u: number) {
+  const f = (a: number, b: number, s: number) => 3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3
+  let lo = 0, hi = 1
+  for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (f(x1, x2, m) < u) lo = m; else hi = m }
+  return f(y1, y2, (lo + hi) / 2)
+}
+/** how far along the move from keyframe q to the next one is, at progress u (its easing) */
+function kfEase(q: KPt, u: number) {
+  if (q.length === 3 && q[2] === -1) return u >= 1 ? 1 : 0
+  if (q.length >= 6) return bez(q[2], q[3], q[4], q[5], u)
+  return u
+}
+function kfAt(pts: KPt[] | undefined, t: number, d: number) {
   if (!pts || !pts.length) return d
   if (t <= pts[0][0]) return pts[0][1]
   for (let i = 1; i < pts.length; i++) {
     const [t1, v1] = pts[i - 1], [t2, v2] = pts[i]
-    if (t <= t2) return v1 + (v2 - v1) * (t2 > t1 ? (t - t1) / (t2 - t1) : 1)
+    if (t <= t2) return v1 + (v2 - v1) * kfEase(pts[i - 1], t2 > t1 ? (t - t1) / (t2 - t1) : 1)
   }
   return pts[pts.length - 1][1]
 }
+/** Easing presets for the move between two keyframes. */
+const EASES: [string, string, number[] | null][] = [['line', 'Linear', null], ['in', 'Ease in', [0.42, 0, 1, 1]], ['out', 'Ease out', [0, 0, 0.58, 1]],
+  ['inout', 'Ease in-out', [0.42, 0, 0.58, 1]], ['back', 'Overshoot', [0.34, 1.56, 0.64, 1]], ['hold', 'Hold', [-1]]]
 /** Keyframes for one half of a clip cut at `at` seconds. */
 function kfCut(kf: KF | undefined, at: number, first: boolean): KF | undefined {
   if (!kf) return kf
   const o: KF = {}
   for (const k of Object.keys(kf) as KP[]) {
     const pts = kf[k]!, v = kfAt(pts, at, pts[0][1])
-    o[k] = first ? [...pts.filter(([t]) => t < at), [at, v]] : [[0, v], ...pts.filter(([t]) => t > at).map(([t, x]) => [t - at, x] as [number, number])]
+    o[k] = first ? [...pts.filter(([t]) => t < at), [at, v]] : [[0, v], ...pts.filter(([t]) => t > at).map(([t, ...r]) => [t - at, ...r] as KPt)]
   }
   return o
 }
@@ -3781,7 +3799,7 @@ const KF_PRESETS: [string, (len: number) => KF][] = [
 function KfGraph({ kf, tf, len, local, set, done }: { kf: KF; tf: TF; len: number; local: number; set: (kf: KF, now?: boolean) => void; done: () => void }) {
   const [k, setK] = useState<KP>(() => (KP_INFO.find(([q]) => kf[q])?.[0]) || 's')
   const [pick, setPick] = useState(-1)
-  const svg = useRef<SVGSVGElement>(null), drag = useRef(-1), last = useRef<[number, number][]>([]), fin = useRef(done)
+  const svg = useRef<SVGSVGElement>(null), drag = useRef(-1), last = useRef<KPt[]>([]), fin = useRef(done)
   fin.current = done
   const [, label, lo, hi, def, mul, unit] = KP_INFO.find(([q]) => q === k)!
   const pts = kf[k] || [], W = 300, H = 132, P = 10
@@ -3792,19 +3810,26 @@ function KfGraph({ kf, tf, len, local, set, done }: { kf: KF; tf: TF; len: numbe
     const t = Math.max(0, Math.min(L, ((fx - P) / (W - 2 * P)) * L)), v = lo + ((H - P - fy) / (H - 2 * P)) * (hi - lo)
     return [+t.toFixed(3), Math.max(lo, Math.min(hi, v))]
   }
-  const put = (next: [number, number][], now = false) => {
+  const put = (next: KPt[], now = false) => {
     last.current = next
     const nk: KF = { ...kf }; if (next.length) nk[k] = next; else delete nk[k]; set(nk, now)
   }
-  const line = pts.length ? [[0, pts[0][1]], ...pts, [L, pts[pts.length - 1][1]]].map(([t, v]) => `${X(t)},${Y(v)}`).join(' ') : ''
+  // the curve as it plays: straight, eased or held between keyframes
+  const line = pts.length ? [`${X(0)},${Y(pts[0][1])}`, ...pts.flatMap((q, i) => {
+    const nx = pts[i + 1]; if (!nx) return [`${X(q[0])},${Y(q[1])}`]
+    return Array.from({ length: q.length > 2 ? 24 : 1 }, (_, j) => { const tt = q[0] + ((nx[0] - q[0]) * j) / (q.length > 2 ? 24 : 1); return `${X(tt)},${Y(kfAt(pts, tt, q[1]))}` })
+  }), `${X(L)},${Y(pts[pts.length - 1][1])}`].join(' ') : ''
+  const ez = pick >= 0 && pick < pts.length - 1 ? pts[pick] : null
+  const ezKey = ez ? (ez.length === 3 && ez[2] === -1 ? 'hold' : ez.length >= 6 ? EASES.find(([, , b]) => b && b.length === 4 && b.every((n, j) => Math.abs(n - ez[2 + j]) < 0.005))?.[0] || 'custom' : 'line') : ''
+  const setEase = (b: number[] | null, now = true) => put(pts.map((q, j) => (j === pick ? [q[0], q[1], ...(b || [])] as KPt : q)), now)
   const cur = kfAt(pts, local, tf[k] as number)
   return <div className="space-y-2" onKeyDown={(e) => { if ((e.key === 'Delete' || e.key === 'Backspace') && pick >= 0) { e.preventDefault(); e.stopPropagation(); put(pts.filter((_, j) => j !== pick), true); setPick(-1) } }}>
     <div className="flex flex-wrap gap-1">{KP_INFO.map(([q, l]) => (
       <button key={q} className="nle-chip !h-6 !px-2 !text-[11px]" aria-pressed={k === q} onClick={() => { setK(q); setPick(-1) }}>
         {l}{kf[q] ? <span className="ml-1 text-[var(--nle-acc-hi)]">◆{kf[q]!.length}</span> : null}</button>))}</div>
     <svg ref={svg} viewBox={`0 0 ${W} ${H}`} tabIndex={0} role="application" aria-label={`${label} keyframes graph`} className="nle-graph"
-      onDoubleClick={(e) => { const [t] = at(e); const v = pts.length ? kfAt(pts, t, def) : (tf[k] as number); const next = [...pts, [t, v] as [number, number]].sort((a, b) => a[0] - b[0]); put(next, true); setPick(next.findIndex((q) => q[0] === t)) }}
-      onPointerMove={(e) => { if (drag.current < 0) return; const [t, v] = at(e); put(pts.map((q, j) => (j === drag.current ? [t, v] : q))) }}
+      onDoubleClick={(e) => { const [t] = at(e); const v = pts.length ? kfAt(pts, t, def) : (tf[k] as number); const next = [...pts, [t, v] as KPt].sort((a, b) => a[0] - b[0]); put(next, true); setPick(next.findIndex((q) => q[0] === t)) }}
+      onPointerMove={(e) => { if (drag.current < 0) return; const [t, v] = at(e); put(pts.map((q, j) => (j === drag.current ? [t, v, ...q.slice(2)] as KPt : q))) }}
       onPointerUp={() => { if (drag.current < 0) return; const i = drag.current; drag.current = -1; const now = last.current; const moved = now[i]; const sorted = [...now].sort((a, b) => a[0] - b[0]); put(sorted); setPick(sorted.indexOf(moved)); requestAnimationFrame(() => fin.current()) }}>
       {[0.25, 0.5, 0.75].map((g) => <line key={g} x1={P} x2={W - P} y1={P + g * (H - 2 * P)} y2={P + g * (H - 2 * P)} className="g" />)}
       {lo < def && def < hi && <line x1={P} x2={W - P} y1={Y(def)} y2={Y(def)} className="d" />}
@@ -3819,10 +3844,39 @@ function KfGraph({ kf, tf, len, local, set, done }: { kf: KF; tf: TF; len: numbe
       {pick >= 0 && pts[pick] && <span className="ml-auto">{pts[pick][0].toFixed(2)} s · {Math.round(pts[pick][1] * mul)}{unit}</span>}
     </div>
     <div className="flex gap-1.5">
-      <button className="hud-btn flex-1 justify-center" onClick={() => { const next = [...pts.filter(([t]) => Math.abs(t - local) > 0.01), [+local.toFixed(3), cur] as [number, number]].sort((a, b) => a[0] - b[0]); put(next, true) }}><Diamond size={13} />Add at playhead</button>
+      <button className="hud-btn flex-1 justify-center" onClick={() => { const next = [...pts.filter(([t]) => Math.abs(t - local) > 0.01), [+local.toFixed(3), cur] as KPt].sort((a, b) => a[0] - b[0]); put(next, true) }}><Diamond size={13} />Add at playhead</button>
       <button className="hud-btn" disabled={pick < 0} title="Delete the selected keyframe (Delete key)" onClick={() => { put(pts.filter((_, j) => j !== pick), true); setPick(-1) }}><Trash2 size={13} /></button>
       <button className="hud-btn" disabled={!pts.length} title={`Remove every ${label} keyframe`} onClick={() => { put([], true); setPick(-1) }}>Clear</button>
     </div>
+    {ez ? <div className="space-y-1.5 pt-1 border-t border-[var(--nle-line)]">
+      <div className="text-[11px] text-[var(--nle-t3)]">Move to the next keyframe</div>
+      <div className="flex flex-wrap gap-1">{EASES.map(([q, l, b]) => <button key={q} className="nle-chip !h-6 !px-2 !text-[11px]" aria-pressed={ezKey === q} onClick={() => setEase(b)}>{l}</button>)}
+        <button className="nle-chip !h-6 !px-2 !text-[11px]" aria-pressed={ezKey === 'custom'} onClick={() => ezKey !== 'custom' && setEase([0.25, 0.1, 0.25, 1])}>Custom</button></div>
+      {ezKey !== 'hold' && ezKey !== 'line' && ez.length >= 6 && <BezierPad b={[ez[2], ez[3], ez[4], ez[5]]} set={(b, now) => setEase(b, now)} done={done} />}
+    </div> : pts.length > 1 && <div className="text-[11px] text-[var(--nle-t3)]">Pick a keyframe to set how it moves to the next one (ease in, ease out, hold or your own curve).</div>}
+  </div>
+}
+/** Drag the two handles of a cubic Bézier easing curve (time across, progress up; above the top overshoots). */
+function BezierPad({ b, set, done }: { b: number[]; set: (b: number[], now?: boolean) => void; done: () => void }) {
+  const W = 150, H = 110, P = 14, ref = useRef<SVGSVGElement>(null), hold = useRef(-1)
+  const X = (x: number) => P + x * (W - 2 * P), Y = (y: number) => H - P - 16 - y * (H - 2 * P - 32)
+  const d = Array.from({ length: 33 }, (_, i) => `${i ? 'L' : 'M'}${X(i / 32).toFixed(1)},${Y(bez(b[0], b[1], b[2], b[3], i / 32)).toFixed(1)}`).join('')
+  const move = (e: React.PointerEvent) => {
+    if (hold.current < 0) return
+    const r = ref.current!.getBoundingClientRect(), fx = ((e.clientX - r.left) / r.width) * W, fy = ((e.clientY - r.top) / r.height) * H
+    const x = Math.max(0, Math.min(1, (fx - P) / (W - 2 * P))), y = Math.max(-0.5, Math.min(1.5, (H - P - 16 - fy) / (H - 2 * P - 32)))
+    const nb = [...b]; nb[hold.current * 2] = +x.toFixed(3); nb[hold.current * 2 + 1] = +y.toFixed(3); set(nb)
+  }
+  return <div className="flex items-center gap-2">
+    <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="nle-graph !h-auto w-[150px] shrink-0 touch-none" role="application" aria-label="Easing curve: drag the two handles"
+      onPointerMove={move} onPointerUp={() => { if (hold.current >= 0) { hold.current = -1; done() } }}>
+      <rect x={X(0)} y={Y(1)} width={X(1) - X(0)} height={Y(0) - Y(1)} className="g" fill="none" />
+      <line x1={X(0)} y1={Y(0)} x2={X(b[0])} y2={Y(b[1])} className="d" /><line x1={X(1)} y1={Y(1)} x2={X(b[2])} y2={Y(b[3])} className="d" />
+      <path d={d} className="c" fill="none" />
+      {[0, 1].map((h) => <circle key={h} cx={X(b[h * 2])} cy={Y(b[h * 2 + 1])} r={6} className="k" style={{ cursor: 'grab' }}
+        onPointerDown={(e) => { hold.current = h; try { ref.current?.setPointerCapture(e.pointerId) } catch { /* not a live pointer */ } }} />)}
+    </svg>
+    <div className="text-[11px] text-[var(--nle-t3)] tc leading-relaxed">{b.map((n) => n.toFixed(2)).join(', ')}<br />Steep = fast, flat = slow.</div>
   </div>
 }
 
@@ -3899,14 +3953,14 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     const local = Math.max(0, Math.min(len, t - (st[ci] ?? 0)))
     const tf = tfOf(c), kf = c.kf || {}
     const setTf = (ch: Partial<TF>, now = false) => upd('clips', c.id, { tf: { ...tf, ...ch } }, now)
-    const near = (pts?: [number, number][]) => (pts || []).findIndex(([q]) => Math.abs(q - local) < 0.6 / FPS)
+    const near = (pts?: KPt[]) => (pts || []).findIndex(([q]) => Math.abs(q - local) < 0.6 / FPS)
     const val = (k: KP) => kfAt(kf[k], local, tf[k])
     // a keyframed property changes its keyframe at the playhead (or adds one); others change the clip's value
     const setV = (k: KP, v: number, now = false) => {
       const pts = kf[k]
       if (!pts) return setTf({ [k]: v } as Partial<TF>, now)
       const i = near(pts)
-      const next = i >= 0 ? pts.map((q, j) => (j === i ? [q[0], v] as [number, number] : q)) : [...pts, [local, v] as [number, number]].sort((m, n) => m[0] - n[0])
+      const next = i >= 0 ? pts.map((q, j) => (j === i ? [q[0], v, ...q.slice(2)] as KPt : q)) : [...pts, [local, v] as KPt].sort((m, n) => m[0] - n[0])
       upd('clips', c.id, { kf: { ...kf, [k]: next } }, now)
     }
     const toggleKf = (k: KP) => {

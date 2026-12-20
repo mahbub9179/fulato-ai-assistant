@@ -611,11 +611,34 @@ def _kf(v, d: float) -> dict:
                 continue
             ok = {}
             for q in pts[:200]:
-                if isinstance(q, (list, tuple)) and len(q) == 2:
-                    ok[round(_num(q[0], 0, d, 0), 3)] = _num(q[1], lo, hi, lo)
+                if isinstance(q, (list, tuple)) and len(q) in (2, 3, 6):
+                    ez = []
+                    if len(q) == 3 and q[2] == -1:
+                        ez = [-1]  # hold until the next keyframe
+                    elif len(q) == 6:  # cubic Bezier easing to the next keyframe
+                        ez = [round(_num(q[2], 0, 1, 0), 3), round(_num(q[3], -0.5, 1.5, 0), 3), round(_num(q[4], 0, 1, 1), 3), round(_num(q[5], -0.5, 1.5, 1), 3)]
+                    ok[round(_num(q[0], 0, d, 0), 3)] = [_num(q[1], lo, hi, lo), *ez]
             if ok:
-                out[k] = [[t, ok[t]] for t in sorted(ok)]
+                out[k] = [[t, *ok[t]] for t in sorted(ok)]
     return out
+
+
+def _bez(x1: float, y1: float, x2: float, y2: float, u: float) -> float:
+    """Cubic Bezier easing, as in the editor (and CSS cubic-bezier)."""
+    f = lambda a, b, s: 3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3
+    lo, hi = 0.0, 1.0
+    for _ in range(30):
+        m = (lo + hi) / 2
+        lo, hi = (m, hi) if f(x1, x2, m) < u else (lo, m)
+    return f(y1, y2, (lo + hi) / 2)
+
+
+def _kf_ease(q: list, u: float) -> float:
+    if len(q) == 3 and q[2] == -1:
+        return 1.0 if u >= 1 else 0.0
+    if len(q) >= 6:
+        return _bez(q[2], q[3], q[4], q[5], u)
+    return u
 
 
 def _clean_clips(raw: list, m: dict) -> list:
@@ -1273,9 +1296,9 @@ def composition(pr: dict, folder: Path) -> Path:
                 return d0
             if t <= pts[0][0]:
                 return pts[0][1]
-            for (t1, v1), (t2, v2) in zip(pts, pts[1:]):
-                if t <= t2:
-                    return v1 + (v2 - v1) * ((t - t1) / (t2 - t1) if t2 > t1 else 1)
+            for a, b in zip(pts, pts[1:]):
+                if t <= b[0]:
+                    return a[1] + (b[1] - a[1]) * _kf_ease(a, (t - a[0]) / (b[0] - a[0]) if b[0] > a[0] else 1)
             return pts[-1][1]
 
         def tfv(t):
@@ -1286,7 +1309,15 @@ def composition(pr: dict, folder: Path) -> Path:
         v0 = tfv(0)
         tf_css = (f'transform:translate({v0["xPercent"]}%,{v0["yPercent"]}%) rotate({v0["rotation"]}deg) scale({v0["scaleX"]},{v0["scaleY"]});'
                   f'opacity:{v0["opacity"]};{clip_path}{mask_css(c.get("mk") or {}, h / w)}')
-        times = sorted({t for pts in kf.values() for t, _ in pts if 0 < t <= d})
+        times = {q[0] for pts in kf.values() for q in pts if 0 < q[0] <= d}
+        for pts in kf.values():  # an eased or held move: a point every 1/30 s, so the export matches the preview
+            for a, b in zip(pts, pts[1:]):
+                if len(a) > 2 and b[0] > a[0]:
+                    n = max(1, min(900, math.ceil((b[0] - a[0]) * 30)))
+                    times |= {round(a[0] + (b[0] - a[0]) * j / n, 4) for j in range(1, n)}
+                    if a[2] == -1:
+                        times.add(round(max(a[0], b[0] - 0.001), 4))
+        times = sorted(t for t in times if 0 < t <= d)
         prev = 0.0
         for t in times:  # move between keyframes in straight lines
             tl.append(f'tl.fromTo("#x{i}",{json.dumps(tfv(prev))},{{...{json.dumps(tfv(t))},duration:{round(t - prev, 4)},ease:"none"}},{round(t0 + prev, 4)});')
