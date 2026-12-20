@@ -4,7 +4,7 @@ The owner says a number ("1", "2" ...) and that item is done in full: build, tes
 export, commit locally (no push), add an AGENTS.md row. Rules: own code only, free and offline, no CapCut
 assets. Details of what CapCut has: `docs/capcut-gap-list.md`.
 
-1. **CapCut-style tile grids in every panel.** Effects, Filters, Transitions, Stickers, Audio (music and
+1. ~~**CapCut-style tile grids in every panel.**~~ Done 2026-12-20. Effects, Filters, Transitions, Stickers, Audio (music and
    sound effects), Captions, Media and AI Tools: named tiles, category list, search, favourites, same look
    as the Text effects grid. Check at 1024, 1280, 1440 and 1920 wide: nothing squashed, cut off or overlapping.
 2. **More animation and transitions.** Clip animation categories like CapCut (Basic, Light, Glitch, Mask, 3D,

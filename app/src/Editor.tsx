@@ -4,7 +4,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronLeft,
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
@@ -1192,19 +1192,19 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         <LeftPanel tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} setPeek={setPeek}
           p={p} ai={ai} run={runAi} commit={commit} beats={beats} seek={(v) => { setPlaying(false); seek(v) }} />
         <section ref={stageBox} className="nle-panel flex-1 min-w-0 min-h-[260px] flex flex-col overflow-hidden">
-          <div className="flex items-center gap-2 px-3 h-11 border-b border-[var(--nle-line)] shrink-0 overflow-x-auto scroll-thin">
-            <span className="text-[13px] font-medium whitespace-nowrap">Program <span className="text-[var(--nle-t3)] font-normal">· {aspect}</span></span>
+          <div className="nle-progbar flex items-center gap-2 px-3 h-11 border-b border-[var(--nle-line)] shrink-0 overflow-x-auto scroll-thin">
+            <span className="text-[13px] font-medium whitespace-nowrap">Program <span className="nle-tbl text-[var(--nle-t3)] font-normal">· {aspect}</span></span>
             <div className="flex-1" />
-            <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={grid} onClick={() => setGrid(!grid)} title="Rule-of-thirds grid and centre lines">
-              <Grid3x3 size={13} />Grid</button>
-            <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={safe} onClick={() => setSafe(!safe)} title="Show safe areas: titles inside the yellow line; on phones keep clear of the red app-button area">
-              <ScanIcon size={13} />Safe Zone</button>
-            <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={compare} onClick={() => setCompare(!compare)} title="Before / after the colour grade, split down the middle (\\)">
-              <Blend size={13} />Before/After</button>
-            <select aria-label="Preview zoom" className="field !h-7 !min-h-0 !py-0 !w-20 !text-xs" value={String(pz)} onChange={(e) => setPz(e.target.value === 'fit' ? 'fit' : (+e.target.value as 0.5 | 1))}>
+            <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={grid} onClick={() => setGrid(!grid)} title="Rule-of-thirds grid and centre lines" aria-label="Grid">
+              <Grid3x3 size={13} /><span className="nle-tbl">Grid</span></button>
+            <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={safe} onClick={() => setSafe(!safe)} title="Show safe areas: titles inside the yellow line; on phones keep clear of the red app-button area" aria-label="Safe zone">
+              <ScanIcon size={13} /><span className="nle-tbl">Safe Zone</span></button>
+            <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={compare} onClick={() => setCompare(!compare)} title="Before / after the colour grade, split down the middle (\\)" aria-label="Before and after">
+              <Blend size={13} /><span className="nle-tbl">Before/After</span></button>
+            <select aria-label="Preview zoom" className="nle-tbw field !h-7 !min-h-0 !py-0 !w-20 !text-xs" value={String(pz)} onChange={(e) => setPz(e.target.value === 'fit' ? 'fit' : (+e.target.value as 0.5 | 1))}>
               <option value="fit">Fit</option><option value="0.5">50%</option><option value="1">100%</option>
             </select>
-            <span className="tc text-[12px] text-[var(--nle-t2)] pl-1 whitespace-nowrap">{tc(t)} <span className="text-[var(--nle-t3)]">/ {tc(dur)}</span></span>
+            <span className="nle-tbw tc text-[12px] text-[var(--nle-t2)] pl-1 whitespace-nowrap">{tc(t)} <span className="text-[var(--nle-t3)]">/ {tc(dur)}</span></span>
           </div>
           <div className="flex-1 min-h-0 flex">
             <Stage p={p} media={media} t={t} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} grid={grid} pz={pz} flags={vflags} safe={safe} compare={compare} peek={peek}
@@ -1404,8 +1404,8 @@ function Tool({ icon, title, note, children, busy }: { icon: React.ReactNode; ti
 }
 const runBtn = 'w-full h-8 rounded-lg text-xs font-medium bg-[var(--nle-acc)] text-white hover:bg-[var(--nle-acc-hi)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-1.5'
 
-function SmartTools({ p, media, ai, run, commit, beats, seek, part }: {
-  part?: 'captions' | 'ai'
+function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
+  part?: 'captions' | 'ai'; pick?: string
   p: Project; media: Record<string, Media>; ai: AiState; run: (tool: string, args: Record<string, any>) => void
   commit: (p: Project) => void; beats: { media: string; bpm: number; beats: number[] } | null; seek: (t: number) => void
 }) {
@@ -1414,7 +1414,6 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part }: {
   const [style, setStyle] = useState<CapStyle>('words')
   const [pos, setPos] = useState(0.78)
   const [music, setMusic] = useState('')
-  const [list, setList] = useState(false)
   const busy = ai?.status === 'running'
   const caps = p.texts.filter((x) => x.cap).sort((a, b) => a.start - b.start)
   const talk = p.clips.filter((c) => media[c.media]?.kind === 'video' && media[c.media]?.has_audio)
@@ -1423,50 +1422,63 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part }: {
   const mus = music && tracks.includes(music) ? music : tracks[0] || ''
   const now = (tool: string) => busy && ai?.tool === tool
   const pill = (on: boolean) => `h-7 px-2 rounded-md text-[11px] ${on ? 'bg-[var(--nle-acc)] text-white' : 'bg-[var(--nle-card)] border border-[var(--nle-line)] text-[var(--nle-t1)] hover:border-[var(--nle-acc-hi)]'}`
-  return (
-    <div className="space-y-2.5">
-      {busy && <Working compact title={{ captions: 'Making captions', beats: 'Finding the beat', reframe: 'Reframing' }[ai!.tool!] || 'Working'} step={ai?.step} />}
-      {part !== 'ai' && <Tool icon={<Captions size={16} />} title="Auto captions" note="Listens to the speech and writes timed captions in any language." busy={now('captions')}>
+  const [ccat, setCcat] = useState('auto')
+  const restyle = (k: CapStyle) => { setStyle(k); if (caps.length) commit({ ...p, texts: p.texts.map((x) => (x.cap ? { ...x, ...capStyle(k), y: x.y } : x)) }) }
+  const capArt = (s: Partial<Txt>, big = false) => (
+    <span className={`nle-an-${s.anim}`} style={{ fontFamily: FONT_CSS[s.font!], fontSize: big ? 13 : 12, fontWeight: 700, color: s.color, ...(s.bg ? { background: s.bg, padding: '1px 5px', borderRadius: 3 } : { textShadow: '0 1px 3px #000', WebkitTextStroke: s.stroke ? '0.5px #000' : undefined }) }}>
+      <span style={{ color: s.hl || s.color, background: s.hbg || undefined, padding: s.hbg ? '0 3px' : undefined, borderRadius: 3 }}>Your</span> words</span>)
+  if (part === 'captions') return (
+    <CatPanel label="Captions" cat={ccat} setCat={setCcat} cats={[['auto', 'Auto captions'], ['styles', 'Styles', CAP_STYLES.length], ['edit', 'Edit words', caps.length]]}>
+      {busy && ai?.tool === 'captions' && <div className="mb-2.5"><Working compact title="Making captions" step={ai?.step} /></div>}
+      {ccat === 'auto' && <Tool icon={<Captions size={16} />} title="Auto captions" note="Listens to the speech and writes timed captions in any language." busy={now('captions')}>
         <div className="flex gap-1">{[['auto', 'Detect language'], ['en', 'English']].map(([k, l]) => <button key={k} className={`${pill(lang === k)} flex-1`} onClick={() => setLang(k)}>{l}</button>)}</div>
-        <div className="grid grid-cols-2 gap-1">{CAP_STYLES.map(([k, l, s]) => (
-          <button key={k} onClick={() => setStyle(k)} className={`h-9 rounded-md text-[11px] font-bold ring-1 transition ${style === k ? 'ring-cyan-400 bg-cyan-400/10' : 'ring-[color:rgba(255,255,255,0.1)] hover:ring-[color:rgba(255,255,255,0.25)]'}`}
-            style={{ color: s.color, fontFamily: FONT_CSS[s.font!], background: '#2a2a30' }}><span style={s.bg ? { background: s.bg, padding: '1px 5px', borderRadius: 3 } : { textShadow: '0 1px 3px #000' }}>
-              {s.hl || s.hbg ? <><span style={{ color: s.hl || s.color, background: s.hbg || undefined, padding: s.hbg ? '0 3px' : undefined, borderRadius: 3 }}>{l.split(' ')[0]}</span>{l.includes(' ') ? ' ' + l.split(' ').slice(1).join(' ') : ''}</> : l}</span></button>))}</div>
-        <div className="flex items-center gap-1 text-[11px] text-[var(--nle-t2)]">
+        <button className="w-full flex items-center gap-2 h-11 px-2 rounded-md bg-[#2a2a30] border border-[var(--nle-line)] hover:border-[var(--nle-acc-hi)] text-left" onClick={() => setCcat('styles')} title="Pick a caption style">
+          <span className="flex-1 min-w-0 truncate">{capArt(capStyle(style), true)}</span>
+          <span className="text-[11px] text-[var(--nle-t2)] shrink-0">{CAP_STYLES.find(([k]) => k === style)?.[1]} · Change</span></button>
+        <div className="flex flex-wrap items-center gap-1 text-[11px] text-[var(--nle-t2)]">
           Words<div className="flex gap-0.5 ml-1">{[1, 2, 3, 4].map((k) => <button key={k} className={`${pill(n === k)} w-7`} onClick={() => setN(k)}>{k}</button>)}</div>
           <div className="flex-1" />{[['Low', 0.78], ['Mid', 0.6]].map(([l, y]) => <button key={l} className={pill(pos === y)} onClick={() => setPos(y as number)}>{l}</button>)}
         </div>
         <button className={runBtn} disabled={busy || !talk.length} onClick={() => run('captions', { lang, words: n, style, pos })}>
           <Sparkles size={13} />{caps.length ? 'Make captions again' : 'Generate captions'}</button>
         {!talk.length && <div className="text-[10px] text-[var(--nle-t2)]">Add a video with sound first.</div>}
-        {caps.length > 0 && <>
-          <button className="w-full flex items-center justify-between text-[11px] text-[var(--nle-t1)] hover:text-[var(--nle-t1)]" onClick={() => setList(!list)}>
-            <span>{caps.length} captions · fix the words here</span><span>{list ? '–' : '+'}</span></button>
-          {list && <div className="max-h-64 overflow-y-auto scroll-thin space-y-1 pr-1">{caps.map((x) => (
-            <div key={x.id} className="flex items-start gap-1.5">
-              <button className="text-[10px] text-cyan-300/80 tabular-nums pt-1.5 w-9 shrink-0 text-left hover:text-cyan-200" onClick={() => seek(x.start + 0.01)}>{fmt(x.start)}</button>
-              <input dir="auto" className="field bn !h-7 !text-xs flex-1" defaultValue={x.text}
-                onBlur={(e) => e.target.value.trim() !== x.text && commit({ ...p, texts: p.texts.map((y) => (y.id === x.id ? { ...y, text: e.target.value.trim() || y.text } : y)) })} />
-            </div>))}</div>}
-          <div className="flex gap-1">
-            <button className="hud-btn flex-1 justify-center !text-[11px]" onClick={() => commit({ ...p, texts: p.texts.map((x) => (x.cap ? { ...x, ...capStyle(style), y: pos } : x)) })}>Restyle all</button>
-            <button className="hud-btn !text-[11px] text-rose-300" onClick={() => commit({ ...p, texts: p.texts.filter((x) => !x.cap) })}>Remove all</button>
-          </div>
-        </>}
+        {caps.length > 0 && <button className="text-[11px] text-[var(--nle-acc-hi)] hover:underline" onClick={() => setCcat('edit')}>{caps.length} captions made · edit the words</button>}
       </Tool>}
-      {part !== 'captions' && <>
-      <Tool icon={<AudioLines size={16} />} title="Clean voice" note="Removes hum, hiss and background noise and evens out the loudness.">
+      {ccat === 'styles' && <>
+        <div className="text-[11px] text-[var(--nle-t3)] mb-2">{caps.length ? 'Click a style: every caption changes at once.' : 'Click a style for the next captions you make.'}</div>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-1.5 gap-y-2">{CAP_STYLES.map(([k, l, st]) => (
+          <div key={k} className="nle-lib"><button className="nle-lib-art nle-capt" aria-pressed={style === k} title={l} onClick={() => restyle(k)}>{capArt(st)}</button>
+            <div className="nle-lib-name">{l}</div></div>))}</div>
+      </>}
+      {ccat === 'edit' && (caps.length ? <div className="space-y-2">
+        <div className="space-y-1">{caps.map((x) => (
+          <div key={x.id} className="flex items-start gap-1.5">
+            <button className="text-[10px] text-[var(--nle-acc-hi)] tabular-nums pt-1.5 w-9 shrink-0 text-left hover:underline" title="Go to this caption" onClick={() => seek(x.start + 0.01)}>{fmt(x.start)}</button>
+            <input dir="auto" className="field bn !h-7 !text-xs flex-1" defaultValue={x.text} aria-label={`Caption at ${fmt(x.start)}`}
+              onBlur={(e) => e.target.value.trim() !== x.text && commit({ ...p, texts: p.texts.map((y) => (y.id === x.id ? { ...y, text: e.target.value.trim() || y.text } : y)) })} />
+          </div>))}</div>
+        <div className="flex gap-1">
+          <button className="hud-btn flex-1 justify-center !text-[11px]" onClick={() => commit({ ...p, texts: p.texts.map((x) => (x.cap ? { ...x, ...capStyle(style), y: pos } : x)) })}>Restyle all</button>
+          <button className="hud-btn !text-[11px] text-rose-300" onClick={() => commit({ ...p, texts: p.texts.filter((x) => !x.cap) })}>Remove all</button>
+        </div>
+      </div> : <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">No captions yet. Make them in Auto captions.</div>)}
+    </CatPanel>)
+  return (
+    <div className="space-y-2.5">
+      {busy && <Working compact title={{ captions: 'Making captions', beats: 'Finding the beat', reframe: 'Reframing' }[ai!.tool!] || 'Working'} step={ai?.step} />}
+      <>
+      {(!pick || pick === 'clean') && <Tool icon={<AudioLines size={16} />} title="Clean voice" note="Removes hum, hiss and background noise and evens out the loudness.">
         <button className={runBtn} disabled={!talk.length} onClick={() => commit({ ...p, clips: p.clips.map((c) => (talk.includes(c) ? { ...c, denoise: cleaned < talk.length } : c)), audio: p.audio })}>
           <Sparkles size={13} />{cleaned && cleaned === talk.length ? 'Turn off' : 'Clean every clip'}</button>
         <div className="text-[10px] text-[var(--nle-t2)]">{talk.length ? `${cleaned} of ${talk.length} clips cleaned. The first play after turning it on takes a few seconds.` : 'No clip with sound yet.'}</div>
-      </Tool>
-      <Tool icon={<Crop size={16} />} title="Auto reframe" note="Changes the shape and keeps the subject in the picture." busy={now('reframe')}>
+      </Tool>}
+      {(!pick || pick === 'reframe') && <Tool icon={<Crop size={16} />} title="Auto reframe" note="Changes the shape and keeps the subject in the picture." busy={now('reframe')}>
         <div className="grid grid-cols-4 gap-1">{ASPECTS.map(([k, w, h]) => (
           <button key={k} disabled={busy || !p.clips.length} className={pill(p.w === w && p.h === h)}
             onClick={() => { commit({ ...p, w, h }); setTimeout(() => run('reframe', {}), 900) }}>{k}</button>))}</div>
         <div className="text-[10px] text-[var(--nle-t2)]">Pick a shape. Fine-tune each clip with Framing in the right panel.</div>
-      </Tool>
-      <Tool icon={<Activity size={16} />} title="Cut to the beat" note="Finds the beat of your music and moves every cut onto it." busy={now('beats')}>
+      </Tool>}
+      {(!pick || pick === 'beats') && <Tool icon={<Activity size={16} />} title="Cut to the beat" note="Finds the beat of your music and moves every cut onto it." busy={now('beats')}>
         {tracks.length ? <>
           {tracks.length > 1 && <select className="field !h-8 !text-xs w-full" value={mus} onChange={(e) => setMusic(e.target.value)}>
             {tracks.map((m) => <option key={m} value={m}>{media[m]?.name}</option>)}</select>}
@@ -1474,8 +1486,8 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part }: {
           {beats && beats.media === mus && <div className="text-[10px] text-[var(--nle-t2)]">{Math.round(beats.bpm)} BPM · {beats.beats.length} beats marked on the music track</div>}
           {p.clips.length < 2 && <div className="text-[10px] text-[var(--nle-t2)]">Split the video into a few clips first.</div>}
         </> : <div className="text-[11px] text-[var(--nle-t2)]">Add music from Media with + first.</div>}
-      </Tool>
-      </>}
+      </Tool>}
+      </>
     </div>
   )
 }
@@ -1537,19 +1549,18 @@ function LeftPanel(props: LeftProps) {
         {RAIL.map(([k, l, ic]) => (
           <button key={k} aria-current={active === k ? 'page' : undefined} onClick={() => setTab(k)} title={l}>{ic}<span>{l}</span></button>))}
       </nav>
-      <aside className="nle-panel w-[340px] shrink-0 flex flex-col min-h-0 overflow-hidden" aria-label={title}>
+      <aside className="nle-panel w-[296px] xl:w-[340px] shrink-0 flex flex-col min-h-0 overflow-hidden" aria-label={title}>
         <div className={`flex-1 min-h-0 ${LIB_TABS.includes(tab) ? 'flex' : 'overflow-y-auto scroll-thin p-3'}`}>
           {tab === 'media' ? <MediaBin {...props} />
             : tab === 'audio' ? <MediaBin {...props} only="audio" />
               : tab === 'captions' ? <SmartTools {...props} part="captions" />
-              : tab === 'smart' ? <SmartTools {...props} part="ai" />
                 : tab === 'trans' ? <TransitionsPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} />
                   : tab === 'templates' ? <Templates p={props.p} commit={props.commit} />
                     : tab === 'filters' ? <EffectsPane p={props.p} sel={props.sel} commit={props.commit} openTemplates={() => setTab('templates')} setPeek={props.setPeek} />
                       : tab === 'effects' ? <FxPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} at={props.at} setSel={props.setSel} />
                         : tab === 'text' ? <TextPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} />
                           : tab === 'stickers' ? <StickersPane p={props.p} commit={props.commit} at={props.at} setSel={props.setSel} media={props.media} onOverlay={props.onOverlay} setMedia={props.setMedia} />
-                            : <div className="space-y-4"><AiStudio busy={props.busy} onAi={props.onAi} media={props.media} /><AiLauncher onOpen={props.onOpenCut} /><div className="border-t border-[var(--nle-line)] pt-3"><SmartTools {...props} part="ai" /></div></div>}
+                            : <AiPane {...props} />}
         </div>
       </aside>
     </div>
@@ -1558,9 +1569,27 @@ function LeftPanel(props: LeftProps) {
 
 // ── asset library: categories, search, favourites, picture tiles, hover preview ──
 type Peek = { f: (c: Clip) => Clip } | null
-const LIB_TABS: LTab[] = ['text', 'effects', 'trans', 'filters', 'stickers']
+const LIB_TABS: LTab[] = ['media', 'audio', 'captions', 'text', 'effects', 'trans', 'filters', 'stickers', 'cutout', 'smart']
 type LibItem = { id: string; name: string; cats: string[]; art: React.ReactNode; on?: boolean; apply: () => void; peek?: (c: Clip) => Clip; disabled?: boolean; title?: string }
 const favKey = (k: string) => `fulato.fav.${k}`
+function useFav(store: string) {
+  const [fav, setFav] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(favKey(store)) || '[]') } catch { return [] } })
+  const star = (id: string) => { const n = fav.includes(id) ? fav.filter((x) => x !== id) : [...fav, id]; setFav(n); localStorage.setItem(favKey(store), JSON.stringify(n)) }
+  return [fav, star] as const
+}
+/** Same layout as the asset library: category list on the left, a scrolling area on the right. */
+function CatPanel({ cats, cat, setCat, children, label, onDrop }: {
+  cats: [string, React.ReactNode, number?][]; cat: string; setCat: (k: string) => void; children: React.ReactNode; label?: string; onDrop?: (f: FileList) => void
+}) {
+  const [drop, setDrop] = useState(false)
+  return <>
+    <nav className="nle-cats" aria-label={label || 'Categories'}>{cats.map(([k, l, n]) => (
+      <button key={k} aria-current={cat === k ? 'true' : undefined} onClick={() => setCat(k)}>{k === 'fav' && <Star size={11} />}<span className="truncate">{l}</span>{n !== undefined && <span className="nle-cat-n">{n}</span>}</button>))}</nav>
+    <div className={`flex-1 min-w-0 min-h-0 overflow-y-auto scroll-thin p-2.5 ${drop ? 'ring-2 ring-inset ring-[var(--nle-acc-hi)]' : ''}`}
+      onDragOver={onDrop && ((e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrop(true) } })} onDragLeave={() => setDrop(false)}
+      onDrop={onDrop && ((e) => { setDrop(false); if (e.dataTransfer.files.length) { e.preventDefault(); onDrop(e.dataTransfer.files) } })}>{children}</div>
+  </>
+}
 function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty }: {
   store: string; cats: [string, string][]; items: LibItem[]; cols?: 2 | 3 | 4 | 6; top?: React.ReactNode; foot?: React.ReactNode; setPeek?: (p: Peek) => void; empty?: string
 }) {
@@ -1751,23 +1780,31 @@ function PackOffers({ packs, busy, get }: { packs: Pack[]; busy: string; get: (i
         {busy === k.id ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}{busy === k.id ? (k.kind === 'sounds' ? 'Making…' : 'Downloading…') : k.kind === 'sounds' ? 'Make' : 'Download'}</button>
     </div>))}</div>
 }
-function SoundPack({ setMedia, onAdd }: { setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd: (mid: string, m: Media) => void }) {
+function SoundPack({ setMedia, onAdd, q, setQ }: { setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd: (mid: string, m: Media) => void; q: string; setQ: (v: string) => void }) {
   const pk = usePacks('sounds'), k = pk.packs[0]
   const [playing, setPlaying] = useState('')
+  const [fav, star] = useFav('sfx')
   const au = useRef<HTMLAudioElement | null>(null)
   useEffect(() => () => au.current?.pause(), [])
-  if (!k) return null
-  const hear = (f: string) => { au.current?.pause(); const a = new Audio(packFile(k.id, f)); au.current = a; setPlaying(f); a.onended = () => setPlaying(''); a.play().catch(() => setPlaying('')) }
-  return <div className="space-y-1.5">
-    <div className="text-[12px] font-semibold">Sound effects</div>
-    {!k.installed ? <PackOffers {...pk} /> : <div className="grid grid-cols-2 gap-1.5">{k.items.map((it) => (
-      <div key={it.file} className="flex items-center gap-1 rounded-lg border border-[var(--nle-line)] bg-[var(--nle-card)] pl-1 pr-1 h-8">
-        <button className="w-6 h-6 rounded-md grid place-items-center hover:bg-[var(--nle-line)]" title={`Listen to ${it.name}`} aria-label={`Listen to ${it.name}`} onClick={() => hear(it.file)}>
-          {playing === it.file ? <AudioLines size={13} className="text-teal-300" /> : <Play size={12} />}</button>
-        <span className="text-[12px] flex-1 truncate">{it.name}</span>
-        <button className="w-6 h-6 rounded-md grid place-items-center hover:bg-[var(--nle-line)]" title="Insert at the playhead" aria-label={`Insert ${it.name}`}
-          onClick={async () => { try { const [id, m] = await takePack(k.id, it.file, setMedia); onAdd(id, m) } catch (e) { err(e) } }}><Plus size={13} /></button>
-      </div>))}</div>}
+  if (!k) return <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Loading sound effects…</div>
+  const hear = (f: string) => { au.current?.pause(); if (playing === f) { setPlaying(''); return } const a = new Audio(packFile(k.id, f)); au.current = a; setPlaying(f); a.onended = () => setPlaying(''); a.play().catch(() => setPlaying('')) }
+  const words = q.trim().toLowerCase()
+  const items = k.items.filter((it) => !words || it.name.toLowerCase().includes(words)).sort((a, b) => +fav.includes(b.file) - +fav.includes(a.file))
+  return <div className="space-y-2.5">
+    {!k.installed ? <PackOffers {...pk} /> : <>
+      <label className="nle-search"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search sounds" aria-label="Search sounds" /></label>
+      <div className="text-[11px] text-[var(--nle-t3)]">Sound effects · {items.length} · click to listen</div>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-1.5 gap-y-2">{items.map((it) => (
+        <div key={it.file} className="nle-lib group">
+          <button className="nle-lib-art nle-snd" aria-pressed={playing === it.file} title={`Listen to ${it.name}`} onClick={() => hear(it.file)}>
+            {playing === it.file ? <AudioLines size={20} /> : <Play size={18} />}</button>
+          <button className="nle-lib-star" aria-pressed={fav.includes(it.file)} title={fav.includes(it.file) ? 'Remove from favourites' : 'Add to favourites'} onClick={() => star(it.file)}><Star size={11} fill={fav.includes(it.file) ? 'currentColor' : 'none'} /></button>
+          <button className="nle-snd-add" title="Insert at the playhead" aria-label={`Insert ${it.name}`}
+            onClick={async () => { try { const [id, m] = await takePack(k.id, it.file, setMedia); onAdd(id, m) } catch (e) { err(e) } }}><Plus size={13} /></button>
+          <div className="nle-lib-name">{it.name}</div>
+        </div>))}</div>
+      {!items.length && <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Nothing matches your search.</div>}
+    </>}
   </div>
 }
 
@@ -1903,7 +1940,7 @@ function ToolGate({ t, k, get, children }: { t?: ToolSt; k: string; get: (k: str
       <div className="text-[11px] text-[var(--nle-t3)] leading-snug">{t.about}. Runs on this PC; nothing is uploaded.</div>
       {t.error && <div className="text-[11px] text-rose-300">{t.error}</div>}</>
 }
-function AiStudio({ busy, onAi, media }: { busy: string; onAi: (op: AiOp, o?: any) => void; media: Record<string, Media> }) {
+function AiStudio({ busy, onAi, media, only }: { busy: string; onAi: (op: AiOp, o?: any) => void; media: Record<string, Media>; only?: string }) {
   const { st, msg, get } = useTools()
   const [keep, setKeep] = useState<'voice' | 'music' | 'both'>('voice')
   const [text, setText] = useState('')
@@ -1913,22 +1950,22 @@ function AiStudio({ busy, onAi, media }: { busy: string; onAi: (op: AiOp, o?: an
   if (!st) return null
   return (
     <div className="space-y-2">
-      <div className="fx-progress !gap-2">
+      {(!only || only === 'separate') && <div className="fx-progress !gap-2">
         <div className="flex items-center gap-2 font-semibold"><AudioLines size={15} className="text-[var(--nle-acc-hi)]" />Voice and music apart</div>
         <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Takes the music out of a talking clip, or the voice out of a song. The selected clip goes quiet and the part you keep goes on its own sound track.</div>
         <ToolGate t={st.separate} k="separate" get={get}>
           <Seg label="What to keep" value={keep} set={(v) => setKeep(v as any)} items={[['voice', 'Keep voice'], ['music', 'Keep music'], ['both', 'Both']]} />
           <button className="hud-btn justify-center !h-8" disabled={!!busy || !hasSound} onClick={() => onAi('separate', { keep })}>Split the selected clip</button>
         </ToolGate>
-      </div>
-      <div className="fx-progress !gap-2">
+      </div>}
+      {(!only || only === 'upscale') && <div className="fx-progress !gap-2">
         <div className="flex items-center gap-2 font-semibold"><ZoomIn size={15} className="text-[var(--nle-acc-hi)]" />Upscale and sharpen</div>
         <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Makes the selected clip twice as big with sharper detail (up to 4K). Turn it back from Undo or the clip menu.</div>
         <ToolGate t={st.upscale} k="upscale" get={get}>
           <button className="hud-btn justify-center !h-8" disabled={!!busy} onClick={() => onAi('upscale')}>Upscale the selected clip</button>
         </ToolGate>
-      </div>
-      <div className="fx-progress !gap-2">
+      </div>}
+      {(!only || only === 'tts') && <div className="fx-progress !gap-2">
         <div className="flex items-center gap-2 font-semibold"><Speech size={15} className="text-[var(--nle-acc-hi)]" />Text to speech</div>
         <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Reads your text aloud on this PC and puts it at the playhead. All languages; or copy the voice of the person in the selected clip.</div>
         <textarea className="field w-full !min-h-[64px] !text-[12.5px] !py-1.5" maxLength={2000} placeholder="Type what to say…" value={text} onChange={(e) => setText(e.target.value)} aria-label="Text to speak" />
@@ -1938,25 +1975,63 @@ function AiStudio({ busy, onAi, media }: { busy: string; onAi: (op: AiOp, o?: an
         {voice === 'clone' && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Uses the first 12 seconds of the selected clip. Only copy a voice you have the right to use.</div>}
         <Slider label="Speed" value={speed} min={0.6} max={1.6} step={0.05} mul={100} unit="%" onChange={setSpeed} onCommit={() => {}} />
         <button className="hud-btn justify-center !h-8" disabled={!!busy || !text.trim()} onClick={() => onAi('speak', { text, voice, speed })}>Make the voice</button>
-      </div>
+      </div>}
       {msg && <div className="text-[11px] text-rose-300">{msg}</div>}
     </div>
   )
 }
-function AiLauncher({ onOpen }: { onOpen: () => void }) {
+const AI_TOOLS: [string, string, string, React.ReactNode, string][] = [
+  ['bg', 'Remove background', 'Keep the person, drop the rest', <Wand2 size={20} key="a" />, 'video'],
+  ['chroma', 'Chroma key', 'Remove a green or blue screen', <Crop size={20} key="b" />, 'video'],
+  ['upscale', 'Upscale', 'Twice the size, sharper detail', <ZoomIn size={20} key="c" />, 'video'],
+  ['reframe', 'Auto reframe', 'New shape, subject kept in view', <Crop size={20} key="d" />, 'video'],
+  ['beats', 'Cut to the beat', 'Move every cut onto the music', <Activity size={20} key="e" />, 'audio'],
+  ['separate', 'Voice and music apart', 'Split a voice from its music', <AudioLines size={20} key="f" />, 'audio'],
+  ['clean', 'Clean voice', 'Remove hum, hiss and noise', <AudioLines size={20} key="g" />, 'voice'],
+  ['tts', 'Text to speech', 'Read your text aloud', <Speech size={20} key="h" />, 'voice'],
+]
+/** AI tools as a tile grid by category; a tile opens that tool. */
+function AiPane(props: LeftProps) {
+  const [cat, setCat] = useState('all')
+  const [open, setOpen] = useState('')
+  const [fav, star] = useFav('ai')
+  const shown = AI_TOOLS.filter(([k, , , , c]) => cat === 'all' || (cat === 'fav' ? fav.includes(k) : c === cat))
+  const tool = AI_TOOLS.find(([k]) => k === open)
+  const running = props.ai?.status === 'running' && props.ai?.tool !== 'captions'
+  useEffect(() => { if (running && props.ai?.tool && AI_TOOLS.some(([k]) => k === props.ai!.tool)) setOpen(props.ai.tool) }, [running])
+  const cats: [string, React.ReactNode, number?][] = [['all', 'All', AI_TOOLS.length], ['fav', 'Favorites', fav.length], ['video', 'Video'], ['audio', 'Audio'], ['voice', 'Voice']]
+  return <CatPanel label="AI tools" cat={cat} setCat={(k) => { setCat(k); setOpen('') }} cats={cats}>
+    {tool ? <div className="space-y-2.5">
+      <button className="flex items-center gap-1 text-[12px] text-[var(--nle-t2)] hover:text-[var(--nle-t1)]" onClick={() => setOpen('')}><ChevronLeft size={14} />All AI tools</button>
+      {['bg', 'chroma'].includes(open) ? <AiLauncher onOpen={props.onOpenCut} only={open} />
+        : ['upscale', 'separate', 'tts'].includes(open) ? <AiStudio busy={props.busy} onAi={props.onAi} media={props.media} only={open} />
+          : <SmartTools {...props} part="ai" pick={open} />}
+    </div> : <>
+      <div className="text-[11px] text-[var(--nle-t3)] mb-2">Everything runs on this PC.</div>
+      {!shown.length ? <div className="text-[12px] text-[var(--nle-t3)] py-6 text-center">Click the ☆ on a tool to keep it here.</div>
+        : <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-1.5 gap-y-2">{shown.map(([k, l, note, ic]) => (
+          <div key={k} className="nle-lib">
+            <button className="nle-lib-art nle-aitile" title={note} onClick={() => setOpen(k)}>{ic}<span>{note}</span></button>
+            <button className="nle-lib-star" aria-pressed={fav.includes(k)} title={fav.includes(k) ? 'Remove from favourites' : 'Add to favourites'} onClick={() => star(k)}><Star size={11} fill={fav.includes(k) ? 'currentColor' : 'none'} /></button>
+            <div className="nle-lib-name">{l}</div>
+          </div>))}</div>}
+    </>}
+  </CatPanel>
+}
+function AiLauncher({ onOpen, only }: { onOpen: () => void; only?: string }) {
   return (
     <div className="space-y-2">
-      <div className="fx-progress !gap-2">
+      {(!only || only === 'bg') && <div className="fx-progress !gap-2">
         <div className="flex items-center gap-2 font-semibold"><Wand2 size={15} className="text-[var(--nle-acc-hi)]" />Remove background</div>
         <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Keeps the person or object and makes the rest see-through, on this PC.</div>
         <ModelCard />
         <button className="hud-btn justify-center !h-8" onClick={onOpen}>Open in inspector</button>
-      </div>
-      <div className="fx-progress !gap-2">
+      </div>}
+      {(!only || only === 'chroma') && <div className="fx-progress !gap-2">
         <div className="flex items-center gap-2 font-semibold"><Crop size={15} className="text-[var(--nle-acc-hi)]" />Chroma key</div>
         <div className="text-[12px] text-[var(--nle-t2)] leading-snug">Removes a green or blue screen behind the subject.</div>
         <button className="hud-btn justify-center !h-8" onClick={onOpen}>Open in inspector</button>
-      </div>
+      </div>}
     </div>
   )
 }
@@ -2074,8 +2149,8 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
   const [busy, setBusy] = useState('')
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<'new' | 'name' | 'long'>('new')
-  const [kind, setKind] = useState<'all' | 'video' | 'audio'>('all')
-  const [drop, setDrop] = useState(false)
+  const [cat, setCat] = useState(only ? 'mine' : 'all')
+  const [fav, star] = useFav(only ? 'audio' : 'media')
   const conn = useStore((s) => s.conn)
   const got = (r: any) => { const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m })); return [id, m] as [string, Media] }
   const upload = async (files: FileList | null) => {
@@ -2093,53 +2168,51 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only }: {
     }
     setBusy('')
   }
-  const want = only || kind
-  const list = Object.entries(media).sort((a: any, b: any) => sort === 'name' ? a[1].name.localeCompare(b[1].name) : sort === 'long' ? b[1].duration - a[1].duration : (b[1].added || 0) - (a[1].added || 0))
-    .filter(([, m]) => (want === 'all' || (want === 'video' ? m.kind !== 'audio' : m.kind === 'audio')) && (!q.trim() || m.name.toLowerCase().includes(q.trim().toLowerCase())))
+  const all = Object.entries(media).filter(([, m]) => !only || m.kind === 'audio')
+  const fits = (k: string, mid: string, m: Media) => k === 'all' || k === 'mine' || (k === 'fav' ? fav.includes(mid) : m.kind === k)
+  const count = (k: string) => all.filter(([mid, m]) => fits(k, mid, m)).length
+  const cats: [string, React.ReactNode, number?][] = only
+    ? [['mine', 'My audio', count('mine')], ['fav', 'Favorites', count('fav')], ['sfx', 'Sound effects']]
+    : [['all', 'All', count('all')], ['fav', 'Favorites', count('fav')], ['video', 'Videos', count('video')], ['image', 'Pictures', count('image')], ['audio', 'Audio', count('audio')]]
+  const list = all.sort((a: any, b: any) => sort === 'name' ? a[1].name.localeCompare(b[1].name) : sort === 'long' ? b[1].duration - a[1].duration : (b[1].added || 0) - (a[1].added || 0))
+    .filter(([mid, m]) => fits(cat, mid, m) && (!q.trim() || m.name.toLowerCase().includes(q.trim().toLowerCase())))
   return (
-    <div className={`space-y-3 min-h-full rounded-lg ${drop ? 'ring-2 ring-indigo-400/70 bg-indigo-500/5' : ''}`}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrop(true) } }} onDragLeave={() => setDrop(false)}
-      onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDrop(false); upload(e.dataTransfer.files) } }}>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="btn btn-primary !h-9 text-[13px] cursor-pointer justify-center">
-          {busy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}Import
-          <input type="file" multiple accept={only === 'audio' ? 'audio/*' : 'video/*,audio/*,image/*'} className="hidden" onChange={(e) => { upload(e.target.files); e.target.value = '' }} />
-        </label>
-        <button className="btn !h-9 text-[13px] justify-center" onClick={onText}><Type size={15} />Text</button>
-      </div>
-      <div className="relative">
-        <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--nle-t3)]" />
-        <input className="field !pl-8" placeholder="Search media…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search media" />
-      </div>
-      <div className="flex gap-1.5 items-center">
-        {!only && ([['all', 'All'], ['video', 'Video'], ['audio', 'Audio']] as const).map(([k, l]) => (
-          <button key={k} className="nle-chip" aria-pressed={kind === k} onClick={() => setKind(k)}>{l}</button>))}
-        <select aria-label="Sort media" title="Sort" className="field !h-8 !min-h-0 !py-0 !text-xs ml-auto !w-[92px]" value={sort} onChange={(e) => setSort(e.target.value as any)}>
-          <option value="new">Newest</option><option value="name">Name</option><option value="long">Longest</option></select>
-      </div>
-      {only === 'audio' && <SoundPack setMedia={setMedia} onAdd={onAdd} />}
-      {busy && <div className="text-[11px] text-[var(--nle-t2)] truncate">Adding {busy}…</div>}
-      {!list.length && <div className="text-[12px] text-[var(--nle-t3)] leading-relaxed">{Object.keys(media).length ? (only && !q.trim() ? 'No music or sounds yet. Import one.' : 'Nothing matches.') : 'Import or drop videos, music or pictures here. Double-click or drag one onto the timeline.'}</div>}
-      <div className="grid grid-cols-2 gap-2.5">
-        {list.map(([mid, m]) => (
-          <div key={mid} draggable onDragStart={(e) => { e.dataTransfer.setData(MEDIA_DND, mid); e.dataTransfer.effectAllowed = 'copy' }}
-            onDoubleClick={() => onAdd(mid, m)} title={`${m.name}: double-click or drag to the timeline`} className="group min-w-0 cursor-grab">
-            <div className="relative aspect-video rounded-lg overflow-hidden bg-[var(--nle-card)] border border-[var(--nle-line)] group-hover:border-[var(--nle-acc-hi)] grid place-items-center">
-              {m.kind === 'audio' ? <AudioLines size={22} className="text-teal-300" /> : <img src={thumb(mid)} alt="" className="w-full h-full object-cover" loading="lazy" />}
-              <button className="absolute top-1 right-1 w-6 h-6 rounded-md grid place-items-center bg-[color:rgba(0,0,0,0.7)] text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--nle-acc)]"
-                title="Insert at the playhead" onClick={(e) => { e.stopPropagation(); onAdd(mid, m) }}><Plus size={13} /></button>
-              {m.kind !== 'audio' && <button className="absolute top-1 left-1 w-6 h-6 rounded-md grid place-items-center bg-[color:rgba(0,0,0,0.7)] text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-violet-600"
-                title="Put on top (overlay, logo, picture-in-picture)" onClick={(e) => { e.stopPropagation(); onOverlay(mid, m) }}><Layers size={12} /></button>}
+    <CatPanel cats={cats} cat={cat} setCat={setCat} label={only ? 'Audio' : 'Media'} onDrop={upload}>
+      {cat === 'sfx' ? <SoundPack setMedia={setMedia} onAdd={onAdd} q={q} setQ={setQ} /> : <div className="space-y-2.5">
+        <div className="grid grid-cols-2 gap-2">
+          <label className="btn btn-primary !h-9 text-[13px] cursor-pointer justify-center">
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}Import
+            <input type="file" multiple accept={only === 'audio' ? 'audio/*' : 'video/*,audio/*,image/*'} className="hidden" onChange={(e) => { upload(e.target.files); e.target.value = '' }} />
+          </label>
+          <button className="btn !h-9 text-[13px] justify-center" onClick={onText}><Type size={15} />Text</button>
+        </div>
+        <div className="flex gap-1.5 items-center">
+          <label className="nle-search flex-1 min-w-0"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search media" /></label>
+          <select aria-label="Sort media" title="Sort" className="field !h-8 !min-h-0 !py-0 !text-xs !w-[84px] shrink-0" value={sort} onChange={(e) => setSort(e.target.value as any)}>
+            <option value="new">Newest</option><option value="name">Name</option><option value="long">Longest</option></select>
+        </div>
+        {busy && <div className="text-[11px] text-[var(--nle-t2)] truncate">Adding {busy}…</div>}
+        {!list.length && <div className="text-[12px] text-[var(--nle-t3)] leading-relaxed py-4 text-center">{cat === 'fav' ? 'Click the ☆ on an item to keep it here.' : q.trim() ? 'Nothing matches your search.' : all.length && cat !== 'all' && cat !== 'mine' ? 'Nothing of this kind yet.' : only ? 'No music or sounds yet. Import one, or open Sound effects.' : 'Import or drop videos, music or pictures here. Double-click or drag one onto the timeline.'}</div>}
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-2 gap-y-2.5">
+          {list.map(([mid, m]) => (
+            <div key={mid} draggable onDragStart={(e) => { e.dataTransfer.setData(MEDIA_DND, mid); e.dataTransfer.effectAllowed = 'copy' }}
+              onDoubleClick={() => onAdd(mid, m)} title={`${m.name}: double-click or drag to the timeline`} className="nle-lib group cursor-grab">
+              <div className="relative aspect-video rounded overflow-hidden bg-[var(--nle-card)] border border-[var(--nle-line)] group-hover:border-[var(--nle-acc-hi)] grid place-items-center">
+                {m.kind === 'audio' ? <AudioLines size={22} className="text-teal-300" /> : <img src={thumb(mid)} alt="" className="w-full h-full object-cover" loading="lazy" />}
+                {m.kind !== 'image' && <span className="absolute left-1 bottom-1 px-1 rounded bg-[color:rgba(0,0,0,0.7)] text-white text-[9.5px] tc">{fmt(m.duration).replace(/\.\d$/, '')}</span>}
+                <button className="absolute bottom-1 right-1 w-6 h-6 rounded-md grid place-items-center bg-[color:rgba(0,0,0,0.7)] text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--nle-acc)]"
+                  title="Insert at the playhead" aria-label={`Insert ${m.name}`} onClick={(e) => { e.stopPropagation(); onAdd(mid, m) }}><Plus size={13} /></button>
+                {m.kind !== 'audio' && <button className="absolute top-1 left-1 w-6 h-6 rounded-md grid place-items-center bg-[color:rgba(0,0,0,0.7)] text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-violet-600"
+                  title="Put on top (overlay, logo, picture-in-picture)" aria-label={`Put ${m.name} on top`} onClick={(e) => { e.stopPropagation(); onOverlay(mid, m) }}><Layers size={12} /></button>}
+              </div>
+              <button className="nle-lib-star" aria-pressed={fav.includes(mid)} title={fav.includes(mid) ? 'Remove from favourites' : 'Add to favourites'} onClick={() => star(mid)}><Star size={11} fill={fav.includes(mid) ? 'currentColor' : 'none'} /></button>
+              <div className="nle-lib-name flex items-center gap-1"><span className="truncate flex-1">{m.name}</span>
+                {m.kind !== 'audio' && m.w > 0 && <span className="text-[9px] text-[var(--nle-t3)] shrink-0">{Math.min(m.w, m.h) >= 2160 ? '4K' : `${Math.min(m.w, m.h) >= 1080 ? 1080 : Math.min(m.w, m.h) >= 720 ? 720 : Math.min(m.w, m.h)}p`}</span>}</div>
             </div>
-            <div className="text-[12px] mt-1 truncate">{m.name}</div>
-            <div className="text-[11px] text-[var(--nle-t3)] flex items-center gap-1.5">
-              {m.kind !== 'image' && <span className="tc">{fmt(m.duration).replace(/\.\d$/, '')}</span>}
-              {m.kind !== 'audio' && m.w > 0 && <span className="px-1 rounded bg-[var(--nle-card)] border border-[var(--nle-line)] text-[10px]">{Math.min(m.w, m.h) >= 2160 ? '4K' : `${Math.min(m.w, m.h) >= 1080 ? 1080 : Math.min(m.w, m.h) >= 720 ? 720 : Math.min(m.w, m.h)}p`}</span>}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
+          ))}
+        </div>
+      </div>}
+    </CatPanel>
   )
 }
 
