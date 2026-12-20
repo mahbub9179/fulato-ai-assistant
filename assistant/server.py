@@ -1069,6 +1069,18 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def studio_media_file(mid: str, request: Request):
         return _sp(lambda: FileResponse(studio.media_path(own_media(request, mid))))
 
+    @app.get("/api/video/studio/media/{mid}/proxy")
+    def studio_media_proxy(mid: str, request: Request):
+        """The small editing copy of a big video (the original while there is none)."""
+        own_media(request, mid)
+        f = studio.proxy_file(mid)
+        return _sp(lambda: FileResponse(f if f.is_file() else studio.media_path(mid)))
+
+    @app.post("/api/video/studio/media/{mid}/proxy")
+    def studio_media_make_proxy(mid: str, request: Request):
+        """Make the small editing copy of a video now."""
+        return _sp(lambda: {"proxy": studio.make_proxy(own_media(request, mid))})
+
     @app.get("/api/video/studio/media/{mid}/keyed")
     async def studio_keyed(mid: str, request: Request, color: str = "#00ff00", strength: float = 0.15):
         """The overlay with its background colour removed, for the live preview (the export makes the same file)."""

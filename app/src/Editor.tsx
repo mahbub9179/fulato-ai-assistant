@@ -60,7 +60,7 @@ type Aud = { id: string; media: string; start: number; in: number; out: number; 
 type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean }
 /** A .cube colour table the user imported, baked into a copy of the clip on this PC (studio_ai.voice) for the preview and the export. */
 type Lut = { id: string; amt: number }
-type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean }
+type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready' }
 type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string }
 type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null; marks?: Mark[] }
 /** A timeline marker: a moment with a name, colour and note (for editing; it is not drawn in the video). */
@@ -489,10 +489,13 @@ function VuMeter({ on }: { on: boolean }) {
 }
 const aspectOf = (p: Project) => ASPECTS.find(([, w, h]) => w === p.w && h === p.h)?.[0] || '9:16'
 const file = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/file`)
+/** proxies: the small editing copy of a big video is shown while editing (export always uses the original) */
+const PROXY = { on: localStorage.getItem('nle.proxy') !== '0', ready: new Set<string>() }
+const pic = (mid: string) => (PROXY.on && PROXY.ready.has(mid) ? mediaUrl(`/api/video/studio/media/${mid}/proxy`) : file(mid))
 const thumb = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/thumb`)
 const cleanUrl = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/clean`)
 const hasVoice = (v?: Voice) => !!(v && (v.fx || v.ch || v.loud))
-const soundUrl = (mid: string, denoise?: boolean, v?: Voice, lut0?: Lut) => { const lut = lut0?.id ? lut0 : undefined; return !hasVoice(v) && !lut ? (denoise ? cleanUrl(mid) : file(mid))
+const soundUrl = (mid: string, denoise?: boolean, v?: Voice, lut0?: Lut) => { const lut = lut0?.id ? lut0 : undefined; return !hasVoice(v) && !lut ? (denoise ? cleanUrl(mid) : pic(mid))
   : mediaUrl(`/api/video/studio/media/${mid}/voice?fx=${v?.fx || ''}&ch=${v?.ch || ''}&loud=${v?.loud ? 1 : 0}&clean=${denoise ? 1 : 0}${lut ? `&lut=${lut.id}&lamt=${lut.amt}` : ''}`) }
 const keyedUrl = (mid: string, color: string, s: number) => mediaUrl(`/api/video/studio/media/${mid}/keyed?color=${encodeURIComponent(color)}&strength=${s}`)
 
@@ -727,6 +730,21 @@ function animStyle(kind: string, local: number, dur: number, sc = 1): React.CSSP
 export default function Editor({ pid, onClose, startTab = 'media' }: { pid: string; onClose: () => void; startTab?: LTab }) {
   const [p, setP] = useState<Project | null>(null)
   const [media, setMedia] = useState<Record<string, Media>>({})
+  const [proxyOn, setProxyOn] = useState(PROXY.on)
+  PROXY.on = proxyOn
+  PROXY.ready = useMemo(() => new Set(Object.entries(media).filter(([, m]) => m.proxy === 'ready').map(([k]) => k)), [media])
+  const proxyMaking = Object.values(media).some((m) => m.proxy === 'making')
+  const hasBig = Object.values(media).some((m) => !!m.proxy)
+  const noProxy = proxyOn ? Object.entries(media).filter(([, m]) => m.proxy === 'none').map(([k]) => k).join(',') : ''
+  useEffect(() => {  // big videos added before proxies existed: make theirs now
+    if (!noProxy) return
+    noProxy.split(',').forEach((k) => post(`/api/video/studio/media/${k}/proxy`, {}).then((r) => setMedia((x) => ({ ...x, [k]: { ...x[k], proxy: r.proxy } }))).catch(() => {}))
+  }, [noProxy])
+  useEffect(() => {  // proxies being made: ask every few seconds until they are ready
+    if (!proxyMaking) return
+    const id = setInterval(() => { api(`/api/video/studio/projects/${pid}`).then((r) => setMedia((x) => ({ ...x, ...r.media }))).catch(() => {}) }, 4000)
+    return () => clearInterval(id)
+  }, [proxyMaking, pid])
   const [sel, setSel] = useState<Sel>(null)
   const [t, setT] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -1605,6 +1623,10 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
                 <button className="nle-icon" title="Redo" onClick={redo} disabled={!future.current.length}><Redo2 size={15} /></button></>}
               {!mob && <button className="nle-icon" aria-pressed={loop} title="Loop playback" onClick={() => setLoop(!loop)}><Repeat size={15} /></button>}
               {!mob && <button className="nle-icon" title="Snapshot: save this frame to the Media Pool" onClick={snapshot} disabled={!!busy}><Camera size={15} /></button>}
+              {hasBig && <button className={'hud-btn !h-7 !px-2 !text-[11px] ' + (proxyOn ? '!text-[var(--nle-acc-hi)]' : '')} aria-pressed={proxyOn}
+                title={proxyOn ? 'Proxy on: big videos play from a small copy while you edit. Export always uses the originals.' : 'Proxy off: big videos play at full size.'}
+                onClick={() => { localStorage.setItem('nle.proxy', proxyOn ? '0' : '1'); setProxyOn(!proxyOn) }}>
+                {proxyMaking ? <Loader2 size={12} className="animate-spin" /> : null}Proxy</button>}
               <button className="nle-icon" title="Full screen preview (Esc to leave)" onClick={() => stageBox.current?.requestFullscreen?.().catch(() => {})}><Maximize size={15} /></button>
             </div>
           </div>
@@ -3109,7 +3131,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
       if (!el) continue
       if (!isVid) { if (!el.paused) el.pause(); continue }
       const kk = tfOf(c).key
-      const url = kk && el === v.current ? keyedUrl(c!.media, kk, tfOf(c).keyStrength) : el === v.current ? soundUrl(c!.media, c!.denoise, c!.voice, c!.lut) : file(c!.media)
+      const url = kk && el === v.current ? keyedUrl(c!.media, kk, tfOf(c).keyStrength) : el === v.current ? soundUrl(c!.media, c!.denoise, c!.voice, c!.lut) : pic(c!.media)
       if (el.dataset.src !== url) { el.src = url; el.dataset.src = url }
       const want = Math.max(c!.in, c!.in + (t - start) * c!.speed)
       el.playbackRate = c!.speed
@@ -3132,7 +3154,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
        <div className="absolute inset-0" style={c ? tfCss(c, t - start, aspect) : undefined}>
         {blur && (isVid
           ? <video ref={b} playsInline muted preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />
-          : <img src={file(c!.media)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />)}
+          : <img src={pic(c!.media)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />)}
         <video ref={v} playsInline preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: c?.fit || 'cover', objectPosition: op, filter: gl ? undefined : filter, display: isVid ? 'block' : 'none', opacity: gl ? 0 : 1 }} />
         {c && m?.kind === 'image' && <img ref={im} src={tfOf(c).key ? keyedUrl(c.media, tfOf(c).key, tfOf(c).keyStrength) : soundUrl(c.media, false, undefined, c.lut)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: c.fit, objectPosition: op, filter: gl ? undefined : filter, opacity: gl ? 0 : 1 }} />}
         {gl && <canvas ref={cv} aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" style={{ filter: filter || undefined }} />}
@@ -3163,7 +3185,7 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted }: {
     const h = setTimeout(() => setKey(`${o.key}|${o.keyStrength}`), 700)
     return () => clearTimeout(h)
   }, [o.key, o.keyStrength])
-  const src = key ? mediaUrl(`/api/video/studio/media/${o.media}/keyed?color=${encodeURIComponent(key.split('|')[0])}&strength=${key.split('|')[1]}`) : file(o.media)
+  const src = key ? mediaUrl(`/api/video/studio/media/${o.media}/keyed?color=${encodeURIComponent(key.split('|')[0])}&strength=${key.split('|')[1]}`) : pic(o.media)
   useEffect(() => {
     const el = v.current
     if (!el || m?.kind !== 'video') return

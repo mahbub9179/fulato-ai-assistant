@@ -28,6 +28,7 @@ DERIVED = DATA / "derived"  # reversed / stabilised copies and still frames
 KEYED = DATA / "keyed"  # green-screen versions of overlay videos, made once
 PROJECTS = DATA / "projects"
 RENDERS = DATA / "render"
+PROXIES = DATA / "proxies"  # small copies of big videos (over 1920 px), for smooth editing; export always uses the original
 THUMBS = DATA / "thumbs"
 MEDIA = DATA / "media.json"
 OUT_DIR = Path.home() / "Videos" / "Edited"
@@ -250,6 +251,8 @@ def add_media(path: str | Path, uid: str = "") -> dict:
         mid = secrets.token_hex(5)
         m[mid] = {"path": str(p), "name": p.name, "kind": kind, **info, "added": time.time(), "owner": uid}
         _write(MEDIA, m)
+    if _big(m[mid]):
+        make_proxy(mid)  # big video: a small copy for editing starts at once, in the background
     return {"id": mid, **m[mid]}
 
 
@@ -276,8 +279,62 @@ def _image_size(p: Path) -> dict:
 def media_for(uid: str, admin: bool, pr: dict | None = None) -> dict:
     """The files a person may see: the ones they added, plus the ones the open project uses. Paths stay on the PC."""
     used = {c["media"] for c in (pr or {}).get("clips", []) + (pr or {}).get("audio", []) + (pr or {}).get("overlays", [])}
-    return {k: {x: v for x, v in it.items() if x != "path"} for k, it in media().items()
-            if admin or it.get("owner") == uid or k in used}
+    return {k: {**{x: v for x, v in it.items() if x != "path"}, **({"proxy": st} if (st := proxy_state(k, it)) else {})}
+            for k, it in media().items() if admin or it.get("owner") == uid or k in used}
+
+
+# ── proxies: a 720p copy of a big video, made in the background, used only while editing ──
+_proxy_busy: set = set()
+_proxy_gate = threading.Semaphore(1)  # one at a time, so editing stays smooth while they are made
+
+
+def _big(it: dict) -> bool:
+    return it.get("kind") == "video" and max(int(it.get("w") or 0), int(it.get("h") or 0)) > 1920
+
+
+def proxy_file(mid: str) -> Path:
+    return PROXIES / f"{mid}.mp4"
+
+
+def proxy_state(mid: str, it: dict) -> str:
+    """"ready", "making", "none" (big, no proxy yet) or "" (small: none needed)."""
+    if proxy_file(mid).is_file():
+        return "ready"
+    if mid in _proxy_busy:
+        return "making"
+    return "none" if _big(it) else ""
+
+
+def make_proxy(mid: str) -> str:
+    it = media().get(mid)
+    if not it or it.get("kind") != "video":
+        raise Problem("Only videos get a proxy.")
+    with _lock:
+        if mid in _proxy_busy or proxy_file(mid).is_file():
+            return proxy_state(mid, it)
+        _proxy_busy.add(mid)
+    threading.Thread(target=_proxy_run, args=(mid,), daemon=True).start()
+    return "making"
+
+
+def _proxy_run(mid: str) -> None:
+    try:
+        with _proxy_gate:
+            src = media_path(mid)
+            PROXIES.mkdir(parents=True, exist_ok=True)
+            tmp = PROXIES / f"{mid}.part.mp4"
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
+                                "-vf", "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'", "-c:v", "libx264", "-preset", "veryfast",
+                                "-crf", "24", "-g", "15", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+                                str(tmp)], capture_output=True, creationflags=NO_WINDOW, timeout=4 * 3600)
+            if r.returncode == 0 and tmp.is_file():
+                tmp.replace(proxy_file(mid))
+            else:
+                tmp.unlink(missing_ok=True)
+    except Exception:
+        pass
+    finally:
+        _proxy_busy.discard(mid)
 
 
 def _used(pr: dict) -> set:
