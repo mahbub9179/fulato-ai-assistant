@@ -857,6 +857,14 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def studio_list(request: Request, trash: int = 0):
         return {"projects": studio.projects(*_who(request), bool(trash))}
 
+    @app.get("/api/video/studio/storage")
+    def studio_storage(request: Request):
+        return _sp(lambda: studio.storage_all(*_who(request)))
+
+    @app.post("/api/video/studio/storage/clear")
+    def studio_clear(body: dict, request: Request):
+        return _sp(lambda: studio.clear_cache(*_who(request), str(body.get("project") or ""), bool(body.get("proxies"))))
+
     @app.post("/api/video/studio/projects/{pid}/meta")
     def studio_meta(pid: str, body: dict, request: Request):
         return _sp(lambda: {"project": studio.set_meta(pid, *_who(request), body)})

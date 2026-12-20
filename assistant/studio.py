@@ -413,6 +413,90 @@ def projects(uid: str, admin: bool, trash: bool = False) -> list[dict]:
     return sorted(out, key=lambda x: -(x["updated"] or 0))
 
 
+# ── storage: what each project takes on this PC, and clearing what can be made again ──
+CLEAN_DIR = DATA / "clean"  # cleaned / voiced / ducked sound copies (studio_ai.CLEAN)
+
+
+def _size(p: Path) -> int:
+    try:
+        if p.is_file():
+            return p.stat().st_size
+        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) if p.is_dir() else 0
+    except OSError:
+        return 0
+
+
+def _media_cache(mid: str, proxies: bool) -> list[Path]:
+    """Files made from one media item that are made again when needed."""
+    out = [*CLEAN_DIR.glob(f"{mid}.*"), THUMBS / f"{mid}.jpg"]
+    if proxies and mid not in _proxy_busy:
+        out.append(proxy_file(mid))
+    return [p for p in out if p.is_file()]
+
+
+def storage(pid: str, uid: str, admin: bool) -> dict:
+    """Bytes for one project: its edit and history, cache (made again when needed), copies the editor made,
+    the original files it uses (never removed here) and its latest export."""
+    pr = get(pid, uid, admin)
+    m = media()
+    mids = [x for x in _used(pr) if x in m]
+    made = sum(_size(Path(m[x]["path"])) for x in mids if Path(m[x]["path"]).is_relative_to(DERIVED))
+    orig = sum(_size(Path(m[x]["path"])) for x in mids if not Path(m[x]["path"]).is_relative_to(DERIVED))
+    cache = _size(RENDERS / pid) + sum(_size(f) for x in mids for f in _media_cache(x, True))
+    out = Path((pr.get("export") or {}).get("output") or "")
+    return {"edit": _size(_pp(pid)) + _size(HISTORY / pid), "cache": cache, "made": made, "originals": orig,
+            "export": _size(out) if str(out) not in ("", ".") else 0}
+
+
+def storage_all(uid: str, admin: bool) -> dict:
+    """Every project of this account (trash included), and the cache this account can clear."""
+    per = {p["id"]: storage(p["id"], uid, admin) for p in projects(uid, admin) + projects(uid, admin, True)}
+    files = {f for x in _own_media(uid, admin) for f in _media_cache(x, False)}  # a file two projects share counts once
+    return {"projects": per, "cache": sum(_size(RENDERS / p) for p in per) + sum(_size(f) for f in files),
+            "proxies": sum(_size(proxy_file(x)) for x in _own_media(uid, admin)), "packs": _size(DATA / "packs") if admin else 0}
+
+
+def _own_media(uid: str, admin: bool) -> set:
+    m = media()
+    own = {k for k, v in m.items() if admin or v.get("owner") == uid}
+    for p in projects(uid, admin) + projects(uid, admin, True):
+        own |= _used(_read(_pp(p["id"])) or {})
+    return {x for x in own if x in m}
+
+
+def clear_cache(uid: str, admin: bool, pid: str = "", proxies: bool = False) -> dict:
+    """Removes files the editor makes again when needed (render folders, sound copies, thumbnails; proxies if asked)
+    for one project or all of this account's. Original files, edits, history, exports and packs are never touched."""
+    with _lock:
+        if pid:
+            pr = get(pid, uid, admin)
+            pids, mids = [pid], {x for x in _used(pr) if x in media()}
+        else:
+            pids = [p["id"] for p in projects(uid, admin) + projects(uid, admin, True)]
+            mids = _own_media(uid, admin)
+        if any(p in _renders for p in pids):
+            raise Problem("Wait for the export to finish first.")
+        files = [f for x in mids for f in _media_cache(x, proxies)]
+        freed = sum(_size(RENDERS / p) for p in pids) + sum(_size(f) for f in files)
+        for p in pids:
+            shutil.rmtree(RENDERS / p, ignore_errors=True)
+        for f in files:
+            try:
+                f.unlink()
+            except OSError:
+                freed -= _size(f)  # in use right now: left for next time
+        if admin and not pid:  # keyed copies are named by their settings, not by owner: only a full clear by the admin
+            for f in KEYED.glob("*"):
+                if f.is_file():
+                    n = _size(f)
+                    try:
+                        f.unlink()
+                        freed += n
+                    except OSError:
+                        pass
+    return {"freed": freed}
+
+
 def set_meta(pid: str, uid: str, admin: bool, body: dict) -> dict:
     """Rename a project or move it to a folder ("" = no folder) without touching the edit."""
     with _lock:

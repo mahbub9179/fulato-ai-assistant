@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowLeft, AudioLines, Captions, Clapperboard, Columns2, Crop, Film, FolderOpen, Home, LayoutGrid, List, Activity, Monitor, Plus,
-  RectangleVertical, Scissors, Search, Smartphone, Sparkles, Square, Trash2, UploadCloud, Wand2, XCircle, Folder, MoreHorizontal, Pencil, FolderInput, RotateCcw, ArrowDownUp,
+  RectangleVertical, Scissors, Search, Smartphone, Sparkles, Square, Trash2, UploadCloud, Wand2, XCircle, Folder, MoreHorizontal, Pencil, FolderInput, RotateCcw, ArrowDownUp, HardDrive,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, getSession, mediaUrl, post, toast, useStore, videoUrl, type VideoJob } from './api'
@@ -30,7 +30,7 @@ const QUICK: [string, string, string, React.ReactNode, 'smart'][] = [
   ['Auto reframe', 'Change the shape', 'Keeps the subject in the picture in any shape', <Crop size={18} key="c" />, 'smart'],
   ['Cut to the beat', 'Music sync', 'Moves every cut onto the beat of your music', <Activity size={18} key="d" />, 'smart'],
 ]
-type View = 'home' | 'projects' | 'ai' | 'trash'
+type View = 'home' | 'projects' | 'ai' | 'trash' | 'storage'
 
 /** Upload one file to the editor's media library on the PC. */
 async function uploadMedia(f: File, onPct?: (n: number) => void): Promise<string> {
@@ -108,7 +108,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
   const s = q.trim().toLowerCase()
   const projs = projects.filter((p) => !s || p.name.toLowerCase().includes(s) || (p.folder || '').toLowerCase().includes(s))
   const edits = jobs.filter((j) => !s || (j.name || '').toLowerCase().includes(s) || (j.request || '').toLowerCase().includes(s))
-  const nav: [View, string, React.ReactNode][] = [['home', 'Home', <Home size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />]]
+  const nav: [View, string, React.ReactNode][] = [['home', 'Home', <Home size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />], ['storage', 'Storage', <HardDrive size={17} key="s" />]]
 
   return (
     <motion.div className="nle fixed inset-0 z-50 flex flex-col pt-safe pb-safe" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -176,7 +176,8 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
               </motion.div>
             ) : (
               <motion.div key={view} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="p-4 sm:p-8 max-w-[1500px] mx-auto">
-                {view === 'trash' ? <TrashView list={trashed.filter((p) => !s || p.name.toLowerCase().includes(s))} onRestore={restoreProject} onForever={deleteForever} />
+                {view === 'storage' ? <StorageView projects={[...projects, ...trashed]} />
+                  : view === 'trash' ? <TrashView list={trashed.filter((p) => !s || p.name.toLowerCase().includes(s))} onRestore={restoreProject} onForever={deleteForever} />
                   : view === 'projects' ? <ProjectsView projects={projs} folders={folders} onOpen={(id) => { setStartTab('media'); setEditing(id) }} onDelete={removeProject} acts={cardActs} onNew={() => newProject({ aspect: '9:16' })} />
                     : <Recent only="ai" projects={projs} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob} />}
               </motion.div>
@@ -325,6 +326,51 @@ function ProjectsView({ projects, folders, onOpen, onDelete, acts, onNew }: {
       {!list.length ? <div className="rounded-xl border border-dashed border-[var(--nle-line)] p-10 text-center text-[13px] text-[var(--nle-t3)]">No projects here.</div>
         : <div className={grid ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-5' : 'grid gap-2'}>{list.map((p) => (
           <ProjectCard key={p.id} pr={p} list={!grid} acts={acts} onOpen={() => onOpen(p.id)} onDelete={() => onDelete(p)} />))}</div>}
+    </section>
+  )
+}
+
+/** Storage: what each project takes on this PC, and clearing files the editor makes again when needed. */
+type Use = { edit: number; cache: number; made: number; originals: number; export: number }
+const bytes = (n: number) => (n < 1e3 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(0)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(2)} GB`)
+function StorageView({ projects }: { projects: Proj[] }) {
+  const [d, setD] = useState<{ projects: Record<string, Use>; cache: number; proxies: number } | null>(null)
+  const [prox, setProx] = useState(false)
+  const [busy, setBusy] = useState('')
+  const load = () => api('/api/video/studio/storage').then(setD).catch(err)
+  useEffect(() => { load() }, [])
+  const clear = async (pid = '') => {
+    setBusy(pid || 'all')
+    try { const r = await post('/api/video/studio/storage/clear', { project: pid, proxies: !pid && prox }); toast(`${bytes(r.freed)} freed`); await load() } catch (e) { err(e) } finally { setBusy('') }
+  }
+  const rows = projects.map((p) => ({ p, u: d?.projects[p.id] })).filter((r) => r.u).sort((a, b) => tot(b.u!) - tot(a.u!))
+  function tot(u: Use) { return u.edit + u.cache + u.made }
+  const sum = (k: keyof Use) => rows.reduce((n, r) => n + (r.u?.[k] || 0), 0)
+  const tile = (label: string, n: number, note: string) => <div className="rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)] p-4">
+    <div className="text-[12px] text-[var(--nle-t3)]">{label}</div><div className="text-[22px] font-semibold mt-0.5">{bytes(n)}</div><div className="text-[11.5px] text-[var(--nle-t3)] mt-1">{note}</div></div>
+  return (
+    <section>
+      <h2 className="text-[20px] font-semibold">Storage</h2>
+      <div className="text-[13px] text-[var(--nle-t3)] mb-4">What your projects take on this PC. Clearing the cache never touches your own files, your edits or your exports.</div>
+      {!d ? <div className="text-[13px] text-[var(--nle-t3)]">Counting…</div> : <>
+        <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+          {tile('Cache', d.cache, 'Previews, sound copies, thumbnails: made again when needed')}
+          {tile('Made by the editor', sum('made'), 'Reversed, frozen and nested clips your projects use')}
+          {tile('Edits and history', sum('edit'), 'The projects themselves and their earlier versions')}
+          {tile('Editing proxies', d.proxies, 'Small copies of big videos for smooth playback')}
+        </div>
+        <div className="flex flex-wrap items-center gap-3 mb-5">
+          <button className="btn btn-primary !h-9 text-[13px]" disabled={!!busy || (!d.cache && !(prox && d.proxies))} onClick={() => clear()}><Trash2 size={14} />{busy === 'all' ? 'Clearing…' : 'Clear all cache'}</button>
+          <label className="flex items-center gap-2 text-[13px] text-[var(--nle-t2)]"><input type="checkbox" checked={prox} onChange={(e) => setProx(e.target.checked)} />Also remove editing proxies (made again when a big video is opened)</label>
+        </div>
+        <div className="grid gap-1.5">{rows.map(({ p, u }) => (
+          <div key={p.id} className="flex items-center gap-3 px-3 py-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)]">
+            <div className="min-w-0 flex-1"><div className="text-[14px] truncate" title={p.name}>{p.name}{p.trashed ? <span className="ml-2 text-[11px] text-amber-300/80">in the trash</span> : null}</div>
+              <div className="text-[11.5px] text-[var(--nle-t3)]">cache {bytes(u!.cache)} · made {bytes(u!.made)} · edit {bytes(u!.edit)} · uses {bytes(u!.originals)} of your files{u!.export ? ` · export ${bytes(u!.export)}` : ''}</div></div>
+            <div className="text-[14px] font-medium tabular-nums w-20 text-right">{bytes(tot(u!))}</div>
+            <button className="btn !h-8 text-[12.5px]" disabled={!u!.cache || !!busy} onClick={() => clear(p.id)}>{busy === p.id ? 'Clearing…' : 'Clear cache'}</button>
+          </div>))}</div>
+      </>}
     </section>
   )
 }
