@@ -1937,7 +1937,65 @@ def nest(pid: str, src: str, uid: str, admin: bool) -> dict:
             "seq": {"id": pr["id"], "name": pr["name"][:40], "at": round(float(pr.get("updated") or time.time()), 3)}}
 
 
-def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None) -> dict:
+EXPORT_FMTS = {"mp4": ".mp4", "hevc": ".mp4", "webm": ".webm", "gif": ".gif", "audio": ".m4a"}
+EXPORT_RES = ("project", "720", "1440", "2160")
+EXPORT_FPS = (24, 25, 30, 50, 60)
+EXPORT_RATES = ("", "4M", "8M", "16M", "40M")
+
+
+def export_opts(v) -> dict:
+    """The export settings: format, size (short side), frames a second and video bitrate."""
+    v = v if isinstance(v, dict) else {}
+    fps = int(_num(v.get("fps"), 1, 240, 30))
+    return {"fmt": v.get("fmt") if v.get("fmt") in EXPORT_FMTS else "mp4", "res": v.get("res") if v.get("res") in EXPORT_RES else "project",
+            "fps": fps if fps in EXPORT_FPS else 30, "rate": v.get("rate") if v.get("rate") in EXPORT_RATES else ""}
+
+
+def _res_preset(w: int, h: int, res: str) -> str:
+    """The renderer's own size preset for 1440p / 4K, when the project has a shape it knows (16:9, 9:16, 1:1)."""
+    kind = "landscape" if w * 9 == h * 16 else "portrait" if w * 16 == h * 9 else "square" if w == h else ""
+    if not kind or res not in ("1440", "2160"):
+        return ""
+    return f"{kind}-{'1440p' if res == '1440' else '4k'}"
+
+
+def _needs_post(o: dict, w: int, h: int) -> bool:
+    return (o["fmt"] in ("hevc", "gif", "audio") or o["res"] == "720" or (o["res"] in ("1440", "2160") and not _res_preset(w, h, o["res"]))
+            or bool(o["rate"] and o["fmt"] == "mp4"))  # a set bitrate is encoded here (the renderer's GPU encoder keeps its own)
+
+
+def _post_export(src: Path, final: Path, o: dict, w: int, h: int) -> None:
+    """Turns the rendered MP4 into the chosen format: HEVC, a smaller or larger size, a GIF, or the sound only."""
+    def run(args: list) -> bool:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), *args, str(final)], capture_output=True, text=True,
+                           errors="ignore", creationflags=NO_WINDOW, timeout=7200)
+        return not r.returncode and final.exists() and final.stat().st_size > 0
+    if o["fmt"] == "audio":
+        if not run(["-vn", "-map", "0:a:0", "-c:a", "copy", "-movflags", "+faststart"]):
+            raise Problem("This video has no sound to export.")
+        return
+    side = {"720": 720, "1440": 1440, "2160": 2160}.get(o["res"], 0)
+    if o["fmt"] == "gif":
+        g = min(o["fps"], 15)
+        big = "640:-2" if w >= h else "-2:640"
+        vf = f"fps={g},scale={big}:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"
+        if not run(["-an", "-filter_complex", vf, "-loop", "0"]):
+            raise Problem("Could not make the GIF.")
+        return
+    vf = ["-vf", f"scale={side}:-2:flags=lanczos" if w <= h else f"scale=-2:{side}:flags=lanczos"] if side and not _res_preset(w, h, o["res"]) or o["res"] == "720" else []
+    hevc = o["fmt"] == "hevc"
+    rate = ["-b:v", o["rate"], "-maxrate", o["rate"], "-bufsize", o["rate"]] if o["rate"] else []
+    gpu = ["-c:v", "hevc_nvenc" if hevc else "h264_nvenc", "-preset", "p5", *(rate or ["-rc", "vbr", "-cq", "23" if hevc else "21", "-b:v", "0"]),
+           *(["-tag:v", "hvc1"] if hevc else []), "-pix_fmt", "yuv420p"]
+    cpu = ["-c:v", "libx265" if hevc else "libx264", "-preset", "medium", *(rate or ["-crf", "22" if hevc else "18"]),
+           *(["-tag:v", "hvc1"] if hevc else []), "-pix_fmt", "yuv420p"]
+    for enc in (gpu, cpu):
+        if run([*vf, *enc, "-c:a", "copy", "-movflags", "+faststart"]):
+            return
+    raise Problem("Could not convert the video.")
+
+
+def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None, opts=None) -> dict:
     if not HF_BIN.exists():
         raise Problem("The HyperFrames renderer is not installed (tools\\hyperframes).")
     with _lock:
@@ -1951,10 +2009,14 @@ def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None) -
         composition(pr, folder)
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         base = re.sub(r'[<>:"/\\|?*]+', "", pr["name"]).strip() or "video"
-        n, out = 1, OUT_DIR / f"{base}-studio.mp4"
+        o = export_opts(opts)
+        ext = EXPORT_FMTS[o["fmt"]]
+        n, out = 1, OUT_DIR / f"{base}-studio{ext}"
         while out.exists():
             n += 1
-            out = OUT_DIR / f"{base}-studio-v{n}.mp4"
+            out = OUT_DIR / f"{base}-studio-v{n}{ext}"
+        post = _needs_post(o, pr["w"], pr["h"])
+        target = out.with_name(out.stem + ".render.mp4") if post else out  # rendered first, then converted
         q = quality if quality in ("draft", "looks", "delivery") else "looks"
         rng = []
         if isinstance(part, (list, tuple)) and len(part) == 2:  # only a part of the film: a range, or the selected clip
@@ -1963,19 +2025,22 @@ def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None) -
                 raise Problem("The part to export is too short.")
             rng = [round(a, 3), round(b, 3)]
         log = (folder / "render.log").open("w", encoding="utf-8", errors="ignore")
-        proc = subprocess.Popen([str(HF_BIN), "render", "--quality", q, "--gpu", "-o", str(out),
+        preset = _res_preset(pr["w"], pr["h"], o["res"])
+        hf_opts = ["--fps", str(o["fps"]), *(["--resolution", preset] if preset else []),
+                   *(["--format", "webm"] if o["fmt"] == "webm" else [])]
+        proc = subprocess.Popen([str(HF_BIN), "render", "--quality", "draft" if o["fmt"] == "audio" else q, "--gpu", "-o", str(target), *hf_opts,
                                  *(["--start", str(rng[0]), "--end", str(rng[1])] if rng else [])], cwd=folder,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                 errors="ignore", env=_hf_env(), creationflags=NO_WINDOW)
         _renders[pid] = proc
-        pr["export"] = {"status": "running", "pct": 0, "step": "Starting", "output": str(out), "started": time.time(), **({"range": rng} if rng else {})}
+        pr["export"] = {"status": "running", "pct": 0, "step": "Starting", "output": str(out), "started": time.time(), "opts": o, **({"range": rng} if rng else {})}
         _write(_pp(pid), pr)
-    threading.Thread(target=_watch, args=(pid, proc, log, out), daemon=True).start()
+    threading.Thread(target=_watch, args=(pid, proc, log, target, out if post else None, o, pr["w"], pr["h"]), daemon=True).start()
     _emit(pr, project=pid, export=pr["export"])
     return pr["export"]
 
 
-def _watch(pid: str, proc: subprocess.Popen, log, out: Path) -> None:
+def _watch(pid: str, proc: subprocess.Popen, log, out: Path, final: Path | None = None, o: dict | None = None, w: int = 0, h: int = 0) -> None:
     last, step = 0.0, "Starting"
     names = {"compile": "Preparing", "extract_video": "Reading clips", "process_audio": "Mixing sound",
              "start_browsers": "Starting", "capture": "Drawing frames", "encode": "Encoding", "assemble": "Finishing"}
@@ -1999,12 +2064,22 @@ def _watch(pid: str, proc: subprocess.Popen, log, out: Path) -> None:
     time.sleep(0.2)
     if code == 0 and out.exists() and out.stat().st_size > 0:
         lufs = ((_read(_pp(pid)) or {}).get("master") or {}).get("lufs")
-        if lufs in LUFS_TARGETS:
+        if lufs in LUFS_TARGETS and (o or {}).get("fmt") != "gif":
             try:
                 _update(pid, pct=99, step="Levelling sound")
                 level_loudness(out, lufs)
             except Exception:
                 pass  # the video is still good, only not levelled
+        if final is not None:  # HEVC, another size, GIF or sound only: convert the render
+            try:
+                _update(pid, pct=99, step="Converting")
+                _post_export(out, final, o or export_opts({}), w, h)
+            except Exception as e:
+                out.unlink(missing_ok=True)
+                _update(pid, status="error", step="Stopped", error=str(e)[:300] or "The export failed.")
+                return
+            out.unlink(missing_ok=True)
+            out = final
         cover = ""
         try:
             cur = _read(_pp(pid)) or {}

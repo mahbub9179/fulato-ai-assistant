@@ -1499,11 +1499,11 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       : sel.kind === 'overlay' ? p.overlays.find((y) => y.id === sel.id) : sel.kind === 'adjust' ? (p.adjust || []).find((y) => y.id === sel.id) : null
     return x ? [x.start, x.start + (x.dur ?? x.out - x.in)] : null
   }
-  const doExport = async (quality: string, range?: [number, number]) => {
+  const doExport = async (quality: string, range?: [number, number], opts?: ExpOpts) => {
     clearTimeout(saveTimer.current)
     try {
       await post(`/api/video/studio/projects/${pid}`, whole(p)); setSaved('saved')
-      const r = await post(`/api/video/studio/projects/${pid}/export`, { quality, ...(range ? { range: [+range[0].toFixed(3), +Math.min(range[1], dur).toFixed(3)] } : {}) }); setP({ ...p, export: r.export }); setExCard(true)
+      const r = await post(`/api/video/studio/projects/${pid}/export`, { quality, opts, ...(range ? { range: [+range[0].toFixed(3), +Math.min(range[1], dur).toFixed(3)] } : {}) }); setP({ ...p, export: r.export }); setExCard(true)
     } catch (e) { err(e) }
   }
   const hfPreview = async () => {
@@ -1778,7 +1778,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
             <button className="hud-btn" disabled={!!busy} onClick={() => closeCompound(false)} title="Leave without the changes">Discard</button>
             <button className="btn btn-primary !h-9 !px-4 text-sm" disabled={!!busy} onClick={() => closeCompound(true)}><Check size={15} />Done</button></div>
           : <ExportMenu onPick={doExport} t={t} dur={dur} span={selSpan()} cover={p.cover} setCover={(v) => commit({ ...p, cover: v })}
-            lufs={p.master?.lufs} setLufs={(v) => commit({ ...p, master: v ? { lufs: v } : {} })} />}
+            lufs={p.master?.lufs} setLufs={(v) => commit({ ...p, master: v ? { lufs: v } : {} })} short={Math.min(p.w, p.h)} />}
         </div>
       </header>
       <AnimatePresence>{(exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
@@ -1792,7 +1792,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
                   <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 260, damping: 14 }}
                     className="w-10 h-10 rounded-full grid place-items-center bg-emerald-400/15 text-emerald-300 shrink-0"><CircleCheck size={22} /></motion.div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-white font-medium">Your video is ready</div>
+                    <div className="text-white font-medium">{/\.m4a$/i.test(ex.output || '') ? 'Your sound is ready' : /\.gif$/i.test(ex.output || '') ? 'Your GIF is ready' : 'Your video is ready'}</div>
                     <div className="text-[11px] text-slate-400 truncate" title={ex.output}>{(ex.output || '').split(/[\\/]/).pop()}{ex.cover ? " + cover picture" : ""}</div>
                   </div>
                   <button className="p-1 text-slate-500 hover:text-white" onClick={() => setExCard(false)}><X size={15} /></button>
@@ -1946,12 +1946,36 @@ function splitAll(p: Project, now: number, media: Record<string, Media>): Projec
   return changed ? { ...p, clips, texts, overlays, audio } : p
 }
 
-function ExportMenu({ onPick, t, dur, span, cover, setCover, lufs, setLufs }: {
-  onPick: (q: string, range?: [number, number]) => void; t: number; dur: number; span: [number, number] | null; cover?: number | null; setCover: (v: number | null) => void
+/** Export settings (studio.export_opts): format, size by the short side, frames a second, video bitrate. */
+type ExpOpts = { fmt: 'mp4' | 'hevc' | 'webm' | 'gif' | 'audio'; res: 'project' | '720' | '1440' | '2160'; fps: number; rate: string }
+const EXP0: ExpOpts = { fmt: 'mp4', res: 'project', fps: 30, rate: '' }
+function ExportSettings({ o, set, short }: { o: ExpOpts; set: (o: ExpOpts) => void; short: number }) {
+  const seg = <T extends string | number>(items: [T, string][], v: T, put: (v: T) => void, cols = items.length) => (
+    <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))` }}>{items.map(([k, l]) => (
+      <button key={String(k)} className="nle-seg !h-7 !text-[11px] !px-0" aria-pressed={v === k} onClick={() => put(k)}>{l}</button>))}</div>)
+  const vid = o.fmt !== 'audio' && o.fmt !== 'gif'
+  return <div className="space-y-1.5">
+    <div className="text-[11px] text-slate-400">Format</div>
+    {seg<ExpOpts['fmt']>([['mp4', 'MP4'], ['hevc', 'HEVC'], ['webm', 'WebM'], ['gif', 'GIF'], ['audio', 'Sound']], o.fmt, (fmt) => set({ ...o, fmt }))}
+    {vid && <><div className="text-[11px] text-slate-400">Size</div>
+      {seg<ExpOpts['res']>([['720', '720p'], ['project', `${short}p`], ['1440', '1440p'], ['2160', '4K']], o.res, (res) => set({ ...o, res }))}
+      <div className="text-[11px] text-slate-400">Frames a second</div>
+      {seg<number>([[24, '24'], [25, '25'], [30, '30'], [50, '50'], [60, '60']], o.fps, (fps) => set({ ...o, fps }))}
+      {o.fmt !== 'webm' && <><div className="text-[11px] text-slate-400">Video bitrate</div>
+        {seg<string>([['', 'Auto'], ['4M', '4 Mb'], ['8M', '8 Mb'], ['16M', '16 Mb'], ['40M', '40 Mb']], o.rate, (rate) => set({ ...o, rate }))}</>}</>}
+    <div className="text-[11px] text-slate-500 leading-snug">{o.fmt === 'hevc' ? 'HEVC (H.265): about half the size at the same quality; plays on phones and new PCs.'
+      : o.fmt === 'webm' ? 'WebM (VP9) for the web.' : o.fmt === 'gif' ? 'A looping GIF, 640 px wide, 15 frames a second, no sound.'
+        : o.fmt === 'audio' ? 'Only the mixed sound, as an .m4a file.' : 'MP4 (H.264): plays everywhere.'}</div>
+  </div>
+}
+function ExportMenu({ onPick, t, dur, span, cover, setCover, lufs, setLufs, short }: {
+  onPick: (q: string, range?: [number, number], opts?: ExpOpts) => void; short: number; t: number; dur: number; span: [number, number] | null; cover?: number | null; setCover: (v: number | null) => void
   lufs?: number; setLufs: (v: number | undefined) => void
 }) {
   const [open, setOpen] = useState(false)
   const [part, setPart] = useState<'all' | 'sel' | 'range'>('all')
+  const [opts, setOpts0] = useState<ExpOpts>(() => { try { return { ...EXP0, ...JSON.parse(localStorage.getItem('nle.exportOpts') || '{}') } } catch { return EXP0 } })
+  const setOpts = (o: ExpOpts) => { setOpts0(o); localStorage.setItem('nle.exportOpts', JSON.stringify(o)) }
   const [rg, setRg] = useState<[number, number]>([0, dur])
   const r: [number, number] = [Math.min(rg[0], dur), Math.min(rg[1] || dur, dur)]
   const range = part === 'sel' && span ? span : part === 'range' ? r : undefined
@@ -1960,13 +1984,17 @@ function ExportMenu({ onPick, t, dur, span, cover, setCover, lufs, setLufs }: {
     <div className="relative">
       <button className="btn btn-primary !h-9 !px-4 text-sm" onClick={() => setOpen((v) => !v)}><Download size={15} />Export</button>
       {open && (
-        <div className="absolute right-0 top-11 z-20 w-64 rounded-xl bg-[color:#1c1f2a] ring-1 ring-[#262a38] p-1.5 shadow-2xl" onMouseLeave={() => setOpen(false)}>
+        <div className="absolute right-0 top-11 z-20 w-72 max-h-[calc(100vh-90px)] overflow-y-auto scroll-thin rounded-xl bg-[color:#1c1f2a] ring-1 ring-[#262a38] p-1.5 shadow-2xl" onMouseLeave={() => setOpen(false)}>
           {[['draft', 'Fast draft', 'Quick check'], ['looks', 'High quality', 'For sharing (recommended)'], ['delivery', 'Best quality', 'Largest file, slowest']].map(([q, l, d]) => (
-            <button key={q} disabled={bad} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 disabled:opacity-40" onClick={() => { setOpen(false); onPick(q, range) }}>
+            <button key={q} disabled={bad} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 disabled:opacity-40" onClick={() => { setOpen(false); onPick(q, range, opts) }}>
               <div className="text-sm text-[var(--nle-t1)]">{l}</div><div className="text-[11px] text-slate-500">{d}</div>
             </button>
           ))}
           <div className="mt-1 pt-2 px-3 pb-2 border-t border-white/10">
+            <div className="text-[12px] text-[var(--nle-t1)] mb-1.5">Settings</div>
+            <ExportSettings o={opts} set={setOpts} short={short} />
+          </div>
+          <div className="pt-2 px-3 pb-2 border-t border-white/10">
             <div className="text-[12px] text-[var(--nle-t1)] mb-1.5">What to export</div>
             <div className="grid grid-cols-3 gap-1">{([['all', 'All'], ['sel', 'Selection'], ['range', 'A range']] as const).map(([k, l]) => (
               <button key={k} className="nle-seg !h-7 !text-[11px]" aria-pressed={part === k} onClick={() => setPart(k)}>{l}</button>))}</div>
