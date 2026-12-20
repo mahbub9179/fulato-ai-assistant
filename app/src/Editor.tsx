@@ -5,7 +5,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace,
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace, History as HistoryIcon,
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, mediaUrl, post, toast, useStore } from './api'
@@ -1769,6 +1769,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         <div className="hidden md:flex items-center rounded-lg border border-[var(--nle-line)] bg-[var(--nle-panel)] p-0.5">
           <button className="nle-icon" title="Undo (Ctrl+Z)" onClick={undo} disabled={!past.current.length}><Undo2 size={15} /></button>
           <button className="nle-icon" title="Redo (Ctrl+Y)" onClick={redo} disabled={!future.current.length}><Redo2 size={15} /></button>
+          <HistoryMenu pid={pid} onRestore={(q) => { commit(q, p); toast('Went back to that version. Ctrl+Z brings your edit back.') }} />
         </div>
         {!mob && <button className="hud-btn hidden lg:inline-flex" title="Open the exact HyperFrames preview" onClick={hfPreview}><ExternalLink size={14} />Preview</button>}
         {exporting
@@ -1968,6 +1969,45 @@ function ExportSettings({ o, set, short }: { o: ExpOpts; set: (o: ExpOpts) => vo
     <div className="text-[11px] text-slate-500 leading-snug">{o.fmt === 'hevc' ? 'HEVC (H.265): about half the size at the same quality; plays on phones and new PCs.'
       : o.fmt === 'webm' ? 'WebM (VP9) for the web.' : o.fmt === 'gif' ? 'A looping GIF, 640 px wide, 15 frames a second, no sound.'
         : o.fmt === 'audio' ? 'Only the mixed sound, as an .m4a file.' : 'MP4 (H.264): plays everywhere.'}</div>
+  </div>
+}
+// ── version history: earlier versions kept from the autosaves (studio.history) ──
+type Version = { id: string; at: number; label: string; name: string; clips: number; texts: number; audio: number; dur: number }
+function ago(at: number) {
+  const s = Math.max(0, Date.now() / 1000 - at)
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`
+  const d = new Date(at * 1000), today = new Date().toDateString() === d.toDateString()
+  return today ? `Today ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : d.toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+function HistoryMenu({ pid, onRestore }: { pid: string; onRestore: (p: Project) => void }) {
+  const [open, setOpen] = useState(false)
+  const [list, setList] = useState<Version[] | null>(null)
+  const [sure, setSure] = useState('')
+  const load = () => api<{ versions: Version[] }>(`/api/video/studio/projects/${pid}/history`).then((r) => setList(r.versions)).catch((e) => { setList([]); toast(String(e?.message || e)) })
+  const back = async (v: Version) => {
+    try {
+      const r = await post(`/api/video/studio/projects/${pid}/history/${v.id}/restore`, {})
+      setOpen(false); setSure(''); onRestore(r.project)
+    } catch (e) { toast(String((e as Error)?.message || e)) }
+  }
+  return <div className="relative">
+    <button className="nle-icon" title="Version history" aria-expanded={open} onClick={() => { setOpen((o) => !o); setSure(''); if (!open) { setList(null); load() } }}><HistoryIcon size={15} /></button>
+    {open && <div className="absolute right-0 top-9 z-30 w-80 max-h-[70vh] overflow-y-auto scroll-thin rounded-xl bg-[color:#1c1f2a] ring-1 ring-[#262a38] p-1.5 shadow-2xl" onMouseLeave={() => { setOpen(false); setSure('') }}>
+      <div className="px-2.5 pt-1.5 pb-2 text-[12px] text-[var(--nle-t1)]">Version history<div className="text-[10.5px] text-slate-500">A version is kept every 2 minutes while you edit (the last 40).</div></div>
+      {list === null ? <div className="px-3 py-4 text-[12px] text-slate-400 flex items-center gap-2"><Loader2 size={13} className="animate-spin" />Loading</div>
+        : !list.length ? <div className="px-3 py-4 text-[12px] text-slate-400">No earlier versions yet. Keep editing; they appear here.</div>
+          : list.map((v) => (
+            <div key={v.id} className="flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-white/5">
+              <div className="min-w-0 flex-1">
+                <div className="text-[12.5px] text-white">{ago(v.at)}{v.label && <span className="ml-1.5 text-[10.5px] text-amber-300/90">{v.label}</span>}</div>
+                <div className="text-[11px] text-slate-400 truncate">{v.clips} clip{v.clips === 1 ? '' : 's'} · {v.texts} text{v.texts === 1 ? '' : 's'}{v.audio ? ` · ${v.audio} sound` : ''} · {fmt(v.dur)}</div>
+              </div>
+              {sure === v.id
+                ? <button className="btn btn-primary !h-7 !px-2.5 !text-[11.5px]" onClick={() => back(v)}>Go back</button>
+                : <button className="hud-btn !h-7 !px-2.5 !text-[11.5px]" title="Open this version (your current edit is kept in the list and Ctrl+Z)" onClick={() => setSure(v.id)}>Restore</button>}
+            </div>))}
+    </div>}
   </div>
 }
 const SHAPES: [string, string][] = [['9:16', 'Tall 9:16'], ['1:1', 'Square 1:1'], ['16:9', 'Wide 16:9'], ['4:5', 'Post 4:5']]

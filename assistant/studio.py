@@ -28,6 +28,9 @@ DERIVED = DATA / "derived"  # reversed / stabilised copies and still frames
 KEYED = DATA / "keyed"  # green-screen versions of overlay videos, made once
 PROJECTS = DATA / "projects"
 RENDERS = DATA / "render"
+HISTORY = DATA / "history"  # earlier versions of each project, taken from the autosaves
+HISTORY_GAP = 120  # seconds between two kept versions while editing
+HISTORY_KEEP = 40
 PROXIES = DATA / "proxies"  # small copies of big videos (over 1920 px), for smooth editing; export always uses the original
 THUMBS = DATA / "thumbs"
 MEDIA = DATA / "media.json"
@@ -679,10 +682,55 @@ def _clean_clips(raw: list, m: dict) -> list:
     return clips
 
 
+def _snapshot(pr: dict, label: str = "", force: bool = False) -> None:
+    """Keeps the project as it was: at most one version every HISTORY_GAP seconds, the newest HISTORY_KEEP."""
+    folder = HISTORY / pr["id"]
+    folder.mkdir(parents=True, exist_ok=True)
+    have = sorted(folder.glob("*.json"))
+    now = int(time.time() * 1000)
+    if have and not force and now - int(have[-1].stem) < HISTORY_GAP * 1000:
+        return
+    keep = {k: v for k, v in pr.items() if k != "export"}
+    _write(folder / f"{now}.json", {"at": now / 1000, "label": label, "project": keep})
+    for old in have[: max(0, len(have) + 1 - HISTORY_KEEP)]:
+        old.unlink(missing_ok=True)
+
+
+def history(pid: str, uid: str, admin: bool) -> list[dict]:
+    """Earlier versions of a project, newest first, with what was in each."""
+    get(pid, uid, admin)
+    out = []
+    for f in sorted((HISTORY / pid).glob("*.json"), reverse=True):
+        h = _read(f) or {}
+        q = h.get("project") or {}
+        out.append({"id": f.stem, "at": h.get("at", 0), "label": h.get("label", ""), "name": q.get("name", ""),
+                    "clips": len(q.get("clips") or []), "texts": len(q.get("texts") or []), "audio": len(q.get("audio") or []),
+                    "dur": round(duration(q), 2) if q.get("clips") is not None else 0})
+    return out
+
+
+def history_get(pid: str, hid: str, uid: str, admin: bool) -> dict:
+    """One earlier version; the current one is kept first, so going back can be undone from the list."""
+    cur = get(pid, uid, admin)
+    if not re.fullmatch(r"\d{10,16}", str(hid)):
+        raise Problem("Version not found.")
+    h = _read(HISTORY / pid / f"{hid}.json")
+    if not h or not isinstance(h.get("project"), dict):
+        raise Problem("Version not found.")
+    with _lock:
+        _snapshot(cur, "Before going back", force=True)
+    q = h["project"]
+    return {**q, "id": cur["id"], "owner": cur["owner"], "export": cur.get("export", {})}
+
+
 def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
     """Store an edited project after checking every value."""
     with _lock:
         pr = get(pid, uid, admin)
+        try:
+            _snapshot(pr)
+        except Exception:
+            pass  # history is a help, never a reason to lose the save
         used = _used(pr)
         m = {k: v for k, v in media().items() if admin or v.get("owner") == uid or k in used}  # never another account's files
         pr["name"] = str(body.get("name") or pr["name"]).strip()[:40] or pr["name"]
@@ -798,6 +846,7 @@ def delete(pid: str, uid: str, admin: bool) -> None:
         raise Problem("Wait for the export to finish first.")
     _pp(pid).unlink(missing_ok=True)
     shutil.rmtree(RENDERS / pid, ignore_errors=True)
+    shutil.rmtree(HISTORY / pid, ignore_errors=True)
 
 
 # ── HyperFrames composition ──────────────────────────────────────────────────
