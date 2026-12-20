@@ -1,14 +1,14 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowLeft, AudioLines, Captions, Clapperboard, Columns2, Crop, Film, FolderOpen, Home, LayoutGrid, List, Activity, Monitor, Plus,
-  RectangleVertical, Scissors, Search, Smartphone, Sparkles, Square, Trash2, UploadCloud, Wand2, XCircle, Folder,
+  RectangleVertical, Scissors, Search, Smartphone, Sparkles, Square, Trash2, UploadCloud, Wand2, XCircle, Folder, MoreHorizontal, Pencil, FolderInput, RotateCcw, ArrowDownUp,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, getSession, mediaUrl, post, toast, useStore, videoUrl, type VideoJob } from './api'
 import Editor, { TemplateArt, type StudioTemplate } from './Editor'
 import { Scan, Wave, Working } from './Working'
 
-type Proj = { id: string; name: string; duration: number; updated: number; thumb?: string; clips?: number; w?: number; h?: number }
+type Proj = { id: string; name: string; duration: number; updated: number; created?: number; thumb?: string; clips?: number; w?: number; h?: number; folder?: string; trashed?: number }
 const err = (e: any) => toast(String(e?.message || e), false)
 const secs = (n?: number) => (n ? `${Math.floor(n / 60)}:${String(Math.round(n % 60)).padStart(2, '0')}` : '0:00')
 const STEP = (s: string) => (s.startsWith('[1/3]') ? 1 : s.startsWith('[2/3]') ? 2 : s.startsWith('[3/3]') ? 3 : 0)
@@ -30,7 +30,7 @@ const QUICK: [string, string, string, React.ReactNode, 'smart'][] = [
   ['Auto reframe', 'Change the shape', 'Keeps the subject in the picture in any shape', <Crop size={18} key="c" />, 'smart'],
   ['Cut to the beat', 'Music sync', 'Moves every cut onto the beat of your music', <Activity size={18} key="d" />, 'smart'],
 ]
-type View = 'home' | 'projects' | 'ai'
+type View = 'home' | 'projects' | 'ai' | 'trash'
 
 /** Upload one file to the editor's media library on the PC. */
 async function uploadMedia(f: File, onPct?: (n: number) => void): Promise<string> {
@@ -68,7 +68,7 @@ export default function Studio({ onClose }: { onClose: () => void }) {
     post('/api/video/studio/projects', body).then((r) => { setStartTab(tab); setEditing(r.project.id); loadProjects() }).catch(err)
 
   useEffect(() => {
-    api('/api/video/jobs').then((r) => setJobs(r.jobs)).catch(err); loadProjects()
+    api('/api/video/jobs').then((r) => setJobs(r.jobs)).catch(err); loadProjects(); loadTrash()
     api('/api/video/studio/templates').then((r) => setTpls(r.templates)).catch(() => {})
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[data-editor]')) setOpen((o) => { if (!o) onClose(); return '' }) }
     window.addEventListener('keydown', k)
@@ -83,7 +83,17 @@ export default function Studio({ onClose }: { onClose: () => void }) {
 The edited video goes to the Recycle Bin. Your original video is not touched.`)) return
     api(`/api/video/${j.id}`, { method: 'DELETE' }).then(() => { setJobs((js) => js.filter((x) => x.id !== j.id)); setOpen((o) => (o === j.id ? '' : o)); toast('Edit deleted') }).catch(err)
   }
-  const removeProject = (pr: Proj) => confirm(`Delete the project "${pr.name}"? Your video files are not deleted.`) && api(`/api/video/studio/projects/${pr.id}`, { method: 'DELETE' }).then(loadProjects).catch(err)
+  const [trashed, setTrashed] = useState<Proj[]>([])
+  const [meta, setMeta] = useState<{ pr: Proj; what: 'name' | 'folder' } | null>(null)
+  const loadTrash = () => api('/api/video/studio/projects?trash=1').then((r) => setTrashed(r.projects)).catch(() => {})
+  /** Delete = to the trash, kept 30 days; Delete forever only from the trash. */
+  const removeProject = (pr: Proj) => post(`/api/video/studio/projects/${pr.id}/trash`, {}).then(() => { loadProjects(); loadTrash(); toast(`"${pr.name}" is in the trash for 30 days`) }).catch(err)
+  const restoreProject = (pr: Proj) => post(`/api/video/studio/projects/${pr.id}/untrash`, {}).then(() => { loadProjects(); loadTrash(); toast(`"${pr.name}" is back`) }).catch(err)
+  const deleteForever = (pr: Proj) => confirm(`Delete "${pr.name}" for good? This cannot be undone. Your video files are not deleted.`)
+    && api(`/api/video/studio/projects/${pr.id}`, { method: 'DELETE' }).then(loadTrash).catch(err)
+  const saveMeta = (pr: Proj, body: { name?: string; folder?: string }) => post(`/api/video/studio/projects/${pr.id}/meta`, body).then(() => { setMeta(null); loadProjects() }).catch(err)
+  const folders = [...new Set(projects.map((p) => p.folder || '').filter(Boolean))].sort((a, b) => a.localeCompare(b))
+  const cardActs = { onRename: (pr: Proj) => setMeta({ pr, what: 'name' }), onMove: (pr: Proj) => setMeta({ pr, what: 'folder' }) }
   /** Manual edit from a file: upload it, make a project with it, open the editor. */
   const startWith = async (f: File | undefined, tab: 'media' | 'smart' = 'media') => {
     if (!f) return
@@ -96,9 +106,9 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
   }
   const job = jobs.find((j) => j.id === open)
   const s = q.trim().toLowerCase()
-  const projs = projects.filter((p) => !s || p.name.toLowerCase().includes(s))
+  const projs = projects.filter((p) => !s || p.name.toLowerCase().includes(s) || (p.folder || '').toLowerCase().includes(s))
   const edits = jobs.filter((j) => !s || (j.name || '').toLowerCase().includes(s) || (j.request || '').toLowerCase().includes(s))
-  const nav: [View, string, React.ReactNode][] = [['home', 'Home', <Home size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />]]
+  const nav: [View, string, React.ReactNode][] = [['home', 'Home', <Home size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />]]
 
   return (
     <motion.div className="nle fixed inset-0 z-50 flex flex-col pt-safe pb-safe" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -125,7 +135,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
           {nav.map(([k, l, ic]) => (
             <button key={k} onClick={() => { setOpen(''); setView(k) }} aria-current={!job && view === k ? 'page' : undefined}
               className={`h-11 px-3.5 rounded-xl flex items-center gap-3 text-[14px] transition ${!job && view === k ? 'bg-[var(--nle-acc)] text-white' : 'text-[var(--nle-t2)] hover:bg-[var(--nle-card)] hover:text-white'}`}>
-              {ic}{l}{k === 'ai' && jobs.length > 0 && <span className="ml-auto text-[11px] opacity-70">{jobs.length}</span>}{k === 'projects' && projects.length > 0 && <span className="ml-auto text-[11px] opacity-70">{projects.length}</span>}
+              {ic}{l}{k === 'ai' && jobs.length > 0 && <span className="ml-auto text-[11px] opacity-70">{jobs.length}</span>}{k === 'projects' && projects.length > 0 && <span className="ml-auto text-[11px] opacity-70">{projects.length}</span>}{k === 'trash' && trashed.length > 0 && <span className="ml-auto text-[11px] opacity-70">{trashed.length}</span>}
             </button>))}
         </aside>
 
@@ -162,17 +172,19 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
                     </button>))}</div>
                   <div className="text-[11px] text-[var(--nle-t3)] mt-2">Pick a video; it opens in the editor with Smart Tools ready.</div>
                 </section>
-                <Recent projects={projs} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob} />
+                <Recent projects={projs} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob} acts={cardActs} />
               </motion.div>
             ) : (
               <motion.div key={view} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="p-4 sm:p-8 max-w-[1500px] mx-auto">
-                <Recent only={view === 'ai' ? 'ai' : 'timeline'} projects={projs} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob}
-                  onNew={() => newProject({ aspect: '9:16' })} />
+                {view === 'trash' ? <TrashView list={trashed.filter((p) => !s || p.name.toLowerCase().includes(s))} onRestore={restoreProject} onForever={deleteForever} />
+                  : view === 'projects' ? <ProjectsView projects={projs} folders={folders} onOpen={(id) => { setStartTab('media'); setEditing(id) }} onDelete={removeProject} acts={cardActs} onNew={() => newProject({ aspect: '9:16' })} />
+                    : <Recent only="ai" projects={projs} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob} />}
               </motion.div>
             )}
           </AnimatePresence>
         </main>
       </div>
+      {meta && <MetaDialog pr={meta.pr} what={meta.what} folders={folders} onSave={(b) => saveMeta(meta.pr, b)} onClose={() => setMeta(null)} />}
       {editing && <div data-editor><Editor pid={editing} startTab={startTab} onClose={() => { setEditing(''); loadProjects() }} /></div>}
     </motion.div>
   )
@@ -227,15 +239,16 @@ function ManualStart({ up, onPick, onDrop }: { up: { name: string; pct: number }
   )
 }
 
-function Recent({ projects, jobs, onOpenProject, onDeleteProject, onOpenJob, onDeleteJob, only, onNew }: {
-  projects: Proj[]; jobs: VideoJob[]; onOpenProject: (id: string) => void; onDeleteProject: (p: Proj) => void
+type CardActs = { onRename: (p: Proj) => void; onMove: (p: Proj) => void }
+function Recent({ projects, jobs, onOpenProject, onDeleteProject, onOpenJob, onDeleteJob, only, onNew, acts }: {
+  projects: Proj[]; jobs: VideoJob[]; onOpenProject: (id: string) => void; onDeleteProject: (p: Proj) => void; acts?: CardActs
   onOpenJob: (id: string) => void; onDeleteJob: (j: VideoJob) => void; only?: 'timeline' | 'ai'; onNew?: () => void
 }) {
   const [f, setF] = useState<'all' | 'timeline' | 'ai'>(only || 'all')
   const [grid, setGrid] = useState(true)
   useEffect(() => { if (only) setF(only) }, [only])
   const items = [
-    ...(f !== 'ai' ? projects.map((p) => ({ k: 'p' + p.id, t: p.updated, el: <ProjectCard key={'p' + p.id} pr={p} list={!grid} onOpen={() => onOpenProject(p.id)} onDelete={() => onDeleteProject(p)} /> })) : []),
+    ...(f !== 'ai' ? projects.map((p) => ({ k: 'p' + p.id, t: p.updated, el: <ProjectCard key={'p' + p.id} pr={p} list={!grid} acts={acts} onOpen={() => onOpenProject(p.id)} onDelete={() => onDeleteProject(p)} /> })) : []),
     ...(f !== 'timeline' ? jobs.map((j) => ({ k: 'j' + j.id, t: j.finished || j.created, el: <JobCard key={'j' + j.id} j={j} list={!grid} onOpen={() => onOpenJob(j.id)} onDelete={() => onDeleteJob(j)} /> })) : []),
   ].sort((a, b) => (b.t || 0) - (a.t || 0))
   return (
@@ -259,7 +272,108 @@ function Recent({ projects, jobs, onOpenProject, onDeleteProject, onOpenJob, onD
 }
 
 // ── cards ────────────────────────────────────────────────────────────────────
-function ProjectCard({ pr, onOpen, onDelete, list }: { pr: Proj; onOpen: () => void; onDelete: () => void; list?: boolean }) {
+/** A card's menu: rename, move to a folder, move to the trash. */
+function CardMenu({ pr, acts, onDelete, className }: { pr: Proj; acts?: CardActs; onDelete: () => void; className: string }) {
+  const [open, setOpen] = useState(false)
+  const item = 'w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-[13px] hover:bg-white/5'
+  return <div className={className} onMouseLeave={() => setOpen(false)}>
+    <button className="p-1.5 rounded-lg bg-black/70 text-slate-300 hover:text-white" title="More" aria-expanded={open} onClick={(e) => { e.stopPropagation(); setOpen((o) => !o) }}><MoreHorizontal size={14} /></button>
+    {open && <div className="absolute right-0 top-8 z-20 w-48 rounded-xl bg-[color:#1c1f2a] ring-1 ring-[#262a38] p-1 shadow-2xl">
+      {acts && <button className={item} onClick={() => { setOpen(false); acts.onRename(pr) }}><Pencil size={14} />Rename</button>}
+      {acts && <button className={item} onClick={() => { setOpen(false); acts.onMove(pr) }}><FolderInput size={14} />Move to folder</button>}
+      <button className={item + ' text-rose-300'} onClick={() => { setOpen(false); onDelete() }}><Trash2 size={14} />Move to trash</button>
+    </div>}
+  </div>
+}
+
+/** All projects: folders, sort and the cards. */
+const SORTS: [string, string, (a: Proj, b: Proj) => number][] = [
+  ['edited', 'Last edited', (a, b) => (b.updated || 0) - (a.updated || 0)], ['name', 'Name A to Z', (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })],
+  ['new', 'Newest first', (a, b) => (b.created || 0) - (a.created || 0)], ['old', 'Oldest first', (a, b) => (a.created || 0) - (b.created || 0)],
+  ['long', 'Longest first', (a, b) => (b.duration || 0) - (a.duration || 0)],
+]
+function ProjectsView({ projects, folders, onOpen, onDelete, acts, onNew }: {
+  projects: Proj[]; folders: string[]; onOpen: (id: string) => void; onDelete: (p: Proj) => void; acts: CardActs; onNew: () => void
+}) {
+  const [folder, setFolder] = useState<string | null>(null)  // null = all, '' = not in a folder
+  const [sort, setSort] = useState(() => localStorage.getItem('studio.sort') || 'edited')
+  const [grid, setGrid] = useState(true)
+  useEffect(() => { if (folder && !folders.includes(folder)) setFolder(null) }, [folders.join('|')])
+  const by = (SORTS.find(([k]) => k === sort) || SORTS[0])[2]
+  const list = projects.filter((p) => folder === null || (p.folder || '') === folder).sort(by)
+  const chip = (on: boolean) => `h-8 px-3.5 rounded-full text-[13px] border transition inline-flex items-center gap-1.5 ${on ? 'bg-[var(--nle-acc)] border-transparent text-white' : 'border-[var(--nle-line)] text-[var(--nle-t2)] hover:text-white'}`
+  return (
+    <section>
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        <h2 className="text-[20px] font-semibold mr-2">All projects</h2>
+        <div className="flex-1" />
+        <label className="flex items-center gap-1.5 text-[13px] text-[var(--nle-t2)]"><ArrowDownUp size={14} />
+          <select className="field !h-8 !py-0 !text-[13px] !w-auto" value={sort} onChange={(e) => { setSort(e.target.value); localStorage.setItem('studio.sort', e.target.value) }} aria-label="Sort projects">
+            {SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+        <button className="btn !h-8 text-[13px]" onClick={onNew}><Plus size={15} />New project</button>
+        <div className="flex rounded-lg border border-[var(--nle-line)] p-0.5">
+          <button className="nle-icon" aria-pressed={grid} title="Grid" onClick={() => setGrid(true)}><LayoutGrid size={15} /></button>
+          <button className="nle-icon" aria-pressed={!grid} title="List" onClick={() => setGrid(false)}><List size={15} /></button>
+        </div>
+      </div>
+      {folders.length > 0 && <div className="flex flex-wrap gap-2 mb-4">
+        <button className={chip(folder === null)} onClick={() => setFolder(null)}>All</button>
+        {folders.map((f) => <button key={f} className={chip(folder === f)} onClick={() => setFolder(f)}><Folder size={13} />{f}
+          <span className="opacity-60 text-[11px]">{projects.filter((p) => p.folder === f).length}</span></button>)}
+        <button className={chip(folder === '')} onClick={() => setFolder('')}>Not in a folder</button>
+      </div>}
+      {!list.length ? <div className="rounded-xl border border-dashed border-[var(--nle-line)] p-10 text-center text-[13px] text-[var(--nle-t3)]">No projects here.</div>
+        : <div className={grid ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-5' : 'grid gap-2'}>{list.map((p) => (
+          <ProjectCard key={p.id} pr={p} list={!grid} acts={acts} onOpen={() => onOpen(p.id)} onDelete={() => onDelete(p)} />))}</div>}
+    </section>
+  )
+}
+
+/** The trash: projects kept 30 days; bring one back or delete it for good. */
+function TrashView({ list, onRestore, onForever }: { list: Proj[]; onRestore: (p: Proj) => void; onForever: (p: Proj) => void }) {
+  const left = (p: Proj) => Math.max(0, Math.ceil(30 - (Date.now() / 1000 - (p.trashed || 0)) / 86400))
+  return (
+    <section>
+      <h2 className="text-[20px] font-semibold">Trash</h2>
+      <div className="text-[13px] text-[var(--nle-t3)] mb-4">Projects stay here for 30 days, then they are deleted. Your video files are never deleted.</div>
+      {!list.length ? <div className="rounded-xl border border-dashed border-[var(--nle-line)] p-10 text-center text-[13px] text-[var(--nle-t3)]">The trash is empty.</div>
+        : <div className="grid gap-2">{list.map((p) => (
+          <div key={p.id} className="flex items-center gap-3 p-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)]">
+            <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0 opacity-70">{p.thumb ? <img src={mediaUrl(`/api/video/studio/media/${p.thumb}/thumb`)} alt="" className="w-full h-full object-cover" loading="lazy" /> : null}</div>
+            <div className="min-w-0 flex-1"><div className="text-[14px] truncate" title={p.name}>{p.name}</div>
+              <div className="text-[12px] text-[var(--nle-t3)]">{secs(p.duration)} · {p.clips || 0} clips · deleted for good in {left(p)} day{left(p) === 1 ? '' : 's'}</div></div>
+            <button className="btn !h-8 text-[13px]" onClick={() => onRestore(p)}><RotateCcw size={14} />Restore</button>
+            <button className="btn !h-8 text-[13px] hover:!text-rose-300" onClick={() => onForever(p)}><Trash2 size={14} />Delete forever</button>
+          </div>))}</div>}
+    </section>
+  )
+}
+
+/** Rename a project, or move it to a folder (an existing one or a new name). */
+function MetaDialog({ pr, what, folders, onSave, onClose }: { pr: Proj; what: 'name' | 'folder'; folders: string[]; onSave: (b: { name?: string; folder?: string }) => void; onClose: () => void }) {
+  const [v, setV] = useState(what === 'name' ? pr.name : pr.folder || '')
+  const max = what === 'name' ? 40 : 30
+  const ok = what === 'folder' || v.trim().length > 0
+  const go = () => ok && onSave(what === 'name' ? { name: v.trim() } : { folder: v.trim() })
+  return <div className="fixed inset-0 z-[70] grid place-items-center bg-black/60 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+    <form className="w-[min(420px,100%)] rounded-2xl bg-[color:#171a23] ring-1 ring-[#262a38] p-5 shadow-2xl" onSubmit={(e) => { e.preventDefault(); go() }}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }}>
+      <div className="text-[16px] font-semibold mb-1">{what === 'name' ? 'Rename project' : 'Move to folder'}</div>
+      <div className="text-[12px] text-[var(--nle-t3)] mb-3 truncate" title={pr.name}>{what === 'name' ? `Up to ${max} letters.` : `“${pr.name}”: pick a folder or type a new name. Leave it empty for no folder.`}</div>
+      <input autoFocus className="field" maxLength={max} value={v} onChange={(e) => setV(e.target.value)} list={what === 'folder' ? 'studio-folders' : undefined}
+        placeholder={what === 'name' ? 'Project name' : 'Folder name'} aria-label={what === 'name' ? 'Project name' : 'Folder name'} />
+      {what === 'folder' && <datalist id="studio-folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>}
+      {what === 'folder' && folders.length > 0 && <div className="flex flex-wrap gap-1.5 mt-2">{folders.map((f) => (
+        <button type="button" key={f} className={`h-7 px-2.5 rounded-full text-[12px] border ${v === f ? 'bg-[var(--nle-acc)] border-transparent text-white' : 'border-[var(--nle-line)] text-[var(--nle-t2)]'}`} onClick={() => setV(f)}><Folder size={12} className="inline mr-1" />{f}</button>))}</div>}
+      <div className="flex justify-end gap-2 mt-4">
+        <button type="button" className="btn !h-9 text-[13px]" onClick={onClose}>Cancel</button>
+        <button type="submit" className="btn btn-primary !h-9 text-[13px]" disabled={!ok}>{what === 'name' ? 'Rename' : v.trim() ? 'Move' : 'Take out of folder'}</button>
+      </div>
+    </form>
+  </div>
+}
+
+function ProjectCard({ pr, onOpen, onDelete, list, acts }: { pr: Proj; onOpen: () => void; onDelete: () => void; list?: boolean; acts?: CardActs }) {
   const r = ratio(pr.w, pr.h)
   const img = pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-500" loading="lazy" />
     : <div className="w-full h-full grid place-items-center"><Scissors size={20} className="text-[var(--nle-t3)]" /></div>
@@ -268,9 +382,9 @@ function ProjectCard({ pr, onOpen, onDelete, list }: { pr: Proj; onOpen: () => v
     <div className="group flex items-center gap-3 p-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[color:#3a3f55]">
       <button onClick={onOpen} className="flex items-center gap-3 flex-1 min-w-0 text-left">
         <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0">{img}</div>
-        <div className="min-w-0"><div className="text-[14px] truncate">{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)]">{secs(pr.duration)} · {r} · {meta}</div></div>
+        <div className="min-w-0"><div className="text-[14px] truncate" title={pr.name}>{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)]">{secs(pr.duration)} · {r} · {pr.folder ? `${pr.folder} · ` : ''}{meta}</div></div>
       </button>
-      <button className="nle-icon hover:!text-rose-300" title="Delete project (your video files stay)" onClick={onDelete}><Trash2 size={15} /></button>
+      <CardMenu pr={pr} acts={acts} onDelete={onDelete} className="relative" />
     </div>)
   return (
     <div className="group relative rounded-xl overflow-hidden bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[color:#3a3f55] transition">
@@ -280,9 +394,9 @@ function ProjectCard({ pr, onOpen, onDelete, list }: { pr: Proj; onOpen: () => v
           <span className="absolute bottom-2 left-2 text-[11px] tc text-white bg-black/70 rounded px-1.5 py-0.5">{secs(pr.duration)}</span>
           {r && <span className="absolute bottom-2 right-2 text-[11px] text-white bg-black/70 rounded px-1.5 py-0.5">{r}</span>}
         </div>
-        <div className="p-3.5"><div className="text-[15px] font-medium truncate">{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{meta}</div></div>
+        <div className="p-3.5"><div className="text-[15px] font-medium truncate" title={pr.name}>{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{pr.folder && <><Folder size={11} className="inline -mt-0.5 mr-1" />{pr.folder} · </>}{meta}</div></div>
       </button>
-      <button className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/70 text-slate-300 hover:text-rose-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition" title="Delete project (your video files stay)" onClick={onDelete}><Trash2 size={13} /></button>
+      <CardMenu pr={pr} acts={acts} onDelete={onDelete} className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition" />
     </div>
   )
 }

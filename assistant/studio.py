@@ -31,6 +31,7 @@ RENDERS = DATA / "render"
 HISTORY = DATA / "history"  # earlier versions of each project, taken from the autosaves
 HISTORY_GAP = 120  # seconds between two kept versions while editing
 HISTORY_KEEP = 40
+TRASH_DAYS = 30  # a project in the trash is deleted for good after this many days
 TEMPLATES = Path(__file__).with_name("studio_templates.json")
 TPL_DIR = DATA / "templates"  # the generated template backgrounds
 PROXIES = DATA / "proxies"  # small copies of big videos (over 1920 px), for smooth editing; export always uses the original
@@ -189,6 +190,11 @@ def start(hub) -> None:
         if pr and pr.get("export", {}).get("status") == "running":
             pr["export"].update(status="error", error="Stopped when the app closed. Export again.")
             _write(p, pr)
+        if pr and pr.get("trashed") and time.time() - pr["trashed"] > TRASH_DAYS * 86400:  # the trash empties itself
+            try:
+                delete(pr["id"], pr.get("owner", ""), True)
+            except Exception:
+                pass
 
 
 def _read(p: Path, default=None):
@@ -394,15 +400,45 @@ def _pp(pid: str) -> Path:
     return PROJECTS / f"{pid}.json"
 
 
-def projects(uid: str, admin: bool) -> list[dict]:
+def projects(uid: str, admin: bool, trash: bool = False) -> list[dict]:
+    """The account's projects; with trash=True only the ones in the trash."""
     out = []
     for p in PROJECTS.glob("*.json"):
         pr = _read(p)
-        if pr and (admin or pr.get("owner") == uid):
+        if pr and (admin or pr.get("owner") == uid) and bool(pr.get("trashed")) == trash:
             first = next((c["media"] for c in pr.get("clips", [])), "")
-            out.append({k: pr.get(k) for k in ("id", "name", "w", "h", "updated", "export")}
+            out.append({k: pr.get(k) for k in ("id", "name", "w", "h", "updated", "created", "export", "trashed")}
+                       | {"folder": pr.get("folder", "")}
                        | {"duration": duration(pr), "thumb": first, "clips": len(pr.get("clips", []))})
     return sorted(out, key=lambda x: -(x["updated"] or 0))
+
+
+def set_meta(pid: str, uid: str, admin: bool, body: dict) -> dict:
+    """Rename a project or move it to a folder ("" = no folder) without touching the edit."""
+    with _lock:
+        pr = get(pid, uid, admin)
+        if "name" in body:
+            name = " ".join(str(body.get("name") or "").split())[:40]
+            if not name:
+                raise Problem("Give the project a name.")
+            pr["name"] = name
+        if "folder" in body:
+            pr["folder"] = " ".join(str(body.get("folder") or "").split())[:30]
+        _write(_pp(pid), pr)
+    return {k: pr.get(k) for k in ("id", "name", "folder")}
+
+
+def trash(pid: str, uid: str, admin: bool, back: bool = False) -> None:
+    """Move a project to the trash (kept TRASH_DAYS days) or bring it back."""
+    with _lock:
+        pr = get(pid, uid, admin)
+        if not back and pid in _renders:
+            raise Problem("Wait for the export to finish first.")
+        if back:
+            pr.pop("trashed", None)
+        else:
+            pr["trashed"] = time.time()
+        _write(_pp(pid), pr)
 
 
 def get(pid: str, uid: str, admin: bool) -> dict:

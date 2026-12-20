@@ -854,8 +854,20 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return fail(Problem(wsp.safe_error(e)))
 
     @app.get("/api/video/studio/projects")
-    def studio_list(request: Request):
-        return {"projects": studio.projects(*_who(request))}
+    def studio_list(request: Request, trash: int = 0):
+        return {"projects": studio.projects(*_who(request), bool(trash))}
+
+    @app.post("/api/video/studio/projects/{pid}/meta")
+    def studio_meta(pid: str, body: dict, request: Request):
+        return _sp(lambda: {"project": studio.set_meta(pid, *_who(request), body)})
+
+    @app.post("/api/video/studio/projects/{pid}/trash")
+    def studio_trash(pid: str, request: Request):
+        return _sp(lambda: studio.trash(pid, *_who(request)) or {"ok": True})
+
+    @app.post("/api/video/studio/projects/{pid}/untrash")
+    def studio_untrash(pid: str, request: Request):
+        return _sp(lambda: studio.trash(pid, *_who(request), True) or {"ok": True})
 
     @app.post("/api/video/studio/projects")
     async def studio_new(body: dict, request: Request):

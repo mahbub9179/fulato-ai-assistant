@@ -42,7 +42,7 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 
 ## F. Home page
 27. [x] Template gallery.
-28. [ ] Project folders, trash with restore, search, sort, rename old long names.
+28. [x] Project folders, trash with restore, search, sort, rename old long names.
 29. [ ] Storage use per project and clear cache.
 
 ## G. Testing
