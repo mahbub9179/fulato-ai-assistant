@@ -889,6 +889,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def studio_export(pid: str, body: dict, request: Request):
         return _sp(lambda: {"export": studio.export(pid, *_who(request), body.get("quality", "looks"), body.get("range"), body.get("opts"))})
 
+    @app.post("/api/video/studio/projects/{pid}/versions")
+    def studio_versions(pid: str, body: dict, request: Request):
+        return _sp(lambda: {"export": studio.export_versions(pid, *_who(request), body.get("aspects"), body.get("quality", "looks"),
+                                                             body.get("range"), body.get("opts"))})
+
     @app.post("/api/video/studio/projects/{pid}/cancel")
     def studio_cancel(pid: str, request: Request):
         return _sp(lambda: studio.cancel(pid, *_who(request)) or {"ok": True})

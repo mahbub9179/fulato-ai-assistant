@@ -36,7 +36,7 @@ Already there: multi-track timeline, keyframes (linear), masks, chroma key, stab
 
 ## E. Export and saving
 23. [x] Export settings: 720p-4K, 24/30/60 fps, bitrate, HEVC, GIF, audio only, in/out range (now MP4/WebM at 30 fps only).
-24. [ ] Export queue and one-click 9:16 + 1:1 + 16:9.
+24. [x] Export queue and one-click 9:16 + 1:1 + 16:9.
 25. [ ] Version history from autosaves.
 26. [ ] Keyboard shortcut list and custom shortcuts (J/K/L, C).
 

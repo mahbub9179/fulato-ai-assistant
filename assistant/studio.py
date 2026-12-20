@@ -163,6 +163,8 @@ OVERLAP = ("fade", "slide-left", "slide-up", "zoom", "wipe", *TRANS_TWEENS, *TRA
 _lock = threading.RLock()
 _hub = None
 _renders: dict[str, subprocess.Popen] = {}
+_queues: dict[str, list] = {}
+_stopped: set = set()  # exports the user cancelled (taskkill ends them with code 1, not -9)  # project id -> exports waiting to start after the running one (export_versions)
 
 
 class Problem(Exception):
@@ -1995,7 +1997,47 @@ def _post_export(src: Path, final: Path, o: dict, w: int, h: int) -> None:
     raise Problem("Could not convert the video.")
 
 
-def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None, opts=None) -> dict:
+def export_versions(pid: str, uid: str, admin: bool, aspects, quality: str = "looks", part=None, opts=None) -> dict:
+    """One click, several shapes: the same project exported as 9:16, 1:1, 16:9 (and 4:5), one after another.
+    Positions are fractions of the frame and clips fill it, so each shape is reframed on its own."""
+    shapes = []
+    for a in aspects if isinstance(aspects, list) else []:
+        if a in SIZES and a not in shapes:
+            shapes.append(a)
+    if not shapes:
+        raise Problem("Pick at least one shape.")
+    with _lock:
+        get(pid, uid, admin)
+        if pid in _renders:
+            raise Problem("This video is already exporting.")
+        jobs = [{"uid": uid, "admin": admin, "quality": quality, "part": part, "opts": opts, "aspect": a} for a in shapes]
+        _queues[pid] = jobs[1:]
+        return export(pid, uid, admin, quality, part, opts, shapes[0], {"i": 1, "of": len(shapes), "files": []})
+
+
+def _next_in_queue(pid: str) -> None:
+    """Starts the next waiting export of this project, carrying the finished files along."""
+    jobs = _queues.get(pid)
+    if not jobs:
+        _queues.pop(pid, None)
+        return
+    ex = (_read(_pp(pid)) or {}).get("export") or {}
+    if ex.get("status") == "cancelled":
+        _queues.pop(pid, None)
+        return
+    b = dict(ex.get("batch") or {"i": 0, "of": len(jobs), "files": []})
+    if ex.get("status") == "done" and ex.get("output"):
+        b["files"] = [*b.get("files", []), ex["output"]]
+    b["i"] = b.get("i", 0) + 1
+    j = jobs.pop(0)
+    try:
+        export(pid, j["uid"], j["admin"], j["quality"], j["part"], j["opts"], j["aspect"], b)
+    except Exception as e:
+        _queues.pop(pid, None)
+        _update(pid, status="error", step="Stopped", error=str(e)[:300])
+
+
+def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None, opts=None, aspect=None, batch=None) -> dict:
     if not HF_BIN.exists():
         raise Problem("The HyperFrames renderer is not installed (tools\\hyperframes).")
     with _lock:
@@ -2006,16 +2048,21 @@ def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None, o
             raise Problem("Add a clip or some text first.")
         folder = RENDERS / pid
         shutil.rmtree(folder, ignore_errors=True)
-        composition(pr, folder)
+        view = pr  # the project as rendered: another shape when one is asked for (the saved project keeps its own)
+        if aspect in SIZES and tuple(SIZES[aspect]) != (pr["w"], pr["h"]):
+            view = {**pr, "w": SIZES[aspect][0], "h": SIZES[aspect][1]}
+        composition(view, folder)
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         base = re.sub(r'[<>:"/\\|?*]+', "", pr["name"]).strip() or "video"
+        if aspect in SIZES:
+            base += "-" + aspect.replace(":", "x")
         o = export_opts(opts)
         ext = EXPORT_FMTS[o["fmt"]]
         n, out = 1, OUT_DIR / f"{base}-studio{ext}"
         while out.exists():
             n += 1
             out = OUT_DIR / f"{base}-studio-v{n}{ext}"
-        post = _needs_post(o, pr["w"], pr["h"])
+        post = _needs_post(o, view["w"], view["h"])
         target = out.with_name(out.stem + ".render.mp4") if post else out  # rendered first, then converted
         q = quality if quality in ("draft", "looks", "delivery") else "looks"
         rng = []
@@ -2025,7 +2072,7 @@ def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None, o
                 raise Problem("The part to export is too short.")
             rng = [round(a, 3), round(b, 3)]
         log = (folder / "render.log").open("w", encoding="utf-8", errors="ignore")
-        preset = _res_preset(pr["w"], pr["h"], o["res"])
+        preset = _res_preset(view["w"], view["h"], o["res"])
         hf_opts = ["--fps", str(o["fps"]), *(["--resolution", preset] if preset else []),
                    *(["--format", "webm"] if o["fmt"] == "webm" else [])]
         proc = subprocess.Popen([str(HF_BIN), "render", "--quality", "draft" if o["fmt"] == "audio" else q, "--gpu", "-o", str(target), *hf_opts,
@@ -2033,9 +2080,10 @@ def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None, o
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                 errors="ignore", env=_hf_env(), creationflags=NO_WINDOW)
         _renders[pid] = proc
-        pr["export"] = {"status": "running", "pct": 0, "step": "Starting", "output": str(out), "started": time.time(), "opts": o, **({"range": rng} if rng else {})}
+        pr["export"] = {"status": "running", "pct": 0, "step": "Starting", "output": str(out), "started": time.time(), "opts": o, **({"range": rng} if rng else {}),
+                        **({"batch": {**batch, "aspect": aspect}} if batch else {})}
         _write(_pp(pid), pr)
-    threading.Thread(target=_watch, args=(pid, proc, log, target, out if post else None, o, pr["w"], pr["h"]), daemon=True).start()
+    threading.Thread(target=_watch, args=(pid, proc, log, target, out if post else None, o, view["w"], view["h"]), daemon=True).start()
     _emit(pr, project=pid, export=pr["export"])
     return pr["export"]
 
@@ -2077,6 +2125,7 @@ def _watch(pid: str, proc: subprocess.Popen, log, out: Path, final: Path | None 
             except Exception as e:
                 out.unlink(missing_ok=True)
                 _update(pid, status="error", step="Stopped", error=str(e)[:300] or "The export failed.")
+                _next_in_queue(pid)
                 return
             out.unlink(missing_ok=True)
             out = final
@@ -2096,8 +2145,11 @@ def _watch(pid: str, proc: subprocess.Popen, log, out: Path, final: Path | None 
         _update(pid, status="done", pct=100, step="Done", finished=time.time(), cover=cover)
     else:
         tail = (RENDERS / pid / "render.log").read_text(encoding="utf-8", errors="ignore").strip().splitlines()[-4:]
-        _update(pid, status="error" if code != -9 else "cancelled", step="Stopped",
+        stopped = code == -9 or pid in _stopped
+        _stopped.discard(pid)
+        _update(pid, status="cancelled" if stopped else "error", step="Stopped",
                 error=" ".join(tail)[-300:] or "The export failed.")
+    _next_in_queue(pid)
 
 
 def _update(pid: str, **kw) -> None:
@@ -2119,7 +2171,10 @@ def reveal(pid: str, uid: str, admin: bool) -> None:
 
 def cancel(pid: str, uid: str, admin: bool) -> None:
     get(pid, uid, admin)
+    _queues.pop(pid, None)  # cancelling stops the whole queue of shapes
     p = _renders.get(pid)
+    if p:
+        _stopped.add(pid)
     if p:
         subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
 

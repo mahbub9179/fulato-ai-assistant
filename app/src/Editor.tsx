@@ -82,7 +82,7 @@ type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean; eq?:
 /** A .cube colour table the user imported, baked into a copy of the clip on this PC (studio_ai.voice) for the preview and the export. */
 type Lut = { id: string; amt: number }
 type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready' }
-type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string }
+type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string; batch?: { i: number; of: number; files: string[]; aspect?: string } }
 type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null; marks?: Mark[]; master?: { lufs?: number } }
 /** A timeline marker: a moment with a name, colour and note (for editing; it is not drawn in the video). */
 type Mark = { id: string; t: number; name: string; color: string; note?: string }
@@ -1499,11 +1499,11 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       : sel.kind === 'overlay' ? p.overlays.find((y) => y.id === sel.id) : sel.kind === 'adjust' ? (p.adjust || []).find((y) => y.id === sel.id) : null
     return x ? [x.start, x.start + (x.dur ?? x.out - x.in)] : null
   }
-  const doExport = async (quality: string, range?: [number, number], opts?: ExpOpts) => {
+  const doExport = async (quality: string, range?: [number, number], opts?: ExpOpts, shapes?: string[]) => {
     clearTimeout(saveTimer.current)
     try {
       await post(`/api/video/studio/projects/${pid}`, whole(p)); setSaved('saved')
-      const r = await post(`/api/video/studio/projects/${pid}/export`, { quality, opts, ...(range ? { range: [+range[0].toFixed(3), +Math.min(range[1], dur).toFixed(3)] } : {}) }); setP({ ...p, export: r.export }); setExCard(true)
+      const r = await post(`/api/video/studio/projects/${pid}/${shapes && shapes.length ? 'versions' : 'export'}`, { quality, opts, aspects: shapes, ...(range ? { range: [+range[0].toFixed(3), +Math.min(range[1], dur).toFixed(3)] } : {}) }); setP({ ...p, export: r.export }); setExCard(true)
     } catch (e) { err(e) }
   }
   const hfPreview = async () => {
@@ -1778,13 +1778,13 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
             <button className="hud-btn" disabled={!!busy} onClick={() => closeCompound(false)} title="Leave without the changes">Discard</button>
             <button className="btn btn-primary !h-9 !px-4 text-sm" disabled={!!busy} onClick={() => closeCompound(true)}><Check size={15} />Done</button></div>
           : <ExportMenu onPick={doExport} t={t} dur={dur} span={selSpan()} cover={p.cover} setCover={(v) => commit({ ...p, cover: v })}
-            lufs={p.master?.lufs} setLufs={(v) => commit({ ...p, master: v ? { lufs: v } : {} })} short={Math.min(p.w, p.h)} />}
+            lufs={p.master?.lufs} setLufs={(v) => commit({ ...p, master: v ? { lufs: v } : {} })} short={Math.min(p.w, p.h)} aspect={p.w * 16 === p.h * 9 ? '9:16' : p.w * 9 === p.h * 16 ? '16:9' : p.w === p.h ? '1:1' : p.w * 5 === p.h * 4 ? '4:5' : ''} />}
         </div>
       </header>
       <AnimatePresence>{(exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
         <motion.div key="exp" initial={{ opacity: 0, y: -12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12 }}
           className="fixed right-3 sm:right-5 top-16 z-[80] w-[min(380px,calc(100vw-24px))] shadow-2xl shadow-black/60">
-          {exporting ? <Working compact title="Exporting your video" step={ex.step || 'Getting ready'} pct={ex.pct ?? 0}
+          {exporting ? <Working compact title={ex.batch ? `Exporting ${ex.batch.aspect || ''} · ${ex.batch.i} of ${ex.batch.of}` : 'Exporting your video'} step={ex.step || 'Getting ready'} pct={ex.pct ?? 0}
             steps={['Prepare', 'Render frames', 'Encode']} at={(ex.pct || 0) < 3 ? 1 : (ex.pct || 0) < 92 ? 2 : 3} />
             : ex.status === 'done' ? (
               <div className="rounded-2xl bg-[color:#14161d] ring-1 ring-emerald-400/30 p-4">
@@ -1793,7 +1793,9 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
                     className="w-10 h-10 rounded-full grid place-items-center bg-emerald-400/15 text-emerald-300 shrink-0"><CircleCheck size={22} /></motion.div>
                   <div className="min-w-0 flex-1">
                     <div className="text-white font-medium">{/\.m4a$/i.test(ex.output || '') ? 'Your sound is ready' : /\.gif$/i.test(ex.output || '') ? 'Your GIF is ready' : 'Your video is ready'}</div>
-                    <div className="text-[11px] text-slate-400 truncate" title={ex.output}>{(ex.output || '').split(/[\\/]/).pop()}{ex.cover ? " + cover picture" : ""}</div>
+                    {ex.batch && ex.batch.of > 1 ? <div className="text-[11px] text-slate-400 space-y-0.5 mt-0.5">{[...ex.batch.files, ex.output || ''].map((f) => (
+                      <div key={f} className="truncate" title={f}>{f.split(/[\\/]/).pop()}</div>))}</div>
+                      : <div className="text-[11px] text-slate-400 truncate" title={ex.output}>{(ex.output || '').split(/[\\/]/).pop()}{ex.cover ? " + cover picture" : ""}</div>}
                   </div>
                   <button className="p-1 text-slate-500 hover:text-white" onClick={() => setExCard(false)}><X size={15} /></button>
                 </div>
@@ -1968,12 +1970,15 @@ function ExportSettings({ o, set, short }: { o: ExpOpts; set: (o: ExpOpts) => vo
         : o.fmt === 'audio' ? 'Only the mixed sound, as an .m4a file.' : 'MP4 (H.264): plays everywhere.'}</div>
   </div>
 }
-function ExportMenu({ onPick, t, dur, span, cover, setCover, lufs, setLufs, short }: {
-  onPick: (q: string, range?: [number, number], opts?: ExpOpts) => void; short: number; t: number; dur: number; span: [number, number] | null; cover?: number | null; setCover: (v: number | null) => void
+const SHAPES: [string, string][] = [['9:16', 'Tall 9:16'], ['1:1', 'Square 1:1'], ['16:9', 'Wide 16:9'], ['4:5', 'Post 4:5']]
+function ExportMenu({ onPick, t, dur, span, cover, setCover, lufs, setLufs, short, aspect }: {
+  onPick: (q: string, range?: [number, number], opts?: ExpOpts, shapes?: string[]) => void; short: number; aspect: string; t: number; dur: number; span: [number, number] | null; cover?: number | null; setCover: (v: number | null) => void
   lufs?: number; setLufs: (v: number | undefined) => void
 }) {
   const [open, setOpen] = useState(false)
   const [part, setPart] = useState<'all' | 'sel' | 'range'>('all')
+  const [more, setMore] = useState<string[]>([])  // other shapes to export in the same go
+  const shapes = more.length ? [aspect, ...SHAPES.map(([k]) => k).filter((k) => k !== aspect && more.includes(k))] : undefined
   const [opts, setOpts0] = useState<ExpOpts>(() => { try { return { ...EXP0, ...JSON.parse(localStorage.getItem('nle.exportOpts') || '{}') } } catch { return EXP0 } })
   const setOpts = (o: ExpOpts) => { setOpts0(o); localStorage.setItem('nle.exportOpts', JSON.stringify(o)) }
   const [rg, setRg] = useState<[number, number]>([0, dur])
@@ -1986,13 +1991,20 @@ function ExportMenu({ onPick, t, dur, span, cover, setCover, lufs, setLufs, shor
       {open && (
         <div className="absolute right-0 top-11 z-20 w-72 max-h-[calc(100vh-90px)] overflow-y-auto scroll-thin rounded-xl bg-[color:#1c1f2a] ring-1 ring-[#262a38] p-1.5 shadow-2xl" onMouseLeave={() => setOpen(false)}>
           {[['draft', 'Fast draft', 'Quick check'], ['looks', 'High quality', 'For sharing (recommended)'], ['delivery', 'Best quality', 'Largest file, slowest']].map(([q, l, d]) => (
-            <button key={q} disabled={bad} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 disabled:opacity-40" onClick={() => { setOpen(false); onPick(q, range, opts) }}>
+            <button key={q} disabled={bad} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 disabled:opacity-40" onClick={() => { setOpen(false); onPick(q, range, opts, shapes) }}>
               <div className="text-sm text-[var(--nle-t1)]">{l}</div><div className="text-[11px] text-slate-500">{d}</div>
             </button>
           ))}
           <div className="mt-1 pt-2 px-3 pb-2 border-t border-white/10">
             <div className="text-[12px] text-[var(--nle-t1)] mb-1.5">Settings</div>
             <ExportSettings o={opts} set={setOpts} short={short} />
+          </div>
+          <div className="pt-2 px-3 pb-2 border-t border-white/10">
+            <div className="text-[12px] text-[var(--nle-t1)] mb-1">Also export as</div>
+            <div className="grid grid-cols-3 gap-1">{SHAPES.filter(([k]) => k !== aspect).map(([k, l]) => (
+              <button key={k} className="nle-seg !h-7 !text-[11px] !px-0" aria-pressed={more.includes(k)} title={`Also make a ${l} copy: the same edit reframed, exported right after`}
+                onClick={() => setMore((m) => m.includes(k) ? m.filter((x) => x !== k) : [...m, k])}>{l}</button>))}</div>
+            {shapes && <div className="text-[10.5px] text-slate-500 mt-1">{shapes.length} videos, one after another: {shapes.join(' · ')}</div>}
           </div>
           <div className="pt-2 px-3 pb-2 border-t border-white/10">
             <div className="text-[12px] text-[var(--nle-t1)] mb-1.5">What to export</div>
