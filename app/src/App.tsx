@@ -19,6 +19,7 @@ import { ModelPicker, chatModel } from './ModelPicker'
 import { openAutopilot, openTranslate, openWorkspace, useAutopilot, useTranslate, useWs, type WsId } from './overlays'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
+import { ConfirmHost, askSignOut } from './ConfirmDialog'
 import { isSetupWizardDone } from './SetupWizard'
 import FloatingAssistant from './FloatingAssistant'
 
@@ -283,6 +284,7 @@ export default function App() {
       </div>
       <Toast />
       <ApprovalPrompt />
+      <ConfirmHost />
       <Suspense fallback={null}>
         <AnimatePresence>
           {panel && <SettingsPanel key="s" initial={panel} onClose={() => setPanel(null)} onAdmin={() => { setPanel(null); setAdmin(true) }} />}
@@ -626,7 +628,7 @@ function Sidebar(p: NavProps) {
         {isAdmin ? <OwnerCard compact={collapsed} /> : <AccountCard onOpen={p.onOpen} compact={collapsed} />}
         <button
           type="button"
-          onClick={() => { if (confirm('Sign out?')) signOut() }}
+          onClick={async () => { if (await askSignOut()) signOut() }}
           title="Sign out"
           aria-label="Sign out"
           className={`nav-item w-full ${collapsed ? 'justify-center !px-0' : ''}`}
@@ -690,7 +692,7 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
           {isAdmin ? <OwnerCard wide /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide />}
           <button
             type="button"
-            onClick={() => { if (confirm('Sign out?')) signOut() }}
+            onClick={async () => { if (await askSignOut()) signOut() }}
             className="nav-item w-full"
           >
             <LogOut size={16} strokeWidth={1.5} /><span>Sign out</span>

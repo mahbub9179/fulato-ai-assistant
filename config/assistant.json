@@ -44,7 +44,8 @@
   "user_title": "Mahbub",
   "server": {
     "host": "127.0.0.1",
-    "port": 8765
+    "port": 8765,
+    "tls_port": 8766
   },
   "listen": {
     "vad_threshold": 0.5,
@@ -72,5 +73,8 @@
   "screen_minutes": 8,
   "mic_on": true,
   "voice_rate": 8,
-  "catalog_core": false
+  "catalog_core": false,
+  "reply_language": "auto",
+  "premium_voice": true,
+  "voice_gain": 100
 }

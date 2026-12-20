@@ -4,6 +4,7 @@ import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
+import { askSignOut } from './ConfirmDialog'
 import { openTranslate } from './overlays'
 import { useMedia } from './hooks'
 import { applyTheme, getTheme, ThemeMode } from './theme'
@@ -363,7 +364,7 @@ function Account({ onAdmin, say }: { onAdmin: () => void; say: (t: string) => vo
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           {user.role === 'admin' && <button className="btn btn-primary !h-8 !px-2.5 text-xs" onClick={onAdmin}><Shield size={13} />Admin</button>}
           {user.provider === 'password' || user.role === 'admin' ? <button className="btn !h-8 !px-2.5 text-xs" onClick={() => setPw(pw ? null : { old: '', new: '' })}><KeyRound size={13} />Password</button> : null}
-          <button className="btn !h-8 !px-2.5 text-xs" onClick={() => { if (confirm('Sign out?')) signOut() }}><LogOut size={13} />Sign out</button>
+          <button className="btn !h-8 !px-2.5 text-xs" onClick={async () => { if (await askSignOut()) signOut() }}><LogOut size={13} />Sign out</button>
         </div>
       </div>
       {pw && (
@@ -644,7 +645,7 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
   const [qr, setQr] = useState('')
   const [copiedFp, setCopiedFp] = useState(false)
   const loadPair = async (renew = false) => {
-    if (!local) return
+    if (!local || !isAdmin) return  // pairing details are admin-only (403 for others)
     const p = await api('/api/pair' + (renew ? '?renew=1' : ''))
     setPair(p)
     if (p.addresses[0]) {
