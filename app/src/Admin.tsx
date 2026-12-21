@@ -329,7 +329,7 @@ function useSiteForm() {
   return { s, setS, dirty, save, reset: () => base && setS(JSON.parse(base)), reload: load }
 }
 
-function SaveBar({ dirty, onSave, onReset }: { dirty: boolean; onSave: () => void; onReset: () => void }) {
+export function SaveBar({ dirty, onSave, onReset }: { dirty: boolean; onSave: () => void; onReset: () => void }) {
   return (
     <AnimatePresence>
       {dirty && (
@@ -516,7 +516,7 @@ function DevicesTab() {
   )
 }
 
-function Card({ title, right, children }: { title: string; right?: any; children: any }) {
+export function Card({ title, right, children }: { title: string; right?: any; children: any }) {
   return (
     <section className="card p-4 sm:p-5 grid gap-3 content-start">
       <div className="flex items-center gap-2"><span className="text-white font-medium flex-1">{title}</span>{right}</div>
@@ -525,4 +525,4 @@ function Card({ title, right, children }: { title: string; right?: any; children
   )
 }
 
-const Loading = () => <div className="py-16 grid place-items-center"><Loader2 className="animate-spin text-[#4aa8ff]" /></div>
+export const Loading = () => <div className="py-16 grid place-items-center"><Loader2 className="animate-spin text-[#4aa8ff]" /></div>

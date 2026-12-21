@@ -98,6 +98,9 @@ class UpdaterTests(unittest.TestCase):
              mock.patch.object(updater, "start_update") as mstart:
             updater.auto_update_if_available()
             mstart.assert_called_once()
+            with mock.patch.dict(updater._apply_state, {"done": True}):  # installed, waiting for a restart
+                updater.auto_update_if_available()
+            mstart.assert_called_once()
 
 
 if __name__ == "__main__":

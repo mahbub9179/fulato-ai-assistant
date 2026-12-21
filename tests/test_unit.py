@@ -171,7 +171,7 @@ class Accounts(unittest.TestCase):
         self.a = accounts
         self.tmp = tempfile.TemporaryDirectory()
         d = Path(self.tmp.name)
-        self.saved = {k: getattr(accounts, k) for k in ("USERS", "SESSIONS", "SITE", "USAGE", "PHOTO", "ADMIN_NOTE")}
+        self.saved = {k: getattr(accounts, k) for k in ("USERS", "SESSIONS", "SITE", "USAGE", "PHOTO", "ADMIN_NOTE", "ONLINE")}
         for k in self.saved:
             setattr(accounts, k, d / Path(self.saved[k]).name)
         accounts._fails.clear() if hasattr(accounts, "_fails") else None

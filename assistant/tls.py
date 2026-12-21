@@ -140,8 +140,12 @@ def _dns_names() -> list[x509.DNSName]:
     return names
 
 
-def ensure_cert(ips: list[str] | None = None, force: bool = False, tls_dir: Path | None = None) -> CertInfo:
-    """Return a valid local ECDSA P-256 TLS certificate, generating or renewing it if needed."""
+def ensure_cert(ips: list[str] | None = None, force: bool = False, tls_dir: Path | None = None,
+                required: list[str] | None = None) -> CertInfo:
+    """Return a valid local ECDSA P-256 TLS certificate, generating or renewing it if needed.
+
+    A new certificate lists every address in ips. The current one is kept while it has every address in required
+    (default: all of ips)."""
     d = Path(tls_dir) if tls_dir is not None else TLS_DIR
     cert_path = d / "server.crt"
     key_path = d / "server.key"
@@ -149,7 +153,7 @@ def ensure_cert(ips: list[str] | None = None, force: bool = False, tls_dir: Path
 
     with _LOCK:
         if not force:
-            existing = _valid_existing(cert_path, key_path, required_ips)
+            existing = _valid_existing(cert_path, key_path, required_ips if required is None else _parse_ips(required))
             if existing is not None:
                 return existing
 

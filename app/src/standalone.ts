@@ -12,6 +12,7 @@ interface SecureVaultBridge {
 }
 const SecureVault = registerPlugin<SecureVaultBridge>('SecureVault')
 import { cloudRefresh, cloudResetPassword, CloudSession, cloudSignIn, cloudSignOut, cloudSignUp, cloudUpdateProfile } from './cloudAuth'
+import { adminStatus } from './onlineApi'
 import { isOfflineLocalMode, listDownloadedLocalModelOptions, runLocalOfflineInference } from './localModels'
 
 export const STANDALONE_BASE = 'standalone://api'
@@ -297,6 +298,36 @@ export async function initStandaloneVault(): Promise<void> {
     }
   })()
   await _vaultReady
+}
+
+let _refreshing: Promise<CloudSession | null> | null = null
+
+/** A valid token for the signed-in online account. A refresh token works once, so only one refresh runs at a time. */
+export async function cloudToken(): Promise<string> {
+  await initStandaloneVault()
+  const cs = _vault?.cloudSession
+  if (!cs) throw new Error('Sign in again.')
+  if (!cs.expires_at || Date.now() / 1000 < cs.expires_at || !cs.refresh_token) return cs.access_token
+  _refreshing ??= cloudRefresh(cs.refresh_token).finally(() => { _refreshing = null })
+  const fresh = await _refreshing
+  if (!fresh) throw new Error('Your sign-in has ended. Sign out and sign in again.')
+  if (_vault?.cloudSession === cs) await keepCloudSession(fresh)  // not if they signed out meanwhile
+  return fresh.access_token
+}
+
+export async function keepCloudSession(s: CloudSession): Promise<void> {
+  if (!_vault) return
+  _vault.cloudSession = s
+  await persistVault()
+}
+
+/** Shows the Online admin page to an online admin. It arrives after sign-in and never holds it up. */
+async function markOnlineAdmin(): Promise<void> {
+  try {
+    const { admin } = await adminStatus(await cloudToken())
+    const u = useStore.getState().user
+    if (u && u.id === _vault?.cloudSession?.user.id && !!u.online_admin !== admin) useStore.getState().set({ user: { ...u, online_admin: admin } })
+  } catch {}
 }
 
 function maskKey(k: string): string {
@@ -878,15 +909,10 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   if (path === '/api/auth/me') {
     _vault ??= emptyVault()
     if (_vault.cloudSession?.user) {
-      const now = Math.floor(Date.now() / 1000)
-      if (_vault.cloudSession.expires_at && now >= _vault.cloudSession.expires_at && _vault.cloudSession.refresh_token) {
-        const refreshed = await cloudRefresh(_vault.cloudSession.refresh_token)
-        if (refreshed) {
-          _vault.cloudSession = refreshed
-          await persistVault()
-        }
-      }
-      return { user: _vault.cloudSession.user } as T
+      await cloudToken().catch(() => {})  // offline: stay signed in
+      void markOnlineAdmin()
+      const same = st.user?.id === _vault.cloudSession.user.id
+      return { user: { ..._vault.cloudSession.user, online_admin: same && st.user?.online_admin } } as T
     }
     const cur = _vault.accounts.find((a) => a.id === _vault!.activeUserId)
     if (!cur || !_vault.activeSession) {

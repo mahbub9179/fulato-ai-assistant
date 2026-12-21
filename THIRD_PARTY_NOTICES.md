@@ -17,6 +17,9 @@ Tool servers: [MCP Python SDK](https://github.com/modelcontextprotocol/python-sd
 Server: [FastAPI](https://github.com/fastapi/fastapi) (MIT), [ollama-python](https://github.com/ollama/ollama-python) (MIT).
 Video Studio AI: [onnx2torch](https://github.com/ENOT-AutoDL/onnx2torch) (Apache-2.0) runs the AI remove model on the GPU.
 
+## Phone app library
+[mediabunny](https://github.com/Vanilagy/mediabunny) (MPL-2.0, unmodified) reads and writes the videos that Video Studio edits on the phone.
+
 ## AI models (downloaded on request into data/models, not bundled)
 AI remove: [LaMa](https://github.com/advimman/lama) by Samsung AI Center (Apache-2.0), ONNX export
 [Carve/LaMa-ONNX](https://huggingface.co/Carve/LaMa-ONNX); pinned and SHA-256 checked before use.

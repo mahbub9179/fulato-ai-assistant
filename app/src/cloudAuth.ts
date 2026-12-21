@@ -51,6 +51,15 @@ function parseError(j: any, fallback: string): string {
   return msg
 }
 
+export function sessionFrom(j: any): CloudSession {
+  return {
+    access_token: String(j.access_token),
+    refresh_token: String(j.refresh_token || ''),
+    expires_at: Math.floor(Date.now() / 1000) + Number(j.expires_in || 3600) - 60,
+    user: mapUser(j.user),
+  }
+}
+
 export async function cloudSignUp(first: string, last: string, email: string, password: string): Promise<{ session: CloudSession | null; needsConfirm: boolean }> {
   const r = await fetch(`${CLOUD_AUTH_URL}/auth/v1/signup?redirect_to=${encodeURIComponent(CLOUD_REDIRECT_URL)}`, {
     method: 'POST',

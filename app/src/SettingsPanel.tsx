@@ -358,7 +358,7 @@ function Account({ onAdmin, say }: { onAdmin: () => void; say: (t: string) => vo
             {user.role === 'admin' ? <Shield size={16} /> : (user.first[0] || '') + (user.last[0] || '')}</span>
           <div className="min-w-0 flex-1">
             <div className="text-[13.5px] text-[var(--text-1)] font-semibold truncate">{user.first} {user.last}</div>
-            <div className="text-[11.5px] text-[var(--text-3)] truncate">{user.email} · {user.role === 'admin' ? 'Admin' : 'Member'}</div>
+            <div className="text-[11.5px] text-[var(--text-3)] truncate">{user.email} · {user.role === 'admin' ? 'Admin' : user.online_admin ? 'Online admin' : 'Member'}</div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -639,7 +639,7 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
   const [s, setS] = useState<S | null>(null)
   const [names, setNames] = useState('')
   const [pair, setPair] = useState<{
-    code: string; lan: boolean; tls?: boolean; port?: number; addresses: string[]
+    code: string; lan: boolean; tls?: boolean; port?: number; addresses: string[]; remote?: string[]
     fingerprint?: string; fingerprint_hex?: string; cert_expires?: string
   } | null>(null)
   const [qr, setQr] = useState('')
@@ -809,7 +809,7 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
       {local && isAdmin && (
         <Section title="Phone" right={pair?.tls ? <span className="inline-flex items-center gap-1 text-xs text-emerald-300"><Lock size={12} />TLS encrypted</span> : null}>
           <div className="stg-card p-3.5 space-y-3">
-            <div className="flex items-center gap-3 text-sm text-[var(--text-2)]"><Toggle on={s.lan} set={(v) => up({ lan: v })} label="LAN" />Allow phones on my Wi-Fi to connect (HTTPS/WSS)</div>
+            <div className="flex items-center gap-3 text-sm text-[var(--text-2)]"><Toggle on={s.lan} set={(v) => up({ lan: v })} label="LAN" />Allow my phones to connect (HTTPS/WSS)</div>
             {s.lan && pair && (
               <div className="space-y-3">
                 <div className="flex flex-col min-[400px]:flex-row gap-4 items-center">
@@ -818,7 +818,7 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
                     <div className="text-[var(--text-3)]">Pair code</div>
                     <div className="hud-title text-2xl text-sky-300">{pair.code}</div>
                     <div className="text-[var(--text-3)] pt-1">Encrypted address</div>
-                    {pair.addresses.map((a) => <div key={a} className="font-mono text-[var(--text-1)] select-text break-all">https://{a}</div>)}
+                    {pair.addresses.map((a) => <div key={a} className="font-mono text-[var(--text-1)] select-text break-all">https://{a}<span className="font-sans text-xs text-[var(--text-3)]"> {pair.remote?.includes(a) ? '· from anywhere' : '· same Wi-Fi'}</span></div>)}
                     <button className="btn !py-1 !px-2 text-xs mt-1" onClick={() => loadPair(true)}><RefreshCw size={12} />New code</button>
                   </div>
                 </div>

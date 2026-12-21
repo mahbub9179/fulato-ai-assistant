@@ -8,6 +8,7 @@ import asyncio
 import logging
 import datetime
 import collections
+import ipaddress
 import json
 import os
 import re
@@ -136,6 +137,20 @@ def lan_ips() -> list[str]:
                                                 or (ip.startswith("172.") and 16 <= int(ip.split(".")[1]) <= 31)):
                 ips.append(ip)
     return ips
+
+
+def remote_ips() -> list[str]:
+    """This PC's address in the owner's private Tailscale network. It works from anywhere and does not change."""
+    net = ipaddress.ip_network("100.64.0.0/10")
+    return [a.address for name, addrs in psutil.net_if_addrs().items() if "tailscale" in name.lower()
+            for a in addrs if a.family.name == "AF_INET" and ipaddress.ip_address(a.address) in net]
+
+
+def server_cert(force: bool = False) -> tls.CertInfo:
+    """Phones trust one exact certificate, so a new one disconnects them. The router can change the Wi-Fi address at
+    any time; with a Tailscale address, only that one has to be in the certificate."""
+    remote = remote_ips()
+    return tls.ensure_cert(ips=remote + lan_ips(), force=force, required=remote or None)
 
 
 _stats_lock = threading.Lock()
@@ -654,25 +669,27 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def pair(request: Request, renew: bool = False):
         if not is_local(request.client.host if request.client else None, request.headers):
             return JSONResponse({"error": "only from this PC"}, status_code=403)
-        ips = lan_ips()
+        remote = remote_ips()
+        ips = remote + lan_ips()
         tport = tls_port_for(asst.cfg)
-        info = tls.ensure_cert(ips=ips)
+        info = server_cert()
         return {"code": pair_code(renew), "lan": asst.cfg.get("lan", False), "tls": True, "port": tport,
-                "addresses": [f"{ip}:{tport}" for ip in ips], "fingerprint": info.fingerprint,
+                "addresses": [f"{ip}:{tport}" for ip in ips],
+                "remote": [f"{ip}:{tport}" for ip in remote], "fingerprint": info.fingerprint,
                 "fingerprint_hex": info.fingerprint_hex, "cert_expires": info.expires}
 
     @app.get("/api/tls/cert")
     def tls_cert(request: Request):
         if not is_local(request.client.host if request.client else None, request.headers):
             return JSONResponse({"error": "only from this PC"}, status_code=403)
-        info = tls.ensure_cert(ips=lan_ips())
+        info = server_cert()
         return FileResponse(info.cert_path, media_type="application/x-x509-ca-cert", filename="fulato-local.crt")
 
     @app.post("/api/tls/rotate")
     def tls_rotate(request: Request):
         if not is_local(request.client.host if request.client else None, request.headers):
             return JSONResponse({"error": "only from this PC"}, status_code=403)
-        info = tls.ensure_cert(ips=lan_ips(), force=True)
+        info = server_cert(force=True)
         if asst.cfg.get("lan", False) and asst.on_lan_change:
             threading.Thread(target=asst.on_lan_change, daemon=True).start()
         return {"fingerprint": info.fingerprint, "fingerprint_hex": info.fingerprint_hex, "cert_expires": info.expires}
@@ -2222,7 +2239,7 @@ class ServerControl:
         self.server = _BgServer(http_cfg)
 
         if lan:
-            self.tls_info = tls.ensure_cert(ips=lan_ips())
+            self.tls_info = server_cert()
             tls_cfg = uvicorn.Config(
                 app,
                 host="0.0.0.0",
