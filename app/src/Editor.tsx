@@ -1,14 +1,14 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   Eraser, Brush, Expand, Flag, ListOrdered, MousePointer2, Slice, ChevronsLeftRight, ArrowLeftRight, Columns2, Hand,
-  ArrowLeft, Copy, Download, ExternalLink, FolderOpen, Loader2, Minus, Music, Pause, Play, Plus, Redo2,
+  ArrowLeft, Copy, Download, ExternalLink, FolderOpen, Share2, Loader2, Minus, Music, Pause, Play, Plus, Redo2,
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
   FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace, History as HistoryIcon, Keyboard,
 } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { api, mediaUrl, post, toast, useStore } from './api'
+import { api, isStandaloneConn, mediaUrl, post, toast, useStore } from './api'
 import MOTION_DATA from '../../assistant/motion.json'
 import TEXTFX_DATA from '../../assistant/textfx.json'
 import EFX_DATA from '../../assistant/effects.json'
@@ -481,8 +481,15 @@ function meter(el: HTMLMediaElement | null) {
   try {
     if (new URL(el.currentSrc, location.href).origin !== location.origin) return
     const src = actx.createMediaElementSource(el)
-    src.connect(actx.destination); src.connect(bus!); routed.add(el)
+    const mix = actx.createGain(); src.connect(mix); mix.connect(actx.destination); mix.connect(bus!); routed.add(el); wires.set(el, [src, mix])
   } catch { /* already routed or not allowed */ }
+}
+
+const wires = new WeakMap<HTMLMediaElement, [AudioNode, AudioNode]>()
+/** On a phone without a PC the sound effects of a clip play live (the PC makes a changed copy instead). */
+function liveVoice(el: HTMLMediaElement, mid: string, v: Voice | undefined, denoise: boolean) {
+  const w = wires.get(el)
+  if (w && phoneOnly()) import('./phoneVoice').then((m) => m.setVoice(el, w[0], w[1], mid, v, denoise)).catch(() => {})
 }
 
 // ── waveform peaks for audio clips (decoded once per file) ──
@@ -666,6 +673,20 @@ function VuMeter({ on }: { on: boolean }) {
         <span ref={lu} className="font-semibold text-[12px]">–</span><br /><span className="text-[var(--nle-t3)]">LUFS</span></div>
     </div>
   )
+}
+/** Studio running on a phone without a PC: files stay on the phone, and tools with large AI models are marked. */
+const phoneOnly = () => isStandaloneConn(useStore.getState().conn)
+/** Copies one file into Media, on the PC or in this phone's own storage. */
+async function sendFile(f: Blob, name: string): Promise<{ media: Media & { id: string } }> {
+  if (phoneOnly()) return (await import('./phoneStudioApi')).upload(f, name) as any
+  const conn = useStore.getState().conn!
+  const res = await fetch(`${conn.base}/api/video/studio/upload`, {
+    method: 'POST', body: f,
+    headers: { 'X-Token': conn.token, 'X-Session': localStorage.getItem('session') || '', 'X-Filename': encodeURIComponent(name) },
+  })
+  const r = await res.json()
+  if (!res.ok) throw new Error(r.error || 'Upload failed')
+  return r
 }
 const aspectOf = (p: Project) => ASPECTS.find(([, w, h]) => w === p.w && h === p.h)?.[0] || '9:16'
 const file = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/file`)
@@ -903,6 +924,9 @@ function FxArt({ mid, id }: { mid?: string; id: string }) {
   return <span ref={box} className="nle-pic" style={body ? { background: '#1b2030' } : undefined}>{src || body ? <EfxLayers efx={[{ id, amt: 0.85 }]} local={local} dur={30} sc={0.3}><img src={body ? BODY_ART : src} alt="" loading="lazy" style={body ? { objectFit: 'contain', padding: '14% 18% 0' } : undefined} /></EfxLayers> : <i className="nle-pic-ph" />}</span>
 }
 
+/** Letters as people read them: a Bengali or Hindi letter keeps its vowel signs and joined letters (the export: studio._letters). */
+const segments = 'Segmenter' in Intl ? new (Intl as any).Segmenter(undefined, { granularity: 'grapheme' }) : null
+const graphemes = (s: string): string[] => (segments ? Array.from(segments.segment(s), (g: any) => g.segment) : [...s])
 let measureCv: CanvasRenderingContext2D | null = null
 /** Each letter's move and turn for text bent along an arc, at font size `size` (the export: studio._ARC_JS). */
 function arcLayout(chars: string[], font: string, size: number, bend: number): [number, number, number][] {
@@ -1339,7 +1363,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       { label: 'Freeze frame', run: freeze, dis: !vid }, { label: 'Reverse', run: reverse, dis: !vid },
       { label: 'Mirror', run: mirror }, { label: 'Rotate 90°', run: () => mapClip(c, (y) => ({ ...y, tf: { ...tfOf(y), r: (tfOf(y).r + 90) % 360 } })) },
       { label: 'Crop', run: crop }, '-',
-      { label: isCut(m) ? 'Restore background' : 'Remove background', run: () => cutBg(c, !isCut(m)), dis: !!busy || (!vid && m?.kind !== 'image') },
+      { label: isCut(m) ? 'Restore background' : 'Remove background', run: () => cutBg(c, !isCut(m)), dis: !!busy || phoneOnly() || (!vid && m?.kind !== 'image') },
       { label: isStab(m) ? 'Undo stabilize' : 'Stabilize', run: () => stabilize(c, !isStab(m)), dis: !!busy || (!vid && !isStab(m)) },
       { label: 'Separate audio', run: () => detachAudio(c), dis: !vid || !m?.has_audio || c.volume === 0 || c.speed !== 1 || !!c.ramp }, '-',
       { label: 'Reset color', run: () => mapClip(c, (y) => ({ ...y, look: undefined })), dis: !c.look },
@@ -1721,12 +1745,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       setBusy('Saving the voice-over…')
       try {
         const wav = await toWav(new Blob(o.chunks, { type: r.mimeType || 'audio/webm' }))
-        const conn = useStore.getState().conn!
-        const res = await fetch(`${conn.base}/api/video/studio/upload`, {
-          method: 'POST', body: wav,
-          headers: { 'X-Token': conn.token, 'X-Session': localStorage.getItem('session') || '', 'X-Filename': encodeURIComponent(`Voice-over ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.wav`) },
-        })
-        const j = await res.json(); if (!res.ok) throw new Error(j.error || 'Upload failed')
+        const j = await sendFile(wav, `Voice-over ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.wav`)
         const { id, ...m } = j.media; setMedia((x) => ({ ...x, [id]: m }))
         const cur = pRef.current!, a: Aud = { id: uid(), media: id, start: o.at, in: 0, out: m.duration, volume: 1 }
         commit({ ...cur, audio: [...cur.audio, a] }); setSel({ kind: 'audio', id: a.id }); toast('Voice-over added')
@@ -1806,7 +1825,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
                   <button className="p-1 text-slate-500 hover:text-white" onClick={() => setExCard(false)}><X size={15} /></button>
                 </div>
                 <button className="mt-3 w-full h-9 rounded-xl bg-white text-black text-sm flex items-center justify-center gap-1.5 hover:bg-slate-200"
-                  onClick={() => post(`/api/video/studio/projects/${pid}/reveal`, {}).catch(err)}><FolderOpen size={15} />Show in folder</button>
+                  onClick={() => post(`/api/video/studio/projects/${pid}/reveal`, {}).catch(err)}>{phoneOnly() ? <><Share2 size={15} />Share</> : <><FolderOpen size={15} />Show in folder</>}</button>
               </div>
             ) : (
               <div className="rounded-2xl bg-[color:#1a0d12] ring-1 ring-rose-400/30 p-4 flex gap-3">
@@ -2329,6 +2348,7 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
   if (part === 'captions') return (
     <CatPanel label="Captions" cat={ccat} setCat={setCcat} cats={[['auto', 'Auto captions'], ['lyrics', 'Lyrics'], ['bi', 'Bilingual', trs.length || undefined], ['styles', 'Styles', CAP_STYLES.length], ['edit', 'Edit words', caps.length]]}>
       {busy && ai?.tool === 'captions' && <div className="mb-2.5"><Working compact title="Making captions" step={ai?.step} /></div>}
+      {phoneOnly() && ['auto', 'lyrics', 'bi'].includes(ccat) ? <NeedsPc what="Making captions by itself" /> : <>
       {ccat === 'auto' && <Tool icon={<Captions size={16} />} title="Auto captions" note="Listens to the speech and writes timed captions in any language." busy={now('captions')}>
         <div className="flex gap-1">{[['auto', 'Detect language'], ['en', 'English']].map(([k, l]) => <button key={k} className={`${pill(lang === k)} flex-1`} onClick={() => setLang(k)}>{l}</button>)}</div>
         <button className="w-full flex items-center gap-2 h-11 px-2 rounded-md bg-[#2a2a30] border border-[var(--nle-line)] hover:border-[var(--nle-acc-hi)] text-left" onClick={() => setCcat('styles')} title="Pick a caption style">
@@ -2356,6 +2376,7 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
         {trs.length > 0 && <button className="hud-btn w-full justify-center !text-[11px] text-rose-300" onClick={() => commit({ ...p, texts: p.texts.filter((x) => !x.tr) })}>Remove the translated lines</button>}
         <div className="text-[10px] text-[var(--nle-t2)]">{mains.length ? `${mains.length} captions${trs.length ? ` · ${trs.length} translated` : ''}. Fix any line in Edit words.` : 'Make captions or lyrics first.'}</div>
       </Tool>}
+      </>}
       {ccat === 'styles' && <>
         <div className="text-[11px] text-[var(--nle-t3)] mb-2">{caps.length ? 'Click a style: every caption changes at once.' : 'Click a style for the next captions you make.'}</div>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-1.5 gap-y-2">{CAP_STYLES.map(([k, l, st]) => (
@@ -2820,6 +2841,7 @@ function SoundPack({ setMedia, onAdd, q, setQ, kind = 'sounds', pid }: { setMedi
   const [fav, star] = useFav(kind === 'music' ? 'music' : 'sfx')
   const au = useRef<HTMLAudioElement | null>(null)
   useEffect(() => () => au.current?.pause(), [])
+  if (phoneOnly()) return <NeedsPc what={kind === 'music' ? 'The music library' : 'The sound library'} />
   if (!shown.length) return <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Loading…</div>
   const fk = (it: { pid: string; file: string }) => (it.pid === 'made-sounds' || it.pid.startsWith('music-') ? it.file : `${it.pid}/${it.file}`)
   const hear = (it: { pid: string; file: string }) => { const id = it.pid + '/' + it.file; au.current?.pause(); if (playing === id) { setPlaying(''); return } const a = new Audio(packFile(it.pid, it.file)); au.current = a; setPlaying(id); a.onended = () => setPlaying(''); a.play().catch(() => setPlaying('')) }
@@ -3161,6 +3183,10 @@ const AI_TOOLS: [string, string, string, React.ReactNode, string][] = [
   ['mblur', 'Motion blur', 'Smooth blur on movement', <Wind size={20} key="k" />, 'video'],
   ['retouch', 'Face & body', 'Smooth skin, slim face or body', <ScanFace size={20} key="l" />, 'video'],
 ]
+/** AI tools whose models are too big for a phone. */
+const PC_AI = ['remove', 'expand', 'video', 'bg', 'upscale', 'reframe', 'separate', 'tts', 'retouch']
+/** Said on a phone in place of a tool that only a PC can run. */
+const NeedsPc = ({ what }: { what: string }) => <div className="rounded-lg border border-[var(--nle-line)] bg-[var(--nle-card)] p-3 text-[12px] text-[var(--nle-t2)] leading-snug">{what} needs FULATO on a PC: it uses an AI model or files that are too big for a phone. Connect your PC in Settings to use it.</div>
 /** A tool asked for from elsewhere (the clip's Enhance tab): the AI Tools panel opens it. */
 let aiWant = ''
 const openAiTool = (k: string) => { aiWant = k; window.dispatchEvent(new CustomEvent('nle-ai-open', { detail: k })) }
@@ -3170,11 +3196,12 @@ function AiPane(props: LeftProps) {
   const [open, setOpen] = useState(() => { const k = aiWant; aiWant = ''; return k })
   useEffect(() => { const f = (e: Event) => { aiWant = ''; setCat('all'); setOpen((e as CustomEvent).detail) }; window.addEventListener('nle-ai-open', f); return () => window.removeEventListener('nle-ai-open', f) }, [])
   const [fav, star] = useFav('ai')
-  const shown = AI_TOOLS.filter(([k, , , , c]) => cat === 'all' || (cat === 'fav' ? fav.includes(k) : c === cat))
+  const phone = phoneOnly(), TOOLS = AI_TOOLS.filter(([k]) => !phone || !PC_AI.includes(k))
+  const shown = TOOLS.filter(([k, , , , c]) => cat === 'all' || (cat === 'fav' ? fav.includes(k) : c === cat))
   const tool = AI_TOOLS.find(([k]) => k === open)
   const running = props.ai?.status === 'running' && props.ai?.tool !== 'captions'
   useEffect(() => { if (running && props.ai?.tool && AI_TOOLS.some(([k]) => k === props.ai!.tool)) setOpen(props.ai.tool) }, [running])
-  const cats: [string, React.ReactNode, number?][] = [['all', 'All', AI_TOOLS.length], ['fav', 'Favorites', fav.length], ['video', 'Video'], ['audio', 'Audio'], ['voice', 'Voice']]
+  const cats: [string, React.ReactNode, number?][] = [['all', 'All', TOOLS.length], ['fav', 'Favorites', fav.length], ['video', 'Video'], ['audio', 'Audio'], ['voice', 'Voice']]
   return <CatPanel label="AI tools" cat={cat} setCat={(k) => { setCat(k); setOpen('') }} cats={cats}>
     {tool ? <div className="space-y-2.5">
       <button className="flex items-center gap-1 text-[12px] text-[var(--nle-t2)] hover:text-[var(--nle-t1)]" onClick={() => setOpen('')}><ChevronLeft size={14} />All AI tools</button>
@@ -3183,7 +3210,7 @@ function AiPane(props: LeftProps) {
         : ['match', 'flicker', 'mblur', 'retouch'].includes(open) ? <FixTools only={open} p={props.p} media={props.media} sel={props.sel} at={props.at} busy={props.busy} onFix={props.onFix} onMatch={props.onMatch} />
           : <SmartTools {...props} part="ai" pick={open} />}
     </div> : <>
-      <div className="text-[11px] text-[var(--nle-t3)] mb-2">Everything runs on this PC.</div>
+      <div className="text-[11px] text-[var(--nle-t3)] mb-2">{phone ? 'Everything here runs on this phone. Background removal, retouch, upscale and the other big AI tools need FULATO on a PC.' : 'Everything runs on this PC.'}</div>
       {!shown.length ? <div className="text-[12px] text-[var(--nle-t3)] py-6 text-center">Click the ☆ on a tool to keep it here.</div>
         : <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-1.5 gap-y-2">{shown.map(([k, l, note, ic]) => (
           <div key={k} className="nle-lib">
@@ -3400,7 +3427,7 @@ function Recorder({ onFile }: { onFile: (f: File) => void }) {
   return (
     <div className="grid grid-cols-2 gap-2">
       <button className="btn !h-8 text-[12px] justify-center" title="Record from the camera into Media" onClick={() => start('Camera')}><Camera size={14} />Camera</button>
-      <button className="btn !h-8 text-[12px] justify-center" title="Record the screen (a window, a tab or the whole screen) into Media" onClick={() => start('Screen')}><Monitor size={14} />Screen</button>
+      {!!navigator.mediaDevices?.getDisplayMedia && <button className="btn !h-8 text-[12px] justify-center" title="Record the screen (a window, a tab or the whole screen) into Media" onClick={() => start('Screen')}><Monitor size={14} />Screen</button>}
     </div>)
 }
 
@@ -3460,19 +3487,12 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest
   const [fav, star] = useFav(only ? 'audio' : 'media')
   const music = usePacks('music').packs, sounds = usePacks('sounds').packs
   const sum = (ps: Pack[]) => ps.reduce((n, k) => n + k.count, 0)
-  const conn = useStore((s) => s.conn)
   const got = (r: any) => { const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m })); return [id, m] as [string, Media] }
   const upload = async (files: FileList | File[] | null) => {
     for (const f of Array.from(files || [])) {
       setBusy(f.name)
       try {
-        const res = await fetch(`${conn!.base}/api/video/studio/upload`, {
-          method: 'POST', body: f,
-          headers: { 'X-Token': conn!.token, 'X-Session': localStorage.getItem('session') || '', 'X-Filename': encodeURIComponent(f.name) },
-        })
-        const r = await res.json()
-        if (!res.ok) throw new Error(r.error || 'Upload failed')
-        got(r)
+        got(await sendFile(f, f.name))
       } catch (e) { err(e) }
     }
     setBusy('')
@@ -3499,7 +3519,7 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest
         </div>
         {!only && <Recorder onFile={(f) => upload([f])} />}
         {!only && onNest && <NestPicker pid={pid} onNest={onNest} busy={!!working} />}
-        {!only && onMulticam && <MulticamPicker media={media} onMake={onMulticam} busy={!!working} />}
+        {!only && onMulticam && !phoneOnly() && <MulticamPicker media={media} onMake={onMulticam} busy={!!working} />}
         <div className="flex gap-1.5 items-center">
           <label className="nle-search flex-1 min-w-0"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search media" /></label>
           <select aria-label="Sort media" title="Sort" className="field !h-8 !min-h-0 !py-0 !text-xs !w-[84px] shrink-0" value={sort} onChange={(e) => setSort(e.target.value as any)}>
@@ -3591,8 +3611,9 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
 }) {
   const v = useRef<HTMLVideoElement>(null), b = useRef<HTMLVideoElement>(null), im = useRef<HTMLImageElement>(null), cv = useRef<HTMLCanvasElement>(null)
   const [glFail, setGlFail] = useState(false)
-  const g = gradeOf(c?.look), gl = !!g && !glFail && !!c && (m?.kind === 'video' || m?.kind === 'image')
-  const live = useRef({ g, c, split }); live.current = { g, c, split }
+  const pkey = c && phoneOnly() ? tfOf(c).key : '', plut = c?.lut?.id && phoneOnly() ? c.lut : undefined
+  const g = gradeOf(c?.look) || (pkey || plut ? {} : null), gl = !!g && !glFail && !!c && (m?.kind === 'video' || m?.kind === 'image')
+  const live = useRef({ g, c, split, pkey, plut }); live.current = { g, c, split, pkey, plut }
   // colour grade on the GPU: the same maths as the export, redrawn every frame while visible
   useEffect(() => {
     if (!gl || !show) return
@@ -3604,7 +3625,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
         const d = Math.min(2, window.devicePixelRatio || 1), w = Math.max(1, Math.round(canvas.clientWidth * d)), h = Math.max(1, Math.round(canvas.clientHeight * d))
         if (canvas.width !== w) canvas.width = w
         if (canvas.height !== h) canvas.height = h
-        try { grader = grader || new Grader(canvas); grader.draw(el, L.g, { fit: L.c.fit, fx: L.c.fx, fy: L.c.fy, split: L.split, seed: Math.floor(performance.now() / 42) % 997 }) }
+        try { grader = grader || new Grader(canvas); grader.draw(el, L.g, { fit: L.c.fit, fx: L.c.fx, fy: L.c.fy, split: L.split, seed: Math.floor(performance.now() / 42) % 997, key: L.pkey, keyStrength: tfOf(L.c).keyStrength, lut: L.plut }) }
         catch { alive = false; setGlFail(true); return }
       }
       raf = requestAnimationFrame(loop)
@@ -3626,11 +3647,11 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
       if (el === v.current) { el.volume = Math.min(1, c!.volume * fadeGain(t - start, clipLen(c!), c!.fadeIn, c!.fadeOut)); el.muted = c!.volume === 0 || !show || !!muted || !!c!.off } else el.muted = true
       const run = playing && show
       if (Math.abs(el.currentTime - want) > (run ? 0.3 : 0.03)) { try { el.currentTime = want } catch { /* not loaded yet */ } }
-      if (run && el === v.current) meter(el)
+      if (run && el === v.current) { meter(el); liveVoice(el, c!.media, c!.voice, !!c!.denoise) }
       if (run && el.paused) el.play().catch(() => {})
       if (!run && !el.paused) el.pause()
     }
-  }, [t, playing, show, muted, c?.id, c?.media, c?.in, c?.out, c?.speed, c?.volume, c?.denoise, c?.voice?.fx, c?.voice?.ch, c?.voice?.loud, c?.lut?.id, c?.lut?.amt, c?.tf?.key, c?.tf?.keyStrength, blur])
+  }, [t, playing, show, muted, c?.id, c?.media, c?.in, c?.out, c?.speed, c?.volume, c?.denoise, c?.voice, c?.lut?.id, c?.lut?.amt, c?.tf?.key, c?.tf?.keyStrength, blur])
   const u = c ? Math.max(0, Math.min(1, (t - start) / clipLen(c))) : 0
   const filter = lookCss(c?.look, sc, gl)
   const op = `${(c?.fx ?? 0.5) * 100}% ${(c?.fy ?? 0.5) * 100}%`
@@ -3660,6 +3681,65 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
   )
 }
 
+/** Green screen on a phone: draws the picture beside it with one colour see-through, and hides the original. */
+function KeyedView({ color, strength, on, r }: { color: string; strength: number; on: boolean; r: number }) {
+  const cv = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const canvas = cv.current, el = canvas?.previousElementSibling as HTMLVideoElement | HTMLImageElement | null
+    if (!on || !canvas || !el) return
+    let raf = 0, gr: Grader | null = null
+    const loop = () => {
+      const w = Math.round(canvas.clientWidth * 2), h = Math.round(canvas.clientHeight * 2)
+      if (w && h) {
+        if (canvas.width !== w) canvas.width = w
+        if (canvas.height !== h) canvas.height = h
+        try { gr ||= new Grader(canvas); if (gr.draw(el, {}, { key: color, keyStrength: strength })) el.style.opacity = '0' } catch { return }
+      }
+      raf = requestAnimationFrame(loop)
+    }
+    loop()
+    return () => { cancelAnimationFrame(raf); el.style.opacity = '' }
+  }, [on, color, strength])
+  return <canvas ref={cv} aria-hidden className="absolute inset-0 w-full h-full" style={{ borderRadius: r }} />
+}
+
+// ── the same picture for an export made on the phone: phoneRender.ts reads this tree frame by frame ──
+/** Stands for the clip or overlay picture; the exporter draws the exact video frame here. */
+const Hole = (a: { x: string; blur?: number; className?: string; style: React.CSSProperties }) => <div data-x={a.x} data-blur={a.blur} className={a.className} style={a.style} />
+function OutClip({ c, m, start, t, sc, style, z, aspect }: { c: Clip; m: Media; start: number; t: number; sc: number; style: React.CSSProperties; z: number; aspect: number }) {
+  const u = Math.max(0, Math.min(1, (t - start) / clipLen(c))), g = !!(gradeOf(c.look) || tfOf(c).key)
+  const op = `${(c.fx ?? 0.5) * 100}% ${(c.fy ?? 0.5) * 100}%`, full = 'absolute inset-0 w-full h-full'
+  return (
+    <div className="absolute inset-0" style={{ zIndex: z, mixBlendMode: tfOf(c).blend !== 'normal' ? (tfOf(c).blend as any) : undefined, ...style }}>
+      <ClipAnim c={c} local={t - start} sc={sc}>
+      <div className="absolute inset-0" style={{ transform: motionOf(c, u), transformOrigin: '50% 40%' }}>
+       <EfxLayers efx={c.efx} local={t - start} dur={clipLen(c)} sc={sc}>
+       <div className="absolute inset-0" style={tfCss(c, t - start, aspect)}>
+        {!!c.bgblur && c.fit === 'contain' && <Hole x={'clip:' + c.id} blur={Math.max(8, 60 * sc)} className={full} style={{ objectFit: 'cover', transform: 'scale(1.15)' }} />}
+        {m.kind !== 'audio' && <Hole x={'clip:' + c.id} className={full} style={{ objectFit: c.fit, objectPosition: op, filter: lookCss(c.look, sc, g) || undefined }} />}
+       </div>
+       </EfxLayers>
+      </div>
+      </ClipAnim>
+      {!g && vignette(c.look)}
+    </div>)
+}
+function OutOverlay({ o, m, t, sc, W, H }: { o: Ovl; m: Media; t: number; sc: number; W: number; H: number }) {
+  const [x, y] = posAt(o, t)
+  return (
+    <div className="absolute" style={{ left: x * W, top: y * H, width: o.w * W, transform: 'translate(-50%,-50%)', opacity: o.opacity, zIndex: 6 }}>
+      <div style={{ ...animStyle(o.anim === 'words' ? 'pop' : o.anim, t - o.start, o.dur, sc), filter: lookCss(o.look, sc) || undefined }}>
+        <Hole x={'ovl:' + o.id} className="block w-full" style={{ aspectRatio: `${m.w || 1} / ${m.h || 1}`, borderRadius: o.round ? 24 * sc : 0, objectFit: 'cover' }} />
+      </div>
+    </div>)
+}
+/** The whole picture at time t, w x h pixels. */
+export function ExportStage({ p, media, t, w, h }: { p: any; media: Record<string, Media>; t: number; w: number; h: number }) {
+  return <Stage p={p} media={media} t={t} playing={false} sel={null} setSel={() => {}} setP={() => {}} commit={() => {}} pz="fit" flags={{ ...FLAGS0, ...(p.tracks || {}) }} out={{ w, h }} />
+}
+/** What the phone's own exporter shares with the preview: tracks that are switched off, grades, ducking and fades. */
+export const forExport = { gradeOf, duckAt, fadeGain, rowFlags, starts, FLAGS0 }
+
 /** A sticker / logo / picture-in-picture on top of the video. */
 function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted }: {
   o: Ovl; m?: Media; t: number; playing: boolean; sc: number; W: number; H: number; selected: boolean; onDown: (e: React.PointerEvent) => void; muted?: boolean
@@ -3669,7 +3749,7 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted }: {
   // the see-through copy is made on the PC; ask for it only once the settings stop changing
   const [key, setKey] = useState('')
   useEffect(() => {
-    if (!o.key) { setKey(''); return }
+    if (!o.key || phoneOnly()) { setKey(''); return }
     const h = setTimeout(() => setKey(`${o.key}|${o.keyStrength}`), 700)
     return () => clearTimeout(h)
   }, [o.key, o.keyStrength])
@@ -3693,20 +3773,23 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted }: {
         {m?.kind === 'video'
           ? <video ref={v} key={src} src={src} playsInline preload="auto" className="block w-full h-auto" style={{ borderRadius: r }} />
           : <img src={src} alt="" draggable={false} className="block w-full h-auto" style={{ borderRadius: r }} />}
+        {o.key && phoneOnly() && <KeyedView color={o.key} strength={o.keyStrength} on={show} r={r} />}
       </div>
-      {o.key && key !== `${o.key}|${o.keyStrength}` && <span className="absolute -top-5 left-0 text-[10px] text-violet-200 bg-black/70 rounded px-1 whitespace-nowrap">removing background…</span>}
+      {o.key && !phoneOnly() && key !== `${o.key}|${o.keyStrength}` && <span className="absolute -top-5 left-0 text-[10px] text-violet-200 bg-black/70 rounded px-1 whitespace-nowrap">removing background…</span>}
     </div>
   )
 }
 
-function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz, flags, safe, compare, peek }: {
+function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz, flags, safe, compare, peek, out }: {
+  out?: { w: number; h: number }
   p: Project; media: Record<string, Media>; t: number; playing: boolean; sel: Sel; setSel: (s: Sel) => void
   setP: (p: Project) => void; commit: (p: Project, before?: Project) => void; scan?: string; grid?: boolean; pz: 'fit' | 0.5 | 1; flags: Flags; safe?: boolean; compare?: boolean; peek?: Peek
 }) {
   const box = useRef<HTMLDivElement>(null)
   const auds = useRef<Record<string, HTMLAudioElement | null>>({})
-  const [size, setSize] = useState({ w: 0, h: 0 })
+  const [size, setSize] = useState(out || { w: 0, h: 0 })
   useLayoutEffect(() => {
+    if (out) return
     const el = box.current!
     const ro = new ResizeObserver(() => {
       if (pz !== 'fit') { const d = window.devicePixelRatio || 1; setSize({ w: (p.w * pz) / d, h: (p.h * pz) / d }); return }
@@ -3739,7 +3822,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
 
   // where speech plays, for music set to duck under it (worked out by the engine from the saved project)
   const [speech, setSpeech] = useState<number[][]>([])
-  const duckKey = p.audio.some((a) => a.duck) ? JSON.stringify([p.clips.map((c) => [c.media, c.in, c.out, c.speed, c.volume, c.voice, c.denoise]), p.audio.map((a) => [a.media, a.start, a.in, a.out, a.volume, a.duck, a.voice, a.denoise, a.row]), p.tracks]) : ''
+  const duckKey = !out && p.audio.some((a) => a.duck) ? JSON.stringify([p.clips.map((c) => [c.media, c.in, c.out, c.speed, c.volume, c.voice, c.denoise]), p.audio.map((a) => [a.media, a.start, a.in, a.out, a.volume, a.duck, a.voice, a.denoise, a.row]), p.tracks]) : ''
   useEffect(() => {
     if (!duckKey) { setSpeech([]); return }
     let live = true
@@ -3754,7 +3837,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
       const inside = t >= a.start && t < a.start + a.out - a.in
       const duck = a.duck ? 1 - (1 - 10 ** (-a.duck / 20)) * duckAt(speech, t) : 1
       el.volume = Math.min(1, a.volume * duck * fadeGain(t - a.start, a.out - a.in, a.fadeIn, a.fadeOut)); el.muted = rowFlags(flags, 'A', rowOf(a)).mute
-      if (inside && playing) meter(el)
+      if (inside && playing) { meter(el); liveVoice(el, a.media, a.voice, !!a.denoise) }
       if (!inside || !playing) { if (!el.paused) el.pause(); if (inside) { const w = a.in + t - a.start; if (Math.abs(el.currentTime - w) > 0.05) el.currentTime = w } continue }
       const want = a.in + t - a.start
       if (Math.abs(el.currentTime - want) > 0.3) el.currentTime = want
@@ -3790,15 +3873,15 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
   // letter by letter, and/or bent along an arc: one span per letter (the export: studio.py "ch" / "lt" spans)
   const letters = (x: Txt) => {
     const lines = x.arc ? [x.text.split('\n').join(' ')] : x.text.split('\n')
-    const all = lines.join(' ').split('').map((c) => (c === ' ' ? '\u00a0' : c))
+    const all = graphemes(lines.join(' ')).map((c) => (c === ' ' ? '\u00a0' : c))
     const geo = x.arc ? arcLayout(all, FONT_CSS[x.font], x.size, x.arc) : null
-    const n = x.text.replace(/[ \n]/g, '').length, local = t - x.start, wm = WORD_MOVES[x.wm || 'pop'] || WORD_MOVES.pop
+    const n = graphemes(x.text.replace(/[ \n]/g, '')).length, local = t - x.start, wm = WORD_MOVES[x.wm || 'pop'] || WORD_MOVES.pop
     const lgap = Math.min(0.1, Math.max(0.02, ((x.dur - 0.5) * 0.5) / Math.max(n, 1)))
     const nw = x.text.split(/\s+/).filter(Boolean).length, wgap = Math.min(0.35, Math.max(0.08, (x.dur - 0.3) / Math.max(nw, 1)))
     let li = 0, wi = 0, k = 0, wj = -1, lastW = -1
     const fx = tfxLetter(x)
     return lines.map((line, ln) => (
-      <span key={ln}>{ln > 0 && <br />}{line.split('').map((ch, ci) => {
+      <span key={ln}>{ln > 0 && <br />}{graphemes(line).map((ch, ci) => {
         const g = geo ? geo[k] : null; k++
         if (ch === ' ') { wi++; return <span key={ci} style={{ display: 'inline-block', whiteSpace: 'pre', transform: g ? `translate(${g[0] * sc}px,${g[1] * sc}px) rotate(${g[2]}deg)` : undefined }}>{'\u00a0'}</span> }
         if (wi !== lastW) { lastW = wi; wj++ }
@@ -3833,21 +3916,25 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
   return (
     <div ref={box} className={`flex-1 min-w-0 min-h-0 bg-[color:#0a0b0f] overflow-auto scroll-thin ${pz === 'fit' ? 'grid place-items-center' : 'grid place-items-center p-10'}`} onPointerDown={() => setSel(null)}>
       <div data-stage className="relative overflow-hidden shadow-2xl ring-1 ring-[color:rgba(255,255,255,0.1)]" style={{ width: size.w, height: size.h, background: p.bg }}>
-        {slots.map((k, s) => {
+        {out && act.map((k) => { const c = p.clips[k], m = media[c.media]
+          return m && !flags.V.hide && !c.off && <OutClip key={c.id} c={c} m={m} start={st[k]} t={t} sc={sc} aspect={p.h / p.w} style={transStyle(p, st, k, t)} z={1 + (k % 1000)} /> })}
+        {!out && slots.map((k, s) => {
           const c0 = k >= 0 ? p.clips[k] : null, c = c0 && peek ? peek.f(c0) : c0
           return <ClipLayer key={s} c={c} m={c ? media[c.media] : undefined} start={k >= 0 ? st[k] : 0} t={t} playing={playing} sc={sc} aspect={p.h / p.w}
             show={k >= 0 && act.includes(k) && !flags.V.hide && !p.clips[k]?.off} muted={flags.V.mute} split={compare ? 0.5 : 0} style={k >= 0 && act.includes(k) ? transStyle(p, st, k, t) : {}} z={k >= 0 ? 1 + (k % 1000) : 0} />
         })}
-        {flash > 0 && <div className="absolute inset-0 bg-white pointer-events-none" style={{ opacity: flash, zIndex: 5 }} />}
+        {flash > 0 && <div className="absolute inset-0 pointer-events-none" style={{ opacity: flash, zIndex: 5, background: '#fff' }} />}
         {(p.adjust || []).filter((x) => t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'O', rowOf(x)).hide).map((x) => (
           <div key={x.id} aria-hidden className="absolute inset-0 pointer-events-none" style={{ zIndex: 5, backdropFilter: adjCss(x, sc), WebkitBackdropFilter: adjCss(x, sc) }} />))}
         {/* only overlays near the playhead are mounted (3 s ahead so a video is loaded before it shows): 100+ layers stay light */}
-        {(p.overlays || []).filter((o) => !rowFlags(flags, 'O', rowOf(o)).hide && t >= o.start - 3 && t < o.start + o.dur + 1).map((o) => (
+        {out && (p.overlays || []).filter((o) => media[o.media] && !rowFlags(flags, 'O', rowOf(o)).hide && t >= o.start && t < o.start + o.dur)
+          .map((o) => <OutOverlay key={o.id} o={o} m={media[o.media]} t={t} sc={sc} W={size.w} H={size.h} />)}
+        {!out && (p.overlays || []).filter((o) => !rowFlags(flags, 'O', rowOf(o)).hide && t >= o.start - 3 && t < o.start + o.dur + 1).map((o) => (
           <OverlayLayer key={o.id} muted={rowFlags(flags, 'O', rowOf(o)).mute} o={o} m={media[o.media]} t={t} playing={playing} sc={sc} W={size.w} H={size.h} selected={sel?.id === o.id}
             onDown={(e) => drag(e, 'overlay', o.id, ...posAt(o, t))} />
         ))}
         {p.texts.filter((x) => t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'T', rowOf(x)).hide).map((x) => (
-          <div key={x.id} onPointerDown={(e) => drag(e, 'text', x.id, ...posAt(x, t))}
+          <div key={x.id} data-txt="" onPointerDown={(e) => drag(e, 'text', x.id, ...posAt(x, t))}
             className={`absolute cursor-move text-center ${sel?.id === x.id ? 'outline outline-2 outline-cyan-400/80 outline-offset-4' : ''}`}
             style={{ left: posAt(x, t)[0] * size.w, top: posAt(x, t)[1] * size.h, transform: x.al === 'l' ? 'translate(0,-50%)' : x.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)',
               textAlign: x.al === 'l' ? 'left' : x.al === 'r' ? 'right' : 'center', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10 }}>
@@ -3870,9 +3957,9 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
           {[1, 2].map((k) => <div key={'h' + k} className="absolute inset-x-0 h-px bg-[color:rgba(255,255,255,0.35)]" style={{ top: `${(k * 100) / 3}%` }} />)}
           <div className="absolute left-1/2 top-1/2 w-5 h-5 -translate-x-1/2 -translate-y-1/2"><div className="absolute left-1/2 inset-y-0 w-px bg-[color:rgba(129,140,248,0.9)]" /><div className="absolute top-1/2 inset-x-0 h-px bg-[color:rgba(129,140,248,0.9)]" /></div>
         </div>}
-        {!p.clips.length && !p.texts.length && <div className="absolute inset-0 grid place-items-center text-sm text-slate-500 p-6 text-center">Import a video, then double-click it or drag it to the timeline.</div>}
+        {!out && !p.clips.length && !p.texts.length && <div className="absolute inset-0 grid place-items-center text-sm text-slate-500 p-6 text-center">Import a video, then double-click it or drag it to the timeline.</div>}
       </div>
-      {p.audio.map((a) => <audio key={a.id} ref={(el) => { auds.current[a.id] = el }} src={soundUrl(a.media, a.denoise, a.voice)} preload="auto" />)}
+      {!out && p.audio.map((a) => <audio key={a.id} ref={(el) => { auds.current[a.id] = el }} src={soundUrl(a.media, a.denoise, a.voice)} preload="auto" />)}
     </div>
   )
 }
@@ -3960,7 +4047,7 @@ function AudioBody({ vol, fi, fo, len, clean, canClean, voice = {}, set, done }:
           items={[['both', 'Stereo'], ['left', 'Use left'], ['right', 'Use right'], ['mono', 'Mono']]} />
         <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Fixes a voice recorded on one side only.</div>
       </Section>
-      {(hasVoice(voice) || clean) && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">The changed sound is made once on this PC (your file is not changed); the first play can take a few seconds.</div>}
+      {(hasVoice(voice) || clean) && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">{phoneOnly() ? 'Plays live and goes into the export. Your file is not changed.' : 'The changed sound is made once on this PC (your file is not changed); the first play can take a few seconds.'}</div>}
     </>}
   </>
 }
@@ -3992,7 +4079,7 @@ function RampGraph({ pts, w = 112, h = 44 }: { pts: number[]; w?: number; h?: nu
 function SpeedBody({ c, video, busy, set, done, onRamp }: { c: Clip; video: boolean; busy: boolean; set: (v: number, now?: boolean) => void; done: () => void; onRamp: (n: string | null) => void }) {
   const [mode, setMode] = useState<'normal' | 'curve' | 'smooth'>(c.ramp ? (c.ramp.name.startsWith('smooth-') ? 'smooth' : 'curve') : 'normal')
   return <>
-    <Seg label="Speed mode" value={mode} set={setMode} items={[['normal', 'Normal'], ['curve', 'Curve'], ['smooth', 'Smooth slow']]} />
+    <Seg label="Speed mode" value={mode} set={setMode} items={([['normal', 'Normal'], ['curve', 'Curve'], ['smooth', 'Smooth slow']] as ['normal' | 'curve' | 'smooth', string][]).filter(([k]) => k !== 'smooth' || !phoneOnly())} />
     {mode === 'smooth' ? <Section title="Smooth slow motion">
       {!video ? <div className="text-[12px] text-[var(--nle-t2)]">Smooth slow motion works on video clips.</div> : <>
         <div className="grid grid-cols-4 gap-1">
@@ -4019,7 +4106,7 @@ function SpeedBody({ c, video, busy, set, done, onRamp }: { c: Clip; video: bool
             <button key={k} className="fx-card w-full" aria-pressed={c.ramp?.name === k} disabled={busy} onClick={() => onRamp(k)} title={`Apply ${l}`}>
               <div className="px-1 pt-1"><RampGraph pts={pts} /></div><span>{l}</span></button>))}
         </div>
-        <div className="text-[11.5px] text-[var(--nle-t3)] leading-snug">Makes a speed-ramped copy on this PC (your file is not changed). The line shows speed over the clip: above the middle is faster.</div>
+        <div className="text-[11.5px] text-[var(--nle-t3)] leading-snug">Makes a speed-ramped copy (your file is not changed). The line shows speed over the clip: above the middle is faster.</div>
       </>}
     </Section>}</>}
   </>
@@ -4036,6 +4123,7 @@ function LutBox({ lut, keyed, set }: { lut?: Lut; keyed: boolean; set: (l: Lut |
     if (!f || !conn) return
     setBusy(true)
     try {
+      if (phoneOnly()) { const { lut: l } = await (await import('./phoneStudioApi')).addLut(f); setList((x) => [...x, l]); set({ id: l.id, amt: 1 }); toast(`LUT “${l.name}” added`); setBusy(false); return }
       const res = await fetch(`${conn.base}/api/video/studio/luts`, { method: 'POST', body: f,
         headers: { 'X-Token': conn.token, 'X-Session': localStorage.getItem('session') || '', 'X-Filename': encodeURIComponent(f.name) } })
       const r = await res.json()
@@ -4059,7 +4147,7 @@ function LutBox({ lut, keyed, set }: { lut?: Lut; keyed: boolean; set: (l: Lut |
       {lut && <div className="grid grid-cols-4 gap-1">{[0.25, 0.5, 0.75, 1].map((a) => (
         <button key={a} className="nle-chip !h-8" aria-pressed={lut.amt === a} onClick={() => set({ ...lut, amt: a })}>{a * 100}%</button>))}</div>}
       {cur && <button className="text-[11px] text-[var(--nle-t3)] hover:text-rose-300 self-start" onClick={() => del(cur.id)}>Remove “{cur.name}” from my LUTs</button>}
-      <div className="text-[11px] text-[var(--nle-t3)] leading-snug">{lut ? 'Baked into a copy on this PC (your file is not changed); a long clip takes a moment. Colour settings below still apply on top.' : 'Use a 3D .cube colour table from any camera or grading app.'}</div>
+      <div className="text-[11px] text-[var(--nle-t3)] leading-snug">{lut ? phoneOnly() ? 'Your file is not changed. Colour settings below still apply on top.' : 'Baked into a copy on this PC (your file is not changed); a long clip takes a moment. Colour settings below still apply on top.' : 'Use a 3D .cube colour table from any camera or grading app.'}</div>
     </>}
   </Section>
 }
@@ -4501,7 +4589,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     </>)
     const keyOn = !!tf.key
     const cutout = sec('AI Cutout', <>
-      <AutoBg c={c} media={media} busy={busy} onCut={onCut} />
+      {phoneOnly() ? <NeedsPc what="Remove background" /> : <AutoBg c={c} media={media} busy={busy} onCut={onCut} />}
       <Switch on={keyOn} set={(v) => setTf({ key: v ? '#00ff00' : '' }, true)} label="Chroma key" note="Makes a green or blue screen behind the subject see-through." />
       {keyOn && <>
         <div className="flex gap-1">{([['Green', '#00ff00'], ['Blue', '#0000ff']] as [string, string][]).map(([l, k]) => (
@@ -4554,12 +4642,12 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
     const enhance = sec('Enhancements', <>
       <Switch on={tf.auto} set={(v) => onAuto(c, v)} label="Auto color" note="Balances brightness, contrast and colour from the picture." />
       <Switch on={isStab(cm)} disabled={(!!busy && !isStab(cm)) || (cm?.kind !== 'video' && !isStab(cm))} set={(v) => onStab(c, v)} label="Stabilize"
-        note={cm?.kind === 'video' || c.orig ? 'Smooths shaky footage. Makes a steady copy on this PC; your file is not changed.' : 'For video clips only.'} />
+        note={cm?.kind === 'video' || c.orig ? 'Smooths shaky footage. Makes a steady copy; your file is not changed.' : 'For video clips only.'} />
       {c.fit === 'contain' && <Switch on={!!c.bgblur} set={(v) => upd('clips', c.id, { bgblur: v }, true)} label="Blurred background" note="Fills the empty space with a blurred copy." />}
       {cm?.has_audio && <Switch on={!!c.denoise} set={(v) => upd('clips', c.id, { denoise: v }, true)} label="Clean voice" note="Removes background noise from the sound." />}
       {cm?.kind !== 'audio' && <div className="pt-1">
         <div className="text-[11px] text-[var(--nle-t3)] mb-1.5">More fixes (open in AI Tools)</div>
-        <div className="grid grid-cols-2 gap-1.5">{([['match', 'Colour match'], ['flicker', 'Remove flicker'], ['mblur', 'Motion blur'], ['retouch', 'Face & body']] as const).map(([k, l]) => (
+        <div className="grid grid-cols-2 gap-1.5">{([['match', 'Colour match'], ['flicker', 'Remove flicker'], ['mblur', 'Motion blur'], ['retouch', 'Face & body']] as const).filter(([k]) => !phoneOnly() || !PC_AI.includes(k)).map(([k, l]) => (
           <button key={k} className="hud-btn justify-center !h-8 !text-xs" onClick={() => openAiTool(k)}>{l}</button>))}</div>
       </div>}
     </>)
@@ -4707,6 +4795,7 @@ const laneH = (k: Lane, base: number, height: number) => base + Math.max(0, heig
 /** Every marker: go there, rename, recolour, add a note, delete; copy them as YouTube chapters. */
 /** Motion tracking buttons for a text or overlay. */
 function TrackBox({ on, busy, onTrack, onClear }: { on: boolean; busy: boolean; onTrack: (face: boolean) => void; onClear: () => void }) {
+  if (phoneOnly()) return <NeedsPc what="Following an object or a face" />
   return <div className="space-y-1.5">
     <div className="grid grid-cols-2 gap-1.5">
       <button className="btn !h-8 text-[12px] justify-center" disabled={busy} onClick={() => onTrack(false)} title="Follow what is under it now"><Crosshair size={13} />Follow object</button>

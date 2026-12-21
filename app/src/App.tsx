@@ -6,13 +6,13 @@ import {
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
 import Scenery, { phaseOf } from './Scenery'
-import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { api, connectLive, desktop, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
 import { Logo, greeting } from './brand'
 import { useMedia } from './hooks'
 import ToolsMenu from './ToolsMenu'
-import { prewarmActiveLocalModel } from './localModels'
+import { pickActiveLocalModel } from './localModels'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
 import { ModelPicker, chatModel } from './ModelPicker'
@@ -27,7 +27,6 @@ const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
 const OnlineAdmin = lazy(() => import('./OnlineAdmin'))
 const Studio = lazy(() => import('./Studio'))
-const PhoneStudio = lazy(() => import('./PhoneStudio'))
 const SetupWizard = lazy(() => import('./SetupWizard'))
 const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Workspace })))
 const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Autopilot })))
@@ -248,7 +247,7 @@ export default function App() {
   }, [])
 
   useEffect(() => { if (conn) loadSite() }, [conn])
-  useEffect(() => { if (isNative) { prewarmActiveLocalModel() } }, [])
+  useEffect(() => { if (isNative) { pickActiveLocalModel() } }, [])
   useEffect(() => (conn && !needSignin ? connectLive() : undefined), [conn, needSignin])
   useEffect(() => { document.title = brand }, [brand])
   useEffect(() => { if (user?.role !== 'admin' && !user?.online_admin) setAdmin(false) }, [user])
@@ -293,7 +292,7 @@ export default function App() {
           {panel && <SettingsPanel key="s" initial={panel} onClose={() => setPanel(null)} onAdmin={() => { setPanel(null); setAdmin(true) }} />}
           {admin && (user?.role === 'admin' ? <AdminPanel key="adm" onClose={() => setAdmin(false)} /> : <OnlineAdmin key="oadm" onClose={() => setAdmin(false)} />)}
           {apps && <AppsSheet key="a" onClose={() => setApps(false)} />}
-          {studio && canVideo && (isStandaloneConn(conn) ? <PhoneStudio key="v" onClose={() => set({ studio: false })} /> : <Studio key="v" onClose={() => set({ studio: false })} />)}
+          {studio && canVideo && <Studio key="v" onClose={() => set({ studio: false })} />}
         </AnimatePresence>
         {wsOpen && <Workspace />}
         {apOpen && <Autopilot />}
@@ -1092,37 +1091,8 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs.length, partial.length > 0, state === 'thinking'])
   void onApps
-  return (
-    <section className={wide ? 'glass flex flex-col flex-1 min-h-0' : 'flex flex-col flex-1 min-h-0 bg-[#090d14]'}>
-      {wide && (
-        <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--color-line)] shrink-0">
-          <MessageSquare size={17} className="text-slate-300" />
-          <span className="font-semibold text-white text-[15px]">Conversation</span>
-          <div className="flex-1" />
-          {msgs.length > 0 && <span className="text-[11px] text-slate-500">{msgs.length} messages</span>}
-        </div>
-      )}
-      <div className={`flex-1 min-h-0 overflow-y-auto scroll-thin ${wide ? 'p-3 sm:p-4 space-y-4' : 'px-4 py-3 space-y-5'}`}>
-        {msgs.length === 0 && (wide ? (
-          <div className="h-full grid place-items-center text-center text-sm text-slate-500 px-6">
-            <div><Logo size={40} className="mx-auto mb-3 opacity-80" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
-          </div>
-        ) : (
-          <div className="h-full flex flex-col items-center justify-center text-center px-6 pb-8">
-            <Announcement />
-            <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.25 }}
-              className="flex flex-col items-center gap-3.5">
-              <div className="w-14 h-14 rounded-2xl bg-[#111928] ring-1 ring-white/10 grid place-items-center shadow-[0_12px_36px_-12px_rgba(47,140,255,0.45)]">
-                <Logo size={34} />
-              </div>
-              <h1 className="text-[24px] font-semibold tracking-tight text-slate-100 leading-snug">
-                Hey there{user?.first ? `, ${user.first}` : ''}
-              </h1>
-            </motion.div>
-          </div>
-        ))}
-        <VideoNotice />
-        {msgs.map((m, i) => {
+  // built once per message list: a reply being written does not redraw the whole conversation
+  const rows = useMemo(() => msgs.map((m, i) => {
           const me = m.type === 'user'
           if (!wide) {
             return (
@@ -1178,7 +1148,38 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
               </div>
             </motion.div>
           )
-        })}
+        }), [msgs, wide])
+  return (
+    <section className={wide ? 'glass flex flex-col flex-1 min-h-0' : 'flex flex-col flex-1 min-h-0 bg-[#090d14]'}>
+      {wide && (
+        <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--color-line)] shrink-0">
+          <MessageSquare size={17} className="text-slate-300" />
+          <span className="font-semibold text-white text-[15px]">Conversation</span>
+          <div className="flex-1" />
+          {msgs.length > 0 && <span className="text-[11px] text-slate-500">{msgs.length} messages</span>}
+        </div>
+      )}
+      <div className={`flex-1 min-h-0 overflow-y-auto scroll-thin ${wide ? 'p-3 sm:p-4 space-y-4' : 'px-4 py-3 space-y-5'}`}>
+        {msgs.length === 0 && (wide ? (
+          <div className="h-full grid place-items-center text-center text-sm text-slate-500 px-6">
+            <div><Logo size={40} className="mx-auto mb-3 opacity-80" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
+          </div>
+        ) : (
+          <div className="h-full flex flex-col items-center justify-center text-center px-6 pb-8">
+            <Announcement />
+            <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.25 }}
+              className="flex flex-col items-center gap-3.5">
+              <div className="w-14 h-14 rounded-2xl bg-[#111928] ring-1 ring-white/10 grid place-items-center shadow-[0_12px_36px_-12px_rgba(47,140,255,0.45)]">
+                <Logo size={34} />
+              </div>
+              <h1 className="text-[24px] font-semibold tracking-tight text-slate-100 leading-snug">
+                Hey there{user?.first ? `, ${user.first}` : ''}
+              </h1>
+            </motion.div>
+          </div>
+        ))}
+        <VideoNotice />
+        {rows}
         {!wide && state === 'thinking' && !partial && (
           <div className="flex items-center gap-2 text-[13px] text-slate-400">
             <Loader2 size={14} className="animate-spin text-[#5b9dff]" />

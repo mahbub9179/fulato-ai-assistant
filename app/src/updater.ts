@@ -21,6 +21,9 @@ interface FulatoOtaPlugin {
 
 const FulatoOta = registerPlugin<FulatoOtaPlugin>('FulatoOta')
 
+/** The version of the installed Android app itself. Live updates change only the pages inside it; '' when there is no such app. */
+export const installedApp = async (): Promise<string> => isNative ? FulatoOta.getStatus().then((s) => s.installedVersion || '', () => '') : ''
+
 export type UpdateInfo = {
   current_version: string
   latest_version: string
