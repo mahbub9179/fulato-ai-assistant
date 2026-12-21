@@ -11,7 +11,7 @@ import {
   CompatibilityState, DownloadedModelFile, DownloadProgressEvent,
   evaluateDeviceEligibility, evaluateModelCompatibility, formatBytes,
   isNativeRuntimeMissingError, LOCAL_MODEL_REGISTRY, LocalDeviceInfo, LocalModelsBridge,
-  LocalModelSpec, ModelTier, REGISTRY_VERSION, syncLocalPrefsFromNative,
+  localModelUsed, LocalModelSpec, ModelTier, REGISTRY_VERSION, syncLocalPrefsFromNative,
 } from './localModels'
 
 const OFFLINE_MODE_KEY = 'fulato.local.offline_mode'
@@ -617,6 +617,7 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
     setLoadingId(m.id)
     try {
       const r = await LocalModelsBridge.loadModel({ filename: m.filename, maxTokens: Math.min(768, m.recommendedContext) })
+      localModelUsed()
       setNeedNativeApk(false)
       setLoadedFile(r.filename)
       setActiveId(m.id)

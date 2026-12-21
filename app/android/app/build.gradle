@@ -32,6 +32,9 @@ android {
             if (System.getenv("ANDROID_KEYSTORE_PATH")) {
                 signingConfig signingConfigs.release
             }
+            // A debuggable app runs slowly: Android never compiles it ahead of time. The published APK is not one.
+            debuggable false
+            jniDebuggable false
         }
         release {
             minifyEnabled false

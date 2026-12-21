@@ -304,6 +304,7 @@ export function connectLive(): () => void {
     const activeConn = useStore.getState().conn
     if (!activeConn || stop) return
     if (isStandaloneConn(activeConn)) {
+      if (isNative) Wake.stop().catch(() => {})  // hands-free listening needs the PC; do not keep the microphone running for nothing
       try {
         const me = await standaloneApi('/api/auth/me')
         st.set({

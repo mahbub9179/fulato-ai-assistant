@@ -278,7 +278,7 @@ export async function syncLocalPrefsFromNative(): Promise<{ activeModelId: strin
   }
 }
 
-export async function prewarmActiveLocalModel(): Promise<void> {
+export async function pickActiveLocalModel(): Promise<void> {
   try {
     const prefs = await syncLocalPrefsFromNative()
     const list = await LocalModelsBridge.listDownloaded()
@@ -291,13 +291,30 @@ export async function prewarmActiveLocalModel(): Promise<void> {
       localStorage.setItem(ACTIVE_MODEL_KEY, spec.id)
       await LocalModelsBridge.setPrefs({ activeModelId: spec.id }).catch(() => {})
     }
-    if (prefs.offlineMode) {
-      await LocalModelsBridge.loadModel({ filename: chosenFile, maxTokens: Math.min(768, spec?.recommendedContext || 768) }).catch(() => {})
-    }
+    // The model is not loaded here: it takes hundreds of MB, so it loads with the first offline message instead.
   } catch {}
 }
 
-export async function runLocalOfflineInference(
+/** An idle model leaves the phone's memory: after 3 minutes, or 30 seconds once the app is in the background. */
+let modelBusy = 0
+let modelUsed = 0
+let modelTimer: ReturnType<typeof setTimeout> | undefined
+function freeModelLater() {
+  clearTimeout(modelTimer)
+  if (!modelUsed || modelBusy) return
+  const wait = document.hidden ? 30_000 : 180_000
+  modelTimer = setTimeout(() => { modelUsed = 0; LocalModelsBridge.unloadModel().catch(() => {}) }, Math.max(0, modelUsed + wait - Date.now()))
+}
+export function localModelUsed() { modelUsed = Date.now(); freeModelLater() }
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', freeModelLater)
+
+export async function runLocalOfflineInference(...a: Parameters<typeof runLocal>): Promise<{ text: string; model: string }> {
+  modelBusy++
+  clearTimeout(modelTimer)
+  try { return await runLocal(...a) } finally { modelBusy--; localModelUsed() }
+}
+
+async function runLocal(
   text: string,
   history: { type: string; text: string }[],
   systemPrompt: string,
