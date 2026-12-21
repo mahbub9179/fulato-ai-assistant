@@ -5,6 +5,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ## [Unreleased]
 
 ### Added
+- Video Studio 1.3.0: a full timeline editor with several tracks, keyframes, transitions, colour tools, audio mixer,
+  graphics and project templates, custom shortcuts, version history, folders, trash and storage tools. Export to
+  720p-4K, HEVC, WebM, GIF or sound only, with several shapes in one queue.
 - Native Tauri v2 Windows desktop shell (`app/src-tauri/`): ~4.7 MB native WebView2 executable replacing the ~128 MB Electron portable wrapper, with system tray, `Ctrl+Alt+J` global hotkey, single-instance lock, Windows login autostart, Python engine supervisor, and compact macOS-style traffic-light window controls.
 - Optional ~25 GB offline AI models: `setup/install.py` now performs a fast ~2-minute core install by default (`--offline` installs all offline models), `assistant/core.py` boots cleanly in API-only mode, and **Settings → General → Offline AI Models** lets admins download individual or full offline packs with live progress.
 - Expanded Free & Paid AI provider catalog (`assistant/providers.py`, `app/src/ModelPicker.tsx`): Free APIs (NVIDIA NIM, Google Gemini, Groq, OpenRouter `:free`, GitHub Models, SambaNova Cloud, Cerebras, Mistral, Hugging Face) with a dedicated **Free Models** picker section, plus Paid APIs including native Anthropic Claude (`/v1/messages` with tool calling and vision), OpenAI, DeepSeek, xAI Grok, Perplexity, Together AI, and Fireworks AI.
@@ -16,6 +19,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   request and weekly (`.github/workflows/deps-audit.yml`).
 
 ### Security
+- A cloud account with the same email can no longer sign in as the admin or replace the admin password, and a cloud
+  email must be confirmed before it opens a local account.
+- No admin password is generated or written down: the owner sets it on the PC.
 - Wi-Fi TLS encryption (`HTTPS`/`WSS` on port `8766` when LAN access is enabled) with an auto-generated local ECDSA P-256 certificate (`data/tls/`), SHA-256 fingerprint pinning in the Android app (`MainActivity` WebView and `WakeService`), and Android cleartext traffic blocked outside `localhost`/`127.0.0.1` (audit F2).
 - Error messages shown in the app no longer include API keys, tokens or file paths on the PC that a
   provider or library error may contain; the full error stays in the log, with keys hidden there too.

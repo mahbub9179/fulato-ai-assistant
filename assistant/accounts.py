@@ -258,6 +258,8 @@ def _cloud_verify(email: str, password: str) -> dict | None:
         u = j.get("user") or {}
         if not j.get("access_token") or not u.get("email"):
             return None
+        if not (u.get("email_confirmed_at") or u.get("confirmed_at")):
+            return None  # an address nobody proved to own must not open the local account with that email
         meta = u.get("user_metadata") or {}
         first = str(meta.get("first") or meta.get("first_name") or email.split("@")[0] or "User").strip()[:40]
         last = str(meta.get("last") or meta.get("last_name") or "").strip()[:40]
@@ -280,7 +282,9 @@ def login(email, password, ip: str = "") -> dict:
     if not u or not u.get("hash") or not _check(str(password or ""), u["salt"], u["hash"]):
         # Allow local PC sign-in (or open sign-up) to authenticate against FULATO Cloud Auth
         cloud = None
-        if ip in ("", "127.0.0.1", "::1", "localhost") or site().get("signup_open"):
+        # never for an admin: a cloud account with the same email must not replace the admin's own password
+        if not (u and u.get("role") == "admin") and (
+                ip in ("", "127.0.0.1", "::1", "localhost") or site().get("signup_open")):
             cloud = _cloud_verify(email, str(password or ""))
         if cloud:
             with _lock:
@@ -289,6 +293,8 @@ def login(email, password, ip: str = "") -> dict:
                 if u:
                     if u.get("disabled"):
                         raise Problem("This account is turned off. Please contact the admin.")
+                    if u.get("role") == "admin":
+                        raise Problem("Wrong email or password.")
                     u["salt"], u["hash"] = _hash(str(password or ""))
                 else:
                     role = "admin" if not us else "user"

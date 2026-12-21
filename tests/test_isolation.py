@@ -370,7 +370,12 @@ class StudioMedia(unittest.TestCase):
         src = Path(__file__).resolve().parent.parent.joinpath("assistant", "server.py").read_text(encoding="utf-8")
         self.assertIn('raise studio.Problem("Upload the file to add it.")', src)
         self.assertIn("path = own_upload(request, path)", src)
-        self.assertEqual(src.count("own_media(request, mid)"), 4)  # file, keyed, clean, thumb
+        # every route that serves one media file checks who owns it before the next route starts
+        routes = src.split("@app.")[1:]
+        media = [r for r in routes if r.split("\n")[0].find('/api/video/studio/media/{mid}/') >= 0]
+        self.assertGreaterEqual(len(media), 7)
+        for r in media:
+            self.assertIn("own_media(request, mid)", r, r.split("\n")[0])
         self.assertEqual(src.count("dest = upload_dir(request) /"), 2)
 
 

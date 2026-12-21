@@ -227,9 +227,10 @@ class Accounts(unittest.TestCase):
         self.a.ensure_admin()
         self.a.ensure_admin()
         self.assertEqual(sum(u["role"] == "admin" for u in self.a.users()), 1)
-        self.assertTrue(self.a._sealed().exists())  # sealed, beside the temporary note
-        self.assertFalse(self.a.ADMIN_NOTE.exists())  # no plain-text password left
-        self.assertIn("Password:", self.a.admin_note())
+        admin = next(u for u in self.a.users() if u["role"] == "admin")
+        self.assertEqual(admin["hash"], "")  # no password is made: the owner sets one on this PC
+        self.assertFalse(self.a._sealed().exists())  # and none is written down, sealed or plain
+        self.assertFalse(self.a.ADMIN_NOTE.exists())
 
 
 class Compat(unittest.TestCase):
