@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+- Phones can reach the PC from anywhere through the owner's own Tailscale network: Settings, Phone lists that address first.
+
+### Fixed
+- With Tailscale, a new Wi-Fi address from the router no longer changes the certificate and disconnects paired phones.
+
 ### Changed
 - Video Studio is on for every account by default. An admin can still turn it off for customers in Admin, Sign-in.
 - Google Play build (`bundleRelease`) leaves out the background wake listener and its foreground-service and boot permissions. Voice input while the app is open is unchanged, and the GitHub APK keeps hands-free listening. Android `versionCode` is now 19.
