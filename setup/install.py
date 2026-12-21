@@ -104,8 +104,8 @@ PIP_GROUPS = {
         ["torch==2.6.0+cu124", "torchaudio==2.6.0+cu124", "chatterbox-tts==0.1.2",
          "faster-whisper", "ctranslate2", "silero-vad", "sounddevice", "soundfile",
          "pyloudnorm", "omegaconf", "librosa==0.11.0", "kokoro-onnx", "rapidfuzz", "pypdf",
-         "numpy", "edge-tts"],
-        TORCH_PROBE + "; import faster_whisper, ctranslate2, chatterbox, s3tokenizer, kokoro_onnx, "
+         "numpy", "edge-tts", "demucs==4.0.1", "julius==0.2.7", "openunmix==1.3.0", "onnx2torch==1.5.15", "mediapipe==1.5.0"],
+        TORCH_PROBE + "; import faster_whisper, ctranslate2, chatterbox, s3tokenizer, kokoro_onnx, julius, openunmix, "
                       "sounddevice, soundfile, silero_vad, rapidfuzz, pyloudnorm, omegaconf, edge_tts",
     ),
     "pip-agent": (

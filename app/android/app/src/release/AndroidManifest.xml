@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Google Play build only (bundleRelease). The GitHub APK is a debug build and keeps hands-free listening.
+
+  Google Play needs a reviewed demo video for background microphone use, so the Play build leaves the
+  wake listener out. Voice input while the app is open still works. WakePlugin reports available=false
+  here and the app hides the hands-free settings.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <service android:name=".WakeService" tools:node="remove" />
+        <receiver android:name=".BootReceiver" tools:node="remove" />
+    </application>
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
+</manifest>

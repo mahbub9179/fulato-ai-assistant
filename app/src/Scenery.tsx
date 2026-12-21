@@ -1,6 +1,7 @@
 /** A live animated sky behind the home greeting. Follows local time (morning, noon, afternoon,
  *  evening and night) with twinkling stars, shooting stars, breathing sun/moon halos, and gently
- *  drifting clouds. Pure GPU-friendly SVG + CSS keyframes; respects prefers-reduced-motion. */
+ *  drifting clouds. Pure GPU-friendly SVG + CSS keyframes in styles.css; pauses under overlays. */
+import { memo } from 'react'
 
 export type Phase = 'morning' | 'noon' | 'afternoon' | 'evening' | 'night'
 
@@ -25,68 +26,29 @@ const LOOKS: Record<Phase, Look> = {
     hills: ['#1d2c4d', '#152340', '#0e1830', '#070e1f'], mist: '#2a3f6e', cloud: '#5c6f99', stars: true, moon: true },
 }
 
-const STARS = Array.from({ length: 78 }, (_, i) => {
+const STARS = Array.from({ length: 36 }, (_, i) => {
   const r = Math.sin(i * 12.9898) * 43758.5453
   const f = r - Math.floor(r), g = (Math.sin(i * 78.233) * 12345.678) % 1
-  const dur = (2.2 + (i % 5) * 0.85).toFixed(2)
+  const dur = (2.4 + (i % 5) * 0.85).toFixed(2)
   const delay = ((i % 9) * 0.45).toFixed(2)
-  return [Math.round(f * 1200), Math.round(Math.abs(g) * 215), (i % 6 === 0 ? 1.8 : i % 3 === 0 ? 1.25 : 0.85), dur, delay] as const
+  return [Math.round(f * 1200), Math.round(Math.abs(g) * 215), (i % 5 === 0 ? 1.8 : i % 2 === 0 ? 1.25 : 0.9), dur, delay] as const
 })
 
-const MOTES = Array.from({ length: 14 }, (_, i) => [
-  Math.round(((i * 97) % 1140) + 30),
+const MOTES = Array.from({ length: 10 }, (_, i) => [
+  Math.round(((i * 127) % 1140) + 30),
   Math.round(70 + ((i * 53) % 190)),
   (1.4 + (i % 3) * 0.7).toFixed(1),
   (5 + (i % 4) * 1.8).toFixed(1),
   (i * 0.6).toFixed(1),
 ] as const)
 
-export default function Scenery({ phase, className = '' }: { phase: Phase; className?: string }) {
+const Scenery = memo(function Scenery({ phase, className = '', paused = false }: { phase: Phase; className?: string; paused?: boolean }) {
   const L = LOOKS[phase]
   const [sx, sy, sr, core, glow] = L.sun
   const id = `sc-${phase}`
   return (
-    <svg viewBox="0 0 1200 400" preserveAspectRatio="xMidYMid slice" className={`absolute inset-0 w-full h-full ${className}`} aria-hidden="true">
+    <svg viewBox="0 0 1200 400" preserveAspectRatio="xMidYMid slice" className={`absolute inset-0 w-full h-full ${paused ? 'sc-paused' : ''} ${className}`} aria-hidden="true">
       <defs>
-        <style>{`
-          @keyframes scTwinkle {
-            0%, 100% { opacity: 0.28; transform: scale(0.85); }
-            50% { opacity: 1; transform: scale(1.25); }
-          }
-          @keyframes scDriftSlow {
-            0% { transform: translateX(-140px); }
-            100% { transform: translateX(1340px); }
-          }
-          @keyframes scDriftMid {
-            0% { transform: translateX(-220px); }
-            100% { transform: translateX(1380px); }
-          }
-          @keyframes scPulseGlow {
-            0%, 100% { opacity: 0.58; transform: scale(0.96); }
-            50% { opacity: 0.92; transform: scale(1.06); }
-          }
-          @keyframes scShoot {
-            0%, 84% { opacity: 0; transform: translate(0, 0); }
-            87% { opacity: 0.95; }
-            94% { opacity: 0; transform: translate(220px, 76px); }
-            100% { opacity: 0; transform: translate(220px, 76px); }
-          }
-          @keyframes scMote {
-            0%, 100% { opacity: 0.15; transform: translateY(8px); }
-            50% { opacity: 0.65; transform: translateY(-10px); }
-          }
-          .sc-star { transform-box: fill-box; transform-origin: center; animation: scTwinkle var(--d, 3s) ease-in-out var(--dl, 0s) infinite; }
-          .sc-glow { transform-box: fill-box; transform-origin: center; animation: scPulseGlow 6s ease-in-out infinite; }
-          .sc-cloud-1 { animation: scDriftSlow 68s linear -18s infinite; }
-          .sc-cloud-2 { animation: scDriftMid 52s linear -34s infinite; }
-          .sc-cloud-3 { animation: scDriftSlow 82s linear -55s infinite; }
-          .sc-shoot-1 { animation: scShoot 11s ease-out 1.5s infinite; }
-          .sc-shoot-2 { animation: scShoot 15s ease-out 7.5s infinite; }
-          .sc-mote { animation: scMote var(--d, 6s) ease-in-out var(--dl, 0s) infinite; }
-          @media (prefers-reduced-motion: reduce) {
-            .sc-star, .sc-glow, .sc-cloud-1, .sc-cloud-2, .sc-cloud-3, .sc-shoot-1, .sc-shoot-2, .sc-mote { animation: none !important; }
-          }
-        `}</style>
         <linearGradient id={`${id}-sky`} x1="0" y1="0" x2="0" y2="1">
           {L.sky.map((c, i) => <stop key={i} offset={i / (L.sky.length - 1)} stopColor={c} />)}
         </linearGradient>
@@ -148,4 +110,6 @@ export default function Scenery({ phase, className = '' }: { phase: Phase; class
       <rect width="1200" height="400" fill={`url(#${id}-fade)`} />
     </svg>
   )
-}
+})
+
+export default Scenery

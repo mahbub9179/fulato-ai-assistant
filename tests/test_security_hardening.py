@@ -14,6 +14,57 @@ from assistant import backup, server
 from assistant.config import ROOT
 
 
+class CloudSignInTests(unittest.TestCase):
+    """A cloud account with the same email must never replace the admin's own password."""
+
+    def setUp(self):
+        from assistant import accounts
+        self.a = accounts
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        for k in ("USERS", "SESSIONS", "SITE", "USAGE", "ADMIN_NOTE"):
+            p = mock.patch.object(accounts, k, Path(d.name) / getattr(accounts, k).name)
+            p.start()
+            self.addCleanup(p.stop)
+        accounts._fails.clear()
+        self.addCleanup(accounts._fails.clear)
+        self.mine, self.other = "Own-" + "a1" * 6, "Cloud-" + "b2" * 6  # made-up values for this test only
+        accounts._save_users([accounts._new_user("A", "", "admin@example.com", self.mine, "admin", "password"),
+                              accounts._new_user("M", "", "member@example.com", self.mine, "user", "password")])
+
+    def test_cloud_sign_in_never_opens_or_changes_an_admin(self):
+        cloud = {"email": "admin@example.com", "first": "X", "last": ""}
+        with mock.patch.object(self.a, "_cloud_verify", return_value=cloud) as ask:
+            with self.assertRaises(self.a.Problem):
+                self.a.login("admin@example.com", self.other, "127.0.0.1")
+            ask.assert_not_called()
+            cloud["email"] = "admin@example.com"
+            with self.assertRaises(self.a.Problem):  # the cloud answers with the admin's email for another address
+                self.a.login("alias@example.com", self.other, "127.0.0.1")
+        self.assertEqual(self.a.login("admin@example.com", self.mine, "127.0.0.1")["role"], "admin")
+
+    def test_member_cloud_sign_in_still_works(self):
+        cloud = {"email": "member@example.com", "first": "M", "last": ""}
+        with mock.patch.object(self.a, "_cloud_verify", return_value=cloud):
+            self.assertEqual(self.a.login("member@example.com", self.other, "127.0.0.1")["role"], "user")
+
+    def test_video_studio_is_on_for_everyone_unless_the_admin_turned_it_off(self):
+        self.assertTrue(self.a.feature("video_studio"))  # a new install
+        self.assertIn("Edit a video", [t["label"] for t in self.a.public_site()["tasks"]])
+        self.a._write(self.a.SITE, {"features": {"video_studio": False}})
+        self.assertFalse(self.a.feature("video_studio"))  # a saved choice is kept
+        self.assertNotIn("Edit a video", [t["label"] for t in self.a.public_site()["tasks"]])
+
+    def test_unconfirmed_cloud_email_is_refused(self):
+        user = {"email": "member@example.com"}
+        reply = mock.MagicMock(ok=True)
+        reply.json.return_value = {"access_token": "t", "user": user}
+        with mock.patch("requests.post", return_value=reply):
+            self.assertIsNone(self.a._cloud_verify("member@example.com", self.other))
+            user["email_confirmed_at"] = "2026-01-01T00:00:00Z"
+            self.assertEqual(self.a._cloud_verify("member@example.com", self.other)["email"], "member@example.com")
+
+
 class SecurityHardeningTests(unittest.TestCase):
     def test_android_manifest_disables_backup(self):
         manifest = (ROOT / "app" / "android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")

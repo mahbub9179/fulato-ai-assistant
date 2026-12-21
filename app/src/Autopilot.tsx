@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { create } from 'zustand'
-import { ArrowLeft, Ban, CheckCircle2, ChevronDown, Circle, CircleDashed, Loader2, Play, Wrench, XCircle } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Ban, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleDashed, Compass, Loader2, Play, ShieldCheck, Wrench, XCircle } from 'lucide-react'
 import { api, post } from './api'
 import { ModelPicker, chatModel } from './ModelPicker'
+import { useAutopilot, openAutopilot } from './overlays'
 import { MicButton, SpeakButton } from './voice'
 import { RichCode } from './Workspace'
+
+export { useAutopilot, openAutopilot }
 
 /** Autopilot: give FULATO a goal; it plans steps, runs them with its tools, checks each result and reports. */
 type Step = { n: number; title: string; status: string; result: string; attempts: number; notes: string; tools?: { tool: string; args?: string; output: string }[] }
 type Task = { id: string; goal: string; status: string; created: number; updated: number; model: string; steps: Step[]; result: string; log: { t: number; text: string }[] }
 type Row = { id: string; goal: string; status: string; created: number; steps: number; done: number }
 
-export const useAutopilot = create<{ open: boolean }>(() => ({ open: false }))
-export const openAutopilot = () => useAutopilot.setState({ open: true })
 const OPEN = ['queued', 'planning', 'running']
 const LABEL: Record<string, [string, string]> = {
-  queued: ['Waiting', 'text-slate-300'], planning: ['Planning', 'text-sky-300'], running: ['Working', 'text-sky-300'],
+  queued: ['Waiting', 'text-slate-400'], planning: ['Planning', 'text-sky-300'], running: ['Working', 'text-sky-300'],
   done: ['Done', 'text-emerald-300'], failed: ['Not finished', 'text-rose-300'], cancelled: ['Cancelled', 'text-slate-400'],
   interrupted: ['Interrupted', 'text-amber-300'],
 }
@@ -24,9 +24,16 @@ function StepIcon({ s }: { s: string }) {
   if (s === 'done') return <CheckCircle2 size={16} className="text-emerald-400" />
   if (s === 'running') return <Loader2 size={16} className="text-sky-400 animate-spin" />
   if (s === 'failed') return <XCircle size={16} className="text-rose-400" />
-  if (s === 'skipped') return <CircleDashed size={16} className="text-slate-600" />
-  return <Circle size={16} className="text-slate-600" />
+  if (s === 'skipped') return <CircleDashed size={16} className="text-[var(--text-3)]" />
+  return <Circle size={16} className="text-[var(--text-3)]" />
 }
+
+const HOW_STEPS = [
+  ['1. Analyze Goal', 'understand intent & plan tools'],
+  ['2. Step Execution', 'run tools autonomously'],
+  ['3. Result Verification', 'check output & validate'],
+  ['4. Done & Report', 'deliver final report'],
+] as const
 
 export function Autopilot() {
   const open = useAutopilot((s) => s.open)
@@ -61,83 +68,203 @@ export function Autopilot() {
   }
   const cancel = async () => { if (cur) { try { await post(`/api/tasks/${cur.id}/cancel`, {}); show(cur.id) } catch (e: any) { setErr(String(e.message || e)) } } }
 
+  const activeRunning = !!(cur && OPEN.includes(cur.status)) || rows.some((r) => OPEN.includes(r.status))
+
   return (
-    <div className="fixed inset-0 z-[56] bg-[#090c11] text-slate-200 flex flex-col pt-safe pb-safe" role="dialog" aria-label="Autopilot">
-      <header className="shrink-0 h-12 flex items-center gap-2 px-2 sm:px-3 border-b border-white/[.07] bg-[#0c1017]">
-        <button className="ws-btn" onClick={() => useAutopilot.setState({ open: false })} aria-label="Back"><ArrowLeft size={16} /><span className="hidden sm:inline">Home</span></button>
-        <div className="font-medium">Autopilot</div>
-        <span className="hidden md:inline text-[12.5px] text-slate-500">Give a goal. FULATO plans the steps, does them with its tools, checks each result and reports.</span>
+    <div className="ap-shell fixed inset-0 z-[56] flex flex-col pt-safe pb-safe" role="dialog" aria-label="Autopilot">
+      <header className="ap-topbar shrink-0 h-14 flex items-center gap-3 px-3 sm:px-5">
+        <button type="button" className="ap-btn shrink-0" onClick={() => useAutopilot.setState({ open: false })} aria-label="Back">
+          <ArrowLeft size={15} />
+          <span className="hidden sm:inline">Home</span>
+        </button>
+        <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#2563eb]/15 to-[#6366f1]/20 border border-[#3b82f6]/25 grid place-items-center text-[#3b82f6] shrink-0">
+          <Compass size={17} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold text-[15px] text-[var(--text-1)] leading-tight">Autopilot</div>
+          <div className="hidden md:block text-[12px] text-[var(--text-3)] truncate">
+            Give a goal. FULATO plans the steps, does them with its tools, checks each result and reports.
+          </div>
+        </div>
+        <div className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-medium shrink-0 ${activeRunning ? 'ap-status-busy' : 'ap-status-idle'}`}>
+          <span className={`w-1.5 h-1.5 rounded-full bg-current ${activeRunning ? 'animate-pulse' : ''}`} />
+          <span>{activeRunning ? 'Running task…' : 'System Idle, ready for tasks'}</span>
+        </div>
       </header>
+
       <div className="flex-1 min-h-0 flex flex-col md:flex-row">
-        <aside className="md:w-[300px] shrink-0 border-b md:border-b-0 md:border-r border-white/[.07] flex flex-col min-h-0 max-h-[38vh] md:max-h-none">
-          <div className="p-3 space-y-2 border-b border-white/[.06]">
-            <textarea value={goal} onChange={(e) => setGoal(e.target.value)} rows={3} dir="auto"
-              onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) start() }}
+        <aside className="ap-side md:w-[310px] shrink-0 border-b md:border-b-0 md:border-r flex flex-col min-h-0 max-h-[42vh] md:max-h-none">
+          <div className="p-3.5 space-y-2.5 border-b border-[var(--border-1)]">
+            <div className="text-[11px] font-semibold tracking-wider uppercase text-[var(--text-3)]">New Autopilot Goal</div>
+            <textarea
+              value={goal}
+              onChange={(e) => setGoal(e.target.value)}
+              rows={3}
+              dir="auto"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  void start()
+                }
+              }}
               placeholder="For example: Find today's weather in Dhaka and save a note saying if I need an umbrella."
-              className="bn w-full resize-none rounded-lg bg-black/30 border border-white/10 px-3 py-2 text-[14px] outline-none focus:border-[#2f8cff]/60" />
+              className="ap-input bn"
+            />
             <div className="flex items-center gap-2">
               <ModelPicker compact />
               <MicButton onText={(w) => setGoal((g) => (g.trim() ? g.trimEnd() + ' ' : '') + w)} />
-              <button className="ws-btn ws-primary ml-auto" disabled={busy || goal.trim().length < 4} onClick={start}>
-                {busy ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}Start
+              <button
+                type="button"
+                className="ap-btn ap-primary ml-auto"
+                disabled={busy || goal.trim().length < 4}
+                onClick={start}
+              >
+                {busy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+                <span>Start Task</span>
               </button>
             </div>
             {err && <p className="text-[12.5px] text-rose-300">{err}</p>}
           </div>
-          <div className="flex-1 min-h-0 overflow-y-auto p-1.5">
-            {!rows.length && <p className="p-3 text-[12.5px] text-slate-500">No tasks yet.</p>}
-            {rows.map((r) => (
-              <button key={r.id} onClick={() => show(r.id)} className={`w-full text-left px-2.5 py-2 rounded-lg mb-0.5 ${cur?.id === r.id ? 'bg-[#1b2433]' : 'hover:bg-white/5'}`}>
-                <div className="bn text-[13px] text-slate-200 line-clamp-2" dir="auto">{r.goal}</div>
-                <div className="text-[11px] mt-0.5"><span className={LABEL[r.status]?.[1]}>{LABEL[r.status]?.[0] || r.status}</span>
-                  <span className="text-slate-500"> · {r.done}/{r.steps} steps · {new Date(r.created * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span></div>
-              </button>
-            ))}
+
+          <div className="px-3.5 pt-3 pb-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--text-3)]">
+            History
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-3 pb-3 space-y-2">
+            {!rows.length && <p className="p-2 text-[12.5px] text-[var(--text-3)]">No tasks yet.</p>}
+            {rows.map((r) => {
+              const active = cur?.id === r.id
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => show(r.id)}
+                  className={`ap-card w-full text-left px-3 py-2.5 flex items-center gap-2 transition ${active ? 'ap-card-active' : 'hover:border-[var(--border-2)]'}`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="bn text-[13px] font-semibold text-[var(--text-1)] line-clamp-2 leading-snug" dir="auto">{r.goal}</div>
+                    <div className="text-[11px] mt-1 flex flex-wrap items-center gap-1.5">
+                      <span className={`font-medium ${LABEL[r.status]?.[1] || 'text-[var(--text-2)]'}`}>
+                        {r.status === 'done' ? '✓ ' : ''}{LABEL[r.status]?.[0] || r.status}
+                      </span>
+                      <span className="text-[var(--text-3)]">
+                        · {r.done}/{r.steps} steps · {new Date(r.created * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight size={14} className="text-[var(--text-3)] shrink-0" />
+                </button>
+              )
+            })}
           </div>
         </aside>
-        <main className="flex-1 min-w-0 min-h-0 overflow-y-auto">
+
+        <main className="ap-canvas flex-1 min-w-0 min-h-0 overflow-y-auto scroll-thin">
           {!cur ? (
-            <div className="h-full grid place-items-center p-6 text-center text-[13.5px] text-slate-500 max-w-md mx-auto">
-              Each step runs with the same tools as the chat and is checked against what the tools really returned. A step that fails is tried once more; then the task stops and says why. Actions on this PC still need the owner's OK.
+            <div className="min-h-full flex flex-col items-center justify-center p-6 sm:p-10 text-center">
+              <div className="mb-5">
+                <svg viewBox="0 0 96 96" className="w-20 h-20 mx-auto" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="ap-compass-grad" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="#3b82f6" />
+                      <stop offset="100%" stopColor="#6366f1" />
+                    </linearGradient>
+                  </defs>
+                  <circle cx="48" cy="48" r="38" fill="none" stroke="url(#ap-compass-grad)" strokeOpacity="0.22" strokeWidth="1.5" strokeDasharray="4 4" />
+                  <circle cx="48" cy="48" r="28" fill="url(#ap-compass-grad)" fillOpacity="0.10" stroke="url(#ap-compass-grad)" strokeOpacity="0.45" strokeWidth="1.5" />
+                  <circle cx="48" cy="10" r="3" fill="#60a5fa" />
+                  <circle cx="48" cy="86" r="3" fill="#818cf8" />
+                  <circle cx="10" cy="48" r="3" fill="#60a5fa" />
+                  <circle cx="86" cy="48" r="3" fill="#818cf8" />
+                  <polygon points="58,38 42,42 38,58 54,54" fill="url(#ap-compass-grad)" />
+                  <polygon points="58,38 48,48 42,42" fill="#93c5fd" />
+                  <circle cx="48" cy="48" r="2.5" fill="#ffffff" />
+                </svg>
+              </div>
+              <h2 className="text-[22px] sm:text-[24px] font-semibold text-[var(--text-1)] tracking-tight">
+                Autopilot is ready for your task
+              </h2>
+              <p className="text-[13.5px] text-[var(--text-3)] mt-1.5 max-w-md">
+                Enter a goal on the left to begin autonomous execution.
+              </p>
+
+              <div className="ap-card w-full max-w-[680px] p-5 sm:p-6 mt-7 text-center space-y-4">
+                <div className="inline-flex w-9 h-9 rounded-full bg-[#3b82f6]/12 border border-[#3b82f6]/20 items-center justify-center text-[#3b82f6] mx-auto">
+                  <ShieldCheck size={18} />
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className="text-[15px] font-semibold text-[var(--text-1)]">How Autopilot works</h3>
+                  <p className="text-[12.5px] text-[var(--text-3)] leading-relaxed max-w-lg mx-auto">
+                    Each step runs with the same tools as the chat and is checked against what the tools really returned.
+                    A step that fails is tried once more; then the task stops and says why.
+                    Actions on this PC still need the owner&apos;s OK.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-2 text-left">
+                  {HOW_STEPS.map(([title, desc], idx) => (
+                    <div key={title} className="relative rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] p-3">
+                      <div className="text-[12px] font-semibold text-[var(--text-1)] leading-snug">{title}</div>
+                      <div className="text-[11px] text-[var(--text-3)] mt-0.5 leading-snug">{desc}</div>
+                      {idx < HOW_STEPS.length - 1 && (
+                        <ArrowRight size={12} className="hidden sm:block absolute -right-2 top-1/2 -translate-y-1/2 text-[var(--text-3)] bg-[var(--surface-solid)] rounded-full" />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           ) : (
             <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-4">
               <div className="flex items-start gap-3">
-                <h2 className="bn flex-1 text-[17px] font-medium text-white" dir="auto">{cur.goal}</h2>
-                {OPEN.includes(cur.status) && <button className="ws-btn" onClick={cancel}><Ban size={14} />Cancel</button>}
+                <h2 className="bn flex-1 text-[18px] font-semibold text-[var(--text-1)]" dir="auto">{cur.goal}</h2>
+                {OPEN.includes(cur.status) && <button className="ap-btn" onClick={cancel}><Ban size={14} />Cancel</button>}
               </div>
-              <div className="text-[12.5px]"><span className={LABEL[cur.status]?.[1]}>{LABEL[cur.status]?.[0] || cur.status}</span>
-                <span className="text-slate-500"> · model {cur.model === 'auto' ? 'Auto' : cur.model.replace(/^api:[^/]+\//, '')}</span></div>
-              {cur.status === 'planning' && <div className="flex items-center gap-2 text-[13px] text-slate-400"><Loader2 size={14} className="animate-spin" />Making a plan…</div>}
-              <ol className="space-y-1.5">
+              <div className="text-[12.5px]">
+                <span className={`font-medium ${LABEL[cur.status]?.[1] || 'text-[var(--text-2)]'}`}>{LABEL[cur.status]?.[0] || cur.status}</span>
+                <span className="text-[var(--text-3)]"> · model {cur.model === 'auto' ? 'Auto' : cur.model.replace(/^api:[^/]+\//, '')}</span>
+              </div>
+              {cur.status === 'planning' && (
+                <div className="flex items-center gap-2 text-[13px] text-[var(--text-3)]">
+                  <Loader2 size={14} className="animate-spin text-[#3b82f6]" />Making a plan…
+                </div>
+              )}
+              <ol className="space-y-2">
                 {cur.steps.map((s) => (
-                  <li key={s.n} className="rounded-lg border border-white/[.07] bg-[#0f151e]">
-                    <button className="w-full flex items-start gap-2.5 px-3 py-2.5 text-left" onClick={() => setOpenStep(openStep === s.n ? null : s.n)} disabled={!s.result && !s.notes}>
+                  <li key={s.n} className="ap-card overflow-hidden">
+                    <button
+                      type="button"
+                      className="w-full flex items-start gap-2.5 px-3.5 py-2.5 text-left"
+                      onClick={() => setOpenStep(openStep === s.n ? null : s.n)}
+                      disabled={!s.result && !s.notes}
+                    >
                       <span className="mt-0.5"><StepIcon s={s.status} /></span>
-                      <span className="bn flex-1 text-[13.5px]" dir="auto">{s.n}. {s.title}{s.attempts > 1 ? <span className="text-[11px] text-slate-500"> · tried {s.attempts}×</span> : null}</span>
-                      {(s.result || s.notes) && <ChevronDown size={14} className={`mt-1 text-slate-500 transition-transform ${openStep === s.n ? 'rotate-180' : ''}`} />}
+                      <span className="bn flex-1 text-[13.5px] font-medium text-[var(--text-1)]" dir="auto">
+                        {s.n}. {s.title}{s.attempts > 1 ? <span className="text-[11px] text-[var(--text-3)] font-normal"> · tried {s.attempts}×</span> : null}
+                      </span>
+                      {(s.result || s.notes) && <ChevronDown size={14} className={`mt-1 text-[var(--text-3)] transition-transform ${openStep === s.n ? 'rotate-180' : ''}`} />}
                     </button>
                     {openStep === s.n && (
-                      <div className="px-3 pb-3 pl-9 space-y-2 text-[12.5px]">
-                        {!!s.tools?.length && <div className="space-y-1">{s.tools.map((t, i) => (
-                          <div key={i} className="rounded-md bg-black/30 px-2 py-1.5"><div className="flex items-center gap-1.5 text-slate-400"><Wrench size={12} />{t.tool}<span className="truncate text-slate-600">{t.args}</span></div>
-                            <div className="bn text-slate-500 whitespace-pre-wrap break-words line-clamp-4" dir="auto">{t.output}</div></div>))}</div>}
-                        {s.result && <div className="bn whitespace-pre-wrap break-words text-slate-300" dir="auto">{s.result}</div>}
-                        {s.notes && <div className={s.status === 'done' ? 'text-emerald-300/80' : 'text-rose-300/80'}>Check: {s.notes}</div>}
+                      <div className="px-3.5 pb-3 pl-10 space-y-2 text-[12.5px] border-t border-[var(--border-1)] pt-2.5">
+                        {!!s.tools?.length && <div className="space-y-1.5">{s.tools.map((t, i) => (
+                          <div key={i} className="rounded-lg bg-[var(--surface-2)] border border-[var(--border-1)] px-2.5 py-2">
+                            <div className="flex items-center gap-1.5 text-[var(--text-2)] font-medium"><Wrench size={12} />{t.tool}<span className="truncate text-[var(--text-3)] font-normal">{t.args}</span></div>
+                            <div className="bn text-[var(--text-3)] whitespace-pre-wrap break-words line-clamp-4 mt-1" dir="auto">{t.output}</div>
+                          </div>))}</div>}
+                        {s.result && <div className="bn whitespace-pre-wrap break-words text-[var(--text-2)]" dir="auto">{s.result}</div>}
+                        {s.notes && <div className={s.status === 'done' ? 'text-emerald-300' : 'text-rose-300'}>Check: {s.notes}</div>}
                       </div>
                     )}
                   </li>
                 ))}
               </ol>
               {cur.result && (
-                <section className="rounded-xl border border-white/10 bg-[#121a26] p-4">
-                  <div className="flex items-center text-[11px] uppercase tracking-wider text-slate-500 mb-1.5"><span className="flex-1">Result</span><SpeakButton text={cur.result} /></div>
-                  <div className="bn whitespace-pre-wrap break-words text-[14px] leading-relaxed text-slate-100 select-text" dir="auto"><RichCode text={cur.result} /></div>
+                <section className="ap-card p-4">
+                  <div className="flex items-center text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)] mb-2"><span className="flex-1">Result</span><SpeakButton text={cur.result} /></div>
+                  <div className="bn whitespace-pre-wrap break-words text-[14px] leading-relaxed text-[var(--text-1)] select-text" dir="auto"><RichCode text={cur.result} /></div>
                 </section>
               )}
-              <details className="text-[12px] text-slate-500">
-                <summary className="cursor-pointer">Activity log ({cur.log.length})</summary>
-                <ul className="mt-1.5 space-y-0.5">{cur.log.map((l, i) => <li key={i}><span className="text-slate-600">{new Date(l.t * 1000).toLocaleTimeString()}</span> {l.text}</li>)}</ul>
+              <details className="text-[12px] text-[var(--text-3)]">
+                <summary className="cursor-pointer font-medium">Activity log ({cur.log.length})</summary>
+                <ul className="mt-1.5 space-y-0.5">{cur.log.map((l, i) => <li key={i}><span className="opacity-70">{new Date(l.t * 1000).toLocaleTimeString()}</span> {l.text}</li>)}</ul>
               </details>
             </div>
           )}

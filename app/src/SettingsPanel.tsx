@@ -1,12 +1,16 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, Bot, Check, ChevronLeft, Copy, Cpu, Download, ExternalLink, Info, Lock, LogOut, Moon, Shield, Sun, UserRound, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { AlarmClock, Bot, Check, ChevronLeft, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
+import { askSignOut } from './ConfirmDialog'
+import { openTranslate } from './overlays'
 import { useMedia } from './hooks'
 import { applyTheme, getTheme, ThemeMode } from './theme'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
+import { ProviderLogo } from './ProviderLogos'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -39,7 +43,7 @@ const REPLY_LANGUAGES: [string, string][] = [
   ['Malay', 'Malay (Bahasa Melayu)'],
 ]
 
-function ReplyLanguageCard({ value, onChange, say }: { value: string; onChange: (v: string) => void; say: (t: string) => void }) {
+function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: string; onChange: (v: string) => void; say: (t: string) => void; onOpenTranslate: () => void }) {
   const [busy, setBusy] = useState(false)
   const pick = async (lang: string) => {
     onChange(lang)
@@ -55,15 +59,20 @@ function ReplyLanguageCard({ value, onChange, say }: { value: string; onChange: 
   }
   return (
     <Section title="Reply language & Voice setup">
-      <Row label="Always reply in" hint="Match your language automatically, or lock one reply language.">
-        <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
-          {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-        </select>
-      </Row>
-      <div className="pt-0.5">
-        <button type="button" onClick={() => window.dispatchEvent(new Event('fulato:open-setup'))} className="btn !h-8 !px-3 text-xs">
-          <Sparkles size={13} />Voice &amp; Permissions Setup
-        </button>
+      <div className="stg-card p-3.5 space-y-2.5">
+        <Row label="Always reply in" hint="Match your language automatically, or lock one reply language.">
+          <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
+            {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          </select>
+        </Row>
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <button type="button" onClick={onOpenTranslate} className="btn !h-8 !px-3 text-xs">
+            <Languages size={13} />Open Translate
+          </button>
+          <button type="button" onClick={() => window.dispatchEvent(new Event('fulato:open-setup'))} className="btn !h-8 !px-3 text-xs">
+            <Sparkles size={13} />Voice &amp; Permissions Setup
+          </button>
+        </div>
       </div>
     </Section>
   )
@@ -98,9 +107,9 @@ function voiceName(v: string) {
 function Row({ label, hint, children }: { label: string; hint?: string; children: any }) {
   return (
     <label className="block space-y-1">
-      <span className="block text-[12.5px] text-slate-200 font-medium">{label}</span>
+      <span className="block text-[12.5px] text-[var(--text-2)] font-medium">{label}</span>
       {children}
-      {hint && <span className="block text-[11.5px] text-slate-500 leading-snug">{hint}</span>}
+      {hint && <span className="block text-[11.5px] text-[var(--text-3)] leading-snug">{hint}</span>}
     </label>
   )
 }
@@ -115,12 +124,12 @@ function MemoryList() {
   }
   return (
     <Section title={`Memory${items ? ` (${items.length})` : ''}`}>
-      <p className="text-[12.5px] text-slate-500">Things you asked it to remember. They are used in every chat with this account and are never shown to other accounts. Say “remember …” or “forget …” to change them.</p>
-      {items === null ? <Loader2 size={15} className="animate-spin text-slate-500" /> : !items.length ? <p className="text-[13px] text-slate-500">Nothing remembered yet.</p> : (
-        <ul className="space-y-1">{items.map((m, i) => (
-          <li key={i} className="flex items-start gap-2 rounded-lg bg-white/[0.03] ring-1 ring-white/5 px-3 py-2 text-[13.5px]">
+      <p className="text-[12px] text-[var(--text-3)]">Things you asked it to remember. They are used in every chat with this account and are never shown to other accounts. Say “remember …” or “forget …” to change them.</p>
+      {items === null ? <Loader2 size={15} className="animate-spin text-[var(--text-3)]" /> : !items.length ? <p className="text-[12.5px] text-[var(--text-3)]">Nothing remembered yet.</p> : (
+        <ul className="stg-card divide-y divide-[var(--border-1)]">{items.map((m, i) => (
+          <li key={i} className="stg-card-row flex items-start gap-2 px-3 py-2 text-[13px] text-[var(--text-1)]">
             <span className="flex-1 min-w-0 break-words" dir="auto">{m}</span>
-            <button className="p-1 text-slate-500 hover:text-rose-200" title="Forget" aria-label={`Forget ${m}`} onClick={() => drop(i)}><Trash2 size={14} /></button>
+            <button className="p-1 text-[var(--text-3)] hover:text-rose-400" title="Forget" aria-label={`Forget ${m}`} onClick={() => drop(i)}><Trash2 size={14} /></button>
           </li>))}</ul>)}
     </Section>
   )
@@ -128,9 +137,9 @@ function MemoryList() {
 
 function Section({ title, right, children }: { title: string; right?: any; children: any }) {
   return (
-    <div className="space-y-2.5">
-      <div className="flex items-center gap-2 pb-1.5 border-b border-[var(--color-line)]">
-        <h3 className="text-[13.5px] font-semibold text-white tracking-[-0.01em] flex-1">{title}</h3>{right}
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 pb-1">
+        <h3 className="text-[13.5px] font-semibold text-[var(--text-1)] tracking-[-0.01em] flex-1">{title}</h3>{right}
       </div>
       {children}
     </div>
@@ -139,7 +148,7 @@ function Section({ title, right, children }: { title: string; right?: any; child
 
 const Toggle = ({ on, set, label }: { on: boolean; set: (v: boolean) => void; label: string }) => (
   <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)} title={label}
-    className={`shrink-0 h-6 w-11 rounded-full relative transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d121b] ${on ? 'bg-[#3b82f6]' : 'bg-white/[0.12]'}`}>
+    className={`shrink-0 h-6 w-11 rounded-full relative transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] ${on ? 'bg-[#2563eb]' : 'bg-slate-500/35'}`}>
     <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-150 ${on ? 'left-[22px]' : 'left-0.5'}`} />
   </button>
 )
@@ -168,7 +177,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
 
   const body = (
     <>
-      {tab === 'general' && <><AppearanceCard say={say} /><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} /></>}
+      {tab === 'general' && <><AppearanceCard say={say} /><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} onOpenTranslate={() => { onClose(); openTranslate() }} /></>}
       {tab === 'skills' && <Skills say={say} />}
       {tab === 'agents' && <Agents say={say} />}
       {tab === 'apis' && <Apis say={say} />}
@@ -186,22 +195,22 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
         exit={{ opacity: 0, x: 24 }}
         transition={{ duration: 0.18 }}
       >
-        <div role="dialog" aria-modal="true" aria-label="Settings" className="settings h-full flex flex-col pt-safe pb-safe">
-          <div className="flex items-center gap-2 px-3 h-14 border-b border-[var(--border-1)] shrink-0">
+        <div role="dialog" aria-modal="true" aria-label="Settings" className="settings stg-content h-full flex flex-col pt-safe pb-safe">
+          <div className="stg-header flex items-center gap-2 px-3 h-14 shrink-0">
             <button
               type="button"
               aria-label="Back"
               data-hit
               onClick={onClose}
-              className="w-9 h-9 shrink-0 grid place-items-center rounded-lg text-[var(--text-2)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]"
+              className="stg-close shrink-0"
             >
-              <ChevronLeft size={18} strokeWidth={1.5} />
+              <ChevronLeft size={18} strokeWidth={1.6} />
             </button>
-            <h2 className="text-[17px] font-medium text-[var(--text-1)]">Settings</h2>
+            <h2 className="text-[16px] font-semibold text-[var(--text-1)]">Settings</h2>
             <span role="status" className="text-[12px] text-[var(--text-3)] ml-2 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
           </div>
           <div
-            className="shrink-0 sticky top-0 z-10 flex gap-2 px-3 py-2 border-b border-[var(--border-1)] bg-[var(--surface-solid)] overflow-x-auto no-scrollbar snap-x"
+            className="stg-header shrink-0 sticky top-0 z-10 flex gap-1.5 px-3 py-2 overflow-x-auto no-scrollbar snap-x"
             role="tablist"
             aria-label="Settings categories"
           >
@@ -213,14 +222,14 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
                 onClick={() => setTab(t.id)}
                 role="tab"
                 aria-selected={tab === t.id}
-                className="chip snap-center"
+                className={`stg-nav-item !w-auto shrink-0 snap-center !h-8 !px-3 !text-[12.5px] ${tab === t.id ? 'is-active' : ''}`}
               >
-                <t.icon size={14} strokeWidth={1.5} />
+                <t.icon size={14} strokeWidth={1.6} />
                 <span>{t.label}</span>
               </button>
             ))}
           </div>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-thin p-4 pb-6 space-y-4">
+          <div className="stg-content flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-thin p-4 pb-6 space-y-4">
             {body}
           </div>
         </div>
@@ -241,29 +250,32 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className="settings surface-solid w-[min(980px,94vw)] h-[min(760px,90dvh)] rounded-2xl flex flex-col overflow-hidden"
+        className="settings stg-dialog w-[min(980px,94vw)] h-[min(760px,90dvh)] rounded-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         initial={{ opacity: 0, scale: 0.98, y: 6 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.98, y: 6 }}
         transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
       >
-        <div className="flex items-center px-6 h-14 border-b border-[var(--border-1)] shrink-0">
-          <h2 className="text-[18px] font-medium text-[var(--text-1)]">Settings</h2>
-          <span role="status" className="text-[12.5px] text-[var(--text-3)] mr-3 ml-4 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
+        <div className="stg-header flex items-center gap-3 px-6 py-3.5 shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-[17px] font-semibold text-[var(--text-1)] leading-tight">Settings</h2>
+            <p className="text-[12px] text-[var(--text-3)] mt-0.5 truncate">Manage your account, preferences, and workspace settings.</p>
+          </div>
+          <span role="status" className="text-[12.5px] text-[var(--text-3)] mr-2 ml-4 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
           <button
             type="button"
             aria-label="Close settings"
             data-hit
             onClick={onClose}
-            className="w-8 h-8 shrink-0 grid place-items-center rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]"
+            className="stg-close shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]"
           >
-            <X size={16} strokeWidth={1.5} />
+            <X size={16} strokeWidth={1.75} />
           </button>
         </div>
         <div className="flex-1 min-h-0 flex">
           <div
-            className="w-[220px] shrink-0 border-r border-[var(--border-1)] p-3 flex flex-col gap-1 overflow-y-auto scroll-thin"
+            className="stg-sidebar w-[216px] shrink-0 p-3 flex flex-col gap-1 overflow-y-auto scroll-thin"
             role="tablist"
             aria-orientation="vertical"
             aria-label="Settings categories"
@@ -280,15 +292,18 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
                 role="tab"
                 aria-selected={tab === t.id}
                 onClick={() => setTab(t.id)}
-                className="nav-item w-full"
+                className={`stg-nav-item ${tab === t.id ? 'is-active' : ''}`}
               >
-                <t.icon size={16} strokeWidth={1.5} />
+                <t.icon size={16} strokeWidth={1.6} />
                 <span className="truncate">{t.label}</span>
               </button>
             ))}
+            <div className="mt-auto pt-4">
+              <div className="stg-badge w-full text-center py-1.5 rounded-lg">FULATO v{APP_VERSION}</div>
+            </div>
           </div>
-          <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden scroll-thin p-6">
-            <div className="max-w-[680px] mx-auto space-y-5">
+          <div className="stg-content flex-1 min-w-0 overflow-y-auto overflow-x-hidden scroll-thin p-6">
+            <div className="max-w-[700px] mx-auto space-y-5">
               {body}
             </div>
           </div>
@@ -298,42 +313,29 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
   )
 }
 
-// ── Appearance (Light / Dark) ─────────────────────────────────────────────────
+// ── Appearance (Light / Dark / System) ────────────────────────────────────────
 function AppearanceCard({ say }: { say: (t: string) => void }) {
   const [mode, setMode] = useState<ThemeMode>(() => getTheme())
   const pick = (next: ThemeMode) => {
     setMode(applyTheme(next))
-    say(next === 'light' ? 'Light mode enabled' : 'Dark mode enabled')
+    say(next === 'light' ? 'Light mode enabled' : next === 'dark' ? 'Dark mode enabled' : 'Following system theme')
   }
   return (
     <Section title="Appearance">
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/[0.04] ring-1 ring-white/[0.08]" role="radiogroup" aria-label="Appearance theme">
-        <button
-          type="button"
-          role="radio"
-          aria-checked={mode === 'light'}
-          onClick={() => pick('light')}
-          className={`flex items-center justify-center gap-1.5 h-8 rounded-lg text-[12.5px] font-medium transition ${
-            mode === 'light'
-              ? 'bg-[#2563eb] text-white shadow-sm'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Sun size={14} />Light
-        </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={mode === 'dark'}
-          onClick={() => pick('dark')}
-          className={`flex items-center justify-center gap-1.5 h-8 rounded-lg text-[12.5px] font-medium transition ${
-            mode === 'dark'
-              ? 'bg-[#2563eb] text-white shadow-sm'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Moon size={14} />Dark
-        </button>
+      <p className="text-[12px] text-[var(--text-3)] -mt-1">Customize how FULATO looks on your device.</p>
+      <div className="stg-seg grid grid-cols-3 gap-1" role="radiogroup" aria-label="Appearance theme">
+        {([['light', 'Light', Sun], ['dark', 'Dark', Moon], ['system', 'System', Monitor]] as const).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={mode === id}
+            onClick={() => pick(id)}
+            className={`stg-seg-btn flex items-center justify-center gap-1.5 ${mode === id ? 'is-active' : ''}`}
+          >
+            <Icon size={14} />{label}
+          </button>
+        ))}
       </div>
     </Section>
   )
@@ -350,24 +352,26 @@ function Account({ onAdmin, say }: { onAdmin: () => void; say: (t: string) => vo
   }
   return (
     <Section title="Account">
-      <div className="flex items-center gap-2.5">
-        <span className="w-9 h-9 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-[#fff] text-xs font-semibold shrink-0">
-          {user.role === 'admin' ? <Shield size={16} /> : (user.first[0] || '') + (user.last[0] || '')}</span>
-        <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] text-white font-medium truncate">{user.first} {user.last}</div>
-          <div className="text-[11.5px] text-slate-400 truncate">{user.email} · {user.role === 'admin' ? 'Admin' : 'Member'}</div>
+      <div className="stg-card px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-[190px] flex-1">
+          <span className="w-9 h-9 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-[#fff] text-xs font-semibold shrink-0">
+            {user.role === 'admin' ? <Shield size={16} /> : (user.first[0] || '') + (user.last[0] || '')}</span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[13.5px] text-[var(--text-1)] font-semibold truncate">{user.first} {user.last}</div>
+            <div className="text-[11.5px] text-[var(--text-3)] truncate">{user.email} · {user.role === 'admin' ? 'Admin' : 'Member'}</div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {user.role === 'admin' && <button className="btn btn-primary !h-8 !px-2.5 text-xs" onClick={onAdmin}><Shield size={13} />Admin</button>}
+          {user.provider === 'password' || user.role === 'admin' ? <button className="btn !h-8 !px-2.5 text-xs" onClick={() => setPw(pw ? null : { old: '', new: '' })}><KeyRound size={13} />Password</button> : null}
+          <button className="btn !h-8 !px-2.5 text-xs" onClick={async () => { if (await askSignOut()) signOut() }}><LogOut size={13} />Sign out</button>
         </div>
       </div>
-      <div className="flex flex-wrap gap-1.5">
-        {user.role === 'admin' && <button className="btn btn-primary !h-8 !px-2.5 text-xs" onClick={onAdmin}><Shield size={13} />Admin</button>}
-        {user.provider === 'password' || user.role === 'admin' ? <button className="btn !h-8 !px-2.5 text-xs" onClick={() => setPw(pw ? null : { old: '', new: '' })}><UserRound size={13} />Password</button> : null}
-        <button className="btn !h-8 !px-2.5 text-xs" onClick={() => { if (confirm('Sign out?')) signOut() }}><LogOut size={13} />Sign out</button>
-      </div>
       {pw && (
-        <div className="grid gap-1.5 sm:grid-cols-[1fr_1fr_auto]">
+        <div className="stg-card p-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
           <input className="field" type="password" autoComplete="current-password" placeholder="Current password" value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} />
           <input className="field" type="password" autoComplete="new-password" placeholder="New password (8+ chars)" value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} />
-          <button className="btn btn-primary !h-8 !px-3 text-xs" onClick={change}>Update</button>
+          <button className="btn btn-primary !h-9 !px-3 text-xs" onClick={change}>Update</button>
         </div>
       )}
     </Section>
@@ -394,7 +398,8 @@ function MyPhoto() {
   }
   return (
     <Section title="Profile photo">
-      <div className="flex items-center gap-3">
+      <p className="text-[12px] text-[var(--text-3)] -mt-1">Shown beside your home greeting. Only you can change it.</p>
+      <div className="stg-card px-3.5 py-3 flex items-center gap-3">
         {user.photo_v
           ? <img src={myPhotoUrl(user.photo_v)} alt="" className="w-11 h-11 rounded-full object-cover ring-2 ring-[#2f8cff]/50 shrink-0" />
           : <span className="w-11 h-11 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-[#fff] text-sm font-semibold shrink-0">
@@ -407,7 +412,6 @@ function MyPhoto() {
           {!!user.photo_v && <button className="btn !h-8 !px-2.5 text-xs" onClick={remove}><Trash2 size={13} />Remove</button>}
         </div>
       </div>
-      <p className="text-[11px] text-slate-500 leading-snug">Shown beside your home greeting. Only you can change it.</p>
     </Section>
   )
 }
@@ -429,17 +433,19 @@ function MyName() {
   }
   return (
     <Section title="Your name">
-      <div className="grid grid-cols-2 gap-2">
-        <label className="grid gap-1"><span className="text-[11.5px] text-slate-400">First name</span>
-          <input className="field" maxLength={40} autoComplete="given-name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} /></label>
-        <label className="grid gap-1"><span className="text-[11.5px] text-slate-400">Last name</span>
-          <input className="field" maxLength={40} autoComplete="family-name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} /></label>
-      </div>
-      <div className="flex items-center gap-2">
-        <span className={`text-[12px] flex-1 min-w-0 ${f.first.trim() ? 'text-slate-500' : 'text-rose-300'}`} role="status">
-          {!f.first.trim() ? 'First name is required.' : dirty ? 'Not saved yet' : 'Shown in your greeting'}</span>
-        <button className="btn btn-primary !h-8 !px-3 text-xs shrink-0" disabled={!dirty || !ok || busy} onClick={save}>
-          {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}Save</button>
+      <div className="stg-card p-3.5 space-y-2.5">
+        <div className="grid grid-cols-2 gap-2.5">
+          <label className="grid gap-1"><span className="text-[11.5px] font-medium text-[var(--text-2)]">First name</span>
+            <input className="field" maxLength={40} autoComplete="given-name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} /></label>
+          <label className="grid gap-1"><span className="text-[11.5px] font-medium text-[var(--text-2)]">Last name</span>
+            <input className="field" maxLength={40} autoComplete="family-name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} /></label>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className={`text-[12px] flex-1 min-w-0 ${f.first.trim() ? 'text-[var(--text-3)]' : 'text-rose-300'}`} role="status">
+            {!f.first.trim() ? 'First name is required.' : dirty ? 'Not saved yet' : 'Shown in your greeting'}</span>
+          <button className="btn btn-primary !h-8 !px-3 text-xs shrink-0" disabled={!dirty || !ok || busy} onClick={save}>
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}Save</button>
+        </div>
       </div>
     </Section>
   )
@@ -480,37 +486,37 @@ function OfflineModelsCard({ goKeys, say }: { goKeys: () => void; say: (t: strin
   const job = st.job
   return (
     <Section title="Offline AI Models (Optional)" right={
-      <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${st.installed ? 'bg-emerald-400/15 text-emerald-300' : 'bg-white/[0.06] text-slate-400'}`}>
+      <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium ${st.installed ? 'bg-emerald-500/15 text-emerald-300' : 'stg-badge'}`}>
         {st.installed ? 'All installed' : `${st.installed_gb} / ${st.total_gb} GB`}
       </span>
     }>
-      <p className="text-[12.5px] text-slate-400 leading-relaxed">
-        Not required if you use a Free or Paid API key (NVIDIA NIM, Gemini, Groq, OpenRouter, Claude, OpenAI).
+      <p className="text-[12px] text-[var(--text-3)] leading-relaxed">
+        Not required if you use a Free or Paid API key (Gemini, Groq, OpenRouter, GitHub Models, Cerebras, Claude, OpenAI).
         Download these packs anytime if you want 100% internet-free AI on this PC.
       </p>
       {job.running && (
-        <div className="rounded-xl bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/35 p-3 space-y-2">
-          <div className="flex items-center gap-2 text-xs text-sky-200">
+        <div className="stg-card p-3 space-y-2 border-[#2f8cff]/35 bg-[#2f8cff]/10">
+          <div className="flex items-center gap-2 text-xs text-sky-300">
             <Loader2 size={14} className="animate-spin shrink-0" />
             <span className="flex-1 truncate">{job.step || 'Downloading offline models…'}</span>
             <span className="font-mono shrink-0">{job.total_gb ? `${job.done_gb} / ${job.total_gb} GB (${job.percent}%)` : `${job.percent}%`}</span>
           </div>
-          <div className="h-1.5 rounded-full bg-black/40 overflow-hidden">
+          <div className="h-1.5 rounded-full bg-slate-500/25 overflow-hidden">
             <div className="h-full bg-[#3b82f6] transition-all duration-300" style={{ width: `${Math.max(4, job.percent)}%` }} />
           </div>
           <button type="button" className="btn !h-7 !px-2.5 text-xs" onClick={cancel}>Cancel download</button>
         </div>
       )}
       {job.error && !job.running && <p className="text-xs text-rose-300">{job.error}</p>}
-      <div className="grid gap-1.5">
+      <div className="stg-card divide-y divide-[var(--border-1)]">
         {st.packs.map((p) => (
-          <div key={p.id} className="flex items-center gap-2.5 rounded-xl bg-white/[0.025] ring-1 ring-white/[0.07] px-3 py-2.5">
+          <div key={p.id} className="stg-card-row flex items-center gap-2.5 px-3.5 py-2.5">
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-medium text-slate-100 flex items-center gap-1.5">
+              <div className="text-[13px] font-medium text-[var(--text-1)] flex items-center gap-1.5">
                 <span className="truncate">{p.title}</span>
-                <span className="text-[11px] text-slate-500 font-normal shrink-0">~{p.size_gb} GB</span>
+                <span className="text-[11px] text-[var(--text-3)] font-normal shrink-0">~{p.size_gb} GB</span>
               </div>
-              <div className="text-[11.5px] text-slate-500 truncate">{p.description}</div>
+              <div className="text-[11.5px] text-[var(--text-3)] truncate">{p.description}</div>
             </div>
             {p.installed ? (
               <span className="inline-flex items-center gap-1 text-xs text-emerald-300 shrink-0"><Check size={13} />Ready</span>
@@ -524,10 +530,10 @@ function OfflineModelsCard({ goKeys, say }: { goKeys: () => void; say: (t: strin
       </div>
       {!st.installed && (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn btn-primary !h-9 !px-3.5 text-xs" disabled={busy || job.running} onClick={() => start('all')}>
+          <button type="button" className="btn btn-primary !h-8 !px-3.5 text-xs" disabled={busy || job.running} onClick={() => start('all')}>
             <Download size={14} />Download all offline models (~{st.total_gb} GB)
           </button>
-          <button type="button" className="btn !h-9 !px-3 text-xs" onClick={goKeys}>
+          <button type="button" className="btn !h-8 !px-3 text-xs" onClick={goKeys}>
             <KeyRound size={13} />Use Free API Key instead
           </button>
         </div>
@@ -590,42 +596,44 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
   const apply = info?.apply
   return (
     <Section title="Software Update" right={
-      <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] text-slate-300">v{info?.current_version || APP_VERSION}</span>
+      <span className="stg-badge font-mono">v{info?.current_version || APP_VERSION}</span>
     }>
-      <p className="text-[11.5px] text-slate-400 leading-snug">
-        Automatic live updates keep your app, AI providers, and security fixes current.
-      </p>
-      {info?.applied_now && (
-        <p className="text-[11.5px] text-emerald-300">Updated to v{info.latest_version}. Reloading…</p>
-      )}
-      {info?.error && !apply?.error && <p className="text-[11.5px] text-amber-300">{info.error}</p>}
-      {apply?.running && (
-        <div className="flex items-center gap-2 rounded-lg bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/35 px-2.5 py-1.5 text-[11.5px] text-sky-200">
-          <Loader2 size={13} className="animate-spin shrink-0" /><span>{apply.step || 'Updating…'}</span>
-        </div>
-      )}
-      {apply?.done && <p className="text-[11.5px] text-emerald-300">{apply.step || 'Update installed. Restart FULATO to finish.'}</p>}
-      {apply?.error && <p className="text-[11.5px] text-rose-300">{apply.error}</p>}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button type="button" className="btn !h-8 !px-3 text-xs" disabled={busy || !!apply?.running} onClick={() => check(true)}>
-          {busy ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}Check for updates
-        </button>
-        {info?.update_available && !standalone && isAdmin && (
-          <button type="button" className="btn btn-primary !h-8 !px-3 text-xs" disabled={busy || !!apply?.running} onClick={installNow}>
-            <Download size={12} />Update to v{info.latest_version}
+      <div className="stg-card p-3.5 space-y-2.5">
+        <p className="text-[12px] text-[var(--text-3)] leading-snug">
+          Automatic live updates keep your app, AI providers, and security fixes current.
+        </p>
+        {info?.applied_now && (
+          <p className="text-[12px] text-emerald-300">Updated to v{info.latest_version}. Reloading…</p>
+        )}
+        {info?.error && !apply?.error && <p className="text-[12px] text-amber-300">{info.error}</p>}
+        {apply?.running && (
+          <div className="flex items-center gap-2 rounded-lg bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/35 px-2.5 py-1.5 text-[12px] text-sky-300">
+            <Loader2 size={13} className="animate-spin shrink-0" /><span>{apply.step || 'Updating…'}</span>
+          </div>
+        )}
+        {apply?.done && <p className="text-[12px] text-emerald-300">{apply.step || 'Update installed. Restart FULATO to finish.'}</p>}
+        {apply?.error && <p className="text-[12px] text-rose-300">{apply.error}</p>}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" className="btn !h-8 !px-3 text-xs" disabled={busy || !!apply?.running} onClick={() => check(true)}>
+            {busy ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}Check for updates
           </button>
-        )}
-        {info?.update_available && (isNative || standalone) && (
-          <a className="btn btn-primary !h-8 !px-3 text-xs" href={info.release_url} target="_blank" rel="noreferrer">
-            <ExternalLink size={12} />What&apos;s new in v{info.latest_version}
-          </a>
-        )}
+          {info?.update_available && !standalone && isAdmin && (
+            <button type="button" className="btn btn-primary !h-8 !px-3 text-xs" disabled={busy || !!apply?.running} onClick={installNow}>
+              <Download size={12} />Update to v{info.latest_version}
+            </button>
+          )}
+          {info?.update_available && (isNative || standalone) && (
+            <a className="btn btn-primary !h-8 !px-3 text-xs" href={info.release_url} target="_blank" rel="noreferrer">
+              <ExternalLink size={12} />What&apos;s new in v{info.latest_version}
+            </a>
+          )}
+        </div>
       </div>
     </Section>
   )
 }
 
-function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void }) {
+function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; goKeys: () => void; onOpenTranslate: () => void }) {
   const local = useStore((s) => s.local)
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const [s, setS] = useState<S | null>(null)
@@ -637,7 +645,7 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
   const [qr, setQr] = useState('')
   const [copiedFp, setCopiedFp] = useState(false)
   const loadPair = async (renew = false) => {
-    if (!local) return
+    if (!local || !isAdmin) return  // pairing details are admin-only (403 for others)
     const p = await api('/api/pair' + (renew ? '?renew=1' : ''))
     setPair(p)
     if (p.addresses[0]) {
@@ -684,14 +692,14 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   })
-  if (!s) return <p className="text-slate-400">Loading…</p>
+  if (!s) return <p className="text-[var(--text-3)]">Loading…</p>
   if (!isAdmin) return (
     <div className="space-y-4">
       <MyPhoto />
       <MyName />
-      <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} />
+      <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
       <SoftwareUpdateCard say={say} />
-      <p className="text-[11.5px] text-slate-400 leading-snug rounded-xl bg-white/[0.03] ring-1 ring-white/[0.07] p-2.5">
+      <p className="stg-card text-[12px] text-[var(--text-3)] leading-snug p-3">
         {isStandaloneConn(useStore.getState().conn)
           ? 'Standalone API Mode active. Manage your Free & Paid API keys in API Keys.'
           : "The assistant's AI brain, voice and computer settings are managed by the owner."}
@@ -703,18 +711,18 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
     <div className="space-y-4">
       <MyPhoto />
       <MyName />
-      <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} />
+      <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
       {<Section title="AI brain">
         <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Mode">
           {([['auto', 'Auto', 'Online when there is internet'], ['online', 'Online', 'Always use the online model'], ['offline', 'Offline', 'Only this PC, no internet']] as const).map(([m, l, d]) => (
             <button key={m} role="radio" aria-checked={s.mode === m} onClick={() => up({ mode: m })}
-              className={`rounded-xl p-2.5 text-left ring-1 transition ${s.mode === m ? 'ring-[#2f8cff] bg-[#2f8cff]/12' : 'ring-white/10 hover:ring-white/20'}`}>
-              <div className={`text-sm font-semibold ${s.mode === m ? 'text-white' : 'text-slate-300'}`}>{l}</div>
-              <div className="text-[11px] text-slate-500 leading-snug mt-0.5">{d}</div>
+              className={`stg-card p-2.5 text-left transition ${s.mode === m ? 'border-[#2563eb] ring-1 ring-[#2563eb]/50 bg-[#2563eb]/10' : 'hover:border-[var(--border-2)]'}`}>
+              <div className={`text-sm font-semibold ${s.mode === m ? 'text-[var(--text-1)]' : 'text-[var(--text-2)]'}`}>{l}</div>
+              <div className="text-[11px] text-[var(--text-3)] leading-snug mt-0.5">{d}</div>
             </button>
           ))}
         </div>
-        <div className="rounded-xl ring-1 ring-white/10 p-3 space-y-3">
+        <div className="stg-card p-3.5 space-y-3">
           <Row label="Online model" hint={s.choices.api_models.length ? 'Answers when the mode is Auto (with internet) or Online. An API model gives the best, most accurate answers.' : undefined}>
             <select className="field" value={s.online.llm || ''} onChange={(e) => up({ online: { ...s.online, llm: e.target.value } })}>
               <option value="">Same as the offline model</option>
@@ -727,7 +735,7 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
           {!s.choices.api_models.length && (
             <div className="flex items-center gap-3 rounded-lg bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/30 p-3">
               <KeyRound size={18} className="text-sky-300 shrink-0" />
-              <span className="text-[13px] text-slate-200 flex-1">No API key yet. Add a free NVIDIA NIM, Gemini, Groq, or OpenRouter key — no 25 GB download needed.</span>
+              <span className="text-[13px] text-slate-200 flex-1">No API key yet. Add a free Gemini, Groq, OpenRouter, GitHub Models, or Cerebras key — no 25 GB download needed.</span>
               <button className="btn btn-primary !h-9 !px-3 text-sm shrink-0" onClick={goKeys}>Add API key</button>
             </div>
           )}
@@ -742,108 +750,116 @@ function General({ say, goKeys }: { say: (t: string) => void; goKeys: () => void
       <OfflineModelsCard goKeys={goKeys} say={say} />
       <SoftwareUpdateCard say={say} />
       {<Section title="Voice">
-        <Row label="Offline English voice">
-          <select className="field" value={s.en_voice} onChange={(e) => up({ en_voice: e.target.value })}>
-            {s.choices.en_voices.map((v) => <option key={v} value={v}>{voiceName(v)}</option>)}
-          </select>
-        </Row>
-        <div className="flex items-start gap-3 text-sm"><Toggle on={!!s.online.voices} set={(v) => up({ online: { ...s.online, voices: v } })} label="Online voices" />
-          <span><b className="text-slate-200">Natural online voices</b><span className="block text-[12px] text-slate-500">Used when there is internet. Languages without an offline voice always use them.</span></span></div>
-        <div className="flex items-start gap-3 text-sm"><Toggle on={!!s.premium_voice} set={(v) => up({ premium_voice: v })} label="Premium voice" />
-          <span><b className="text-slate-200">Premium expressive voice</b><span className="block text-[12px] text-slate-500">Gemini voice when online. Needs a Gemini API key.</span></span></div>
-        <Row label={`Speaking speed: ${(s.voice_rate ?? 8) > 0 ? '+' : ''}${s.voice_rate ?? 8}%`}>
-          <input type="range" min={-20} max={40} step={2} className="w-full accent-[#2f8cff]" value={s.voice_rate ?? 8} onChange={(e) => up({ voice_rate: +e.target.value })} />
-        </Row>
-        <Row label={`Loudness: ${s.voice_gain ?? 100}%`}>
-          <input type="range" min={50} max={200} step={5} className="w-full accent-[#2f8cff]" value={s.voice_gain ?? 100} onChange={(e) => up({ voice_gain: +e.target.value })} />
-        </Row>
+        <div className="stg-card p-3.5 space-y-3">
+          <Row label="Offline English voice">
+            <select className="field" value={s.en_voice} onChange={(e) => up({ en_voice: e.target.value })}>
+              {s.choices.en_voices.map((v) => <option key={v} value={v}>{voiceName(v)}</option>)}
+            </select>
+          </Row>
+          <div className="flex items-start gap-3 text-sm text-[var(--text-2)]"><Toggle on={!!s.online.voices} set={(v) => up({ online: { ...s.online, voices: v } })} label="Online voices" />
+            <span><b className="text-[var(--text-1)]">Natural online voices</b><span className="block text-[12px] text-[var(--text-3)]">Used when there is internet. Languages without an offline voice always use them.</span></span></div>
+          <div className="flex items-start gap-3 text-sm text-[var(--text-2)]"><Toggle on={!!s.premium_voice} set={(v) => up({ premium_voice: v })} label="Premium voice" />
+            <span><b className="text-[var(--text-1)]">Premium expressive voice</b><span className="block text-[12px] text-[var(--text-3)]">Gemini voice when online. Needs a Gemini API key.</span></span></div>
+          <Row label={`Speaking speed: ${(s.voice_rate ?? 8) > 0 ? '+' : ''}${s.voice_rate ?? 8}%`}>
+            <input type="range" min={-20} max={40} step={2} className="w-full accent-[#2f8cff]" value={s.voice_rate ?? 8} onChange={(e) => up({ voice_rate: +e.target.value })} />
+          </Row>
+          <Row label={`Loudness: ${s.voice_gain ?? 100}%`}>
+            <input type="range" min={50} max={200} step={5} className="w-full accent-[#2f8cff]" value={s.voice_gain ?? 100} onChange={(e) => up({ voice_gain: +e.target.value })} />
+          </Row>
+        </div>
       </Section>}
       {<Section title="Assistant">
-        <div className="flex items-center gap-3 rounded-xl bg-white/[0.03] ring-1 ring-white/5 px-3.5 py-3">
-          <span className="w-9 h-9 rounded-lg grid place-items-center bg-[#2f8cff]/15 text-[#6cb6ff] font-bold text-sm shrink-0">{(s.name || '?')[0].toUpperCase()}</span>
-          <span className="min-w-0"><span className="block text-[14px] font-semibold text-white">Wake name: “{s.name.charAt(0) + s.name.slice(1).toLowerCase()}”</span>
-            <span className="block text-[12px] text-slate-500">Say it to start talking. It understands and speaks every language.</span></span></div>
+        <div className="stg-card flex items-center gap-3 px-3.5 py-3">
+          <span className="w-9 h-9 rounded-lg grid place-items-center bg-[#2f8cff]/15 text-[#2563eb] font-bold text-sm shrink-0">{(s.name || '?')[0].toUpperCase()}</span>
+          <span className="min-w-0"><span className="block text-[14px] font-semibold text-[var(--text-1)]">Wake name: “{s.name.charAt(0) + s.name.slice(1).toLowerCase()}”</span>
+            <span className="block text-[12px] text-[var(--text-3)]">Say it to start talking. It understands and speaks every language.</span></span></div>
         {isAdmin && <Row label="Extra wake names" hint="Other names it answers to, separated by commas. For example: Jarvis, Buddy"><input className="field" value={names} onChange={(e) => setNames(e.target.value)} placeholder="Jarvis, Buddy" /></Row>}
         {isAdmin && <Row label="Call me" hint="How the assistant addresses you. For example: Sir, Boss or your first name"><input className="field" value={s.user_title} onChange={(e) => up({ user_title: e.target.value })} /></Row>}
         <MicToggle />
       </Section>}
       <MemoryList />
       {isAdmin && <><Section title="Computer access">
-        {s.pc_access_locked ? (
-          <div className="flex items-start gap-3 text-sm"><Lock size={16} className="text-emerald-300 mt-0.5 shrink-0" />
-            <span><b className="text-emerald-200">Granted permanently.</b> It can open any app, switch windows, press keys, type and control media, even when the window is closed. It stays on until the app is uninstalled.</span></div>
-        ) : (
-          <div className="flex items-start gap-3 text-sm"><Toggle on={s.pc_access} set={(v) => v && confirm('Give full PC access permanently? It stays on until the app is uninstalled.') && up({ pc_access: true })} label="Computer access" />
-            <span>Give full PC access: open any app, switch windows, press keys, type, media and volume. Once saved it stays on until the app is uninstalled.</span></div>
-        )}
-        <div className="flex items-start gap-3 text-sm"><Toggle on={s.allow_commands} set={(v) => up({ allow_commands: v })} label="Run programs" />
-          <span>Let skills run programs and write files (needed for video editing and other skills). Dangerous commands are always blocked.</span></div>
+        <div className="stg-card p-3.5 space-y-3 text-sm text-[var(--text-2)]">
+          {s.pc_access_locked ? (
+            <div className="flex items-start gap-3"><Lock size={16} className="text-emerald-300 mt-0.5 shrink-0" />
+              <span><b className="text-emerald-300">Granted permanently.</b> It can open any app, switch windows, press keys, type and control media, even when the window is closed. It stays on until the app is uninstalled.</span></div>
+          ) : (
+            <div className="flex items-start gap-3"><Toggle on={s.pc_access} set={(v) => v && confirm('Give full PC access permanently? It stays on until the app is uninstalled.') && up({ pc_access: true })} label="Computer access" />
+              <span>Give full PC access: open any app, switch windows, press keys, type, media and volume. Once saved it stays on until the app is uninstalled.</span></div>
+          )}
+          <div className="flex items-start gap-3"><Toggle on={s.allow_commands} set={(v) => up({ allow_commands: v })} label="Run programs" />
+            <span>Let skills run programs and write files (needed for video editing and other skills). Dangerous commands are always blocked.</span></div>
+        </div>
       </Section>
       <Section title="Companion">
-        <div className="flex items-start gap-3 text-sm"><Toggle on={s.companion} set={(v) => up({ companion: v })} label="Companion" />
-          <span>Talk to me on its own: greetings by time of day, check-ins, short stories and jokes. Quiet at night (11 PM–7 AM) and while you are talking.</span></div>
-        {s.companion && <Row label="How often it checks in">
-          <select className="field" value={s.companion_minutes} onChange={(e) => up({ companion_minutes: +e.target.value })}>
-            {[20, 30, 45, 60, 90, 120, 180].map((m) => <option key={m} value={m}>About every {m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}</option>)}
-          </select>
-        </Row>}
-        <div className="flex items-start gap-3 text-sm"><Toggle on={s.screen_helper} set={(v) => up({ screen_helper: v })} label="Screen helper" />
-          <span>Screen helper: while you work, it looks at your screen every few minutes (on this PC only, nothing is sent) and warns you if something looks wrong or could be done better.</span></div>
+        <div className="stg-card p-3.5 space-y-3 text-sm text-[var(--text-2)]">
+          <div className="flex items-start gap-3"><Toggle on={s.companion} set={(v) => up({ companion: v })} label="Companion" />
+            <span>Talk to me on its own: greetings by time of day, check-ins, short stories and jokes. Quiet at night (11 PM–7 AM) and while you are talking.</span></div>
+          {s.companion && <Row label="How often it checks in">
+            <select className="field" value={s.companion_minutes} onChange={(e) => up({ companion_minutes: +e.target.value })}>
+              {[20, 30, 45, 60, 90, 120, 180].map((m) => <option key={m} value={m}>About every {m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}</option>)}
+            </select>
+          </Row>}
+          <div className="flex items-start gap-3"><Toggle on={s.screen_helper} set={(v) => up({ screen_helper: v })} label="Screen helper" />
+            <span>Screen helper: while you work, it looks at your screen every few minutes (on this PC only, nothing is sent) and warns you if something looks wrong or could be done better.</span></div>
+        </div>
       </Section>
       </>}
-      {!isAdmin && <p className="text-xs text-slate-500">Computer access and phone pairing are managed by the admin.</p>}
+      {!isAdmin && <p className="text-xs text-[var(--text-3)]">Computer access and phone pairing are managed by the admin.</p>}
       {local && isAdmin && (
         <Section title="Phone" right={pair?.tls ? <span className="inline-flex items-center gap-1 text-xs text-emerald-300"><Lock size={12} />TLS encrypted</span> : null}>
-          <div className="flex items-center gap-3 text-sm"><Toggle on={s.lan} set={(v) => up({ lan: v })} label="LAN" />Allow phones on my Wi-Fi to connect (HTTPS/WSS)</div>
-          {s.lan && pair && (
-            <div className="space-y-3">
-              <div className="flex flex-col min-[400px]:flex-row gap-4 items-center">
-                {qr && <img src={qr} className="rounded-lg w-32 h-32 bg-white p-1" />}
-                <div className="space-y-1 text-sm min-w-0">
-                  <div className="text-slate-400">Pair code</div>
-                  <div className="hud-title text-2xl text-cyan-200">{pair.code}</div>
-                  <div className="text-slate-400 pt-1">Encrypted address</div>
-                  {pair.addresses.map((a) => <div key={a} className="font-mono text-cyan-100 select-text break-all">https://{a}</div>)}
-                  <button className="btn !py-1 !px-2 text-xs mt-1" onClick={() => loadPair(true)}><RefreshCw size={12} />New code</button>
-                </div>
-              </div>
-              {pair.fingerprint && (
-                <div className="rounded-xl bg-white/[0.03] ring-1 ring-white/[0.06] p-3 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-slate-400">SHA-256 certificate fingerprint</span>
-                    <button type="button" className="btn !py-1 !px-2 text-xs" onClick={copyFingerprint}>
-                      {copiedFp ? <><Check size={12} />Copied</> : <><Copy size={12} />Copy</>}
-                    </button>
+          <div className="stg-card p-3.5 space-y-3">
+            <div className="flex items-center gap-3 text-sm text-[var(--text-2)]"><Toggle on={s.lan} set={(v) => up({ lan: v })} label="LAN" />Allow phones on my Wi-Fi to connect (HTTPS/WSS)</div>
+            {s.lan && pair && (
+              <div className="space-y-3">
+                <div className="flex flex-col min-[400px]:flex-row gap-4 items-center">
+                  {qr && <img src={qr} className="rounded-lg w-32 h-32 bg-white p-1" />}
+                  <div className="space-y-1 text-sm min-w-0">
+                    <div className="text-[var(--text-3)]">Pair code</div>
+                    <div className="hud-title text-2xl text-sky-300">{pair.code}</div>
+                    <div className="text-[var(--text-3)] pt-1">Encrypted address</div>
+                    {pair.addresses.map((a) => <div key={a} className="font-mono text-[var(--text-1)] select-text break-all">https://{a}</div>)}
+                    <button className="btn !py-1 !px-2 text-xs mt-1" onClick={() => loadPair(true)}><RefreshCw size={12} />New code</button>
                   </div>
-                  <div className="font-mono text-[11px] leading-relaxed text-cyan-100 break-all select-text">{pair.fingerprint}</div>
-                  <p className="text-[11.5px] text-slate-500">Verify this SHA-256 fingerprint on your phone or browser the first time you connect so Wi-Fi traffic stays pinned to this PC.</p>
                 </div>
-              )}
-            </div>
-          )}
-          {s.lan && !pair?.lan && <p className="text-xs text-amber-300">Press Save to turn LAN access on.</p>}
+                {pair.fingerprint && (
+                  <div className="stg-card p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-[var(--text-3)]">SHA-256 certificate fingerprint</span>
+                      <button type="button" className="btn !py-1 !px-2 text-xs" onClick={copyFingerprint}>
+                        {copiedFp ? <><Check size={12} />Copied</> : <><Copy size={12} />Copy</>}
+                      </button>
+                    </div>
+                    <div className="font-mono text-[11px] leading-relaxed text-[var(--text-1)] break-all select-text">{pair.fingerprint}</div>
+                    <p className="text-[11.5px] text-[var(--text-3)]">Verify this SHA-256 fingerprint on your phone or browser the first time you connect so Wi-Fi traffic stays pinned to this PC.</p>
+                  </div>
+                )}
+              </div>
+            )}
+            {s.lan && !pair?.lan && <p className="text-xs text-amber-300">Press Save to turn LAN access on.</p>}
+          </div>
         </Section>
       )}
       {isNative && <PhoneWake />}
       {isNative && <button className="btn w-full" onClick={() => { Wake.stop().catch(() => {}); clearTlsPin().catch(() => {}); localStorage.removeItem('conn'); location.reload() }}>Disconnect from PC</button>}
       <button onClick={() => useStore.getState().set({ about: 'about' })}
-        className="w-full flex items-center gap-3 p-3 rounded-xl bg-white/5 hover:bg-white/10 text-left">
+        className="stg-card w-full flex items-center gap-3 p-3.5 hover:border-[var(--border-2)] text-left transition">
         <Info size={18} className="text-[#4aa8ff]" />
-        <span className="flex-1 text-sm text-white">About {useStore.getState().site.brand}</span>
-        <span className="text-xs text-slate-500">fulato.com</span>
+        <span className="flex-1 text-sm font-medium text-[var(--text-1)]">About {useStore.getState().site.brand}</span>
+        <span className="text-xs text-[var(--text-3)]">fulato.com</span>
       </button>
-      {<div className="sticky bottom-0 z-20 -mx-3.5 sm:-mx-4 px-3.5 sm:px-4 py-2.5 bg-[#0d121b]/95 backdrop-blur border-t border-[var(--color-line)]">
+      {<div className="sticky bottom-0 z-20 stg-card px-3.5 py-2.5 backdrop-blur">
         {dirty || busy || (result && !result.ok) ? (
           <div className="flex items-center gap-2" role="status" aria-live="polite">
             <span className={`w-2 h-2 rounded-full shrink-0 ${busy ? 'bg-[#5b9dff] motion-safe:animate-pulse' : result && !result.ok ? 'bg-rose-400' : 'bg-amber-300'}`} />
-            <span className={`text-sm flex-1 min-w-0 truncate ${result && !result.ok && !busy ? 'text-rose-200' : 'text-slate-200'}`} title={result?.text}>
+            <span className={`text-sm flex-1 min-w-0 truncate ${result && !result.ok && !busy ? 'text-rose-300' : 'text-[var(--text-1)]'}`} title={result?.text}>
               {busy ? 'Saving…' : result && !result.ok ? `Couldn't save: ${result.text}` : 'Unsaved changes'}</span>
             <button className="btn !h-9 !px-3 text-[13px]" onClick={() => { discard(); setResult(null) }} disabled={busy}><RotateCcw size={14} />Discard</button>
             <button className="btn btn-primary !h-9 !px-4 text-[13px]" onClick={save} disabled={busy} title="Save (Ctrl+S)">
               {busy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}{result && !result.ok ? 'Retry' : 'Save'}</button>
           </div>
         ) : result?.ok ? <div role="status" className="text-[12.5px] text-emerald-300 text-center flex items-center justify-center gap-1.5"><Check size={14} />Saved</div>
-          : <div className="text-[12px] text-slate-500 text-center">No unsaved changes</div>}
+          : <div className="text-[12px] text-[var(--text-3)] text-center">No unsaved changes</div>}
       </div>}
     </div>
   )
@@ -871,70 +887,74 @@ function Skills({ say }: { say: (t: string) => void }) {
     setBusy(false)
   }
   const create = () => act(async () => { const r = await post('/api/skills/create', f); setTeach(false); setF({ name: '', description: '', body: '' }); return r }, 'Skill learned ✓')
-  if (!d) return <p className="text-slate-400">Loading…</p>
+  if (!d) return <p className="text-[var(--text-3)]">Loading…</p>
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {isAdmin ? <>
       <Section title="Add a skill">
-        <div className="flex gap-2">
-          <input className="field min-w-0" placeholder="GitHub link (github.com/owner/repo) or a folder path" value={src}
-            onChange={(e) => setSrc(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && install()} />
-          <button className="btn shrink-0" onClick={install} disabled={busy}>{busy ? <Loader2 size={16} className="animate-spin" /> : <GitBranch size={16} />}Add</button>
-        </div>
-        <p className="text-[11px] text-slate-500">Any repo with SKILL.md files works. Its agents are added too. Repos without skills are learned from their README.</p>
-        {!teach ? <button className="btn w-full" onClick={() => setTeach(true)}><Plus size={16} />Teach a new skill</button> : (
-          <div className="space-y-2">
-            <input className="field" placeholder="Skill name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-            <input className="field" placeholder="When to use it (one line)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
-            <textarea className="field min-h-32" placeholder="Step-by-step instructions…" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
-            <div className="flex gap-2"><button className="btn flex-1" onClick={create}><Save size={16} />Save skill</button>
-              <button className="btn" onClick={() => setTeach(false)}>Cancel</button></div>
+        <div className="stg-card p-3.5 space-y-2.5">
+          <div className="flex gap-2">
+            <input className="field min-w-0" placeholder="GitHub link (github.com/owner/repo) or a folder path" value={src}
+              onChange={(e) => setSrc(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && install()} />
+            <button className="btn btn-primary shrink-0" onClick={install} disabled={busy}>{busy ? <Loader2 size={16} className="animate-spin" /> : <GitBranch size={16} />}Add</button>
           </div>
-        )}
-      </Section>
-      </> : <p className="text-[13px] text-slate-400">Skills are installed and managed by the owner. Ask in chat and the assistant uses the right one.</p>}
-      <Section title={`Skills (${d.skills.length})`} right={<button className="p-1 text-slate-400 hover:text-cyan-200" onClick={load}><RefreshCw size={13} /></button>}>
-        {d.skills.map((s) => {
-          const need = s.requirements.filter((r) => !r.installed)
-          const mb = need.reduce((a, r) => a + (r.size_mb || 0), 0)
-          const j = s.job
-          return (
-            <div key={s.id} className="rounded-xl p-3.5 space-y-2.5 bg-white/[0.025] ring-1 ring-white/[0.07]">
-              <div className="flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-white text-[14px] break-words">{s.title}</div>
-                  <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
-                    <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300">{s.source === 'built-in' ? 'Built-in' : s.source.startsWith('catalog') || s.id.startsWith('cct-') ? 'Library' : 'Added'}</span>
-                    {s.category && <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-400 capitalize">{s.category}</span>}
-                    <span className={`px-1.5 py-0.5 rounded ${s.enabled ? 'bg-emerald-400/10 text-emerald-300' : 'bg-white/[0.06] text-slate-400'}`}>{s.enabled ? 'On' : 'Off'}</span>
-                    {!s.trusted && s.source !== 'built-in' && <span className="px-1.5 py-0.5 rounded bg-amber-400/10 text-amber-200">Not trusted</span>}
-                  </div>
-                </div>
-                {s.installed
-                  ? <span className="text-[11px] text-emerald-300 flex items-center gap-1 shrink-0"><Check size={12} />Installed</span>
-                  : j?.running ? <span className="text-[11px] text-cyan-200 flex items-center gap-1 shrink-0"><Loader2 size={12} className="animate-spin" />Downloading</span>
-                    : <button className="btn !py-1 !px-2 text-xs shrink-0" onClick={() => act(() => post(`/api/skills/${s.id}/download`, {}), 'Download started')}>
-                      <Download size={12} />Download{mb ? ` ${mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB'}` : ''}</button>}
-              </div>
-              <Desc text={s.description} />
-              {s.requirements.length > 0 && <div className="flex flex-wrap gap-1">
-                {s.requirements.map((r) => <span key={r.label} className={`text-[11px] px-1.5 py-0.5 rounded border ${r.installed ? 'border-emerald-400/30 text-emerald-300' : 'border-amber-400/30 text-amber-300'}`}>{r.installed ? '✓' : '↓'} {r.label}</span>)}
-              </div>}
-              {j && (j.running || j.error) && <div className="space-y-1">
-                {j.running && <div className="h-1 bg-white/10 rounded overflow-hidden"><div className="h-full bg-cyan-400 transition-all" style={{ width: `${j.total_mb ? Math.min(100, (j.done_mb / j.total_mb) * 100) : 30}%` }} /></div>}
-                <div className={`text-[11px] ${j.error ? 'text-rose-300' : 'text-slate-400'}`}>{j.error || j.step}</div>
-              </div>}
-              {isAdmin && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-300">
-                <span className="flex items-center gap-2"><Toggle on={s.enabled} set={(v) => act(() => post(`/api/skills/${s.id}`, { enabled: v }), v ? 'Enabled' : 'Disabled')} label="Enabled" />Enabled</span>
-                <span className="flex items-center gap-2" title="Trusted skills may run their own scripts"><Toggle on={s.trusted} set={(v) => act(() => post(`/api/skills/${s.id}`, { trusted: v }), v ? 'Trusted' : 'Not trusted')} label="Trusted" />Trusted</span>
-                <SkillCheck id={s.id} />
-                <div className="flex-1" />
-                {s.source !== 'built-in' && <button className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-slate-400 hover:text-rose-200 hover:bg-rose-500/10" title="Remove" aria-label={`Remove ${s.title}`}
-                  onClick={() => confirm(`Remove ${s.title}?`) && act(() => api(`/api/skills/${s.id}`, { method: 'DELETE' }), 'Removed')}><Trash2 size={14} /></button>}
-              </div>}
+          <p className="text-[11.5px] text-[var(--text-3)]">Any repo with SKILL.md files works. Its agents are added too. Repos without skills are learned from their README.</p>
+          {!teach ? <button className="btn w-full" onClick={() => setTeach(true)}><Plus size={16} />Teach a new skill</button> : (
+            <div className="space-y-2 pt-1">
+              <input className="field" placeholder="Skill name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+              <input className="field" placeholder="When to use it (one line)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+              <textarea className="field min-h-32" placeholder="Step-by-step instructions…" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
+              <div className="flex gap-2"><button className="btn btn-primary flex-1" onClick={create}><Save size={16} />Save skill</button>
+                <button className="btn" onClick={() => setTeach(false)}>Cancel</button></div>
             </div>
-          )
-        })}
+          )}
+        </div>
+      </Section>
+      </> : <p className="text-[13px] text-[var(--text-3)]">Skills are installed and managed by the owner. Ask in chat and the assistant uses the right one.</p>}
+      <Section title={`Skills (${d.skills.length})`} right={<button className="p-1 text-[var(--text-3)] hover:text-[var(--text-1)]" onClick={load} aria-label="Refresh skills"><RefreshCw size={14} /></button>}>
+        <div className="space-y-2.5">
+          {d.skills.map((s) => {
+            const need = s.requirements.filter((r) => !r.installed)
+            const mb = need.reduce((a, r) => a + (r.size_mb || 0), 0)
+            const j = s.job
+            return (
+              <div key={s.id} className="stg-card p-3.5 space-y-2">
+                <div className="flex items-start gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-[var(--text-1)] text-[14px] break-words">{s.title}</div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
+                      <span className="stg-badge !rounded-md">{s.source === 'built-in' ? 'Built-in' : s.source.startsWith('catalog') || s.id.startsWith('cct-') ? 'Library' : 'Added'}</span>
+                      {s.category && <span className="stg-badge !rounded-md capitalize">{s.category}</span>}
+                      <span className={`px-2 py-0.5 rounded-md font-medium ${s.enabled ? 'bg-emerald-500/15 text-emerald-300' : 'stg-badge !rounded-md'}`}>{s.enabled ? 'On' : 'Off'}</span>
+                      {!s.trusted && s.source !== 'built-in' && <span className="px-2 py-0.5 rounded-md font-medium bg-amber-500/15 text-amber-300">Not trusted</span>}
+                    </div>
+                  </div>
+                  {s.installed
+                    ? <span className="text-[11.5px] font-medium text-emerald-300 flex items-center gap-1 shrink-0"><Check size={13} />Installed</span>
+                    : j?.running ? <span className="text-[11.5px] text-sky-300 flex items-center gap-1 shrink-0"><Loader2 size={12} className="animate-spin" />Downloading</span>
+                      : <button className="btn !h-8 !px-2.5 text-xs shrink-0" onClick={() => act(() => post(`/api/skills/${s.id}/download`, {}), 'Download started')}>
+                        <Download size={12} />Download{mb ? ` ${mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB'}` : ''}</button>}
+                </div>
+                <Desc text={s.description} />
+                {s.requirements.length > 0 && <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {s.requirements.map((r) => <span key={r.label} className={`text-[11px] px-2 py-0.5 rounded-md border ${r.installed ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/35 bg-amber-500/10 text-amber-300'}`}>{r.installed ? '✓' : '↓'} {r.label}</span>)}
+                </div>}
+                {j && (j.running || j.error) && <div className="space-y-1">
+                  {j.running && <div className="h-1.5 bg-slate-500/20 rounded overflow-hidden"><div className="h-full bg-[#3b82f6] transition-all" style={{ width: `${j.total_mb ? Math.min(100, (j.done_mb / j.total_mb) * 100) : 30}%` }} /></div>}
+                  <div className={`text-[11px] ${j.error ? 'text-rose-300' : 'text-[var(--text-3)]'}`}>{j.error || j.step}</div>
+                </div>}
+                {isAdmin && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 border-t border-[var(--border-1)] text-xs text-[var(--text-2)]">
+                  <span className="flex items-center gap-2"><Toggle on={s.enabled} set={(v) => act(() => post(`/api/skills/${s.id}`, { enabled: v }), v ? 'Enabled' : 'Disabled')} label="Enabled" />Enabled</span>
+                  <span className="flex items-center gap-2" title="Trusted skills may run their own scripts"><Toggle on={s.trusted} set={(v) => act(() => post(`/api/skills/${s.id}`, { trusted: v }), v ? 'Trusted' : 'Not trusted')} label="Trusted" />Trusted</span>
+                  <SkillCheck id={s.id} />
+                  <div className="flex-1" />
+                  {s.source !== 'built-in' && <button className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-[var(--text-3)] hover:text-rose-300 hover:bg-rose-500/10" title="Remove" aria-label={`Remove ${s.title}`}
+                    onClick={() => confirm(`Remove ${s.title}?`) && act(() => api(`/api/skills/${s.id}`, { method: 'DELETE' }), 'Removed')}><Trash2 size={14} /></button>}
+                </div>}
+              </div>
+            )
+          })}
+        </div>
       </Section>
     </div>
   )
@@ -950,10 +970,10 @@ function AgentTest({ id }: { id: string }) {
   const [busy, setBusy] = useState(false)
   const run = async () => { setBusy(true); setR(null); try { setR(await post(`/api/agents/${id}/test`, {})) } catch (e: any) { setR({ ok: false, verdict: String(e.message || e), reply: '', model: '', ms: 0 }) } finally { setBusy(false) } }
   return <>
-    <button className="btn !h-8 !px-3 text-xs !bg-transparent" disabled={busy} onClick={run} title="Give the agent a small real task">{busy ? <Loader2 size={13} className="animate-spin" /> : null}Test</button>
-    {r && <div className="basis-full order-last mt-1 rounded-lg bg-black/25 ring-1 ring-white/5 p-2.5 text-[12.5px] space-y-1">
-      <div className={r.ok ? 'text-emerald-300' : 'text-rose-300'}>{r.ok ? '✓' : '✗'} {r.verdict}{r.model ? <span className="text-slate-500"> · {r.model} · {(r.ms / 1000).toFixed(1)} s</span> : null}</div>
-      {r.reply && <div className="text-slate-300 whitespace-pre-wrap break-words" dir="auto">{r.reply}</div>}
+    <button className="btn !h-8 !px-3 text-xs" disabled={busy} onClick={run} title="Give the agent a small real task">{busy ? <Loader2 size={13} className="animate-spin" /> : null}Test</button>
+    {r && <div className="basis-full order-last mt-1 stg-card p-2.5 text-[12.5px] space-y-1">
+      <div className={r.ok ? 'text-emerald-300' : 'text-rose-300'}>{r.ok ? '✓' : '✗'} {r.verdict}{r.model ? <span className="text-[var(--text-3)]"> · {r.model} · {(r.ms / 1000).toFixed(1)} s</span> : null}</div>
+      {r.reply && <div className="text-[var(--text-2)] whitespace-pre-wrap break-words" dir="auto">{r.reply}</div>}
     </div>}
   </>
 }
@@ -964,11 +984,11 @@ function SkillCheck({ id }: { id: string }) {
   const [busy, setBusy] = useState(false)
   const run = async () => { setBusy(true); try { setR(await post(`/api/skills/${id}/check`, {})) } catch (e: any) { toast(String(e.message || e), false) } finally { setBusy(false) } }
   return <>
-    <button className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-slate-300 hover:bg-white/5" disabled={busy} onClick={run} title="Check that this skill is complete and ready">{busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}Check</button>
-    {r && <div className="basis-full order-last rounded-lg bg-black/25 ring-1 ring-white/5 p-2.5 text-[12px] space-y-0.5">
+    <button className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-[var(--text-2)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)]" disabled={busy} onClick={run} title="Check that this skill is complete and ready">{busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}Check</button>
+    {r && <div className="basis-full order-last stg-card p-2.5 text-[12px] space-y-0.5">
       <div className={r.ok ? 'text-emerald-300' : 'text-amber-300'}>{r.ok ? 'Ready' : 'Needs attention'}{r.available_to_ai ? ' · the AI can use it' : ' · the AI cannot use it now'}</div>
-      {r.checks.map((c, i) => <div key={i} className="flex gap-1.5"><span className={c.ok ? 'text-emerald-400' : 'text-rose-400'}>{c.ok ? '✓' : '✗'}</span><span className="text-slate-300">{c.check}</span>{c.note && <span className="text-slate-500 truncate">· {c.note}</span>}</div>)}
-      <div className="text-slate-500 pt-0.5">{r.note}</div>
+      {r.checks.map((c, i) => <div key={i} className="flex gap-1.5"><span className={c.ok ? 'text-emerald-300' : 'text-rose-300'}>{c.ok ? '✓' : '✗'}</span><span className="text-[var(--text-1)]">{c.check}</span>{c.note && <span className="text-[var(--text-3)] truncate">· {c.note}</span>}</div>)}
+      <div className="text-[var(--text-3)] pt-0.5">{r.note}</div>
     </div>}
   </>
 }
@@ -998,8 +1018,8 @@ function McpServers() {
   const upd = async (m: Mcp, ch: Partial<Mcp>) => { try { await post('/api/mcp', { id: m.id, ...ch }); load() } catch (e: any) { toast(String(e.message || e), false) } }
   return (
     <Section title={`MCP servers${list ? ` (${list.length})` : ''}`} right={<button className="btn !h-8 !px-3 text-xs" onClick={() => setF({ name: '', transport: 'stdio', command: '', args: '', url: '', secret: '', secretKey: '' })}><Plus size={13} />Add</button>}>
-      <p className="text-[12.5px] text-slate-500">Give the assistant extra tools from Model Context Protocol servers. Only you can add or use them; customer accounts never see them. With “Ask first” on, every use waits for your OK on this PC. Add only servers you trust: a server program runs on this PC.</p>
-      {f && <div className="rounded-xl bg-white/[0.03] ring-1 ring-white/10 p-3 space-y-2">
+      <p className="text-[12px] text-[var(--text-3)]">Give the assistant extra tools from Model Context Protocol servers. Only you can add or use them; customer accounts never see them. With “Ask first” on, every use waits for your OK on this PC. Add only servers you trust: a server program runs on this PC.</p>
+      {f && <div className="stg-card p-3 space-y-2">
         <div className="flex gap-2"><input className="field flex-1" placeholder="Name, for example: files" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
           <select className="field !w-auto" value={f.transport} onChange={(e) => setF({ ...f, transport: e.target.value as any })}><option value="stdio">Program on this PC (stdio)</option><option value="http">Web address (HTTP)</option></select></div>
         {f.transport === 'stdio' ? <div className="flex gap-2"><input className="field !w-40" placeholder="Command: python, npx, uvx" value={f.command} onChange={(e) => setF({ ...f, command: e.target.value })} />
@@ -1007,24 +1027,24 @@ function McpServers() {
           : <input className="field" placeholder="https://example.com/mcp" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} />}
         <div className="flex gap-2"><input className="field !w-48" placeholder={f.transport === 'stdio' ? 'Secret setting name (optional)' : 'Header name, e.g. Authorization'} value={f.secretKey} onChange={(e) => setF({ ...f, secretKey: e.target.value })} />
           <input className="field flex-1" type="password" placeholder="Secret value (stored encrypted)" value={f.secret} onChange={(e) => setF({ ...f, secret: e.target.value })} /></div>
-        <div className="flex justify-end gap-2"><button className="btn !h-8 !px-3 text-xs !bg-transparent" onClick={() => setF(null)}>Cancel</button>
+        <div className="flex justify-end gap-2"><button className="btn !h-8 !px-3 text-xs" onClick={() => setF(null)}>Cancel</button>
           <button className="btn btn-primary !h-8 !px-3 text-xs" disabled={busy === 'save'} onClick={save}>{busy === 'save' ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}Save and connect</button></div>
       </div>}
-      {list === null ? <Loader2 size={15} className="animate-spin text-slate-500" /> : !list.length && !f ? <p className="text-[13px] text-slate-500">No MCP servers yet.</p> : list.map((m) => {
+      {list === null ? <Loader2 size={15} className="animate-spin text-[var(--text-3)]" /> : !list.length && !f ? <p className="text-[12.5px] text-[var(--text-3)]">No MCP servers yet.</p> : list.map((m) => {
         const r = res[m.id], tools = r?.tools?.length ? r.tools : m.status.tools
-        return <div key={m.id} className="rounded-xl p-3.5 space-y-2 bg-white/[0.025] ring-1 ring-white/[0.07]">
-          <div className="flex items-start gap-2.5"><Plug size={16} className={`mt-0.5 ${m.status.connected ? 'text-emerald-300' : 'text-slate-500'}`} />
-            <div className="flex-1 min-w-0"><div className="font-semibold text-[14px] text-white">{m.name}</div>
-              <div className="text-[11.5px] text-slate-500 truncate">{m.transport === 'stdio' ? `${m.command} ${(m.args || []).join(' ')}` : m.url}{Object.keys({ ...m.env, ...m.headers }).length ? ' · secret saved' : ''}</div></div></div>
+        return <div key={m.id} className="stg-card p-3.5 space-y-2">
+          <div className="flex items-start gap-2.5"><Plug size={16} className={`mt-0.5 ${m.status.connected ? 'text-emerald-300' : 'text-[var(--text-3)]'}`} />
+            <div className="flex-1 min-w-0"><div className="font-semibold text-[14px] text-[var(--text-1)]">{m.name}</div>
+              <div className="text-[11.5px] text-[var(--text-3)] truncate">{m.transport === 'stdio' ? `${m.command} ${(m.args || []).join(' ')}` : m.url}{Object.keys({ ...m.env, ...m.headers }).length ? ' · secret saved' : ''}</div></div></div>
           {r && !r.ok && <div className="text-[12px] text-rose-300 break-words">✗ {r.error}</div>}
           {(r?.ok || m.status.connected) && <div className="text-[12px] text-emerald-300">✓ Connected · {tools.length} tool{tools.length === 1 ? '' : 's'}{r ? ` · ${r.ms} ms` : ''}</div>}
-          {!!tools.length && <div className="flex flex-wrap gap-1">{tools.map((t) => <span key={t.name} title={t.description} className="text-[11px] px-1.5 py-0.5 rounded bg-white/5 text-slate-300">{t.name}</span>)}</div>}
-          <div className="flex items-center gap-4 text-xs text-slate-300 flex-wrap">
+          {!!tools.length && <div className="flex flex-wrap gap-1">{tools.map((t) => <span key={t.name} title={t.description} className="stg-badge !rounded-md">{t.name}</span>)}</div>}
+          <div className="flex items-center gap-4 text-xs text-[var(--text-2)] flex-wrap pt-1 border-t border-[var(--border-1)]">
             <span className="flex items-center gap-2"><Toggle on={m.enabled} set={(v) => upd(m, { enabled: v })} label="Enabled" />Enabled</span>
             <span className="flex items-center gap-2" title="Every use waits for your OK on this PC"><Toggle on={m.ask_first} set={(v) => (v || confirm(`Let the assistant use ${m.name}'s tools without asking you each time? Uses from your phone or from Autopilot still ask.`)) && upd(m, { ask_first: v })} label="Ask first" />Ask first</span>
             <div className="flex-1" />
-            <button className="btn !h-8 !px-3 text-xs !bg-transparent" disabled={busy === m.id} onClick={() => test(m.id)}>{busy === m.id ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}Test</button>
-            <button aria-label={`Delete ${m.name}`} title="Delete" className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-slate-400 hover:text-rose-200 hover:bg-rose-500/10"
+            <button className="btn !h-8 !px-3 text-xs" disabled={busy === m.id} onClick={() => test(m.id)}>{busy === m.id ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}Test</button>
+            <button aria-label={`Delete ${m.name}`} title="Delete" className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-[var(--text-3)] hover:text-rose-300 hover:bg-rose-500/10"
               onClick={async () => { if (confirm(`Remove the MCP server "${m.name}"?`)) { await api(`/api/mcp/${m.id}`, { method: 'DELETE' }); load() } }}><Trash2 size={14} /></button>
           </div>
         </div>
@@ -1040,8 +1060,8 @@ function Desc({ text }: { text?: string }) {
   const long = t.length > 140 || t.includes('\n')
   return (
     <div>
-      <p dir="auto" className={`bn text-[12.5px] text-slate-400 leading-relaxed whitespace-pre-line break-words ${open ? '' : 'line-clamp-2'}`}>{t}</p>
-      {long && <button className="mt-1 text-[12px] text-[#8ab8ff] hover:text-white" onClick={() => setOpen(!open)}>{open ? 'Show less' : 'View details'}</button>}
+      <p dir="auto" className={`bn text-[12.5px] text-[var(--text-2)] leading-relaxed whitespace-pre-line break-words ${open ? '' : 'line-clamp-2'}`}>{t}</p>
+      {long && <button className="mt-1 text-[12px] font-medium text-sky-300 hover:underline" onClick={() => setOpen(!open)}>{open ? 'Show less →' : 'View details →'}</button>}
     </div>
   )
 }
@@ -1061,14 +1081,14 @@ function Agents({ say }: { say: (t: string) => void }) {
   const act = async (fn: () => Promise<any>, ok: string) => {
     try { const r = await fn(); if (r?.agents) setAgents(r.agents); say(ok) } catch (e: any) { say(String(e.message || e)) }
   }
-  if (!agents) return <p className="text-slate-400">Loading…</p>
+  if (!agents) return <p className="text-[var(--text-3)]">Loading…</p>
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <Section title="AI agents">
-        <p className="text-[11px] text-slate-500">An agent is a specialist with its own instructions and model. Make one active to change how the assistant behaves, or let the assistant hand tasks to it.</p>
-        {!isAdmin ? <p className="text-[13px] text-slate-400">Agents are added by the owner. Ask in chat, for example "ask the business analyst to…".</p>
-          : !f ? <button className="btn w-full" onClick={() => setF({ name: '', description: '', instructions: '', model: '' })}><Plus size={16} />Add AI agent</button> : (
-          <div className="space-y-2">
+        <p className="text-[12px] text-[var(--text-3)] leading-relaxed">An agent is a specialist with its own instructions and model. Make one active to change how the assistant behaves, or let the assistant hand tasks to it.</p>
+        {!isAdmin ? <p className="text-[12.5px] text-[var(--text-3)]">Agents are added by the owner. Ask in chat, for example "ask the business analyst to…".</p>
+          : !f ? <button className="btn btn-primary" onClick={() => setF({ name: '', description: '', instructions: '', model: '' })}><Plus size={15} />Add AI agent</button> : (
+          <div className="stg-card p-3.5 space-y-2.5">
             <input className="field" placeholder="Name, e.g. Video Editor" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
             <input className="field" placeholder="What it is good at (one line)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
             <textarea className="field min-h-32" placeholder="Instructions: role, style, rules, steps…" value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} />
@@ -1077,35 +1097,44 @@ function Agents({ say }: { say: (t: string) => void }) {
               {models.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             </select>
             <div className="flex gap-2">
-              <button className="btn flex-1" onClick={() => f.name?.trim() && act(async () => { const r = await post('/api/agents', f); setF(null); return r }, 'Agent saved ✓')}><Save size={16} />Save agent</button>
+              <button className="btn btn-primary flex-1" onClick={() => f.name?.trim() && act(async () => { const r = await post('/api/agents', f); setF(null); return r }, 'Agent saved ✓')}><Save size={15} />Save agent</button>
               <button className="btn" onClick={() => setF(null)}>Cancel</button>
             </div>
           </div>
         )}
       </Section>
-      <Section title={`Agents (${agents.length})`}>
-        {agents.length === 0 && <p className="text-sm text-slate-500">No agents yet. Add one, or add a GitHub repo with agents in the Skills tab.</p>}
-        {agents.map((a) => (
-          <div key={a.id} className={`rounded-xl p-3.5 space-y-2 ring-1 ${a.active ? 'bg-[#3b82f6]/[0.08] ring-[#5b9dff]/40' : 'bg-white/[0.025] ring-white/[0.07]'}`}>
-            <div className="flex items-start gap-2.5">
-              <span className={`w-8 h-8 rounded-lg grid place-items-center shrink-0 ring-1 ${a.active ? 'bg-[#3b82f6]/15 ring-[#5b9dff]/40 text-[#8ab8ff]' : 'bg-white/[0.05] ring-white/10 text-slate-400'}`}><Bot size={16} /></span>
-              <div className="flex-1 min-w-0">
-                <div className="font-semibold text-[14px] text-white break-words">{a.name}</div>
-                <div className="text-[11.5px] text-slate-500 mt-0.5">{a.active ? 'Active now' : 'Specialist'}{a.model ? ` · ${a.model}` : ''}</div>
+      <Section title={`Agents (${agents.length})`} right={<button className="p-1 text-[var(--text-3)] hover:text-[var(--text-1)]" onClick={load} aria-label="Refresh agents"><RefreshCw size={14} /></button>}>
+        {agents.length === 0 && <p className="text-sm text-[var(--text-3)]">No agents yet. Add one, or add a GitHub repo with agents in the Skills tab.</p>}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {agents.map((a) => (
+            <div key={a.id} className={`stg-card p-3.5 space-y-2 flex flex-col justify-between ${a.active ? 'border-[#2563eb]/50 ring-1 ring-[#2563eb]/40' : ''}`}>
+              <div className="space-y-2">
+                <div className="flex items-start gap-2.5">
+                  <span className={`w-9 h-9 rounded-xl grid place-items-center shrink-0 ${a.active ? 'bg-[#2563eb] text-white' : 'bg-[#2563eb]/12 text-[#2563eb]'}`}><Bot size={17} /></span>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-semibold text-[14px] text-[var(--text-1)] break-words">{a.name}</div>
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      <span className={a.active ? 'px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#2563eb]/15 text-sky-300' : 'stg-badge !rounded-md'}>
+                        {a.active ? 'Active now' : 'Specialist'}
+                      </span>
+                      {a.model && <span className="stg-badge !rounded-md truncate max-w-[160px]">{a.model}</span>}
+                    </div>
+                  </div>
+                </div>
+                {a.description && <Desc text={a.description} />}
               </div>
+              {isAdmin && <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--border-1)]">
+                <button className={`btn !h-8 !px-3 text-xs ${a.active ? 'btn-primary' : ''}`}
+                  onClick={() => act(() => post('/api/agents/active', { id: a.active ? '' : a.id }), a.active ? 'Back to normal' : `${a.name} is active`)}>{a.active ? 'Active' : 'Use'}</button>
+                <button className="btn !h-8 !px-3 text-xs" onClick={() => setF({ ...a, description: clean(a.description), instructions: clean(a.instructions) })}>Edit</button>
+                <AgentTest id={a.id} />
+                <div className="flex-1" />
+                <button aria-label={`Delete ${a.name}`} title="Delete" className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-[var(--text-3)] hover:text-rose-300 hover:bg-rose-500/10"
+                  onClick={() => confirm(`Delete the agent "${a.name}"? This cannot be undone.`) && act(() => api(`/api/agents/${a.id}`, { method: 'DELETE' }), 'Deleted')}><Trash2 size={14} /></button>
+              </div>}
             </div>
-            {a.description && <Desc text={a.description} />}
-            {isAdmin && <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <button className={`btn !h-8 !px-3 text-xs ${a.active ? 'btn-primary' : ''}`}
-                onClick={() => act(() => post('/api/agents/active', { id: a.active ? '' : a.id }), a.active ? 'Back to normal' : `${a.name} is active`)}>{a.active ? 'Active' : 'Use'}</button>
-              <button className="btn !h-8 !px-3 text-xs !bg-transparent" onClick={() => setF({ ...a, description: clean(a.description), instructions: clean(a.instructions) })}>Edit</button>
-              <AgentTest id={a.id} />
-              <div className="flex-1" />
-              <button aria-label={`Delete ${a.name}`} title="Delete" className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-slate-400 hover:text-rose-200 hover:bg-rose-500/10"
-                onClick={() => confirm(`Delete the agent "${a.name}"? This cannot be undone.`) && act(() => api(`/api/agents/${a.id}`, { method: 'DELETE' }), 'Deleted')}><Trash2 size={14} /></button>
-            </div>}
-          </div>
-        ))}
+          ))}
+        </div>
       </Section>
     </div>
   )
@@ -1122,7 +1151,7 @@ function Apis({ say }: { say: (t: string) => void }) {
   const [tres, setTres] = useState<Record<string, string>>({})
   const load = () => api<Provs>('/api/providers').then(setD).catch((e) => say(String(e)))
   useEffect(() => { load() }, [])
-  if (!d) return <p className="text-slate-400">Loading…</p>
+  if (!d) return <p className="text-[var(--text-3)]">Loading…</p>
   const pick = (kind: string) => setF({ kind, name: d.presets[kind].name, base_url: d.presets[kind].base_url, api_key: '' })
   const saveProv = async () => {
     if (!f) return
@@ -1146,34 +1175,39 @@ function Apis({ say }: { say: (t: string) => void }) {
   }
   const preset = f ? d.presets[f.kind] : null
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {!d.member && <McpServers />}
       <Section title="AI providers (optional)">
-        <p className="text-[11.5px] text-slate-500 leading-snug">Private per account. Tap <b>Get key</b> to copy a key, then tap <b>Add key</b>.</p>
+        <p className="text-[12px] text-[var(--text-3)] leading-snug">Private per account. Tap <b className="text-[var(--text-2)]">Get key</b> to copy a key, then tap <b className="text-[var(--text-2)]">Add key</b>.</p>
         {!f ? (<>
           <div className="grid gap-4 min-w-0">
-            {([['free', 'Free API', 'Free tier available'], ['paid', 'Paid API', 'Pay as you go']] as const).map(([tier, title, sub]) => (
-              <div key={tier} className="min-w-0">
-                <div className="flex items-baseline justify-between gap-2 px-0.5 pb-1.5"><h4 className="text-[13px] font-semibold text-slate-200">{title}</h4>
-                  <span className="text-[12px] text-slate-500">{sub}</span></div>
-                <div className="min-w-0 rounded-xl ring-1 ring-white/[0.08] bg-white/[0.025] divide-y divide-[var(--color-line)]">
+            {([['free', 'Free API', 'Free tier (no card required)'], ['paid', 'Paid API', 'Pay as you go or trial credits']] as const).map(([tier, title, sub]) => (
+              <div key={tier} className="min-w-0 space-y-2">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <h4 className="text-[13px] font-semibold text-[var(--text-1)]">{title}</h4>
+                  <span className="stg-badge">{sub}</span>
+                </div>
+                <div className="stg-card min-w-0 divide-y divide-[var(--border-1)] overflow-hidden">
                   {Object.entries(d.presets).filter(([, p]) => p.tier === tier).map(([k, p]) => {
                     const mine = d.providers.find((x) => x.kind === k)
-                    const [label, tone] = !mine ? ['No key', 'text-slate-500'] : mine.models.length ? ['Connected', 'text-emerald-300'] : ['Key saved, not tested', 'text-amber-300']
+                    const [label, tone] = !mine ? ['No key', 'text-[var(--text-3)]'] : mine.models.length ? ['Connected', 'text-emerald-300'] : ['Key saved, not tested', 'text-amber-300']
                     return (
-                      <div key={k} className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
-                        <div className="min-w-[165px] flex-1">
+                      <div key={k} className="stg-card-row min-w-0 flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5">
+                        <ProviderLogo kind={k} />
+                        <div className="min-w-[160px] flex-1">
                           <div className="flex flex-wrap items-center gap-x-2 leading-snug">
-                            <span className="text-[14px] font-medium text-slate-100 break-words">{p.name}</span>
+                            <span className="text-[13.5px] font-semibold text-[var(--text-1)] break-words">{p.name}</span>
                             <span className={`inline-flex items-center gap-1 text-[11.5px] font-medium ${tone}`}>
                               <span className="w-1.5 h-1.5 rounded-full bg-current" aria-hidden />{label}</span>
                           </div>
-                          {p.note && <div className="text-[12px] text-slate-400 leading-snug">{p.note}</div>}
+                          {p.note && <div className="text-[11.5px] text-[var(--text-3)] leading-snug">{p.note}</div>}
                         </div>
                         <div className="flex items-center gap-2.5 shrink-0 ml-auto">
-                          {p.key_url && <a data-hit className="text-xs font-medium text-sky-300 hover:underline whitespace-nowrap" href={p.key_url} target="_blank" rel="noreferrer" aria-label={`Get a key from ${p.name}`}>Get key</a>}
-                          <button className="btn !h-8 !px-2.5 text-xs whitespace-nowrap min-w-[68px]" aria-label={`${mine ? 'Manage' : 'Add'} key for ${p.name}`}
-                            onClick={() => mine ? setF({ id: mine.id, kind: mine.kind, name: mine.name, base_url: mine.base_url, api_key: '' }) : pick(k)}>{mine ? 'Manage' : 'Add key'}</button>
+                          {p.key_url && <a data-hit className="inline-flex items-center gap-1 text-xs font-medium text-sky-300 hover:underline whitespace-nowrap" href={p.key_url} target="_blank" rel="noreferrer" aria-label={`Get a key from ${p.name}`}>Get key <ExternalLink size={11} /></a>}
+                          <button className={`btn !h-8 !px-3 text-xs whitespace-nowrap ${mine ? 'btn-primary' : ''}`} aria-label={`${mine ? 'Manage' : 'Add'} key for ${p.name}`}
+                            onClick={() => mine ? setF({ id: mine.id, kind: mine.kind, name: mine.name, base_url: mine.base_url, api_key: '' }) : pick(k)}>
+                            {mine ? 'Manage' : <><Plus size={12} />Add key</>}
+                          </button>
                         </div>
                       </div>
                     )
@@ -1183,12 +1217,15 @@ function Apis({ say }: { say: (t: string) => void }) {
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-slate-500">Other:</span>
+            <span className="text-[11.5px] text-[var(--text-3)]">Other:</span>
             {Object.entries(d.presets).filter(([, p]) => p.tier === 'local' || !p.tier).map(([k, p]) => <button key={k} className="btn !h-8 !px-2.5 text-xs" onClick={() => pick(k)}><Plus size={11} />{p.name}</button>)}
           </div>
         </>) : (
-          <div className="space-y-2 hud-panel rounded-xl p-2.5">
-            <div className="text-[13px] font-semibold text-cyan-100">{f.name}</div>
+          <div className="stg-card space-y-2.5 p-3.5">
+            <div className="flex items-center gap-2.5">
+              <ProviderLogo kind={f.kind} />
+              <div className="text-[14px] font-semibold text-[var(--text-1)]">{f.name}</div>
+            </div>
             <Row label={preset?.no_key ? 'API key (optional)' : 'Paste your API key'}>
               <input className="field font-mono text-xs" type="password" autoComplete="off" autoFocus spellCheck={false}
                 placeholder={f.id ? 'Leave empty to keep the saved key' : 'Paste the key here'} value={f.api_key} onChange={(e) => setF({ ...f, api_key: e.target.value.trim() })} />
@@ -1197,41 +1234,41 @@ function Apis({ say }: { say: (t: string) => void }) {
               <Row label="Name"><input className="field" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Row>
               <Row label="Base URL" hint="OpenAI-compatible endpoint (…/v1)"><input className="field font-mono text-xs" value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} /></Row>
             </>}
-            {preset?.key_url && <a className="inline-flex items-center gap-1 text-[11.5px] text-cyan-300 underline" href={preset.key_url} target="_blank" rel="noreferrer"><ExternalLink size={11} />Get a key from {preset.name}</a>}
-            <div className="flex gap-1.5"><button className="btn btn-primary !h-8 flex-1 text-xs" onClick={saveProv} disabled={!!busy || (!preset?.no_key && !f.id && !f.api_key)}>{busy === 'save' ? <Loader2 size={13} className="animate-spin" /> : <KeyRound size={13} />}Save &amp; test</button>
+            {preset?.key_url && <a className="inline-flex items-center gap-1 text-[11.5px] text-sky-300 underline" href={preset.key_url} target="_blank" rel="noreferrer"><ExternalLink size={11} />Get a key from {preset.name}</a>}
+            <div className="flex gap-2"><button className="btn btn-primary !h-8 flex-1 text-xs" onClick={saveProv} disabled={!!busy || (!preset?.no_key && !f.id && !f.api_key)}>{busy === 'save' ? <Loader2 size={13} className="animate-spin" /> : <KeyRound size={13} />}Save &amp; test</button>
               <button className="btn !h-8 !px-3 text-xs" onClick={() => setF(null)}>Cancel</button></div>
           </div>
         )}
         {d.providers.map((p) => (
-          <div key={p.id} className="hud-panel rounded-xl p-2.5 space-y-1.5 bg-white/[0.02]">
-            <div className="flex items-center gap-2">
-              <Plug size={14} className={p.models.length ? 'text-emerald-300 shrink-0' : 'text-slate-500 shrink-0'} />
+          <div key={p.id} className="stg-card p-3 space-y-2">
+            <div className="flex items-center gap-2.5">
+              <ProviderLogo kind={p.kind} />
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-semibold text-cyan-100 truncate">{p.name}</div>
-                <div className="text-[11px] text-slate-500 truncate font-mono">{p.base_url}{p.key ? ` · ${p.key}` : ''}</div>
+                <div className="text-[13.5px] font-semibold text-[var(--text-1)] truncate">{p.name}</div>
+                <div className="text-[11px] text-[var(--text-3)] truncate font-mono">{p.base_url}{p.key ? ` · ${p.key}` : ''}</div>
               </div>
               <button className="btn !h-8 !px-2.5 text-xs" onClick={() => test(p.id)} disabled={busy === p.id}>{busy === p.id ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}Test</button>
-              <button className="p-1 text-slate-400 hover:text-cyan-200 text-xs" onClick={() => setF({ id: p.id, kind: p.kind, name: p.name, base_url: p.base_url, api_key: '' })}>Edit</button>
-              <button className="p-1 text-slate-500 hover:text-rose-300" aria-label={`Remove ${p.name}`} onClick={() => confirm(`Remove ${p.name}?`) && api(`/api/providers/${p.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={13} /></button>
+              <button className="btn !h-8 !px-2.5 text-xs" onClick={() => setF({ id: p.id, kind: p.kind, name: p.name, base_url: p.base_url, api_key: '' })}>Edit</button>
+              <button className="p-1.5 text-[var(--text-3)] hover:text-rose-300" aria-label={`Remove ${p.name}`} onClick={() => confirm(`Remove ${p.name}?`) && api(`/api/providers/${p.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={14} /></button>
             </div>
-            <button className="text-[11.5px] text-cyan-300" onClick={() => setOpen(open === p.id ? '' : p.id)}>{p.models.length} models {open === p.id ? '▲' : '▼'}</button>
-            {open === p.id && <div className="max-h-48 overflow-y-auto scroll-thin space-y-1">
+            <button className="text-[11.5px] font-medium text-sky-300 hover:underline" onClick={() => setOpen(open === p.id ? '' : p.id)}>{p.models.length} models {open === p.id ? '▲' : '▼'}</button>
+            {open === p.id && <div className="max-h-48 overflow-y-auto scroll-thin space-y-1 pt-1 border-t border-[var(--border-1)]">
               {p.models.map((m) => (
                 <div key={m} className="flex items-center gap-2 text-[11.5px]">
-                  <span className="font-mono text-slate-300 truncate flex-1">{m}</span>
-                  {chat[p.id + m] && <span className="text-[11px] text-slate-400 truncate max-w-[45%]">{chat[p.id + m]}</span>}
-                  <button className="text-cyan-300 shrink-0" onClick={() => tryModel(p.id, m)}>Try</button>
+                  <span className="font-mono text-[var(--text-2)] truncate flex-1">{m}</span>
+                  {chat[p.id + m] && <span className="text-[11px] text-[var(--text-3)] truncate max-w-[45%]">{chat[p.id + m]}</span>}
+                  <button className="text-sky-300 font-medium shrink-0 hover:underline" onClick={() => tryModel(p.id, m)}>Try</button>
                 </div>
               ))}
             </div>}
           </div>
         ))}
-        <p className="text-[11px] text-slate-500">Pick an API model in General → Online model, or give one to an agent.</p>
+        <p className="text-[11.5px] text-[var(--text-3)]">Pick an API model in General → Online model, or give one to an agent.</p>
       </Section>
       {!d.member && <Section title="API tools">
-        <p className="text-[11px] text-slate-500">Any REST API the assistant may call by itself (weather, your server, a CRM…).</p>
-        {!t ? <button className="btn w-full" onClick={() => setT({ name: '', base_url: '', description: '', header: 'Authorization', value: '' })}><Plus size={16} />Add API tool</button> : (
-          <div className="space-y-2 hud-panel rounded-lg p-3">
+        <p className="text-[12px] text-[var(--text-3)]">Any REST API the assistant may call by itself (weather, your server, a CRM…).</p>
+        {!t ? <button className="btn w-full" onClick={() => setT({ name: '', base_url: '', description: '', header: 'Authorization', value: '' })}><Plus size={15} />Add API tool</button> : (
+          <div className="stg-card space-y-2 p-3.5">
             <input className="field" placeholder="Name, e.g. weather" value={t.name} onChange={(e) => setT({ ...t, name: e.target.value })} />
             <input className="field font-mono text-xs" placeholder="Base URL, e.g. https://api.example.com/v1" value={t.base_url} onChange={(e) => setT({ ...t, base_url: e.target.value })} />
             <textarea className="field min-h-20" placeholder="What it does and its main endpoints, so the assistant knows how to use it" value={t.description} onChange={(e) => setT({ ...t, description: e.target.value })} />
@@ -1240,24 +1277,24 @@ function Apis({ say }: { say: (t: string) => void }) {
               <input className="field text-xs font-mono" type="password" autoComplete="off" placeholder="Header value (e.g. Bearer …)" value={t.value} onChange={(e) => setT({ ...t, value: e.target.value })} />
             </div>
             <div className="flex gap-2">
-              <button className="btn flex-1" onClick={async () => {
+              <button className="btn btn-primary flex-1" onClick={async () => {
                 if (!t.name.trim() || !t.base_url.trim()) return say('Name and URL are needed')
                 setD(await post('/api/apis', { name: t.name, base_url: t.base_url, description: t.description, headers: t.header && t.value ? { [t.header]: t.value } : {} }))
                 setT(null); say('API tool saved ✓')
-              }}><Save size={16} />Save</button>
+              }}><Save size={15} />Save</button>
               <button className="btn" onClick={() => setT(null)}>Cancel</button>
             </div>
           </div>
         )}
         {d.apis.map((a) => (
-          <div key={a.id} className="hud-panel rounded-lg p-3 space-y-1 bg-white/[0.02]">
+          <div key={a.id} className="stg-card p-3 space-y-1">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-cyan-100 flex-1 truncate">{a.name}</span>
-              <button className="btn !py-1 !px-2 text-xs" onClick={async () => { const r = await post(`/api/apis/${a.id}/test`, {}); setTres((x) => ({ ...x, [a.id]: r.result })) }}>Test</button>
-              <button className="p-1 text-slate-500 hover:text-rose-300" onClick={() => confirm(`Remove ${a.name}?`) && api(`/api/apis/${a.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={14} /></button>
+              <span className="text-sm font-semibold text-[var(--text-1)] flex-1 truncate">{a.name}</span>
+              <button className="btn !h-7 !px-2.5 text-xs" onClick={async () => { const r = await post(`/api/apis/${a.id}/test`, {}); setTres((x) => ({ ...x, [a.id]: r.result })) }}>Test</button>
+              <button className="p-1 text-[var(--text-3)] hover:text-rose-300" onClick={() => confirm(`Remove ${a.name}?`) && api(`/api/apis/${a.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={14} /></button>
             </div>
-            <div className="text-[11px] text-slate-500 font-mono truncate">{a.base_url}</div>
-            {tres[a.id] && <pre className="text-[11px] text-slate-400 whitespace-pre-wrap max-h-32 overflow-y-auto scroll-thin">{tres[a.id]}</pre>}
+            <div className="text-[11px] text-[var(--text-3)] font-mono truncate">{a.base_url}</div>
+            {tres[a.id] && <pre className="text-[11px] text-[var(--text-2)] whitespace-pre-wrap max-h-32 overflow-y-auto scroll-thin">{tres[a.id]}</pre>}
           </div>
         ))}
       </Section>}
@@ -1267,14 +1304,14 @@ function Apis({ say }: { say: (t: string) => void }) {
 
 /** The PC microphone: on = hears its name and everything after; off = hears nothing at all. Applies at once. */
 function MicToggle() {
-  const { micOn, mic, set } = useStore()
+  const { micOn, mic, set } = useStore(useShallow((s) => ({ micOn: s.micOn, mic: s.mic, set: s.set })))
   if (!mic) return null
   const flip = async (on: boolean) => {
     set({ micOn: on })
     try { set({ micOn: (await post('/api/mic', { on })).on }) } catch { set({ micOn: !on }) }
   }
   return (
-    <div className="flex items-start gap-3 text-sm"><Toggle on={micOn} set={flip} label="Listen for its name" />
+    <div className="flex items-start gap-3 text-sm text-[var(--text-2)]"><Toggle on={micOn} set={flip} label="Listen for its name" />
       <span><b className={micOn ? 'text-emerald-300' : 'text-rose-300'}>{micOn ? 'Listening for its name.' : 'Microphone off: it hears nothing.'}</b> Turn off while you talk to other people or work; turn on and it hears you again. (Also the Mic button at the top.)</span></div>
   )
 }
@@ -1298,7 +1335,7 @@ function TasksTab({ say }: { say: (t: string) => void }) {
     setBusy(k)
     try { const r = await fn(); if (r?.result) say(r.result); await load(); return r } catch (e: any) { say(String(e.message || e)) } finally { setBusy('') }
   }
-  if (!d) return <p className="text-slate-400">Loading…</p>
+  if (!d) return <p className="text-[var(--text-3)]">Loading…</p>
   // Times are the assistant PC's clock (that is when reminders ring), even if this browser is in another time zone.
   const off = d.tz_offset ?? -new Date().getTimezoneOffset()
   const otherZone = off !== -new Date().getTimezoneOffset()
@@ -1312,91 +1349,105 @@ function TasksTab({ say }: { say: (t: string) => void }) {
   const upcoming = allItems.filter((i) => i.status === 'waiting')
   const past = allItems.filter((i) => i.status === hist).slice(0, 30)
   const row = (i: Item) => (
-    <div key={i.id} className={`flex items-center gap-3 text-sm py-1.5 ${i.status !== 'waiting' ? 'opacity-60' : ''}`}>
-      <span className="text-[11px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/5 text-slate-300 w-16 text-center shrink-0">{KIND[i.kind] || i.kind}</span>
-      <div className="min-w-0 flex-1"><div dir="auto" className={`bn text-slate-100 truncate ${i.status === 'cancelled' ? 'line-through' : ''}`}>{i.text || 'Alarm'}</div>
-        <div className="text-[11px] text-slate-500">{fmt(i.at)}{i.repeat !== 'none' ? ` · ${i.repeat}` : ''}{i.status === 'cancelled' && i.cancelled ? ` · cancelled ${fmt(i.cancelled)}` : ''}</div></div>
-      {i.status === 'waiting' && <button className="p-1.5 text-slate-400 hover:text-rose-300" title="Cancel" aria-label="Cancel" onClick={() => act(i.id, () => api(`/api/schedule/${i.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>}
+    <div key={i.id} className={`stg-card-row flex items-center gap-3 text-sm px-3 py-2 ${i.status !== 'waiting' ? 'opacity-65' : ''}`}>
+      <span className="stg-badge !rounded-md uppercase tracking-wider w-20 text-center shrink-0">{KIND[i.kind] || i.kind}</span>
+      <div className="min-w-0 flex-1"><div dir="auto" className={`bn text-[var(--text-1)] font-medium truncate ${i.status === 'cancelled' ? 'line-through' : ''}`}>{i.text || 'Alarm'}</div>
+        <div className="text-[11px] text-[var(--text-3)]">{fmt(i.at)}{i.repeat !== 'none' ? ` · ${i.repeat}` : ''}{i.status === 'cancelled' && i.cancelled ? ` · cancelled ${fmt(i.cancelled)}` : ''}</div></div>
+      {i.status === 'waiting' && <button className="p-1.5 text-[var(--text-3)] hover:text-rose-300" title="Cancel" aria-label="Cancel" onClick={() => act(i.id, () => api(`/api/schedule/${i.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>}
     </div>
   )
   const tg = d.telegram || { ready: false, chats: [], default: '' }
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <Section title="Add a reminder, alarm or task">
-        <p className="text-xs text-slate-500">Or just say it in chat, in any language: “Set an alarm for 7 am tomorrow” · “Remind me to call Mom in 30 minutes”.</p>
-        {otherZone && <p className="text-[11px] text-amber-300/90">Times are shown in the assistant's time zone (UTC{off >= 0 ? '+' : '−'}{Math.floor(Math.abs(off) / 60)}{Math.abs(off) % 60 ? ':' + String(Math.abs(off) % 60).padStart(2, '0') : ''}), which is different from this device's.</p>}
-        <div className="grid grid-cols-3 gap-1.5">
-          {Object.entries(KIND).filter(([k]) => isAdmin || k === 'remind').map(([k, l]) => (
-            <button key={k} onClick={() => setF({ ...f, kind: k })} className={`hud-btn !h-9 text-xs justify-center ${f.kind === k ? 'ok' : ''}`}>{l}</button>
-          ))}
+        <p className="text-[12px] text-[var(--text-3)]">Or just say it in chat, in any language: “Set an alarm for 7 am tomorrow” · “Remind me to call Mom in 30 minutes”.</p>
+        {otherZone && <p className="text-[11px] text-amber-300">Times are shown in the assistant's time zone (UTC{off >= 0 ? '+' : '−'}{Math.floor(Math.abs(off) / 60)}{Math.abs(off) % 60 ? ':' + String(Math.abs(off) % 60).padStart(2, '0') : ''}), which is different from this device's.</p>}
+        <div className="stg-card p-3.5 space-y-2.5">
+          <div className={`stg-seg grid gap-1 ${isAdmin ? 'grid-cols-3' : 'grid-cols-1 max-w-[200px]'}`}>
+            {Object.entries(KIND).filter(([k]) => isAdmin || k === 'remind').map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setF({ ...f, kind: k })} className={`stg-seg-btn !h-8 text-xs flex items-center justify-center gap-1.5 ${f.kind === k ? 'is-active' : ''}`}>
+                <AlarmClock size={13} />{l}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <Row label="When" hint='e.g. "18:30", "in 20 minutes"'><input className="field" type="text" name="reminder-when" autoComplete="off" spellCheck={false} placeholder="e.g. 18:30, tomorrow 7:00" value={f.when} onChange={(e) => setF({ ...f, when: e.target.value })} /></Row>
+            <Row label="Repeat">
+              <select className="field" value={f.repeat} onChange={(e) => setF({ ...f, repeat: e.target.value })}>
+                <option value="none">Once</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option>
+              </select>
+            </Row>
+          </div>
+          <Row label={f.kind === 'task' ? 'What to do' : f.kind === 'alarm' ? 'Label (optional)' : 'What to remind'} hint={f.kind === 'task' ? 'Done by the assistant at that time, e.g. "send C:\\report.pdf to Telegram"' : undefined}>
+            <input className="field" type="text" name="reminder-text" autoComplete="off" data-lpignore="true" data-1p-ignore value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} />
+          </Row>
+          <button className="btn btn-primary w-full !h-9 text-xs" disabled={!!busy || !f.when.trim()} onClick={() => act('add', () => post('/api/schedule', f)).then((r) => r && setF({ ...f, when: '', text: '' }))}>
+            {busy === 'add' ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}Add</button>
         </div>
-        <Row label="When" hint='e.g. "18:30", "in 20 minutes", "tomorrow 7:00"'><input className="field" type="text" name="reminder-when" autoComplete="off" spellCheck={false} value={f.when} onChange={(e) => setF({ ...f, when: e.target.value })} /></Row>
-        <Row label={f.kind === 'task' ? 'What to do' : f.kind === 'alarm' ? 'Label (optional)' : 'What to remind'} hint={f.kind === 'task' ? 'Done by the assistant at that time, e.g. "send C:\\report.pdf to Telegram"' : undefined}>
-          <input className="field" type="text" name="reminder-text" autoComplete="off" data-lpignore="true" data-1p-ignore value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} />
-        </Row>
-        <Row label="Repeat">
-          <select className="field" value={f.repeat} onChange={(e) => setF({ ...f, repeat: e.target.value })}>
-            <option value="none">Once</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option>
-          </select>
-        </Row>
-        <button className="btn btn-primary w-full" disabled={!!busy || !f.when.trim()} onClick={() => act('add', () => post('/api/schedule', f)).then((r) => r && setF({ ...f, when: '', text: '' }))}>
-          {busy === 'add' ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}Add</button>
       </Section>
       <Section title={`Upcoming (${upcoming.length})`}>
-        {!upcoming.length && <p className="text-sm text-slate-500">Nothing scheduled.</p>}
-        {upcoming.map(row)}
+        {!upcoming.length ? <p className="text-[12.5px] text-[var(--text-3)]">Nothing scheduled.</p> : (
+          <div className="stg-card divide-y divide-[var(--border-1)] overflow-hidden">{upcoming.map(row)}</div>
+        )}
       </Section>
       <Section title="History">
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="stg-seg grid grid-cols-2 gap-1">
           {([['done', 'Completed'], ['cancelled', 'Cancelled']] as const).map(([k, l]) => (
-            <button key={k} onClick={() => setHist(k)} className={`hud-btn !h-8 text-xs justify-center ${hist === k ? 'ok' : ''}`}>
+            <button key={k} type="button" onClick={() => setHist(k)} className={`stg-seg-btn !h-8 text-xs flex items-center justify-center ${hist === k ? 'is-active' : ''}`}>
               {l} ({allItems.filter((i) => i.status === k).length})</button>
           ))}
         </div>
-        {!past.length && <p className="text-sm text-slate-500">{hist === 'done' ? 'Nothing completed yet.' : 'Nothing cancelled.'}</p>}
-        {past.map(row)}
+        {!past.length ? <p className="text-[12.5px] text-[var(--text-3)]">{hist === 'done' ? 'Nothing completed yet.' : 'Nothing cancelled.'}</p> : (
+          <div className="stg-card divide-y divide-[var(--border-1)] overflow-hidden">{past.map(row)}</div>
+        )}
       </Section>
       {<><Section title={`Notes (${allNotes.length})`}>
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); note.trim() && act('note', () => post('/api/notes', { text: note })).then(() => setNote('')) }}>
           <input className="field flex-1" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Write a note… (or say “note this: …”)" />
-          <button className="btn" disabled={!note.trim() || !!busy}><Plus size={15} /></button>
+          <button className="btn shrink-0" disabled={!note.trim() || !!busy}><Plus size={15} /></button>
         </form>
-        {allNotes.map((n) => (
-          <div key={n.id} className="flex items-start gap-2 text-sm py-1">
-            <div dir="auto" className="bn flex-1 text-slate-200 whitespace-pre-wrap break-words">{n.text}<div className="text-[11px] text-slate-500">{fmt(n.t)}</div></div>
-            <button className="p-1.5 text-slate-400 hover:text-rose-300" onClick={() => act(n.id, () => api(`/api/notes/${n.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>
+        {allNotes.length > 0 && (
+          <div className="stg-card divide-y divide-[var(--border-1)] overflow-hidden">
+            {allNotes.map((n) => (
+              <div key={n.id} className="stg-card-row flex items-start gap-2 text-sm px-3 py-2">
+                <div dir="auto" className="bn flex-1 text-[var(--text-1)] whitespace-pre-wrap break-words text-[13px]">{n.text}<div className="text-[11px] text-[var(--text-3)] mt-0.5">{fmt(n.t)}</div></div>
+                <button className="p-1 text-[var(--text-3)] hover:text-rose-300" onClick={() => act(n.id, () => api(`/api/notes/${n.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </Section>
       {isAdmin && <Section title="Telegram">
-        {!tg.ready ? (<>
-          <p className="text-sm text-slate-400">Connect your own Telegram bot so the assistant can send messages and files (also at a set time). Free:</p>
-          <ol className="text-xs text-slate-400 list-decimal pl-5 space-y-1">
-            <li>In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, pick a name. It gives you a token.</li>
-            <li>Paste the token below and press Connect.</li>
-            <li>Open your new bot in Telegram and press <b>Start</b> (or add it to a group), then press <b>Find chats</b>.</li>
-          </ol>
-          <div className="flex gap-2">
-            <input className="field flex-1 font-mono text-xs masked" type="text" name="telegram-bot-token" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Bot token" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore aria-label="Telegram bot token" />
-            <button className="btn btn-primary" disabled={!token.trim() || !!busy} onClick={() => act('tg', () => post('/api/telegram', { token: token.trim() })).then((r) => r && setToken(''))}>
-              {busy === 'tg' ? <Loader2 size={15} className="animate-spin" /> : <Plug size={15} />}Connect</button>
-          </div>
-        </>) : (<>
-          <div className="text-sm text-emerald-300 flex items-center gap-2"><Check size={15} />Connected as @{tg.bot}</div>
-          <Row label="Send to" hint="Chats that pressed Start on your bot. Press Find chats after a new one does.">
+        <div className="stg-card p-3.5 space-y-2.5">
+          {!tg.ready ? (<>
+            <p className="text-sm text-[var(--text-2)]">Connect your own Telegram bot so the assistant can send messages and files (also at a set time). Free:</p>
+            <ol className="text-xs text-[var(--text-3)] list-decimal pl-5 space-y-1">
+              <li>In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, pick a name. It gives you a token.</li>
+              <li>Paste the token below and press Connect.</li>
+              <li>Open your new bot in Telegram and press <b>Start</b> (or add it to a group), then press <b>Find chats</b>.</li>
+            </ol>
             <div className="flex gap-2">
-              <select className="field flex-1" value={tg.default} onChange={(e) => act('def', () => post('/api/telegram', { default: e.target.value }))}>
-                {!tg.chats.length && <option value="">No chats yet</option>}
-                {tg.chats.map((c) => <option key={c}>{c}</option>)}
-              </select>
-              <button className="btn" disabled={!!busy} onClick={() => act('find', () => post('/api/telegram', { find: true }))}>{busy === 'find' ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}Find chats</button>
+              <input className="field flex-1 font-mono text-xs masked" type="text" name="telegram-bot-token" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Bot token" autoComplete="off" spellCheck={false} data-lpignore="true" data-1p-ignore aria-label="Telegram bot token" />
+              <button className="btn btn-primary" disabled={!token.trim() || !!busy} onClick={() => act('tg', () => post('/api/telegram', { token: token.trim() })).then((r) => r && setToken(''))}>
+                {busy === 'tg' ? <Loader2 size={15} className="animate-spin" /> : <Plug size={15} />}Connect</button>
             </div>
-          </Row>
-          <div className="flex gap-2">
-            <button className="btn flex-1" disabled={!!busy || !tg.default} onClick={() => act('test', () => post('/api/telegram', { test: true }))}>Send a test</button>
-            <button className="btn" disabled={!!busy} onClick={() => confirm('Disconnect Telegram?') && act('rm', () => post('/api/telegram', { remove: true }))}><Trash2 size={15} />Disconnect</button>
-          </div>
-        </>)}
+          </>) : (<>
+            <div className="text-sm text-emerald-300 flex items-center gap-2"><Check size={15} />Connected as @{tg.bot}</div>
+            <Row label="Send to" hint="Chats that pressed Start on your bot. Press Find chats after a new one does.">
+              <div className="flex gap-2">
+                <select className="field flex-1" value={tg.default} onChange={(e) => act('def', () => post('/api/telegram', { default: e.target.value }))}>
+                  {!tg.chats.length && <option value="">No chats yet</option>}
+                  {tg.chats.map((c) => <option key={c}>{c}</option>)}
+                </select>
+                <button className="btn" disabled={!!busy} onClick={() => act('find', () => post('/api/telegram', { find: true }))}>{busy === 'find' ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}Find chats</button>
+              </div>
+            </Row>
+            <div className="flex gap-2">
+              <button className="btn flex-1" disabled={!!busy || !tg.default} onClick={() => act('test', () => post('/api/telegram', { test: true }))}>Send a test</button>
+              <button className="btn" disabled={!!busy} onClick={() => confirm('Disconnect Telegram?') && act('rm', () => post('/api/telegram', { remove: true }))}><Trash2 size={15} />Disconnect</button>
+            </div>
+          </>)}
+        </div>
       </Section>}</>}
     </div>
   )
@@ -1406,17 +1457,21 @@ function TasksTab({ say }: { say: (t: string) => void }) {
 function PhoneWake() {
   const [on, setOn] = useState(wakeWanted())
   const [running, setRunning] = useState(false)
-  useEffect(() => { Wake.status().then((r) => setRunning(r.running)).catch(() => {}) }, [on])
+  const [available, setAvailable] = useState(true)
+  useEffect(() => { Wake.status().then((r) => { setRunning(r.running); setAvailable(r.available !== false) }).catch(() => {}) }, [on])
   const set = async (v: boolean) => {
     localStorage.setItem('wake', v ? 'on' : 'off'); setOn(v)
     if (v) await startWake(); else await Wake.stop().catch(() => {})
     setTimeout(() => Wake.status().then((r) => setRunning(r.running)).catch(() => {}), 800)
   }
+  if (!available) return null
   return (
     <Section title="Hands-free on this phone">
-      <div className="flex items-start gap-3 text-sm"><Toggle on={on} set={set} label="Hands-free" />
-        <span>Say the wake name any time, even with the app closed or the screen off. The phone sends speech only to your PC, which answers. A small notification shows while it listens. {running ? <b className="text-emerald-300">Listening now.</b> : on ? <b className="text-amber-300">Not running: allow the microphone.</b> : null}</span></div>
-      <p className="text-[11px] text-slate-500">After the phone restarts, tap the FULATO notification once (Android rule). Works on the same Wi-Fi as the PC.</p>
+      <div className="stg-card p-3.5 space-y-2">
+        <div className="flex items-start gap-3 text-sm text-[var(--text-2)]"><Toggle on={on} set={set} label="Hands-free" />
+          <span>Say the wake name any time, even with the app closed or the screen off. The phone sends speech only to your PC, which answers. A small notification shows while it listens. {running ? <b className="text-emerald-300">Listening now.</b> : on ? <b className="text-amber-300">Not running: allow the microphone.</b> : null}</span></div>
+        <p className="text-[11px] text-[var(--text-3)]">After the phone restarts, tap the FULATO notification once (Android rule). Works on the same Wi-Fi as the PC.</p>
+      </div>
     </Section>
   )
 }

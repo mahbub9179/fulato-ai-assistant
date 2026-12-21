@@ -6,8 +6,10 @@ Everything is stored on this PC in data/:
   site.json      text, photo and features the admin can change; the app updates live
   usage.json     commands per day, for the admin dashboard
 
-The first start creates one admin account and writes its sign-in to data/admin-login.txt.
-Forgot it? Run:  .venv\\Scripts\\python -m assistant.accounts reset-admin
+No password is ever written down, shown, logged or sent anywhere in readable form: only a salted hash is kept,
+and nobody (the admin included) can read anyone's password back. The first start creates the admin account
+with no password; the owner sets it on this PC (typed hidden, twice):
+    .venv\\Scripts\\python -m assistant.accounts set-admin-password
 """
 from __future__ import annotations
 
@@ -34,37 +36,23 @@ SITE = DATA / "site.json"
 USAGE = DATA / "usage.json"
 PHOTO = DATA / "owner_photo.webp"
 AVATARS = DATA / "avatars"  # each person's own picture: <user id>.webp
-ADMIN_NOTE = DATA / "admin-login.txt"      # old plain-text note (sealed and removed at start)
+ADMIN_NOTE = DATA / "admin-login.txt"      # old versions wrote the first admin password here: removed at start
 
 
 def _sealed():
-    """The same note, readable only by this Windows user (always beside ADMIN_NOTE)."""
     return ADMIN_NOTE.with_suffix(".sealed")
 
 
 def admin_note() -> str:
-    """The first admin's written-down sign-in ("" if the password was changed since)."""
-    from . import secure
-    if ADMIN_NOTE.exists():
-        seal_admin_note()
-    try:
-        return secure.unseal(_sealed().read_text(encoding="utf-8"))
-    except Exception:
-        return ""
+    """Passwords are never written down any more, so there is nothing to show."""
+    return ""
 
 
 def seal_admin_note() -> None:
-    """Never keep a password in plain text: seal the note with Windows DPAPI, check it, then remove the plain file."""
-    from . import secure
-    if not ADMIN_NOTE.exists():
-        return
-    plain = ADMIN_NOTE.read_text(encoding="utf-8")
-    sealed = secure.seal(plain)
-    if not sealed.startswith(secure.PREFIX) or secure.unseal(sealed) != plain:
-        return  # sealing is not available here: keep the plain note rather than lose the password
-    _sealed().write_text(sealed, encoding="utf-8")
-    if secure.unseal(_sealed().read_text(encoding="utf-8")) == plain:
-        ADMIN_NOTE.unlink()
+    """Remove any written-down admin password left by an older version (plain or sealed): passwords stay only in people's heads."""
+    ADMIN_NOTE.unlink(missing_ok=True)
+    _sealed().unlink(missing_ok=True)
+
 
 ITER = 310_000
 SESSION_DAYS = 30
@@ -88,8 +76,8 @@ DEFAULT_SITE = {
         {"label": "Research a topic", "short": "Research", "prompt": "Research "},
         {"label": "Open my apps", "short": "Apps", "prompt": ""},
     ],
-    # parts of the app the admin switches on when they are ready for customers
-    "features": {"video_studio": False},
+    # parts of the app the admin can switch off for customers
+    "features": {"video_studio": True},
     "oauth": {
         "google": {"client_id": "", "client_secret": ""},
         "facebook": {"client_id": "", "client_secret": ""},
@@ -161,7 +149,8 @@ def _check_password(p: str) -> str:
         raise Problem("Password must be at least 8 characters.")
     if len(p) > 128:
         raise Problem("Password is too long (128 characters at most).")
-    if p.isdigit() or p.lower() in ("password", "password1", "12345678", "qwerty123"):
+    if p.isdigit() or len(set(p)) < 4 or p.lower() in ("password", "password1", "password123", "12345678", "123456789", "qwerty123",
+                                                    "qwertyuiop", "iloveyou", "11111111", "abcd1234", "admin123", "letmein1", "welcome1"):
         raise Problem("Please choose a stronger password (mix letters and numbers).")
     return p
 
@@ -191,37 +180,34 @@ def _new_user(first: str, last: str, email: str, password: str | None, role: str
     return u
 
 
+SET_ADMIN = r".venv\Scripts\python -m assistant.accounts set-admin-password"
+
+
 def ensure_admin() -> None:
-    """First start: make one admin account and write its sign-in to data/admin-login.txt."""
+    """First start: make the admin account with no password; the owner sets one on this PC (nothing is written down)."""
     with _lock:
         us = users()
         if any(u.get("role") == "admin" for u in us):
             return
-        reset_admin(us)
+        us.insert(0, _new_user("Mahbub", "Admin", "admin@mahbub.app", None, "admin", "password"))
+        _save_users(us)
+    print(f"[FULATO] Set the admin password on this PC: {SET_ADMIN}", flush=True)
 
 
-def reset_admin(us: list[dict] | None = None) -> str:
+def set_admin_password(new: str) -> str:
+    """Give the admin account a new password (the owner types it on this PC). Signs the admin out everywhere."""
+    new = _check_password(new)
     with _lock:
-        us = users() if us is None else us
-        password = "Mb-" + secrets.token_urlsafe(9)
+        us = users()
         admin = next((u for u in us if u.get("role") == "admin"), None)
         if admin is None:
-            admin = _new_user("Mahbub", "Admin", "admin@mahbub.app", None, "admin", "password")
-            us.insert(0, admin)
-        admin["salt"], admin["hash"] = _hash(password)
+            raise Problem("There is no admin account yet. Start the app once first.")
+        admin["salt"], admin["hash"] = _hash(new)
         admin["disabled"] = False
         _save_users(us)
         _drop_sessions(admin["id"])
-        DATA.mkdir(exist_ok=True)
-        ADMIN_NOTE.write_text(
-            "FULATO admin sign-in\n"
-            f"Email:    {admin['email']}\n"
-            f"Password: {password}\n\n"
-            "Sign in, then change the password in Admin > My account and delete this file.\n"
-            "New password any time: .venv\\Scripts\\python -m assistant.accounts reset-admin\n",
-            encoding="utf-8")
-        seal_admin_note()
-        return password
+    seal_admin_note()
+    return admin["email"]
 
 
 def signup(first, last, email, password) -> dict:
@@ -272,6 +258,8 @@ def _cloud_verify(email: str, password: str) -> dict | None:
         u = j.get("user") or {}
         if not j.get("access_token") or not u.get("email"):
             return None
+        if not (u.get("email_confirmed_at") or u.get("confirmed_at")):
+            return None  # an address nobody proved to own must not open the local account with that email
         meta = u.get("user_metadata") or {}
         first = str(meta.get("first") or meta.get("first_name") or email.split("@")[0] or "User").strip()[:40]
         last = str(meta.get("last") or meta.get("last_name") or "").strip()[:40]
@@ -284,14 +272,19 @@ def login(email, password, ip: str = "") -> dict:
     email = str(email or "").strip().lower()
     key = f"{ip}|{email}"
     # one email: 6 wrong tries per 10 minutes; one device: 40 (so a guesser can't lock everyone else out)
-    if _throttled(key) or _throttled("ip|" + ip, 40):
+    # and one email from anywhere: 20 per 10 minutes, so many devices together can't keep guessing one password
+    if _throttled(key) or _throttled("ip|" + ip, 40) or _throttled("email|" + email, 20):
         raise Problem("Too many attempts. Please wait 10 minutes and try again.")
     with _lock:
         u = _find(users(), email=email)
+    if not u or not u.get("hash"):
+        _hash(str(password or ""), b"0" * 16)  # same time as a real check, so the answer's speed can't tell which emails exist
     if not u or not u.get("hash") or not _check(str(password or ""), u["salt"], u["hash"]):
         # Allow local PC sign-in (or open sign-up) to authenticate against FULATO Cloud Auth
         cloud = None
-        if ip in ("", "127.0.0.1", "::1", "localhost") or site().get("signup_open"):
+        # never for an admin: a cloud account with the same email must not replace the admin's own password
+        if not (u and u.get("role") == "admin") and (
+                ip in ("", "127.0.0.1", "::1", "localhost") or site().get("signup_open")):
             cloud = _cloud_verify(email, str(password or ""))
         if cloud:
             with _lock:
@@ -300,6 +293,8 @@ def login(email, password, ip: str = "") -> dict:
                 if u:
                     if u.get("disabled"):
                         raise Problem("This account is turned off. Please contact the admin.")
+                    if u.get("role") == "admin":
+                        raise Problem("Wrong email or password.")
                     u["salt"], u["hash"] = _hash(str(password or ""))
                 else:
                     role = "admin" if not us else "user"
@@ -309,6 +304,9 @@ def login(email, password, ip: str = "") -> dict:
         else:
             _fails.setdefault(key, []).append(time.time())
             _fails.setdefault("ip|" + ip, []).append(time.time())
+            _fails.setdefault("email|" + email, []).append(time.time())
+            if u and u.get("role") == "admin" and not u.get("hash") and ip in ("", "127.0.0.1", "::1", "localhost"):
+                raise Problem(f"The admin password is not set yet. On this PC run: {SET_ADMIN}")
             raise Problem("Wrong email or password.")
     if u.get("disabled"):
         raise Problem("This account is turned off. Please contact the admin.")
@@ -316,7 +314,7 @@ def login(email, password, ip: str = "") -> dict:
     return u
 
 
-def change_password(uid: str, old: str, new: str) -> None:
+def change_password(uid: str, old: str, new: str, keep: str | None = None) -> None:
     new = _check_password(new)
     with _lock:
         us = users()
@@ -327,9 +325,9 @@ def change_password(uid: str, old: str, new: str) -> None:
             raise Problem("Your current password is not correct.")
         u["salt"], u["hash"] = _hash(new)
         _save_users(us)
+    _drop_sessions(uid, but=keep)  # a new password signs out every other device (someone may know the old one)
     if u.get("role") == "admin":
-        ADMIN_NOTE.unlink(missing_ok=True)  # the written-down password is no longer valid
-        _sealed().unlink(missing_ok=True)
+        seal_admin_note()
 
 
 def update_profile(uid: str, first, last) -> dict:
@@ -394,10 +392,12 @@ def end_session(token: str | None) -> None:
             _write(SESSIONS, ss)
 
 
-def _drop_sessions(uid: str) -> None:
+def _drop_sessions(uid: str, but: str | None = None) -> None:
+    """Sign this person out everywhere (except the session `but`, the one they are using now)."""
+    mine = _token_key(but) if but else None
     with _lock:
         ss = _read(SESSIONS, {})
-        keep = {k: v for k, v in ss.items() if v.get("uid") != uid}
+        keep = {k: v for k, v in ss.items() if v.get("uid") != uid or k == mine}
         if len(keep) != len(ss):
             _write(SESSIONS, keep)
 
@@ -712,10 +712,19 @@ def oauth_poll(poll: str) -> dict:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["reset-admin"]:
-        reset_admin()
-        print("New admin sign-in saved (sealed). Show it: python -m assistant.accounts show-admin")
+    if sys.argv[1:] in (["set-admin-password"], ["reset-admin"]):
+        # the owner types the new password here, hidden; it is never shown, logged or written down
+        import getpass
+        try:
+            new = _check_password(getpass.getpass("New admin password (hidden, nothing shows while you type): "))
+            if getpass.getpass("Type it again: ") != new:
+                raise Problem("The two passwords are not the same. Nothing changed.")
+            set_admin_password(new)
+            who = next((u["email"] for u in users() if u.get("role") == "admin"), "the admin")
+            print(f"Done. Sign in as {who} with the password you just typed.")
+        except Problem as e:
+            print(e)
     elif sys.argv[1:] == ["show-admin"]:
-        print(admin_note() or "No written-down admin sign-in (the password was changed). Use reset-admin.")
+        print("Passwords are never stored or shown. To choose a new admin password run: " + SET_ADMIN)
     else:
-        print("Usage: python -m assistant.accounts reset-admin | show-admin")
+        print("Usage: python -m assistant.accounts set-admin-password")

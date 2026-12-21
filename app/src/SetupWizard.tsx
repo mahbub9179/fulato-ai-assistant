@@ -8,6 +8,7 @@ import {
   Layers, Loader2, Mic, Shield, Sparkles, Volume2, X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { Logo } from './brand'
 import { PermissionStatus, usePermissions } from './permissions'
@@ -53,7 +54,7 @@ function StatusChip({ status }: { status: PermissionStatus }) {
 }
 
 export default function SetupWizard({ onClose, onOpenKeys }: { onClose: () => void; onOpenKeys: () => void }) {
-  const { user, conn, online } = useStore()
+  const { user, conn, online } = useStore(useShallow((s) => ({ user: s.user, conn: s.conn, online: s.online })))
   const standalone = isStandaloneConn(conn)
   const { platform, items, refresh, requestMic, requestNotifications, openSettings } = usePermissions()
 

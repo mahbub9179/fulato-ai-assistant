@@ -1,6 +1,6 @@
 /** Single source of truth for composer tools (shared across mobile bottom sheet and desktop popover). */
 import { Code2, FileText, Image as ImageIcon, PenLine, Search } from 'lucide-react'
-import type { WsId } from './Workspace'
+import type { WsId } from './overlays'
 
 export type ToolItem = {
   id: WsId

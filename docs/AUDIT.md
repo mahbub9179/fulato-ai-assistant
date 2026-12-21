@@ -71,8 +71,8 @@ Scope: the whole repository as it is today: `assistant/` (Python engine), `app/`
 - Guards: 6 wrong passwords per email per 10 minutes, 40 per device; turning off or resetting an account signs it out
   everywhere; the last admin can't be removed or demoted; saved Google/Facebook secrets are never sent back to the browser;
   uploaded photos are decoded and re-encoded (a fake image is refused).
-- First start writes the admin sign-in sealed with Windows DPAPI to `data/admin-login.sealed` (never plain text; show it with `python -m assistant.accounts show-admin`); it is deleted when the admin changes the password.
-  New admin password: `.venv\Scripts\python -m assistant.accounts reset-admin`.
+- No password is ever written down or shown: the first start makes the admin account with no password, and the owner sets it on this PC (typed hidden, twice) with `.venv\Scripts\python -m assistant.accounts set-admin-password`; any old written-down admin sign-in is deleted at start.
+  Only salted PBKDF2 hashes are kept, so nobody (the admin included) can read a password back.
 - Tested: 39 API checks (scratchpad `auth_test.py`), sign-up and admin panel in the browser.
 - Limits: accounts live on each PC's own server. One list of every customer on every PC needs a hosted server
   (later). Google/Facebook sign-in needs the admin's own free app keys and works on the PC only (not on the phone).

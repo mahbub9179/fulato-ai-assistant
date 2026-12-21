@@ -16,23 +16,31 @@ const load = (fresh = false) => {
   const me = useStore.getState().user?.id || ''
   if (!cache || fresh || cacheFor !== me) {
     cacheFor = me
-    cache = api<State>('/api/ws/info').then((i) => ({ models: i.models, online: i.online, main: i.main }))
+    cache = api<State>(fresh ? '/api/ws/info?refresh=1' : '/api/ws/info').then((i) => ({ models: i.models, online: i.online, main: i.main }))
     cache.catch(() => { cache = null })
   }
   return cache
 }
 
-/** The model chooser beside the chat box. Auto is the default; a model picked here is the one that answers. */
-export function ModelPicker({ compact = false }: { compact?: boolean }) {
+/** The model chooser beside the chat box. Auto is the default; a working free model is preferred. */
+export function ModelPicker({ compact = false, placement = 'up' }: { compact?: boolean; placement?: 'up' | 'down' }) {
   const [st, setSt] = useState<State | null>(null)
   const [err, setErr] = useState('')
+  const [skipNote, setSkipNote] = useState('')
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const [value, setValue] = useState(chatModel)
   const [checking, setChecking] = useState('')
   const box = useRef<HTMLDivElement>(null)
 
-  const refresh = (fresh = false) => { setErr(''); load(fresh).then((s) => { setSt(s); if (value !== 'auto' && !s.models.some((m) => m.value === value)) choose('auto') }).catch((e) => setErr(String(e.message || e))) }
+  const refresh = (fresh = false) => {
+    setErr(''); setSkipNote('')
+    load(fresh).then((s) => {
+      setSt(s)
+      const picked = s.models.find((m) => m.value === value)
+      if (value !== 'auto' && (!picked || picked.status === 'failed')) choose('auto')
+    }).catch((e) => setErr(String(e.message || e)))
+  }
   useEffect(() => { refresh() }, [])
   useEffect(() => {
     const onChanged = () => refresh(true)
@@ -40,105 +48,120 @@ export function ModelPicker({ compact = false }: { compact?: boolean }) {
     return () => window.removeEventListener('fulato:models-changed', onChanged)
   }, [])
   useEffect(() => {
-    if (!open) { setQ(''); return }
+    if (!open) { setQ(''); setSkipNote(''); return }
     const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     addEventListener('mousedown', out); addEventListener('keydown', esc)
     return () => { removeEventListener('mousedown', out); removeEventListener('keydown', esc) }
   }, [open])
   const choose = (v: string) => { localStorage.setItem(KEY(), v); setValue(v); setOpen(false) }
-  /** Online models are tried with one tiny real request first; one that fails is not selected. */
+  /** Online models are checked before selection; unavailable ones are omitted cleanly. */
   const pick = async (m: ModelOpt) => {
     if (m.value === 'auto' || m.status === 'ready') return choose(m.value)
-    setChecking(m.value)
+    setChecking(m.value); setSkipNote('')
     try {
       const r = await post('/api/ws/models/check', { model: m.value })
-      const upd = (x: ModelOpt): ModelOpt => x.value === m.value ? { ...x, status: r.ok ? 'ready' : 'failed', error: r.ok ? undefined : r.error } : x
-      setSt((s) => s && { ...s, models: s.models.map(upd) })
-      cache = cache && cache.then((s) => ({ ...s, models: s.models.map(upd) }))
-      if (r.ok) choose(m.value)
+      if (r.ok) {
+        const upd = (x: ModelOpt): ModelOpt => x.value === m.value ? { ...x, status: 'ready', error: undefined } : x
+        setSt((s) => s && { ...s, models: s.models.map(upd) })
+        cache = cache && cache.then((s) => ({ ...s, models: s.models.map(upd) }))
+        choose(m.value)
+      } else {
+        setSt((s) => s && { ...s, models: s.models.filter((x) => x.value !== m.value) })
+        cache = cache && cache.then((s) => ({ ...s, models: s.models.filter((x) => x.value !== m.value) }))
+        setSkipNote(`${m.label} unavailable — hidden`)
+      }
     } catch (e: any) {
-      setSt((s) => s && { ...s, models: s.models.map((x) => x.value === m.value ? { ...x, status: 'failed', error: String(e.message || e) } : x) })
+      setSt((s) => s && { ...s, models: s.models.filter((x) => x.value !== m.value) })
+      setSkipNote(`${m.label}: ${String(e.message || e).slice(0, 70)}`)
     } finally { setChecking('') }
   }
 
   const cur = st?.models.find((m) => m.value === value)
   const short = value === 'auto' ? 'Auto' : (cur?.label || value).replace(/^api:[^/]+\//, '').replace(/:(cloud|latest)$/, '')
   const needle = q.trim().toLowerCase()
-  const visibleModels = st ? st.models.filter((m) => !needle || m.label.toLowerCase().includes(needle) || (m.provider || '').toLowerCase().includes(needle) || m.group.toLowerCase().includes(needle)) : []
+  const visibleModels = st
+    ? st.models.filter((m) => m.status !== 'failed' && (!needle || m.label.toLowerCase().includes(needle) || (m.provider || '').toLowerCase().includes(needle) || m.group.toLowerCase().includes(needle)))
+    : []
   const rawGroups = [...new Set(visibleModels.map((m) => m.group))]
-  const rank = (g: string) => g === 'Recommended' ? 0 : g === 'Free Models' ? 1 : g === 'On this PC' ? 2 : 3
+  const rank = (g: string) => g === 'Recommended' ? 0 : g === 'Free Models' ? 1 : (g === 'On this device' || g === 'On this PC') ? 2 : 3
   const groups = [...rawGroups].sort((a, b) => rank(a) - rank(b))
   return (
     <div ref={box} className="relative shrink-0">
       <button type="button" onClick={() => { setOpen(!open); if (!st) refresh(true) }} aria-haspopup="listbox" aria-expanded={open}
-        title={value === 'auto' ? `Model: Auto${st ? ` (now ${st.main})` : ''}` : `Model: ${cur?.label || value}`}
-        className={`h-8 sm:h-9 rounded-full flex items-center gap-1 px-2 text-[12px] sm:text-[12.5px] border transition-colors ${value === 'auto'
-          ? 'border-white/10 text-slate-300 hover:text-white hover:bg-white/5' : 'border-[#2f8cff]/50 bg-[#2f8cff]/10 text-[#9cc4ff]'}`}>
-        {value === 'auto' ? <Sparkles size={13} /> : cur?.online ? <Cloud size={13} /> : <Cpu size={13} />}
-        <span className={`${compact ? 'hidden sm:inline' : ''} max-w-[96px] truncate`}>{short}</span>
-        <ChevronDown size={12} className="opacity-60" />
+        title={value === 'auto' ? `Model: Auto${st ? ` (${st.models[0]?.note || st.main})` : ''}` : `Model: ${cur?.label || value}`}
+        className={`model-pill h-8 sm:h-9 rounded-full flex items-center gap-1.5 px-2.5 text-[12px] sm:text-[12.5px] font-medium transition-colors ${value !== 'auto' ? 'is-active' : ''}`}>
+        {value === 'auto' ? <Sparkles size={14} strokeWidth={1.5} /> : cur?.online ? <Cloud size={14} strokeWidth={1.5} /> : <Cpu size={14} strokeWidth={1.5} />}
+        <span className={`${compact ? 'hidden sm:inline' : ''} max-w-[116px] truncate`}>{short}</span>
+        <ChevronDown size={12} strokeWidth={1.5} className="opacity-65 shrink-0" />
       </button>
       {open && (
         <>
           <div className="sm:hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px]" onClick={() => setOpen(false)} />
           <div role="listbox" aria-label="Choose a model"
-            className="fixed inset-x-3 bottom-[72px] z-50 sm:absolute sm:inset-x-auto sm:bottom-full sm:right-0 sm:mb-2 sm:w-[310px] max-h-[min(56dvh,400px)] flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#0d131c] shadow-2xl">
-            <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-white/[.07]">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Model{st && !st.online ? ' · offline' : ''}</span>
+            className={`model-popover fixed inset-x-3 bottom-[72px] z-50 sm:absolute sm:inset-x-auto sm:right-0 sm:w-[316px] max-h-[min(56dvh,420px)] flex flex-col overflow-hidden rounded-[14px] ${placement === 'down' ? 'sm:top-full sm:mt-2' : 'sm:bottom-full sm:mb-2'}`}>
+            <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-[var(--line)]">
+              <span className="text-[12px] font-medium text-[var(--text-2)]">Model{st && !st.online ? ' · offline' : ''}</span>
               <div className="flex items-center gap-1">
-                <button type="button" onClick={() => refresh(true)} className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/5" title="Refresh models"><RefreshCw size={13} /></button>
-                <button type="button" onClick={() => setOpen(false)} className="sm:hidden p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/5" aria-label="Close"><X size={14} /></button>
+                <button type="button" onClick={() => refresh(true)} className="p-1.5 rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-3)] transition-colors" title="Refresh models"><RefreshCw size={14} strokeWidth={1.5} /></button>
+                <button type="button" onClick={() => setOpen(false)} className="sm:hidden p-1.5 rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)]" aria-label="Close"><X size={14} strokeWidth={1.5} /></button>
               </div>
             </div>
             {st && st.models.length > 8 && (
-              <div className="shrink-0 px-2.5 py-2 border-b border-white/[.06]">
+              <div className="shrink-0 px-2.5 py-2 border-b border-[var(--line)]">
                 <div className="relative">
-                  <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
-                  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models…"
-                    className="w-full h-8 pl-8 pr-7 rounded-lg bg-[#090d14] border border-white/10 text-[12.5px] text-slate-100 placeholder:text-slate-500 outline-none focus:border-[#5b9dff]/60" />
-                  {q && <button type="button" onClick={() => setQ('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"><X size={12} /></button>}
+                  <Search size={14} strokeWidth={1.5} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-3)] pointer-events-none" />
+                  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models"
+                    className="model-search w-full h-8 pl-8 pr-7 rounded-lg text-[12.5px] outline-none" />
+                  {q && <button type="button" onClick={() => setQ('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-3)] hover:text-[var(--text-1)]"><X size={12} strokeWidth={1.5} /></button>}
                 </div>
               </div>
             )}
+            {skipNote && (
+              <div className="shrink-0 px-3 py-1.5 text-[11.5px] text-amber-500 border-b border-[var(--line)] flex items-center justify-between gap-2">
+                <span className="truncate">{skipNote}</span>
+                <button type="button" onClick={() => setSkipNote('')} className="shrink-0 opacity-70 hover:opacity-100"><X size={12} /></button>
+              </div>
+            )}
             <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-1.5">
-              {!st && !err && <div className="flex items-center gap-2 px-2 py-3 text-[12.5px] text-slate-400"><Loader2 size={14} className="animate-spin" />Checking available models…</div>}
-              {err && <div className="px-2 py-2 text-[12px] text-rose-300">Could not load the models: {err}</div>}
-              {st && !groups.length && <div className="px-2 py-4 text-center text-[12px] text-slate-500">No models match “{q}”</div>}
-              {groups.map((g) => (
-                <div key={g} className="py-0.5">
-                  {g !== 'Recommended' && (
-                    <div className="px-2 pt-1.5 pb-1 flex items-center gap-1.5 text-[10.5px] font-medium">
-                      <span className={g === 'Free Models' ? 'text-emerald-300' : 'text-slate-500'}>{g}</span>
-                      {g === 'Free Models' && <span className="px-1.5 py-0.5 rounded-full bg-emerald-400/15 text-emerald-300 text-[9px] uppercase tracking-wider">Free</span>}
-                    </div>
-                  )}
-                  {visibleModels.filter((m) => m.group === g).map((m) => {
-                    const off = !!m.online && !st!.online
-                    return (
-                      <button type="button" key={m.value} role="option" aria-selected={m.value === value} disabled={off || !!checking} onClick={() => pick(m)}
-                        className={`w-full text-left flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[12.5px] ${m.value === value ? 'bg-[#1b2433] text-white' : 'text-slate-300 hover:bg-white/5'} disabled:opacity-40 disabled:cursor-not-allowed`}>
-                        <span className={`shrink-0 ${m.free ? 'text-emerald-400' : 'text-slate-500'}`}>{m.value === 'auto' ? <Sparkles size={13} /> : m.online ? <Cloud size={13} /> : <Cpu size={13} />}</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-1.5 min-w-0">
-                            <span className="truncate font-medium">{m.label}</span>
-                            {m.free && <span className="shrink-0 px-1 py-0 rounded bg-emerald-400/15 text-emerald-300 text-[9px] font-medium">FREE</span>}
-                          </span>
-                          <span className={`block text-[10.5px] truncate ${m.status === 'failed' ? 'text-rose-300/80 whitespace-normal' : 'text-slate-500'}`}>
-                            {m.value === 'auto' ? m.note : off ? 'Offline' : checking === m.value ? 'Checking…'
-                              : m.status === 'failed' ? `Not working: ${m.error || 'failed'}` : m.online ? `${m.provider ? m.provider + ' · ' : ''}${m.status === 'ready' ? 'ready' : 'online'}` : 'On this PC'}
-                            {m.vision && m.value !== 'auto' ? ' · vision' : ''}
-                          </span>
+              {!st && !err && <div className="flex items-center gap-2 px-2 py-3 text-[12.5px] text-[var(--text-3)]"><Loader2 size={14} className="animate-spin" />Checking available models…</div>}
+              {err && <div className="px-2 py-2 text-[12px] text-rose-400">Could not load models: {err}</div>}
+              {st && !groups.length && <div className="px-2 py-4 text-center text-[12px] text-[var(--text-3)]">No models match “{q}”</div>}
+              {groups.map((g) => {
+                const items = visibleModels.filter((m) => m.group === g)
+                return (
+                  <div key={g} className="py-0.5">
+                    {g !== 'Recommended' && (
+                      <div className="px-2.5 pt-2 pb-1 flex items-center justify-between text-[11.5px] font-medium">
+                        <span className={g === 'Free Models' ? 'text-emerald-400' : 'text-[var(--text-3)]'}>
+                          {g === 'Free Models' ? 'Free models' : g}
                         </span>
-                        {m.vision && m.value !== 'auto' && <Eye size={11} className="text-slate-500 shrink-0" />}
-                        {checking === m.value && <Loader2 size={13} className="animate-spin shrink-0" />}
-                        {m.status === 'failed' && checking !== m.value && <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0" title={m.error} />}
-                        {m.value === value && <Check size={13} className="text-[#8ab8ff] shrink-0" />}
-                      </button>
-                    )
-                  })}
-                </div>
-              ))}
+                        <span className="text-[11px] tabular-nums text-[var(--text-3)]">{items.length}</span>
+                      </div>
+                    )}
+                    {items.map((m) => {
+                      const off = !!m.online && !st!.online
+                      return (
+                        <button type="button" key={m.value} role="option" aria-selected={m.value === value} disabled={off || !!checking} onClick={() => pick(m)}
+                          className={`model-row w-full text-left flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[12.5px] transition-colors ${m.value === value ? 'is-selected' : ''} disabled:opacity-40 disabled:cursor-not-allowed`}>
+                          <span className={`shrink-0 ${m.free ? 'text-emerald-400' : 'text-[var(--text-3)]'}`}>{m.value === 'auto' ? <Sparkles size={14} strokeWidth={1.5} /> : m.online ? <Cloud size={14} strokeWidth={1.5} /> : <Cpu size={14} strokeWidth={1.5} />}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium">{m.label}</span>
+                            <span className="block text-[11px] truncate text-[var(--text-3)]">
+                              {m.value === 'auto' ? m.note : off ? 'Offline' : checking === m.value ? 'Checking…'
+                                : m.online ? `${m.provider ? m.provider + ' · ' : ''}${m.status === 'ready' ? 'ready' : 'online'}` : (g === 'On this device' ? 'On this device' : 'On this PC')}
+                              {m.vision && m.value !== 'auto' ? ' · vision' : ''}
+                            </span>
+                          </span>
+                          {m.vision && m.value !== 'auto' && <Eye size={12} strokeWidth={1.5} className="text-[var(--text-3)] shrink-0" />}
+                          {checking === m.value && <Loader2 size={13} className="animate-spin shrink-0" />}
+                          {m.value === value && <Check size={14} strokeWidth={1.8} className="text-[#3b82f6] shrink-0" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )
+              })}
             </div>
           </div>
         </>

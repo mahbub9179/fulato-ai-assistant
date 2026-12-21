@@ -1,12 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
+  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Languages, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
   Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
   Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, Wifi, WifiOff, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
 import Scenery, { phaseOf } from './Scenery'
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { api, connectLive, desktop, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
 import { Logo, greeting } from './brand'
 import { useMedia } from './hooks'
@@ -14,15 +15,21 @@ import ToolsMenu from './ToolsMenu'
 import { prewarmActiveLocalModel } from './localModels'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
-import AdminPanel from './Admin'
-import Studio from './Studio'
 import { ModelPicker, chatModel } from './ModelPicker'
-import { Autopilot, openAutopilot, useAutopilot } from './Autopilot'
-import { Workspace, openWorkspace, useWs, type WsId } from './Workspace'
+import { openAutopilot, openTranslate, openWorkspace, useAutopilot, useTranslate, useWs, type WsId } from './overlays'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
-import SetupWizard, { isSetupWizardDone } from './SetupWizard'
+import { ConfirmHost, askSignOut } from './ConfirmDialog'
+import { isSetupWizardDone } from './SetupWizard'
 import FloatingAssistant from './FloatingAssistant'
+
+const SettingsPanel = lazy(() => import('./SettingsPanel'))
+const AdminPanel = lazy(() => import('./Admin'))
+const Studio = lazy(() => import('./Studio'))
+const SetupWizard = lazy(() => import('./SetupWizard'))
+const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Workspace })))
+const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Autopilot })))
+const Translate = lazy(() => import('./Translate').then((m) => ({ default: m.Translate })))
 
 /** Brand, owner and photo: set by the admin, updated live. */
 function useBrand() {
@@ -61,7 +68,6 @@ function Announcement() {
     </div>
   )
 }
-import SettingsPanel from './SettingsPanel'
 
 const STATE_LABEL: Record<string, string> = {
   listening: 'Listening', idle: 'Ready', thinking: 'Thinking', speaking: 'Speaking', starting: 'Starting', error: 'Error', offline: 'Offline',
@@ -121,7 +127,10 @@ function DesktopWindowControls() {
 }
 
 export default function App() {
-  const { conn, needPair, connected, needSignin, user, studio, set } = useStore()
+  const { conn, needPair, connected, needSignin, user, studio, about, set } = useStore(useShallow((s) => ({
+    conn: s.conn, needPair: s.needPair, connected: s.connected, needSignin: s.needSignin,
+    user: s.user, studio: s.studio, about: s.about, set: s.set,
+  })))
   const canVideo = useStore((s) => videoOn(s.site, s.user))
   useEffect(() => { if (!canVideo && studio) set({ studio: false }) }, [canVideo, studio])
   const brand = useStore((s) => s.site.brand)
@@ -130,6 +139,10 @@ export default function App() {
   const [admin, setAdmin] = useState(false)
   const [menu, setMenu] = useState(false)
   const [wizard, setWizard] = useState(() => !isSetupWizardDone())
+  const wsOpen = useWs((s) => Boolean(s.open))
+  const apOpen = useAutopilot((s) => s.open)
+  const trOpen = useTranslate((s) => s.open)
+  const overlayOpen = Boolean(wizard || panel || admin || apps || menu || studio || about || wsOpen || apOpen || trOpen)
   const wide = useMedia('(min-width: 768px)')
 
   useEffect(() => {
@@ -140,12 +153,32 @@ export default function App() {
 
   // Native Android hardware/gesture Back button: close active modal/settings/drawer/workspace
   // consistently with X buttons; only exit from Home on double-press confirmation.
-  const navRef = useRef({ wizard, panel, admin, apps, menu, lastHomeBackMs: 0 })
+  const navRef = useRef({ wizard, panel, admin, apps, menu, overlayOpen, lastHomeBackMs: 0 })
   navRef.current.wizard = wizard
   navRef.current.panel = panel
   navRef.current.admin = admin
   navRef.current.apps = apps
   navRef.current.menu = menu
+  navRef.current.overlayOpen = overlayOpen
+
+  const pushedHistoryRef = useRef(false)
+  const skipNextPopRef = useRef(false)
+
+  useEffect(() => {
+    if (isNative) return
+    if (overlayOpen && !pushedHistoryRef.current) {
+      if (window.history.state?.fulatoOverlay !== 1) {
+        window.history.pushState({ fulatoOverlay: 1 }, '', window.location.href)
+      }
+      pushedHistoryRef.current = true
+    } else if (!overlayOpen && pushedHistoryRef.current) {
+      pushedHistoryRef.current = false
+      if (window.history.state?.fulatoOverlay === 1) {
+        skipNextPopRef.current = true
+        window.history.back()
+      }
+    }
+  }, [overlayOpen])
 
   useEffect(() => {
     const handleBack = (): boolean => {
@@ -153,6 +186,7 @@ export default function App() {
       const st = useStore.getState()
       const ws = useWs.getState()
       const ap = useAutopilot.getState()
+      const tr = useTranslate.getState()
 
       // 1. Inner workspace modal (e.g., export/file dialog) or tools bottom sheet/popover
       if (document.querySelector('[data-ws-modal]')) {
@@ -168,11 +202,14 @@ export default function App() {
       if (cur.menu) { setMenu(false); return true }
       if (st.about) { st.set({ about: '' }); return true }
       if (st.studio) { st.set({ studio: false }); return true }
-      // 3. Full-screen secondary views (Workspace & Autopilot)
+      // 3. Full-screen secondary views (Translate, Workspace & Autopilot)
+      if (tr.open) { useTranslate.setState({ open: false }); return true }
       if (ws.open) { ws.set({ open: null }); return true }
       if (ap.open) { useAutopilot.setState({ open: false }); return true }
 
-      // 4. Home screen: require second press within 2 seconds to avoid accidental exit
+      if (!isNative) return false
+
+      // 4. Android Home screen: require second press within 2 seconds to avoid accidental exit
       const now = Date.now()
       if (now - cur.lastHomeBackMs > 2000) {
         cur.lastHomeBackMs = now
@@ -184,7 +221,22 @@ export default function App() {
     }
 
     ;(window as any).__fulatoHandleBack = handleBack
-    const onPopState = () => { handleBack() }
+    const onPopState = () => {
+      if (skipNextPopRef.current) {
+        skipNextPopRef.current = false
+        return
+      }
+      pushedHistoryRef.current = false
+      const handled = handleBack()
+      if (!isNative && handled) {
+        window.setTimeout(() => {
+          if (navRef.current.overlayOpen && !pushedHistoryRef.current) {
+            window.history.pushState({ fulatoOverlay: 1 }, '', window.location.href)
+            pushedHistoryRef.current = true
+          }
+        }, 0)
+      }
+    }
     window.addEventListener('popstate', onPopState)
     return () => {
       delete (window as any).__fulatoHandleBack
@@ -226,29 +278,35 @@ export default function App() {
       <div className="flex-1 min-h-0 flex gap-3 p-0 md:p-3 lg:gap-4 lg:p-4">
         <Sidebar onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />
         <main className="flex-1 min-w-0 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_minmax(265px,36%)] md:gap-3 lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
-          {wide && <Home onApps={() => setApps(true)} onOpen={setPanel} />}
+          {wide && <Home onApps={() => setApps(true)} onOpen={setPanel} paused={overlayOpen} />}
           <Chat wide={wide} onApps={() => setApps(true)} />
         </main>
       </div>
       <Toast />
       <ApprovalPrompt />
-      <AnimatePresence>
-        {panel && <SettingsPanel key="s" initial={panel} onClose={() => setPanel(null)} onAdmin={() => { setPanel(null); setAdmin(true) }} />}
-        {admin && <AdminPanel key="adm" onClose={() => setAdmin(false)} />}
-        {apps && <AppsSheet key="a" onClose={() => setApps(false)} />}
-        {studio && canVideo && <Studio key="v" onClose={() => set({ studio: false })} />}
-      </AnimatePresence>
-      <Workspace />
-      <Autopilot />
+      <ConfirmHost />
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {panel && <SettingsPanel key="s" initial={panel} onClose={() => setPanel(null)} onAdmin={() => { setPanel(null); setAdmin(true) }} />}
+          {admin && <AdminPanel key="adm" onClose={() => setAdmin(false)} />}
+          {apps && <AppsSheet key="a" onClose={() => setApps(false)} />}
+          {studio && canVideo && <Studio key="v" onClose={() => set({ studio: false })} />}
+        </AnimatePresence>
+        {wsOpen && <Workspace />}
+        {apOpen && <Autopilot />}
+        {trOpen && <Translate />}
+      </Suspense>
       <AnimatePresence>
         {menu && <MobileNav key="nav" onClose={() => setMenu(false)} onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />}
       </AnimatePresence>
       <AlertModal />
       <AboutLayer />
       <FloatingAssistant />
-      <AnimatePresence>
-        {wizard && <SetupWizard key="wiz" onClose={() => setWizard(false)} onOpenKeys={() => { setWizard(false); setPanel('apis') }} />}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {wizard && <SetupWizard key="wiz" onClose={() => setWizard(false)} onOpenKeys={() => { setWizard(false); setPanel('apis') }} />}
+        </AnimatePresence>
+      </Suspense>
     </div>
   )
 }
@@ -276,10 +334,17 @@ function ScreenSwitch() {
 
 // ── microphone on/off (wake name listening) ──────────────────────────────────
 function MicSwitch() {
-  const { micOn, mic, set, state, listenUntil } = useStore()
+  const { micOn, mic, set, state, listenUntil } = useStore(useShallow((s) => ({
+    micOn: s.micOn, mic: s.mic, set: s.set, state: s.state, listenUntil: s.listenUntil,
+  })))
   const name = useStore((s) => s.name)
   const [, tick] = useState(0)
-  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t) }, [])
+  const activeListening = !!(mic && micOn && state === 'listening' && listenUntil > Date.now())
+  useEffect(() => {
+    if (!activeListening) return
+    const t = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [activeListening, listenUntil])
   if (!mic) return null  // engine started without a microphone
   // One clear word for what the microphone is doing right now.
   const hearing = micOn && state === 'listening' && Date.now() < listenUntil
@@ -310,7 +375,7 @@ function MicSwitch() {
 
 // ── reminder / alarm popup ───────────────────────────────────────────────────
 function AlertModal() {
-  const { alert, set } = useStore()
+  const { alert, set } = useStore(useShallow((s) => ({ alert: s.alert, set: s.set })))
   if (!alert) return null
   const close = () => { set({ alert: null }); post('/api/stop', {}).catch(() => {}) }
   const snooze = async () => {
@@ -353,7 +418,7 @@ function Linked({ text }: { text: string }) {
 
 // ── a video edit in progress or just finished (in the chat) ──────────────────
 function VideoNotice() {
-  const { video, studio, set } = useStore()
+  const { video, studio, set } = useStore(useShallow((s) => ({ video: s.video, studio: s.studio, set: s.set })))
   const canVideo = useStore((s) => videoOn(s.site, s.user))
   if (!canVideo || !video || studio || video.status === 'cancelled' || (video.finished && Date.now() / 1000 - video.finished > 600)) return null
   const running = video.status === 'running' || video.status === 'queued'
@@ -371,7 +436,10 @@ function VideoNotice() {
 
 // ── title bar ────────────────────────────────────────────────────────────────
 function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () => void }) {
-  const { connected, online, mode, pcAccess, pcLocked, msgs, set } = useStore()
+  const { connected, online, mode, pcAccess, pcLocked, hasMsgs, set } = useStore(useShallow((s) => ({
+    connected: s.connected, online: s.online, mode: s.mode, pcAccess: s.pcAccess,
+    pcLocked: s.pcLocked, hasMsgs: s.msgs.length > 0, set: s.set,
+  })))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const brand = useStore((s) => s.site.brand)
   const newChat = async () => {
@@ -397,7 +465,7 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
         <span className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
       </div>
       <div className="flex-1" />
-      {msgs.length > 0 && (
+      {hasMsgs && (
         <button className="no-drag md:hidden w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors" onClick={newChat} title="New chat" aria-label="New chat">
           <SquarePen size={18} strokeWidth={1.5} />
         </button>
@@ -452,6 +520,7 @@ function useNav({ onOpen, onApps, onAdmin }: NavProps): NavEntry[] {
   const canVideo = useStore((s) => videoOn(s.site, s.user))
   return [
     { icon: MessageSquare, label: 'Chat', fn: () => {}, active: true, group: 'workspace' },
+    { icon: Languages, label: 'Translate', fn: openTranslate, group: 'workspace' },
     ...(isAdmin ? [{ icon: LayoutGrid, label: 'Apps', fn: onApps, group: 'workspace' as const }] : []),
     { icon: Bot, label: 'Agents', fn: () => onOpen('agents'), group: 'workspace' },
     { icon: Rocket, label: 'Autopilot', fn: openAutopilot, group: 'workspace' },
@@ -559,7 +628,7 @@ function Sidebar(p: NavProps) {
         {isAdmin ? <OwnerCard compact={collapsed} /> : <AccountCard onOpen={p.onOpen} compact={collapsed} />}
         <button
           type="button"
-          onClick={() => { if (confirm('Sign out?')) signOut() }}
+          onClick={async () => { if (await askSignOut()) signOut() }}
           title="Sign out"
           aria-label="Sign out"
           className={`nav-item w-full ${collapsed ? 'justify-center !px-0' : ''}`}
@@ -623,7 +692,7 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
           {isAdmin ? <OwnerCard wide /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide />}
           <button
             type="button"
-            onClick={() => { if (confirm('Sign out?')) signOut() }}
+            onClick={async () => { if (await askSignOut()) signOut() }}
             className="nav-item w-full"
           >
             <LogOut size={16} strokeWidth={1.5} /><span>Sign out</span>
@@ -681,7 +750,7 @@ function OwnerCard({ wide = false, compact = false }: { wide?: boolean; compact?
 /** About and the owner's profile popups (opened from the sidebar, the owner card, or Settings). */
 function AboutLayer() {
   const { site, photo } = useBrand()
-  const { about, set } = useStore()
+  const { about, set } = useStore(useShallow((s) => ({ about: s.about, set: s.set })))
   const close = () => set({ about: '' })
   return (
     <>
@@ -760,7 +829,7 @@ function WeatherChip() {
 }
 
 /** The greeting over a sky that follows the time of day. */
-function Hero() {
+function Hero({ paused = false }: { paused?: boolean }) {
   const now = useClock()
   const user = useStore((s) => s.user)
   const site = useStore((s) => s.site)
@@ -770,7 +839,7 @@ function Hero() {
     <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[196px] lg:min-h-[240px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
       <AnimatePresence initial={false}>
         <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 1 }}>
-          <Scenery phase={phase} className="saturate-[.8]" />
+          <Scenery phase={phase} paused={paused} className="saturate-[.8]" />
         </motion.div>
       </AnimatePresence>
       <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(8,11,17,.78)_0%,rgba(8,11,17,.5)_45%,rgba(8,11,17,.18)_75%)]" />
@@ -830,11 +899,11 @@ function TodayTasks({ onOpen }: { onOpen: (t: string) => void }) {
   )
 }
 
-function Home({ onApps, onOpen }: { onApps: () => void; onOpen: (t: string) => void }) {
+function Home({ onApps, onOpen, paused = false }: { onApps: () => void; onOpen: (t: string) => void; paused?: boolean }) {
   return (
     <section className="glass min-h-0 flex flex-col overflow-hidden">
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3.5 lg:p-5 flex flex-col gap-3.5 lg:gap-4">
-        <Hero />
+        <Hero paused={paused} />
         <Announcement />
         <TaskCards onApps={onApps} className="grid grid-cols-2 xl:grid-cols-3 gap-2.5 lg:gap-3 shrink-0" />
         <div className="grid xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-3 shrink-0">
@@ -852,9 +921,17 @@ function Home({ onApps, onOpen }: { onApps: () => void; onOpen: (t: string) => v
 
 /** Small, honest status: idle, listening, processing, speaking, muted, offline or error. Moves only while active. */
 function StatusPill() {
-  const { state, connected, mic, listenUntil } = useStore()
-  useClock(1000)  // re-check when a listening window ends
+  const { state, connected, mic, listenUntil } = useStore(useShallow((s) => ({
+    state: s.state, connected: s.connected, mic: s.mic, listenUntil: s.listenUntil,
+  })))
   const [born] = useState(Date.now())  // the first seconds after opening are "connecting", not "offline"
+  const [, tick] = useState(0)
+  const needsTick = (!connected && Date.now() - born < 10000) || (state === 'listening' && listenUntil > Date.now())
+  useEffect(() => {
+    if (!needsTick) return
+    const t = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [needsTick, listenUntil])
   const s = !connected ? (Date.now() - born < 10000 ? 'connecting' : 'offline') : state === 'error' ? 'error' : state === 'listening' && listenUntil > Date.now() ? 'listening'
     : state === 'thinking' ? 'processing' : state === 'speaking' ? 'speaking' : state === 'starting' ? 'starting' : mic === false ? 'muted' : 'idle'
   const look: Record<string, [string, string]> = {
@@ -877,7 +954,7 @@ function StatusPill() {
 
 /** Live "is it on?" indicator: rings that move with the assistant's state. */
 export function Presence({ size = 88, bare = false }: { size?: number; bare?: boolean }) {
-  const { state, connected, online } = useStore()
+  const { state, connected, online } = useStore(useShallow((s) => ({ state: s.state, connected: s.connected, online: s.online })))
   const s = connected ? state : 'offline'
   const off = s === 'offline' || s === 'error'
   const speed = s === 'thinking' ? 2.2 : s === 'listening' || s === 'speaking' ? 5 : 14
@@ -964,14 +1041,15 @@ function TaskCards({ onApps, className = '' }: { onApps: () => void; className?:
   const tasks = [...base.map((t) => {
     const apps = !t.prompt.trim()
     const [icon, color] = taskLook(`${t.label} ${t.prompt}`, apps, false)
-    return { ...t, icon, color, apps, image: false, desc: describe(t.label + ' ' + t.prompt, apps) }
+    return { ...t, icon, color, apps, image: false, translate: false, desc: describe(t.label + ' ' + t.prompt, apps) }
   }), ...(base.some((t) => /image|picture|photo/i.test(t.label)) ? [] : [
-    { label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#f472b6', apps: false, image: true, desc: 'Upload a picture and ask about it' }])]
+    { label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#f472b6', apps: false, image: true, translate: false, desc: 'Upload a picture and ask about it' }]),
+    { label: 'Translate', short: 'Translate', prompt: '', icon: Languages, color: '#2f8cff', apps: false, image: false, translate: true, desc: '100+ languages — text, voice & camera' }]
   return (
     <div className={className}>
       {tasks.map((t) => (
         <button key={t.label} className="task-card group flex items-center gap-3 p-3 text-left min-w-0"
-          onClick={() => { const w = envFor(t, isAdmin); return w ? openWorkspace(w) : draft(t.prompt) }}>
+          onClick={() => { if (t.translate) return openTranslate(); const w = envFor(t, isAdmin); return w ? openWorkspace(w) : draft(t.prompt) }}>
           <span className="w-9 h-9 rounded-lg grid place-items-center shrink-0 border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)] group-hover:text-[var(--text-1)] transition-colors">
             <t.icon size={16} strokeWidth={1.5} />
           </span>
@@ -1003,7 +1081,7 @@ function when(t: number) {
 }
 
 function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
-  const { msgs, partial, state } = useStore()
+  const { msgs, partial, state } = useStore(useShallow((s) => ({ msgs: s.msgs, partial: s.partial, state: s.state })))
   const site = useStore((s) => s.site)
   const user = useStore((s) => s.user)
   const end = useRef<HTMLDivElement>(null)
@@ -1148,7 +1226,10 @@ function shrink(file: File): Promise<string> {
 }
 
 function Composer({ big = false }: { big?: boolean }) {
-  const { conn, local, state, set, listenUntil, mic: micOn, draft, toolsOpen: storeToolsOpen } = useStore()
+  const { conn, local, state, set, listenUntil, mic: micOn, draft, toolsOpen: storeToolsOpen } = useStore(useShallow((s) => ({
+    conn: s.conn, local: s.local, state: s.state, set: s.set, listenUntil: s.listenUntil,
+    mic: s.mic, draft: s.draft, toolsOpen: s.toolsOpen,
+  })))
   const standalone = isStandaloneConn(conn)
   const [text, setText] = useState('')
   const [pics, setPics] = useState<string[]>([])
@@ -1351,14 +1432,19 @@ function Composer({ big = false }: { big?: boolean }) {
 
 // ── system meters ────────────────────────────────────────────────────────────
 function useStatsPolling() {
-  const { set, connected } = useStore()
+  const { set, connected } = useStore(useShallow((s) => ({ set: s.set, connected: s.connected })))
   useEffect(() => {
     if (!connected) return
-    const tick = () => api('/api/stats').then((s) => set({ stats: s })).catch(() => {})
+    const tick = () => {
+      if (document.hidden) return
+      api('/api/stats').then((s) => {
+        if (JSON.stringify(s) !== JSON.stringify(useStore.getState().stats)) set({ stats: s })
+      }).catch(() => {})
+    }
     tick()
-    const t = setInterval(tick, 3000)
+    const t = setInterval(tick, 6000)
     return () => clearInterval(t)
-  }, [connected])
+  }, [connected, set])
 }
 
 function SystemStatus() {
@@ -1452,14 +1538,19 @@ function ActionButton({ a }: { a: ActionDef }) {
 }
 
 function useAudioState() {
-  const { set, connected } = useStore()
+  const { set, connected } = useStore(useShallow((s) => ({ set: s.set, connected: s.connected })))
   useEffect(() => {
     if (!connected) return
-    const tick = () => api('/api/audio').then((a) => set({ audio: a })).catch(() => {})
+    const tick = () => {
+      if (document.hidden) return
+      api('/api/audio').then((a) => {
+        if (JSON.stringify(a) !== JSON.stringify(useStore.getState().audio)) set({ audio: a })
+      }).catch(() => {})
+    }
     tick()
-    const t = setInterval(tick, 5000)
+    const t = setInterval(tick, 10000)
     return () => clearInterval(t)
-  }, [connected])
+  }, [connected, set])
 }
 
 function ActionStrip() {

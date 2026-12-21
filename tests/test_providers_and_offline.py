@@ -14,24 +14,59 @@ from assistant import offline_models, providers, server
 
 class ProvidersAndOfflineTests(unittest.TestCase):
     def test_presets_include_nvidia_claude_and_free_providers(self):
-        for k in ("nvidia", "gemini", "groq", "openrouter", "github", "sambanova", "cerebras", "mistral", "huggingface"):
+        for k in ("gemini", "groq", "openrouter", "github", "cerebras"):
             self.assertIn(k, providers.PRESETS)
             self.assertEqual(providers.PRESETS[k]["tier"], "free")
             self.assertTrue(providers.PRESETS[k]["key_url"].startswith("https://"))
             self.assertIn(k, providers.MEMBER_KINDS)
 
-        for k in ("anthropic", "openai", "deepseek", "xai", "perplexity", "together", "fireworks"):
+        for k in ("nvidia", "sambanova", "mistral", "huggingface", "anthropic", "openai", "deepseek", "xai", "perplexity", "together", "fireworks"):
             self.assertIn(k, providers.PRESETS)
             self.assertEqual(providers.PRESETS[k]["tier"], "paid")
             self.assertTrue(providers.PRESETS[k]["key_url"].startswith("https://"))
             self.assertIn(k, providers.MEMBER_KINDS)
 
     def test_free_model_detection_for_openrouter_and_free_tier(self):
-        self.assertTrue(providers._is_free_model("nvidia", "meta/llama-3.3-70b-instruct"))
         self.assertTrue(providers._is_free_model("gemini", "gemini-2.5-flash"))
+        self.assertTrue(providers._is_free_model("gemini", "gemini-3-flash-preview"))
+        self.assertFalse(providers._is_free_model("gemini", "gemini-2.5-pro"))
+        self.assertFalse(providers._is_free_model("gemini", "gemini-2.5-flash-image"))
+        self.assertTrue(providers._is_free_model("groq", "llama-3.3-70b-versatile"))
         self.assertTrue(providers._is_free_model("openrouter", "deepseek/deepseek-r1:free"))
         self.assertFalse(providers._is_free_model("openrouter", "anthropic/claude-sonnet-4"))
+        self.assertFalse(providers._is_free_model("nvidia", "meta/llama-3.3-70b-instruct"))
         self.assertFalse(providers._is_free_model("anthropic", "claude-sonnet-4-20250514"))
+
+    def test_filter_hides_paid_image_and_failed_models(self):
+        from assistant import workspace
+        gem_filtered = providers.filter_models_for_kind("gemini", [
+            "gemini-2.5-pro", "gemini-2.5-flash-image", "gemini-3-flash-preview", "gemini-2.5-flash", "nano-banana-pro"
+        ])
+        self.assertEqual(gem_filtered, ["gemini-3-flash-preview", "gemini-2.5-flash"])
+        or_filtered = providers.filter_models_for_kind("openrouter", [
+            "openai/gpt-4o", "deepseek/deepseek-r1:free", "anthropic/claude-sonnet-4"
+        ])
+        self.assertEqual(or_filtered, ["deepseek/deepseek-r1:free"])
+
+        fake_models = [
+            {"value": "api:g1/gemini-2.5-pro", "label": "gemini-2.5-pro", "group": "Google Gemini", "provider": "Google Gemini", "free": False, "vision": True},
+            {"value": "api:g1/gemini-2.5-flash", "label": "gemini-2.5-flash", "group": "Free Models", "provider": "Google Gemini", "free": True, "vision": True},
+            {"value": "api:g1/gemini-3-flash-preview", "label": "gemini-3-flash-preview", "group": "Free Models", "provider": "Google Gemini", "free": True, "vision": True},
+        ]
+        orig_health = dict(workspace._health)
+        try:
+            workspace._health.clear()
+            workspace._health["api:g1/gemini-2.5-flash"] = {"ok": False, "error": "404", "at": 1.0}
+            with mock.patch.object(providers, "all_models", return_value=fake_models), \
+                 mock.patch.object(workspace, "_ollama", return_value={"models": []}):
+                listed = workspace.models("qwen3:8b", online=True)
+                vals = [m["value"] for m in listed]
+                self.assertIn("api:g1/gemini-3-flash-preview", vals)
+                self.assertNotIn("api:g1/gemini-2.5-flash", vals)
+                self.assertEqual(workspace.best_auto_model("qwen3:8b", online=True), "api:g1/gemini-3-flash-preview")
+        finally:
+            workspace._health.clear()
+            workspace._health.update(orig_health)
 
     def test_anthropic_messages_conversion_and_chat_response(self):
         sys_prompt, anth_msgs = providers._to_anthropic([

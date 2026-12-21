@@ -138,23 +138,46 @@ def lan_ips() -> list[str]:
     return ips
 
 
-_stats = {"t": 0.0, "v": {}}
+_stats_lock = threading.Lock()
+_stats = {"t": 0.0, "v": {}, "gpu_t": 0.0, "gpu": {}}
 
 
 def stats() -> dict:
-    if time.time() - _stats["t"] < 1.5:
+    """Return cached system CPU/RAM/disk and throttled GPU metrics."""
+    now = time.time()
+    if now - _stats["t"] < 6.0 and _stats["v"]:
         return _stats["v"]
-    v = {"cpu": psutil.cpu_percent(None), "ram": psutil.virtual_memory().percent,
-         "disk": psutil.disk_usage("C:/").percent}
-    try:
-        g = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
-                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=3,
-                           creationflags=0x08000000).stdout.strip().split(", ")
-        v.update(gpu=float(g[0]), vram=round(float(g[1]) / float(g[2]) * 100, 1), gpu_temp=float(g[3]))
-    except Exception:
-        pass
-    _stats.update(t=time.time(), v=v)
-    return v
+    with _stats_lock:
+        now = time.time()
+        if now - _stats["t"] < 6.0 and _stats["v"]:
+            return _stats["v"]
+        v = {
+            "cpu": psutil.cpu_percent(None),
+            "ram": psutil.virtual_memory().percent,
+            "disk": psutil.disk_usage("C:/").percent,
+        }
+        if now - _stats["gpu_t"] >= 15.0:
+            gpu_data: dict = {}
+            try:
+                g = subprocess.run(
+                    ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+                     "--format=csv,noheader,nounits"],
+                    capture_output=True, text=True, timeout=3, creationflags=0x08000000,
+                ).stdout.strip().split(", ")
+                gpu_data = {
+                    "gpu": float(g[0]),
+                    "vram": round(float(g[1]) / float(g[2]) * 100, 1),
+                    "gpu_temp": float(g[3]),
+                }
+            except Exception:
+                pass
+            _stats["gpu"] = gpu_data
+            _stats["gpu_t"] = now
+        if _stats["gpu"]:
+            v.update(_stats["gpu"])
+        _stats["t"] = now
+        _stats["v"] = v
+        return v
 
 
 class Text(BaseModel):
@@ -306,6 +329,10 @@ def create_app(hub: Hub, asst) -> FastAPI:
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
         resp.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
+        # no other site may frame the app, load plugins or change where links point
+        resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+        if request.url.scheme == "https":
+            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return resp
 
     def fail(e: Exception, code: int = 400):
@@ -388,7 +415,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.post("/api/auth/password")
     def password(body: dict, request: Request):
         try:
-            accounts.change_password(request.state.user["id"], body.get("old", ""), body.get("new", ""))
+            accounts.change_password(request.state.user["id"], body.get("old", ""), body.get("new", ""), keep=request.headers.get("x-session"))
         except Problem as e:
             return fail(e)
         return {"ok": True}
@@ -827,8 +854,28 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return fail(Problem(wsp.safe_error(e)))
 
     @app.get("/api/video/studio/projects")
-    def studio_list(request: Request):
-        return {"projects": studio.projects(*_who(request))}
+    def studio_list(request: Request, trash: int = 0):
+        return {"projects": studio.projects(*_who(request), bool(trash))}
+
+    @app.get("/api/video/studio/storage")
+    def studio_storage(request: Request):
+        return _sp(lambda: studio.storage_all(*_who(request)))
+
+    @app.post("/api/video/studio/storage/clear")
+    def studio_clear(body: dict, request: Request):
+        return _sp(lambda: studio.clear_cache(*_who(request), str(body.get("project") or ""), bool(body.get("proxies"))))
+
+    @app.post("/api/video/studio/projects/{pid}/meta")
+    def studio_meta(pid: str, body: dict, request: Request):
+        return _sp(lambda: {"project": studio.set_meta(pid, *_who(request), body)})
+
+    @app.post("/api/video/studio/projects/{pid}/trash")
+    def studio_trash(pid: str, request: Request):
+        return _sp(lambda: studio.trash(pid, *_who(request)) or {"ok": True})
+
+    @app.post("/api/video/studio/projects/{pid}/untrash")
+    def studio_untrash(pid: str, request: Request):
+        return _sp(lambda: studio.trash(pid, *_who(request), True) or {"ok": True})
 
     @app.post("/api/video/studio/projects")
     async def studio_new(body: dict, request: Request):
@@ -839,8 +886,14 @@ def create_app(hub: Hub, asst) -> FastAPI:
             if body.get("job") and (not job or job.get("status") != "done"):
                 raise studio.Problem("That edit is not finished yet.")
             return {"project": studio.create(uid, body.get("name", ""), body.get("aspect", "9:16"),
-                                             [str(m) for m in body.get("media") or [] if studio.may_use(str(m), uid, admin)], job)}
+                                             [str(m) for m in body.get("media") or [] if studio.may_use(str(m), uid, admin)], job,
+                                             str(body.get("template") or ""))}
         return await asyncio.to_thread(_sp, make)
+
+    @app.get("/api/video/studio/templates")
+    def studio_templates(request: Request):
+        _who(request)  # signed in only, like the rest of the studio
+        return {"templates": studio.templates()}
 
     @app.get("/api/video/studio/projects/{pid}")
     def studio_get(pid: str, request: Request):
@@ -860,7 +913,20 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     @app.post("/api/video/studio/projects/{pid}/export")
     def studio_export(pid: str, body: dict, request: Request):
-        return _sp(lambda: {"export": studio.export(pid, *_who(request), body.get("quality", "looks"))})
+        return _sp(lambda: {"export": studio.export(pid, *_who(request), body.get("quality", "looks"), body.get("range"), body.get("opts"))})
+
+    @app.get("/api/video/studio/projects/{pid}/history")
+    def studio_history(pid: str, request: Request):
+        return _sp(lambda: {"versions": studio.history(pid, *_who(request))})
+
+    @app.post("/api/video/studio/projects/{pid}/history/{hid}/restore")
+    def studio_history_get(pid: str, hid: str, request: Request):
+        return _sp(lambda: {"project": studio.history_get(pid, hid, *_who(request))})
+
+    @app.post("/api/video/studio/projects/{pid}/versions")
+    def studio_versions(pid: str, body: dict, request: Request):
+        return _sp(lambda: {"export": studio.export_versions(pid, *_who(request), body.get("aspects"), body.get("quality", "looks"),
+                                                             body.get("range"), body.get("opts"))})
 
     @app.post("/api/video/studio/projects/{pid}/cancel")
     def studio_cancel(pid: str, request: Request):
@@ -893,6 +959,149 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return {"media": studio.add_media(video.find_video(str(body.get("path", ""))), uid)}
         return await asyncio.to_thread(_sp, add)
 
+    @app.post("/api/video/studio/derive")
+    async def studio_derive(body: dict, request: Request):
+        """Reverse, stabilise or grab a still frame: a new media item."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio.derive(
+            str(body.get("media", "")), str(body.get("op", "")), float(body.get("at") or 0), uid, admin, float(body.get("to") or 0))})
+
+    @app.get("/api/video/studio/cutout")
+    async def studio_cutout_status():
+        """Is the on-device background-removal model downloaded?"""
+        from . import cutout
+        return await asyncio.to_thread(cutout.status)
+
+    @app.post("/api/video/studio/cutout/install")
+    async def studio_cutout_install(request: Request):
+        """Download the background-removal model (pinned, SHA-256 checked). Admins only."""
+        from . import cutout
+        try:
+            need_admin(request)
+            return await asyncio.to_thread(cutout.start_install)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/video/studio/tools")
+    async def studio_tools_status():
+        """AI tools on this PC: which models are downloaded, and the voices for text to speech."""
+        from . import studio_tools
+        return {**await asyncio.to_thread(studio_tools.status),
+                "voices": [{"id": k, "name": v[0]} for k, v in studio_tools.VOICES.items()]}
+
+    @app.post("/api/video/studio/tools/{name}/install")
+    async def studio_tools_install(name: str, request: Request):
+        """Download one AI tool's model (pinned address, SHA-256 checked). Admins only."""
+        from . import studio_tools
+        try:
+            need_admin(request)
+            return await asyncio.to_thread(_sp, lambda: studio_tools.install(name))
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/video/studio/tools/separate")
+    async def studio_tools_separate(body: dict, request: Request):
+        """Voice only and music only, as two new sound items."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.separate(str(body.get("media", "")), uid, admin)})
+
+    @app.post("/api/video/studio/tools/upscale")
+    async def studio_tools_upscale(body: dict, request: Request):
+        """A sharper copy twice as big."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.upscale(str(body.get("media", "")), uid, admin)})
+
+    @app.get("/api/video/studio/tools/still/{mid}")
+    async def studio_tools_still(mid: str, request: Request, t: float = 0):
+        """One frame of a clip to paint on for AI remove."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: FileResponse(studio_tools.still(mid, t, uid, admin), media_type="image/jpeg"))
+
+    @app.post("/api/video/studio/tools/remove")
+    async def studio_tools_remove(body: dict, request: Request):
+        """A copy with the painted-over area filled in from around it (body.mask: a PNG data URL, white or opaque = remove)."""
+        import base64
+        from . import studio_tools
+        uid, admin = _who(request)
+        raw = str(body.get("mask") or "")
+        if len(raw) > 12_000_000:
+            return fail(Problem("The painted area is too big."))
+        try:
+            png = base64.b64decode(raw.split(",", 1)[-1], validate=False)
+        except ValueError:
+            return fail(Problem("Paint over what to remove first."))
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.remove(
+            str(body.get("media", "")), png, float(body.get("a") or 0), float(body.get("b") or 0), uid, admin)})
+
+    @app.post("/api/video/studio/tools/expand")
+    async def studio_tools_expand(body: dict, request: Request):
+        """A copy in a new shape with the new space made up by AI around the original."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.expand(
+            str(body.get("media", "")), str(body.get("shape", "")), str(body.get("prompt", "")), float(body.get("t") or 0), uid, admin)})
+
+    @app.post("/api/video/studio/tools/video")
+    async def studio_tools_video(body: dict, request: Request):
+        """Start making a short video from text on this PC (a few minutes); GET the same address for progress."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"job": studio_tools.make_video(
+            str(body.get("prompt", "")), str(body.get("shape", "")), int(body.get("seconds") or 3), uid, admin)})
+
+    @app.get("/api/video/studio/tools/video")
+    async def studio_tools_video_job(request: Request):
+        from . import studio_tools
+        uid, _ = _who(request)
+        return {"job": studio_tools.video_job(uid)}
+
+    @app.post("/api/video/studio/projects/{pid}/compound")
+    async def studio_compound(pid: str, body: dict, request: Request):
+        """Clips next to each other rendered into one video (compound clip)."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio.compound(pid, list(body.get("ids") or []), uid, admin, str(body.get("inside") or ""))})
+
+    @app.post("/api/video/studio/track")
+    async def studio_track(body: dict, request: Request):
+        """Follow an object or a face through a video (motion tracking)."""
+        uid, admin = _who(request)
+        box = body.get("box")
+        try:
+            box = [min(1.0, max(0.0, float(v))) for v in box] if isinstance(box, list) and len(box) == 4 else None
+        except (TypeError, ValueError):
+            box = None
+        return await asyncio.to_thread(_sp, lambda: studio.track(str(body.get("media") or ""), float(body.get("from") or 0),
+                                                                  float(body.get("to") or 0), box, bool(body.get("face")), uid, admin))
+
+    @app.post("/api/video/studio/multicam")
+    async def studio_multicam(body: dict, request: Request):
+        """Angles of one scene lined up by their sound (multicam)."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio.multicam(list(body.get("media") or []), uid, admin))
+
+    @app.get("/api/video/studio/projects/{pid}/speech")
+    async def studio_speech(pid: str, request: Request):
+        """Where sound other than ducked music plays (for the editor's live auto ducking)."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"regions": studio.speech_regions(studio.get(pid, uid, admin))})
+
+    @app.post("/api/video/studio/projects/{pid}/nest")
+    async def studio_nest(pid: str, body: dict, request: Request):
+        """Another project rendered into one clip for this project (a nested sequence)."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio.nest(pid, str(body.get("source") or ""), uid, admin))
+
+    @app.post("/api/video/studio/tools/speak")
+    async def studio_tools_speak(body: dict, request: Request):
+        """Text read aloud on this PC (or in a voice copied from a clip): a new sound item."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.speak(
+            str(body.get("text", "")), str(body.get("voice", "auto")), str(body.get("ref", "")), float(body.get("speed") or 1), uid, admin)})
+
     @app.post("/api/video/studio/upload")
     async def studio_upload(request: Request):
         from urllib.parse import unquote
@@ -917,6 +1126,18 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def studio_media_file(mid: str, request: Request):
         return _sp(lambda: FileResponse(studio.media_path(own_media(request, mid))))
 
+    @app.get("/api/video/studio/media/{mid}/proxy")
+    def studio_media_proxy(mid: str, request: Request):
+        """The small editing copy of a big video (the original while there is none)."""
+        own_media(request, mid)
+        f = studio.proxy_file(mid)
+        return _sp(lambda: FileResponse(f if f.is_file() else studio.media_path(mid)))
+
+    @app.post("/api/video/studio/media/{mid}/proxy")
+    def studio_media_make_proxy(mid: str, request: Request):
+        """Make the small editing copy of a video now."""
+        return _sp(lambda: {"proxy": studio.make_proxy(own_media(request, mid))})
+
     @app.get("/api/video/studio/media/{mid}/keyed")
     async def studio_keyed(mid: str, request: Request, color: str = "#00ff00", strength: float = 0.15):
         """The overlay with its background colour removed, for the live preview (the export makes the same file)."""
@@ -937,12 +1158,100 @@ def create_app(hub: Hub, asst) -> FastAPI:
         from . import studio_ai
         return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.clean(mid)))
 
+    @app.get("/api/video/studio/media/{mid}/voice")
+    async def studio_voice(mid: str, request: Request, fx: str = "", ch: str = "", loud: int = 0, clean: int = 0, lut: str = "", lamt: float = 1,
+                           eq: str = "", comp: float = 0, rev: float = 0, echo: float = 0, lim: int = 0, vclean: int = 0):
+        own_media(request, mid)
+        from . import studio_ai
+        uid, admin = _who(request)
+        if lut and not any(x["id"] == lut for x in studio_ai.luts(uid, admin)):
+            return fail(Problem("LUT not found."))
+        mix = {"eq": eq.split(",")[:3] if eq else None, "comp": comp, "rev": rev, "echo": echo, "lim": bool(lim), "vclean": bool(vclean)}
+        return await asyncio.to_thread(_sp, lambda: FileResponse(studio_ai.voice(mid, bool(clean), {"fx": fx, "ch": ch, "loud": bool(loud), **mix},
+                                                                                 {"id": lut, "amt": lamt} if lut else None)))
+
+    @app.get("/api/video/studio/luts")
+    async def studio_luts(request: Request):
+        from . import studio_ai
+        uid, admin = _who(request)
+        return {"luts": studio_ai.luts(uid, admin)}
+
+    @app.post("/api/video/studio/luts")
+    async def studio_lut_add(request: Request):
+        from urllib.parse import unquote
+        from . import studio_ai
+        name = Path(unquote(request.headers.get("x-filename", "lut.cube"))).name
+        if Path(name).suffix.lower() != ".cube":
+            return fail(Problem("Choose a .cube LUT file."))
+        data = await request.body()
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"lut": studio_ai.add_lut(name, data, uid)})
+
+    @app.delete("/api/video/studio/luts/{lid}")
+    async def studio_lut_del(lid: str, request: Request):
+        from . import studio_ai
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: (studio_ai.delete_lut(lid, uid, admin), {"ok": True})[1])
+
+    @app.get("/api/video/studio/packs")
+    async def studio_packs(request: Request):
+        from . import asset_packs
+        _who(request)
+        return {"packs": asset_packs.catalog()}
+
+    @app.post("/api/video/studio/packs/{pid}")
+    async def studio_pack_install(pid: str, request: Request):
+        from . import asset_packs
+        _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"pack": asset_packs.install(pid)})
+
+    @app.delete("/api/video/studio/packs/{pid}")
+    async def studio_pack_remove(pid: str, request: Request):
+        from . import asset_packs
+        _, admin = _who(request)
+        if not admin:
+            return fail(Problem("Only the PC owner can remove a pack."))
+        return await asyncio.to_thread(_sp, lambda: {"pack": asset_packs.remove(pid)})
+
+    @app.get("/api/video/studio/packs/{pid}/file/{name}")
+    async def studio_pack_file(pid: str, name: str, request: Request):
+        from . import asset_packs
+        _who(request)
+        f = asset_packs.item_path(pid, name)
+        if not f:
+            raise HTTPException(404, "Not found.")
+        return FileResponse(f)
+
+    @app.post("/api/video/studio/packs/{pid}/use")
+    async def studio_pack_use(pid: str, request: Request):
+        from . import asset_packs
+        uid, _ = _who(request)
+        body = await request.json()
+        return await asyncio.to_thread(_sp, lambda: (lambda m: {"media": m})(asset_packs.use(pid, str(body.get("file", "")), uid)))
+
     @app.post("/api/video/studio/projects/{pid}/ai")
     async def studio_ai_start(pid: str, request: Request):
         from . import studio_ai
         uid, admin = _who(request)
         body = await request.json()
         return await asyncio.to_thread(_sp, lambda: {"ai": studio_ai.start(pid, uid, admin, body)})
+
+    @app.post("/api/video/studio/match")
+    async def studio_match(request: Request):
+        """Colour match: the grade that makes one clip look like another (worked out on this PC)."""
+        from . import studio_fix
+        uid, admin = _who(request)
+        b = await request.json()
+        f = lambda k: float(b.get(k) or 0)  # noqa: E731
+        return await asyncio.to_thread(_sp, lambda: {"adjust": studio_fix.match(str(b.get("media", "")), f("in"), f("out"), str(b.get("ref", "")),
+                                                                                 f("ref_in"), f("ref_out"), b.get("ref_adjust") if isinstance(b.get("ref_adjust"), dict) else {}, uid, admin)})
+
+    @app.post("/api/video/studio/translate-lines")
+    async def studio_translate_lines(request: Request):
+        from . import studio_ai
+        _who(request)
+        body = await request.json()
+        return await asyncio.to_thread(_sp, lambda: studio_ai.translate_lines(asst, body.get("lines") or [], str(body.get("target") or ""), str(body.get("name") or "")))
 
     @app.get("/api/video/studio/projects/{pid}/ai")
     async def studio_ai_state(pid: str, request: Request):
@@ -1251,18 +1560,21 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     def wsfail(e: Exception):
         if isinstance(e, PermissionError):
-            return JSONResponse({"error": str(e)}, status_code=403)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=403)
         if isinstance(e, ValueError):
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
         logging.getLogger("assistant.server").exception("workspace error")
         return JSONResponse({"error": f"Something went wrong: {wsp.safe_error(e)}"}, status_code=500)
 
     @app.get("/api/ws/info")
-    async def ws_info(request: Request):
+    async def ws_info(request: Request, refresh: int = 0):
+        if refresh:
+            await asyncio.to_thread(wsp.clear_failed_health)
         admin = request.state.user.get("role") == "admin"
         online = await asyncio.to_thread(asst.online)
         main = asst.brain.model if asst.brain else ""
-        return {"capabilities": wsp.capabilities(admin, online), "models": await asyncio.to_thread(wsp.models, main),
+        return {"capabilities": wsp.capabilities(admin, online),
+                "models": await asyncio.to_thread(wsp.models, main, online),
                 "online": online, "main": main}
 
     @app.post("/api/ws/ai")
@@ -1607,6 +1919,96 @@ def create_app(hub: Hub, asst) -> FastAPI:
         if not p or request.state.user.get("role") != "admin":
             return JSONResponse({"error": "no icon"}, status_code=404)
         return FileResponse(p, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
+    # ── Translate workspace (per-account language prefs, text & image translation) ──────────────────
+    from . import translate as trlib
+
+    @app.get("/api/translate/prefs")
+    async def translate_prefs_get(request: Request):
+        try:
+            prefs = trlib.get_prefs(uid_of(request))
+            ocr = await asyncio.to_thread(trlib.ocr_capabilities)
+            online = await asyncio.to_thread(asst.online)
+            return {**prefs, "ocr": ocr, "online": online}
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/translate/prefs")
+    async def translate_prefs_save(body: dict, request: Request):
+        try:
+            return trlib.save_prefs(uid_of(request), body)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/translate")
+    async def translate_run(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            accounts.count_command(uid_of(request))
+            return await asyncio.to_thread(
+                trlib.translate_text,
+                asst,
+                str(body.get("text") or ""),
+                str(body.get("source") or "auto"),
+                str(body.get("target") or "en"),
+                str(body.get("source_name") or ""),
+                str(body.get("target_name") or ""),
+                str(body.get("model") or "auto"),
+            )
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/translate/image")
+    async def translate_img_run(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            accounts.count_command(uid_of(request))
+            return await asyncio.to_thread(
+                trlib.translate_image,
+                asst,
+                str(body.get("image") or ""),
+                str(body.get("source") or "auto"),
+                str(body.get("target") or "en"),
+                str(body.get("source_name") or ""),
+                str(body.get("target_name") or ""),
+                str(body.get("model") or "auto"),
+            )
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/translate/packs")
+    async def translate_packs_list():
+        return await asyncio.to_thread(trlib.list_packs)
+
+    @app.post("/api/translate/packs/download")
+    async def translate_packs_download(body: dict, request: Request):
+        try:
+            need_admin(request)
+            return await asyncio.to_thread(
+                trlib.start_pack_download,
+                str(body.get("kind") or ""),
+                str(body.get("id") or ""),
+            )
+        except Exception as e:
+            return wsfail(e)
+
+    @app.delete("/api/translate/packs/{kind}/{pack_id}")
+    async def translate_packs_delete(kind: str, pack_id: str, request: Request):
+        try:
+            need_admin(request)
+            return await asyncio.to_thread(trlib.delete_pack, kind, pack_id)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/translate/ocr/install-engine")
+    async def translate_ocr_install(request: Request):
+        try:
+            need_admin(request)
+            return await asyncio.to_thread(trlib.install_tesseract_engine)
+        except Exception as e:
+            return wsfail(e)
 
     @app.get("/api/offline-models/status")
     async def offline_models_status():

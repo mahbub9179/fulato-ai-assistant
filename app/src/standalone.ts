@@ -36,33 +36,26 @@ export type StandaloneProvider = {
 }
 
 export const STANDALONE_PRESETS: Record<string, PresetInfo> = {
-  nvidia: {
-    name: 'NVIDIA NIM',
-    base_url: 'https://integrate.api.nvidia.com/v1',
-    key_url: 'https://build.nvidia.com/settings/api-keys',
-    tier: 'free',
-    note: 'Free credits: DeepSeek, Llama, Qwen, Nemotron & Mistral models',
-  },
   gemini: {
     name: 'Google Gemini (AI Studio)',
     base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
     key_url: 'https://aistudio.google.com/apikey',
     tier: 'free',
-    note: 'Free tier: Gemini Flash & Pro models (with vision)',
+    note: 'Free tier: Gemini Flash, Flash-Lite & Gemma (no card)',
   },
   groq: {
     name: 'Groq',
     base_url: 'https://api.groq.com/openai/v1',
     key_url: 'https://console.groq.com/keys',
     tier: 'free',
-    note: 'Free tier: ultra-fast Llama, Qwen & Gemma models',
+    note: 'Free tier: fast Llama, Qwen & Gemma (no card)',
   },
   openrouter: {
     name: 'OpenRouter',
     base_url: 'https://openrouter.ai/api/v1',
     key_url: 'https://openrouter.ai/keys',
     tier: 'free',
-    note: 'Many free models (:free) plus Claude, GPT & Gemini',
+    note: 'Free tier: :free models only (paid models hidden)',
   },
   github: {
     name: 'GitHub Models',
@@ -71,33 +64,40 @@ export const STANDALONE_PRESETS: Record<string, PresetInfo> = {
     tier: 'free',
     note: 'Free with GitHub account: GPT-4o, Llama, DeepSeek & Phi',
   },
-  sambanova: {
-    name: 'SambaNova Cloud',
-    base_url: 'https://api.sambanova.ai/v1',
-    key_url: 'https://cloud.sambanova.ai/apis',
-    tier: 'free',
-    note: 'Free tier: fast DeepSeek & Llama models',
-  },
   cerebras: {
     name: 'Cerebras',
     base_url: 'https://api.cerebras.ai/v1',
     key_url: 'https://cloud.cerebras.ai/platform',
     tier: 'free',
-    note: 'Free tier: ultra-fast Llama & Qwen models',
+    note: 'Free tier: ultra-fast Llama & Qwen (no card)',
+  },
+  nvidia: {
+    name: 'NVIDIA NIM',
+    base_url: 'https://integrate.api.nvidia.com/v1',
+    key_url: 'https://build.nvidia.com/settings/api-keys',
+    tier: 'paid',
+    note: 'Limited free trial credits; phone/card may be required',
+  },
+  sambanova: {
+    name: 'SambaNova Cloud',
+    base_url: 'https://api.sambanova.ai/v1',
+    key_url: 'https://cloud.sambanova.ai/apis',
+    tier: 'paid',
+    note: 'Limited free trial credits; pay as you go',
   },
   mistral: {
     name: 'Mistral',
     base_url: 'https://api.mistral.ai/v1',
     key_url: 'https://console.mistral.ai/api-keys',
-    tier: 'free',
-    note: 'Free experiment plan: Mistral & Codestral models',
+    tier: 'paid',
+    note: 'Phone verification for Experiment plan; pay as you go',
   },
   huggingface: {
     name: 'Hugging Face',
     base_url: 'https://router.huggingface.co/v1',
     key_url: 'https://huggingface.co/settings/tokens',
-    tier: 'free',
-    note: 'Free tier: open-source Llama, Qwen & Gemma models',
+    tier: 'paid',
+    note: 'Small monthly credit ($0.10/mo); mostly pay as you go',
   },
   anthropic: {
     name: 'Anthropic Claude',
@@ -368,10 +368,17 @@ const NON_CHAT_HINTS = [
   'sora', 'playai', 'compound', 'live-', 'image-gen', 'image-preview', 'preview-tts',
   'native-audio', 'flux', 'stable-diffusion', 'sdxl', 'bge-', 'nomic-embed', 'voyage-',
   'text-moderation', 'nvclip', 'deplot', 'kosmos', 'paligemma', 'exp-0',
+  '-image', 'flash-image', 'pro-image', 'nano-banana', 'deep-research', 'prompt-guard', 'image-generation',
 ]
 
+const GEMINI_PAID_OR_RETIRED_HINTS = [
+  'gemini-2.5-pro', 'gemini-2.0-pro', 'gemini-1.5-pro', 'gemini-1.0',
+  'gemini-ultra', 'gemini-3-pro', 'gemini-3.1-pro',
+]
+const GITHUB_PAID_HINTS = ['o1-pro', 'o3-pro', 'gpt-5-pro']
+
 const PROVIDER_PREFERRED_MODELS: Record<string, string[]> = {
-  gemini: ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro', 'gemini-1.5-flash', 'gemini-1.5-pro'],
+  gemini: ['gemini-3-flash-preview', 'gemini-3-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-1.5-flash'],
   groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen/qwen3-32b', 'meta-llama/llama-4-scout-17b-16e-instruct', 'mixtral-8x7b-32768'],
   openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
   anthropic: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest', 'claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
@@ -390,7 +397,8 @@ const PROVIDER_PREFERRED_MODELS: Record<string, string[]> = {
 }
 
 const PREFERRED_CHAT_MODELS = [
-  'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro', 'gemini-1.5-flash', 'gemini-1.5-pro',
+  'gemini-3-flash-preview', 'gemini-3-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite',
+  'gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash',
   'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'llama-3.3-70b',
   'gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1',
   'claude-sonnet-4', 'claude-3-7-sonnet', 'claude-3-5-sonnet',
@@ -400,13 +408,29 @@ const PREFERRED_CHAT_MODELS = [
 function isChatModel(modelId: string, kind = ''): boolean {
   const low = modelId.toLowerCase()
   if (NON_CHAT_HINTS.some((h) => low.includes(h))) return false
-  if (kind === 'gemini' && !low.startsWith('gemini-')) return false
+  if (kind === 'gemini' && !low.startsWith('gemini-') && !low.startsWith('gemma-')) return false
   return true
 }
 
+function isFreeModel(kind: string, modelId: string): boolean {
+  const low = modelId.toLowerCase()
+  if (!isChatModel(modelId, kind)) return false
+  if (kind === 'openrouter') return low.includes(':free')
+  if (kind === 'gemini') return low.startsWith('gemini-') && !GEMINI_PAID_OR_RETIRED_HINTS.some((h) => low.includes(h)) || low.startsWith('gemma-')
+  if (kind === 'github') return !GITHUB_PAID_HINTS.some((h) => low.includes(h))
+  return STANDALONE_PRESETS[kind]?.tier === 'free'
+}
+
+function filterModelsForKind(kind: string, models: string[]): string[] {
+  const chat = models.filter((m) => isChatModel(m, kind))
+  if (STANDALONE_PRESETS[kind]?.tier === 'free') {
+    return chat.filter((m) => isFreeModel(kind, m))
+  }
+  return chat
+}
+
 function rankChatModels(models: string[], kind = ''): string[] {
-  const filtered = models.filter((m) => isChatModel(m, kind))
-  const list = filtered.length ? filtered : (kind === 'gemini' ? ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'] : models)
+  const list = filterModelsForKind(kind, models)
   const providerPrefs = PROVIDER_PREFERRED_MODELS[kind] || []
   const score = (m: string): number => {
     const low = m.toLowerCase()
@@ -444,15 +468,10 @@ function languageInstruction(): string {
   return `IMPORTANT: You MUST reply strictly in ${lang}, regardless of what language the user writes or speaks in.`
 }
 
-function isFreeModel(kind: string, modelId: string): boolean {
-  if (kind === 'openrouter') return modelId.toLowerCase().includes(':free')
-  return STANDALONE_PRESETS[kind]?.tier === 'free'
-}
-
-function isVisionModel(modelId: string): boolean {
-  const low = modelId.toLowerCase()
-  return VISION_HINTS.some((h) => low.includes(h))
-}
+const failedModels = new Set<string>()
+function modelKey(pid: string, model: string): string { return `api:${pid}/${model}` }
+function clearFailedModels(): void { failedModels.clear() }
+function markModelFailed(pid: string, model: string): void { failedModels.add(modelKey(pid, model)) }
 
 function headersFor(p: StandaloneProvider): Record<string, string> {
   const h: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -530,14 +549,22 @@ export async function addStandaloneProvider(kind: string, apiKey: string): Promi
   return { ok: test.ok, id: p.id, models: test.models, error: test.error }
 }
 
+function isVisionModel(modelId: string): boolean {
+  const low = modelId.toLowerCase()
+  return VISION_HINTS.some((h) => low.includes(h))
+}
+
 function allStandaloneModels() {
-  const out: any[] = []
+  const freeOut: any[] = []
+  const paidOut: any[] = []
   for (const p of loadStandaloneProviders()) {
     if (!p.enabled) continue
     for (const m of rankChatModels(p.models, p.kind)) {
+      const val = modelKey(p.id, m)
+      if (failedModels.has(val)) continue
       const free = isFreeModel(p.kind, m)
-      out.push({
-        value: `api:${p.id}/${m}`,
+      const item = {
+        value: val,
         label: m,
         group: free ? 'Free Models' : p.name,
         provider: p.name,
@@ -545,10 +572,12 @@ function allStandaloneModels() {
         vision: isVisionModel(m),
         online: true,
         status: 'ready',
-      })
+      }
+      if (free) freeOut.push(item)
+      else paidOut.push(item)
     }
   }
-  return out
+  return [...freeOut, ...paidOut]
 }
 
 type ModelCandidate = { provider: StandaloneProvider; model: string }
@@ -559,15 +588,24 @@ function resolveModel(requested?: string): { provider: StandaloneProvider; model
   const explicit = requested && requested !== 'auto'
   const chosen = explicit ? requested : getDefaultModel()
   const buildFallback = (first?: ModelCandidate): ModelCandidate[] => {
-    const out: ModelCandidate[] = first ? [first] : []
-    const seen = new Set(out.map((c) => `${c.provider.id}/${c.model}`))
+    const freeCands: ModelCandidate[] = []
+    const paidCands: ModelCandidate[] = []
+    const seen = new Set<string>()
+    if (first) {
+      freeCands.push(first)
+      seen.add(`${first.provider.id}/${first.model}`)
+    }
     for (const pr of provs) {
-      for (const m of rankChatModels(pr.models, pr.kind).slice(0, 3)) {
+      for (const m of rankChatModels(pr.models, pr.kind).slice(0, 5)) {
+        if (failedModels.has(modelKey(pr.id, m))) continue
         const key = `${pr.id}/${m}`
-        if (!seen.has(key)) { seen.add(key); out.push({ provider: pr, model: m }) }
+        if (seen.has(key)) continue
+        seen.add(key)
+        if (isFreeModel(pr.kind, m)) freeCands.push({ provider: pr, model: m })
+        else paidCands.push({ provider: pr, model: m })
       }
     }
-    return out.slice(0, 6)
+    return [...freeCands, ...paidCands].slice(0, 6)
   }
   if (chosen && chosen.startsWith('api:')) {
     const rest = chosen.slice(4)
@@ -575,7 +613,7 @@ function resolveModel(requested?: string): { provider: StandaloneProvider; model
     const pid = rest.slice(0, slash)
     const name = rest.slice(slash + 1)
     const p = provs.find((x) => x.id === pid)
-    if (p && (explicit || isChatModel(name, p.kind))) {
+    if (p && !failedModels.has(chosen) && (explicit || isChatModel(name, p.kind))) {
       const first = { provider: p, model: name }
       return { provider: p, model: name, full: chosen, candidates: explicit ? [first] : buildFallback(first) }
     }
@@ -698,8 +736,11 @@ async function callProviderChat(
   images: string[],
   systemPrompt?: string,
   signal?: AbortSignal,
+  skipLangInstruction = false,
 ): Promise<string> {
-  const effectiveSystem = `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'} ${languageInstruction()}`
+  const effectiveSystem = skipLangInstruction
+    ? (systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.')
+    : `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'} ${languageInstruction()}`
   const recent = history.slice(-16).filter((m) => m.text && !m.text.startsWith('Error:'))
   const normImages = images.filter(Boolean).map(stripDataUrl)
   if (p.kind === 'gemini' && p.api_key) {
@@ -826,6 +867,8 @@ function providersPayload() {
 
 export async function standaloneApi<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   await initStandaloneVault()
+  const reqUrl = new URL(path, 'http://local')
+  const pathname = reqUrl.pathname
   const method = (opts.method || 'GET').toUpperCase()
   const body = typeof opts.body === 'string' && opts.body ? JSON.parse(opts.body) : {}
   const st = useStore.getState()
@@ -961,7 +1004,8 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       choices: { en_voices: [], online_voices: { bn: [], en: [] }, models: [], api_models: allStandaloneModels() },
     } as T
   }
-  if (path === '/api/ws/info') {
+  if (pathname === '/api/ws/info') {
+    if (reqUrl.searchParams.get('refresh') === '1') clearFailedModels()
     const cloudModels = allStandaloneModels()
     const localModels = isNative ? await listDownloadedLocalModelOptions() : []
     const models = [...localModels, ...cloudModels]
@@ -981,12 +1025,32 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
         pdf_edit: 'unsupported',
         office_edit: 'unsupported',
       },
-      models: [{ value: 'auto', label: 'Auto', group: 'Recommended', note: `Uses ${main}` }, ...models],
+      models: [{ value: 'auto', label: 'Auto', group: 'Recommended', note: `Best available (now ${main})` }, ...models],
       online: true,
       main,
     } as T
   }
-  if (path === '/api/ws/models/check') return { ok: true } as T
+  if (path === '/api/ws/models/check') {
+    const val = String(body.model || '')
+    if (!val.startsWith('api:')) return { ok: true } as T
+    const rest = val.slice(4)
+    const slash = rest.indexOf('/')
+    const pid = rest.slice(0, slash)
+    const mName = rest.slice(slash + 1)
+    const p = loadStandaloneProviders().find((x) => x.id === pid)
+    if (!p) return { ok: false, error: 'Provider not found' } as T
+    const ac = new AbortController()
+    const tm = setTimeout(() => ac.abort(), 10000)
+    try {
+      await callProviderChat(p, mName, [], 'Reply with the word OK.', [], undefined, ac.signal)
+      return { ok: true } as T
+    } catch (e: any) {
+      markModelFailed(p.id, mName)
+      return { ok: false, error: String(e?.message || e).slice(0, 140) } as T
+    } finally {
+      clearTimeout(tm)
+    }
+  }
   if (path === '/api/ws/ai' && method === 'POST') {
     const t0 = performance.now()
     const kind = String(body.kind || 'write')
@@ -1195,6 +1259,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     const pid = path.split('/')[3]
     const p = loadStandaloneProviders().find((x) => x.id === pid)
     if (!p) throw new Error('Provider not found')
+    clearFailedModels()
     const test = await testStandaloneProvider(p)
     notifyModelsChanged()
     return { ...providersPayload(), test } as T
@@ -1241,6 +1306,10 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
         } catch (err: any) {
           lastErr = err
           const msg = String(err?.message || '')
+          if (/400|403|404|not enabled|not supported|not found|not available|billing|credit/i.test(msg)) {
+            markModelFailed(c.provider.id, c.model)
+            notifyModelsChanged()
+          }
           if (!/400|404|429|503|not enabled|not supported|not found/i.test(msg)) break
         }
       }
@@ -1261,6 +1330,170 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     await saveStandaloneHistory([])
     st.set({ msgs: [] })
     return { ok: true } as T
+  }
+  if (pathname === '/api/translate/prefs') {
+    const uid = _vault?.activeUserId || 'default'
+    const key = `fulato.translate.prefs.v1.${uid}`
+    const def = { source: 'auto', target: 'en', recent: ['en', 'bn', 'ar', 'es', 'fr'] }
+    let cur = { ...def }
+    try {
+      const raw = JSON.parse(localStorage.getItem(key) || 'null')
+      if (raw && typeof raw === 'object') {
+        cur = {
+          source: typeof raw.source === 'string' && raw.source ? raw.source : 'auto',
+          target: typeof raw.target === 'string' && raw.target && raw.target !== 'auto' ? raw.target : 'en',
+          recent: Array.isArray(raw.recent) && raw.recent.length ? raw.recent.slice(0, 8) : def.recent,
+        }
+      }
+    } catch {}
+    if (method === 'POST') {
+      const src = typeof body.source === 'string' && body.source ? body.source : cur.source
+      const tgt = typeof body.target === 'string' && body.target && body.target !== 'auto' ? body.target : cur.target
+      const recIn: string[] = Array.isArray(body.recent) ? body.recent : cur.recent
+      const recent = [tgt, ...(src !== 'auto' ? [src] : []), ...recIn].filter((v, i, a) => v && v !== 'auto' && a.indexOf(v) === i).slice(0, 8)
+      cur = { source: src, target: tgt, recent: recent.length ? recent : def.recent }
+      try { localStorage.setItem(key, JSON.stringify(cur)) } catch {}
+      return cur as T
+    }
+    return { ...cur, ocr: { tesseract: false, tesseract_langs: [] }, online: typeof navigator !== 'undefined' ? navigator.onLine : true } as T
+  }
+  if (pathname === '/api/translate/packs') {
+    return {
+      ocr_engine: { installed: false, path: '', winget: false },
+      argos_runtime: { ready: false },
+      ocr: [],
+      translate: [],
+      standalone: true,
+    } as T
+  }
+  if (pathname === '/api/translate' && method === 'POST') {
+    const t0 = performance.now()
+    const text = String(body.text || '').trim()
+    if (!text) throw new Error('Enter text to translate.')
+    const src = String(body.source || 'auto').trim() || 'auto'
+    const tgt = String(body.target || 'en').trim()
+    if (!tgt || tgt === 'auto') throw new Error('Select a valid target language.')
+    if (src !== 'auto' && src.toLowerCase() === tgt.toLowerCase()) {
+      return { translation: text, detected: src, mode: 'online', model: 'same', ms: 0 } as T
+    }
+    const tLabel = String(body.target_name || tgt)
+    const sLabel = src === 'auto' ? 'the detected source language' : String(body.source_name || src)
+    const sys = 'You are a precise translator. Translate the text faithfully preserving meaning and line breaks. Reply ONLY with valid JSON: {"translation":"<translated text>","detected":"<ISO 639-1 source code>"}'
+    const prompt = `Source language: ${sLabel} (${src})\nTarget language: ${tLabel} (${tgt})\n\nTEXT TO TRANSLATE:\n${text.slice(0, 12000)}`
+    const parseJson = (raw: string) => {
+      const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/g, '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+      try {
+        const j = JSON.parse(cleaned)
+        if (j && typeof j === 'object') return j
+      } catch {
+        const m = cleaned.match(/\{[\s\S]*\}/)
+        if (m) {
+          try { return JSON.parse(m[0]) } catch {}
+        }
+      }
+      return { translation: cleaned }
+    }
+    const hasCloud = loadStandaloneProviders().some((p) => p.enabled && p.models.length)
+    const requestedLocalId = typeof body.model === 'string' && body.model.startsWith('local:') ? body.model.slice(6) : ''
+    if (isNative && (requestedLocalId || isOfflineLocalMode() || !hasCloud)) {
+      const localRes = await runLocalOfflineInference(prompt, [], sys, requestedLocalId || undefined)
+      const parsed = parseJson(localRes.text)
+      const translation = String(parsed.translation || '').trim()
+      if (!translation) throw new Error(`Offline model could not translate to ${tLabel}. Try connecting online or another local model.`)
+      return {
+        translation,
+        detected: String(parsed.detected || (src !== 'auto' ? src : '')),
+        mode: 'offline',
+        model: localRes.model,
+        ms: Math.round(performance.now() - t0),
+      } as T
+    }
+    const { candidates } = resolveModel(body.model)
+    let rawReply = ''
+    let usedModel = candidates[0]?.model || ''
+    let lastErr: any = null
+    for (const c of candidates) {
+      try {
+        rawReply = await callProviderChat(c.provider, c.model, [], prompt, [], sys, opts.signal || undefined, true)
+        usedModel = c.model
+        lastErr = null
+        break
+      } catch (err: any) {
+        lastErr = err
+        const msg = String(err?.message || '')
+        if (/400|403|404|not enabled|not supported|not found|not available|billing|credit/i.test(msg)) {
+          markModelFailed(c.provider.id, c.model)
+          notifyModelsChanged()
+        }
+        if (!/400|404|429|503|not enabled|not supported|not found/i.test(msg)) break
+      }
+    }
+    if (lastErr) throw lastErr
+    const parsed = parseJson(rawReply)
+    const translation = String(parsed.translation || '').trim()
+    if (!translation) throw new Error('The AI model returned an empty translation.')
+    return {
+      translation,
+      detected: String(parsed.detected || (src !== 'auto' ? src : '')),
+      mode: 'online',
+      model: usedModel,
+      ms: Math.round(performance.now() - t0),
+    } as T
+  }
+  if (pathname === '/api/translate/image' && method === 'POST') {
+    const t0 = performance.now()
+    const image = String(body.image || '').trim()
+    if (!image) throw new Error('No image was provided.')
+    const dataUrl = image.startsWith('data:') ? image : `data:image/jpeg;base64,${image}`
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('Offline image OCR is not available on this device alone. Connect online or pair with your FULATO PC engine.')
+    }
+    const hasCloud = loadStandaloneProviders().some((p) => p.enabled && p.models.length)
+    if (!hasCloud) {
+      throw new Error('Image translation needs a vision-capable online API key in Settings -> API Keys.')
+    }
+    const src = String(body.source || 'auto').trim() || 'auto'
+    const tgt = String(body.target || 'en').trim()
+    const tLabel = String(body.target_name || tgt)
+    const sLabel = src === 'auto' ? 'the detected language' : String(body.source_name || src)
+    const sys = 'You are an exact OCR and translation assistant. Copy all visible text faithfully without inventing words, and translate it. Reply ONLY with valid JSON: {"original":"<extracted text>","translation":"<translated text>","detected":"<ISO 639-1 code>"}'
+    const prompt = `Source language hint: ${sLabel} (${src})\nTarget language: ${tLabel} (${tgt})\nExtract text from this image and translate it.`
+    const { candidates } = resolveModel(body.model)
+    const visionSet = new Set(allStandaloneModels().filter((m) => m.vision).map((m) => m.value.slice(4)))
+    const ordered = [...candidates].sort((a, b) => Number(visionSet.has(`${b.provider.id}/${b.model}`)) - Number(visionSet.has(`${a.provider.id}/${a.model}`)))
+    let rawReply = ''
+    let usedModel = ordered[0]?.model || ''
+    let lastErr: any = null
+    for (const c of ordered) {
+      try {
+        rawReply = await callProviderChat(c.provider, c.model, [], prompt, [dataUrl], sys, opts.signal || undefined, true)
+        usedModel = c.model
+        lastErr = null
+        break
+      } catch (err: any) {
+        lastErr = err
+        if (!/400|404|429|503|not enabled|not supported|not found/i.test(String(err?.message || ''))) break
+      }
+    }
+    if (lastErr) throw lastErr
+    const cleaned = rawReply.replace(/<think>[\s\S]*?<\/think>/g, '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+    let parsed: any = { translation: cleaned }
+    try { parsed = JSON.parse(cleaned) } catch {
+      const m = cleaned.match(/\{[\s\S]*\}/)
+      if (m) try { parsed = JSON.parse(m[0]) } catch {}
+    }
+    const original = String(parsed.original || '').trim()
+    const translation = String(parsed.translation || '').trim()
+    if (!original && !translation) throw new Error('No readable text was found in this image.')
+    return {
+      original,
+      translation: translation || original,
+      detected: String(parsed.detected || (src !== 'auto' ? src : '')),
+      mode: 'online',
+      model: usedModel,
+      ocr_engine: 'vision',
+      ms: Math.round(performance.now() - t0),
+    } as T
   }
   if (path === '/api/schedule' && method === 'GET') {
     return { items: [], notes: [], telegram: { ready: false, chats: [], default: '' } } as T
