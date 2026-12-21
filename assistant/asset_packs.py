@@ -169,11 +169,14 @@ def remove(pid: str) -> dict:
 def item_path(pid: str, file: str) -> Path | None:
     """A downloaded pack file, only by its listed name (never a free path)."""
     try:
-        ok = file in {it["file"] for it in _items(pid)}
+        name = next((it["file"] for it in _items(pid) if it["file"] == file), None)
     except Problem:
         return None
-    f = PACKS / pid / file
-    return f if ok and f.exists() else None
+    pack = next((p["id"] for p in catalog() if p["id"] == pid), None)
+    if not name or not pack:
+        return None
+    f = PACKS / pack / name  # both names come from the catalogue, not from the request
+    return f if f.exists() else None
 
 
 def use(pid: str, file: str, uid: str) -> dict:

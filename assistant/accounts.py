@@ -719,7 +719,9 @@ if __name__ == "__main__":
             new = _check_password(getpass.getpass("New admin password (hidden, nothing shows while you type): "))
             if getpass.getpass("Type it again: ") != new:
                 raise Problem("The two passwords are not the same. Nothing changed.")
-            print(f"Done. Sign in as {set_admin_password(new)} with the new password.")
+            set_admin_password(new)
+            who = next((u["email"] for u in users() if u.get("role") == "admin"), "the admin")
+            print(f"Done. Sign in as {who} with the password you just typed.")
         except Problem as e:
             print(e)
     elif sys.argv[1:] == ["show-admin"]:

@@ -1560,9 +1560,9 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     def wsfail(e: Exception):
         if isinstance(e, PermissionError):
-            return JSONResponse({"error": str(e)}, status_code=403)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=403)
         if isinstance(e, ValueError):
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
         logging.getLogger("assistant.server").exception("workspace error")
         return JSONResponse({"error": f"Something went wrong: {wsp.safe_error(e)}"}, status_code=500)
 

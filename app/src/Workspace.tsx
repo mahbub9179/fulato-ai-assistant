@@ -434,7 +434,8 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
 }
 
 const stripTags = (h: string) => /<\/?(p|h\d|ul|li|strong|em|table|br)\b/i.test(h)
-  ? h.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|h\d|li|tr)>/gi, '\n').replace(/<li[^>]*>/gi, '• ').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\n{3,}/g, '\n\n').trim()
+  ? (new DOMParser().parseFromString(h.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|h\d|li|tr)>/gi, '\n</$1>').replace(/<li\b[^>]*>/gi, '<li>• '), 'text/html').body.textContent || '')
+    .replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
   : h
 /** Reply text for reading: HTML turned to plain lines, markdown headings and bullets tidied (code blocks kept). */
 const plainText = (h: string) => {
@@ -1367,7 +1368,10 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
     Object.assign(rs, { id: f.id, question: f.title, html: f.html, sources: f.extra?.sources || [] })
     setQuestion(f.title); setSources(rs.sources); setHasReport(true); if (rep.current) rep.current.innerHTML = f.html
   }
-  const fullHtml = () => (rep.current?.innerHTML || '') + (sources.length ? '<h2>Sources</h2><ol>' + sources.map((s) => `<li id="src-${s.n}">${s.title} — ${s.source}${s.date ? ', ' + s.date : ''}. <a href="${s.url}">${s.url}</a></li>`).join('') + '</ol>' : '')
+  // titles and links come from web pages: never let them add HTML or a script link to the report
+  const safeHtml = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+  const safeUrl = (v: unknown) => (/^https?:\/\//i.test(String(v ?? '')) ? safeHtml(v) : '#')
+  const fullHtml = () => (rep.current?.innerHTML || '') + (sources.length ? '<h2>Sources</h2><ol>' + sources.map((s) => `<li id="src-${safeHtml(s.n)}">${safeHtml(s.title)} — ${safeHtml(s.source)}${s.date ? ', ' + safeHtml(s.date) : ''}. <a href="${safeUrl(s.url)}">${safeHtml(s.url)}</a></li>`).join('') + '</ol>' : '')
   const filteredReports = docs.filter((d) => !reportSearch.trim() || d.title.toLowerCase().includes(reportSearch.trim().toLowerCase()))
 
   const examples = [
