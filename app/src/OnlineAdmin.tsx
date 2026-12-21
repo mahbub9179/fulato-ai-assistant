@@ -199,8 +199,8 @@ function Content() {
       <Card title="Video Studio">
         <label className="flex items-center gap-3 text-sm text-slate-200 min-h-11">
           <input type="checkbox" className="w-5 h-5" checked={s.video_studio} onChange={(e) => setS({ ...s, video_studio: e.target.checked })} />
-          Members can use Video Studio on PCs</label>
-        <p className="text-xs text-slate-400">Off hides it from members on every PC. On leaves the choice to each PC's admin.</p>
+          Members can use Video Studio</label>
+        <p className="text-xs text-slate-400">Off hides it from members on every phone and PC. On shows it on phones, and leaves the choice to the admin of each PC.</p>
       </Card>
       <p className="text-xs text-slate-400">Phones show changes the next time the app opens. PCs show them within about 10 minutes.</p>
     </div>

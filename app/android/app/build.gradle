@@ -28,6 +28,11 @@ android {
         }
     }
     buildTypes {
+        debug {  // the GitHub APK: one lasting key, so a new version installs over the old one
+            if (System.getenv("ANDROID_KEYSTORE_PATH")) {
+                signingConfig signingConfigs.release
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

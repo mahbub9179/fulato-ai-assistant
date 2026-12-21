@@ -46,6 +46,7 @@
     "@react-three/postprocessing": "^3.2.2",
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.86.0",
+    "mediabunny": "^1.66.8",
     "postprocessing": "^6.39.6",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",

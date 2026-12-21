@@ -27,6 +27,7 @@ const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
 const OnlineAdmin = lazy(() => import('./OnlineAdmin'))
 const Studio = lazy(() => import('./Studio'))
+const PhoneStudio = lazy(() => import('./PhoneStudio'))
 const SetupWizard = lazy(() => import('./SetupWizard'))
 const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Workspace })))
 const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Autopilot })))
@@ -202,6 +203,7 @@ export default function App() {
       if (cur.apps) { setApps(false); return true }
       if (cur.menu) { setMenu(false); return true }
       if (st.about) { st.set({ about: '' }); return true }
+      if (document.querySelector('[data-phone-editor]')) { window.dispatchEvent(new Event('fulato-studio-back')); return true }
       if (st.studio) { st.set({ studio: false }); return true }
       // 3. Full-screen secondary views (Translate, Workspace & Autopilot)
       if (tr.open) { useTranslate.setState({ open: false }); return true }
@@ -291,7 +293,7 @@ export default function App() {
           {panel && <SettingsPanel key="s" initial={panel} onClose={() => setPanel(null)} onAdmin={() => { setPanel(null); setAdmin(true) }} />}
           {admin && (user?.role === 'admin' ? <AdminPanel key="adm" onClose={() => setAdmin(false)} /> : <OnlineAdmin key="oadm" onClose={() => setAdmin(false)} />)}
           {apps && <AppsSheet key="a" onClose={() => setApps(false)} />}
-          {studio && canVideo && <Studio key="v" onClose={() => set({ studio: false })} />}
+          {studio && canVideo && (isStandaloneConn(conn) ? <PhoneStudio key="v" onClose={() => set({ studio: false })} /> : <Studio key="v" onClose={() => set({ studio: false })} />)}
         </AnimatePresence>
         {wsOpen && <Workspace />}
         {apOpen && <Autopilot />}
@@ -1052,7 +1054,7 @@ function TaskCards({ onApps, className = '' }: { onApps: () => void; className?:
     <div className={className}>
       {tasks.map((t) => (
         <button key={t.label} className="task-card group flex items-center gap-3 p-3 text-left min-w-0"
-          onClick={() => { if (t.translate) return openTranslate(); const w = envFor(t, isAdmin); return w ? openWorkspace(w) : draft(t.prompt) }}>
+          onClick={() => { if (t.translate) return openTranslate(); if (/video/i.test(t.label + t.prompt) && isStandaloneConn(useStore.getState().conn)) return useStore.getState().set({ studio: true }); const w = envFor(t, isAdmin); return w ? openWorkspace(w) : draft(t.prompt) }}>
           <span className="w-9 h-9 rounded-lg grid place-items-center shrink-0 border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)] group-hover:text-[var(--text-1)] transition-colors">
             <t.icon size={16} strokeWidth={1.5} />
           </span>

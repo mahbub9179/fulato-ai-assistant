@@ -5,11 +5,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ## [Unreleased]
 
 ### Added
+- Video Studio on the phone without a PC, for every account: videos, pictures, text and music on one timeline, cut, speed,
+  volume, looks and fades, then export in 720p or 1080p to the gallery. Everything stays on the phone.
 - Online admin on the phone: manage online accounts, the announcement, home screen text and Video Studio for members, with every PC off. It needs an authenticator code and has no access to any PC.
 - The PC reads those public settings every 10 minutes. No account or usage data is sent.
 - Phones can reach the PC from anywhere through the owner's own Tailscale network: Settings, Phone lists that address first.
 
 ### Fixed
+- FULATO.apk is signed with one lasting key from this version on, so later versions install over it. Older ones had a new
+  key every time: remove the old app once before installing this one.
 - An installed update is no longer downloaded again every 30 minutes until the app is restarted.
 - With Tailscale, a new Wi-Fi address from the router no longer changes the certificate and disconnects paired phones.
 

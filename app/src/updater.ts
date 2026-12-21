@@ -1,8 +1,9 @@
 /** Shared GitHub Releases auto-updater for Windows PC and Android (APK + Google Play live OTA). */
 import { registerPlugin } from '@capacitor/core'
+import { version } from '../package.json'
 import { api, isNative, isStandaloneConn, post, useStore } from './api'
 
-export const APP_VERSION = '1.2.18'
+export const APP_VERSION: string = version
 const REPO = 'mahbub9179/fulato-ai-assistant'
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`
 

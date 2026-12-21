@@ -80,7 +80,7 @@ export const DEFAULT_SITE: Site = {
   owner_name: 'Mahbub', owner_role: 'Admin', announcement: '', signup_open: true, tasks: [], sign_in_with: [], photo_v: 0, features: { video_studio: false },
 }
 /** Video Studio is shown to everyone once the admin turns it on; the admin always sees it to keep improving it. */
-export const videoOn = (s: Site, u?: { role?: string } | null) => !!s.features?.video_studio || u?.role === 'admin'
+export const videoOn = (s: Site, u?: { role?: string; online_admin?: boolean } | null) => !!s.features?.video_studio || u?.role === 'admin' || !!u?.online_admin
 export const getSession = () => localStorage.getItem('session') || ''
 export function setSession(token: string, user: User | null) {
   if (token) localStorage.setItem('session', token)
@@ -395,7 +395,8 @@ export async function loadSite(conn?: Conn) {
     if (!c || isStandaloneConn(c)) {
       const o = await onlineSettings()
       useStore.getState().set({ site: { ...DEFAULT_SITE, signup_open: true, announcement: o?.announcement || '',
-        headline: o?.headline || DEFAULT_SITE.headline, tagline: o?.tagline || DEFAULT_SITE.tagline, subline: o?.subline || DEFAULT_SITE.subline } })
+        headline: o?.headline || DEFAULT_SITE.headline, tagline: o?.tagline || DEFAULT_SITE.tagline, subline: o?.subline || DEFAULT_SITE.subline,
+        features: { video_studio: o?.video_studio ?? true } } })
       return
     }
     const r = await fetch(c.base + '/api/site')
