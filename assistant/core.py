@@ -102,6 +102,17 @@ class Assistant:
                         if self._stop.wait(1800):
                             break
                 threading.Thread(target=_bg_update, daemon=True, name="auto-updater").start()
+            def _online_settings():
+                from . import accounts
+                while not self._stop.is_set():
+                    try:
+                        if self.internet() and accounts.refresh_online():
+                            self.hub.emit("site", site=accounts.public_site())
+                    except Exception:
+                        pass  # not reachable: the last saved settings stay
+                    if self._stop.wait(600):
+                        break
+            threading.Thread(target=_online_settings, daemon=True, name="online-settings").start()
             if not self.cfg.get("companion", False):  # the companion greets by itself when it is on
                 self.say_pc(f"{self.cfg['name']} online.")
         except Exception as e:

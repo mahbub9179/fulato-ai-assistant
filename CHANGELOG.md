@@ -5,6 +5,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ## [Unreleased]
 
 ### Added
+- Online admin on the phone: manage online accounts, the announcement, home screen text and Video Studio for members, with every PC off. It needs an authenticator code and has no access to any PC.
+- The PC reads those public settings every 10 minutes. No account or usage data is sent.
 - Phones can reach the PC from anywhere through the owner's own Tailscale network: Settings, Phone lists that address first.
 
 ### Fixed

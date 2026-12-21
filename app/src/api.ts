@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
+import { onlineSettings } from './onlineApi'
 import { getStandaloneMediaUrl, loadStandaloneHistory, STANDALONE_BASE, standaloneApi } from './standalone'
 
 export const isStandaloneConn = (c: Conn | null | undefined) => c?.base === STANDALONE_BASE
@@ -59,7 +60,7 @@ export const desktop = (window as any).desktop as
 
 export type Msg = { type: 'user' | 'reply'; text: string; source?: string; t: number; images?: number; thumbs?: string[]; model?: string }
 export type Conn = { base: string; token: string; fingerprint?: string }
-export type User = { id: string; first: string; last: string; email: string; role: 'admin' | 'user'; provider?: string; photo_v?: number }
+export type User = { id: string; first: string; last: string; email: string; role: 'admin' | 'user'; provider?: string; photo_v?: number; online_admin?: boolean }
 export type Alert = { kind: string; text: string; id: string; t: number }
 export type VideoJob = {
   id: string; name: string; input: string; output: string; style: string; opts: Record<string, any>
@@ -392,7 +393,9 @@ export async function loadSite(conn?: Conn) {
   try {
     const c = conn || useStore.getState().conn
     if (!c || isStandaloneConn(c)) {
-      useStore.getState().set({ site: { ...DEFAULT_SITE, signup_open: true } })
+      const o = await onlineSettings()
+      useStore.getState().set({ site: { ...DEFAULT_SITE, signup_open: true, announcement: o?.announcement || '',
+        headline: o?.headline || DEFAULT_SITE.headline, tagline: o?.tagline || DEFAULT_SITE.tagline, subline: o?.subline || DEFAULT_SITE.subline } })
       return
     }
     const r = await fetch(c.base + '/api/site')

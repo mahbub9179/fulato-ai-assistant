@@ -22,7 +22,7 @@ class CloudSignInTests(unittest.TestCase):
         self.a = accounts
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
-        for k in ("USERS", "SESSIONS", "SITE", "USAGE", "ADMIN_NOTE"):
+        for k in ("USERS", "SESSIONS", "SITE", "USAGE", "ADMIN_NOTE", "ONLINE"):
             p = mock.patch.object(accounts, k, Path(d.name) / getattr(accounts, k).name)
             p.start()
             self.addCleanup(p.stop)
@@ -54,6 +54,25 @@ class CloudSignInTests(unittest.TestCase):
         self.a._write(self.a.SITE, {"features": {"video_studio": False}})
         self.assertFalse(self.a.feature("video_studio"))  # a saved choice is kept
         self.assertNotIn("Edit a video", [t["label"] for t in self.a.public_site()["tasks"]])
+
+    def test_online_settings_fill_gaps_and_only_ever_hide_video_studio(self):
+        a = self.a
+        row = {"announcement": "Hello", "tagline": "", "headline": "H" * 500, "subline": "", "video_studio": False, "role": "admin"}
+        reply = mock.Mock(ok=True, json=lambda: [row])
+        with mock.patch("requests.get", return_value=reply):
+            self.assertTrue(a.refresh_online())
+            self.assertFalse(a.refresh_online())  # nothing new
+        s = a.public_site()
+        self.assertEqual((s["announcement"], s["headline"], s["tagline"]), ("Hello", "H" * 90, a.DEFAULT_SITE["tagline"]))
+        self.assertFalse(a.feature("video_studio"))
+        a._write(a.SITE, {"announcement": "Mine", "headline": "My PC", "features": {"video_studio": False}})
+        row["video_studio"] = True
+        with mock.patch("requests.get", return_value=reply):
+            a.refresh_online()
+        self.assertEqual((a.public_site()["announcement"], a.public_site()["headline"]), ("Mine", "My PC"))
+        self.assertFalse(a.feature("video_studio"))  # this PC's admin turned it off
+        with mock.patch("requests.get", return_value=mock.Mock(ok=False)):
+            self.assertFalse(a.refresh_online())  # the online part is not set up: nothing changes
 
     def test_unconfirmed_cloud_email_is_refused(self):
         user = {"email": "member@example.com"}

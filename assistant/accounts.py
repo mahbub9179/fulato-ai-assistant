@@ -517,12 +517,48 @@ def site() -> dict:
     return out
 
 
+ONLINE = DATA / "online_site.json"  # the last online settings, so they also apply without internet
+
+
+def refresh_online() -> bool:
+    """Read what the online admin set for every FULATO app (public, no account sent). True when something changed."""
+    import requests
+    r = requests.get(f"{CLOUD_AUTH_URL}/rest/v1/app_settings",
+                     params={"select": "announcement,tagline,headline,subline,video_studio"},
+                     headers={"apikey": CLOUD_AUTH_KEY}, timeout=10)
+    if not r.ok:
+        return False
+    rows = r.json()
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return False
+    new = {k: str(rows[0].get(k) or "").strip()[:LIMITS[k]] for k in ("announcement", "tagline", "headline", "subline")}
+    new["video_studio"] = rows[0].get("video_studio") is not False
+    if new == _read(ONLINE, {}):
+        return False
+    with _lock:
+        _write(ONLINE, new)
+    return True
+
+
+def _site_with_online() -> dict:
+    """This PC's settings, with the online ones where this PC's admin set nothing. Online can hide Video Studio from
+    members, never open it."""
+    s, o = site(), _read(ONLINE, {})
+    s["announcement"] = s["announcement"] or str(o.get("announcement") or "")
+    for k in ("tagline", "headline", "subline"):
+        if s[k] == DEFAULT_SITE[k] and o.get(k):
+            s[k] = str(o[k])
+    if o.get("video_studio") is False:
+        s["features"]["video_studio"] = False
+    return s
+
+
 def feature(name: str) -> bool:
-    return bool(site()["features"].get(name))
+    return bool(_site_with_online()["features"].get(name))
 
 
 def public_site() -> dict:
-    s = site()
+    s = _site_with_online()
     o = s.pop("oauth")
     s["sign_in_with"] = [p for p, c in o.items() if c["client_id"] and c["client_secret"]]
     s["photo_v"] = int(PHOTO.stat().st_mtime) if PHOTO.exists() else 0

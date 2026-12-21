@@ -25,6 +25,7 @@ import FloatingAssistant from './FloatingAssistant'
 
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
+const OnlineAdmin = lazy(() => import('./OnlineAdmin'))
 const Studio = lazy(() => import('./Studio'))
 const SetupWizard = lazy(() => import('./SetupWizard'))
 const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Workspace })))
@@ -248,7 +249,7 @@ export default function App() {
   useEffect(() => { if (isNative) { prewarmActiveLocalModel() } }, [])
   useEffect(() => (conn && !needSignin ? connectLive() : undefined), [conn, needSignin])
   useEffect(() => { document.title = brand }, [brand])
-  useEffect(() => { if (user?.role !== 'admin') setAdmin(false) }, [user])
+  useEffect(() => { if (user?.role !== 'admin' && !user?.online_admin) setAdmin(false) }, [user])
   useStatsPolling()
   useAudioState()
 
@@ -288,7 +289,7 @@ export default function App() {
       <Suspense fallback={null}>
         <AnimatePresence>
           {panel && <SettingsPanel key="s" initial={panel} onClose={() => setPanel(null)} onAdmin={() => { setPanel(null); setAdmin(true) }} />}
-          {admin && <AdminPanel key="adm" onClose={() => setAdmin(false)} />}
+          {admin && (user?.role === 'admin' ? <AdminPanel key="adm" onClose={() => setAdmin(false)} /> : <OnlineAdmin key="oadm" onClose={() => setAdmin(false)} />)}
           {apps && <AppsSheet key="a" onClose={() => setApps(false)} />}
           {studio && canVideo && <Studio key="v" onClose={() => set({ studio: false })} />}
         </AnimatePresence>
@@ -517,6 +518,7 @@ const NAV_GROUP_LABELS: { id: NavGroup; label: string }[] = [
 
 function useNav({ onOpen, onApps, onAdmin }: NavProps): NavEntry[] {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const onlineAdmin = useStore((s) => !!s.user?.online_admin)
   const canVideo = useStore((s) => videoOn(s.site, s.user))
   return [
     { icon: MessageSquare, label: 'Chat', fn: () => {}, active: true, group: 'workspace' },
@@ -531,6 +533,7 @@ function useNav({ onOpen, onApps, onAdmin }: NavProps): NavEntry[] {
     { icon: Cpu, label: 'Local Models', fn: () => onOpen('local'), group: 'configure' },
     { icon: Settings, label: 'Settings', fn: () => onOpen('general'), group: 'configure' },
     ...(isAdmin ? [{ icon: Shield, label: 'Admin', fn: onAdmin, group: 'configure' as const }] : []),
+    ...(onlineAdmin && !isAdmin ? [{ icon: Shield, label: 'Online admin', fn: onAdmin, group: 'configure' as const }] : []),
     { icon: Info, label: 'About', fn: () => useStore.getState().set({ about: 'about' }), group: 'help' },
   ]
 }
