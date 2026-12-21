@@ -139,6 +139,10 @@ uniform sampler2D u_src; uniform sampler2D u_adv;
 uniform vec2 u_res; uniform vec2 u_uvScale; uniform vec2 u_uvOffset;
 uniform float u_exposure,u_contrast,u_highlights,u_shadows,u_whites,u_blacks,u_temperature,u_tint,u_vibrance,u_saturation;
 uniform vec3 u_sw,u_mw,u_hw; uniform float u_rgbOn,u_hueOn,u_intensity,u_split;
+uniform vec4 u_key;
+uniform sampler2D u_lut; uniform vec2 u_lutOn;
+vec3 lutAt(vec3 c){float n=u_lutOn.x;vec3 p=clamp(c,0.,1.)*(n-1.);float b0=floor(p.b),b1=min(b0+1.,n-1.);
+ vec2 q=vec2((p.r+.5)/(n*n),(p.g+.5)/n);return mix(texture2D(u_lut,q+vec2(b0/n,0.)).rgb,texture2D(u_lut,q+vec2(b1/n,0.)).rgb,p.b-b0);}
 uniform float u_vig,u_vigMid,u_vigRound,u_vigFeather,u_grain,u_grainSize,u_grainRough,u_seed;
 float lumaOf(vec3 c){return dot(c,vec3(0.2126,0.7152,0.0722));}
 float colorSaturation(vec3 c){return max(max(c.r,c.g),c.b)-min(min(c.r,c.g),c.b);}
@@ -176,6 +180,9 @@ void main(){
  vec2 uv=(v_uv-u_uvOffset)/u_uvScale;
  if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.){gl_FragColor=vec4(0.);return;}
  vec4 sc=texture2D(u_src,uv);
+ if(u_key.a>0.){vec3 kd=sc.rgb-u_key.rgb;vec2 uvd=vec2(dot(kd,vec3(-.1687,-.3313,.5)),dot(kd,vec3(.5,-.4187,-.0813)));
+  sc.a*=clamp((length(uvd)*.7071-u_key.a)/.08,0.,1.);}
+ if(u_lutOn.y>0.)sc.rgb=mix(sc.rgb,lutAt(sc.rgb),u_lutOn.y);
  if(v_uv.x<u_split){gl_FragColor=sc;return;}
  vec3 color=mix(sc.rgb,clamp(advanced(primary(sc.rgb)),0.,1.),u_intensity);
  if(u_grain>0.){float ps=mix(1.,6.,clamp(u_grainSize,0.,1.));vec2 gc=floor(gl_FragCoord.xy/ps)+vec2(u_seed,u_seed*1.37);
@@ -188,7 +195,33 @@ void main(){
  color*=1.-smoothstep(vm,vm+vf,vd)*clamp(u_vig,0.,1.)*.75;
  gl_FragColor=vec4(clamp(color,0.,1.),sc.a);}`
 
+/** Colour tables (.cube) the user imported on this phone: n slices of n × n side by side, ready for the shader. */
+export const LUT_TABLES = new Map<string, { n: number; px: Uint8Array }>()
+/** Reads a .cube file. Big tables are made smaller (33 steps), which looks the same and fits every phone. */
+export function readCube(text: string): { n: number; px: Uint8Array } {
+  let size = 0; const v: number[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim()
+    if (/^LUT_3D_SIZE/i.test(t)) size = parseInt(t.split(/\s+/)[1])
+    else if (/^[-.\d]/.test(t)) { const q = t.split(/\s+/).map(Number); if (q.length !== 3 || q.some((x) => !isFinite(x))) throw new Error('This .cube file has a broken row.'); v.push(...q) }
+  }
+  if (!(size >= 2 && size <= 65) || v.length !== size ** 3 * 3) throw new Error('Only 3D .cube LUTs are supported (LUT_3D_SIZE 2 to 65).')
+  const n = Math.min(33, size), px = new Uint8Array(n * n * n * 4), at = (r: number, g: number, b: number, c: number) => v[((b * size + g) * size + r) * 3 + c]
+  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) {
+    const [x, y, z] = [r, g, b].map((q) => (q * (size - 1)) / (n - 1)), [i, j, k] = [x, y, z].map((q) => Math.min(size - 2, Math.floor(q))), o = (g * n * n + b * n + r) * 4
+    for (let c = 0; c < 3; c++) {
+      let s = 0
+      for (let m = 0; m < 8; m++) s += at(i + (m & 1), j + ((m >> 1) & 1), k + (m >> 2), c) * (m & 1 ? x - i : 1 - x + i) * ((m >> 1) & 1 ? y - j : 1 - y + j) * (m >> 2 ? z - k : 1 - z + k)
+      px[o + c] = Math.max(0, Math.min(255, Math.round(s * 255)))
+    }
+    px[o + 3] = 255
+  }
+  return { n, px }
+}
+
 export class Grader {
+  lut: WebGLTexture
+  lutId = ''
   gl: WebGLRenderingContext
   prog: WebGLProgram
   src: WebGLTexture
@@ -207,11 +240,11 @@ export class Grader {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
     const a = gl.getAttribLocation(p, 'p'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0)
     const tex = () => { const t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t }
-    this.src = tex(); this.adv = tex()
+    this.src = tex(); this.lut = tex(); this.adv = tex()
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
     for (const n of ['u_src', 'u_adv', 'u_res', 'u_uvScale', 'u_uvOffset', ...ADJ_KEYS.map((k) => 'u_' + k), 'u_sw', 'u_mw', 'u_hw', 'u_rgbOn', 'u_hueOn', 'u_intensity', 'u_split',
-      'u_vig', 'u_vigMid', 'u_vigRound', 'u_vigFeather', 'u_grain', 'u_grainSize', 'u_grainRough', 'u_seed']) this.loc[n] = gl.getUniformLocation(p, n)
-    gl.uniform1i(this.loc.u_src, 0); gl.uniform1i(this.loc.u_adv, 1)
+      'u_vig', 'u_vigMid', 'u_vigRound', 'u_vigFeather', 'u_grain', 'u_grainSize', 'u_grainRough', 'u_seed', 'u_key', 'u_lut', 'u_lutOn']) this.loc[n] = gl.getUniformLocation(p, n)
+    gl.uniform1i(this.loc.u_src, 0); gl.uniform1i(this.loc.u_adv, 1); gl.uniform1i(this.loc.u_lut, 2)
   }
   private curves(g: Grade) {
     const key = JSON.stringify([g.curves, g.hueCurves])
@@ -229,14 +262,18 @@ export class Grader {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, px)
   }
   /** Draw `el` graded into the canvas, fitted like CSS object-fit/object-position. */
-  draw(el: HTMLVideoElement | HTMLImageElement, g: Grade, o: { fit?: 'cover' | 'contain'; fx?: number; fy?: number; split?: number; seed?: number } = {}) {
+  draw(el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement, g: Grade, o: { fit?: 'cover' | 'contain'; fx?: number; fy?: number; split?: number; seed?: number; key?: string; keyStrength?: number; lut?: { id: string; amt: number } } = {}) {
     const gl = this.gl, cv = this.canvas
-    const sw = (el as HTMLVideoElement).videoWidth || (el as HTMLImageElement).naturalWidth, sh = (el as HTMLVideoElement).videoHeight || (el as HTMLImageElement).naturalHeight
+    const sw = (el as HTMLVideoElement).videoWidth || (el as HTMLImageElement).naturalWidth || el.width, sh = (el as HTMLVideoElement).videoHeight || (el as HTMLImageElement).naturalHeight || el.height
     if (!sw || !sh || !cv.width || !cv.height) return false
     gl.viewport(0, 0, cv.width, cv.height)
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.src)
     try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el) } catch { return false }
     this.curves(g)
+    const table = o.lut ? LUT_TABLES.get(o.lut.id) : undefined
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.lut)
+    if (table && this.lutId !== o.lut!.id) { this.lutId = o.lut!.id; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, table.n * table.n, table.n, 0, gl.RGBA, gl.UNSIGNED_BYTE, table.px) }
+    gl.uniform2f(this.loc.u_lutOn, table?.n || 2, table ? o.lut!.amt : 0)
     const k = (o.fit === 'contain' ? Math.min : Math.max)(cv.width / sw, cv.height / sh)
     const sx = (sw * k) / cv.width, sy = (sh * k) / cv.height
     const u = this.loc, a = g.adjust || {}, d = { ...DETAIL_ID, ...(g.details || {}) }
@@ -250,6 +287,8 @@ export class Grader {
     gl.uniform1f(u.u_intensity, g.intensity ?? 1); gl.uniform1f(u.u_split, o.split ?? 0)
     gl.uniform1f(u.u_vig, d.vignette); gl.uniform1f(u.u_vigMid, d.vignetteMidpoint); gl.uniform1f(u.u_vigRound, d.vignetteRoundness); gl.uniform1f(u.u_vigFeather, d.vignetteFeather)
     gl.uniform1f(u.u_grain, d.grain); gl.uniform1f(u.u_grainSize, d.grainSize); gl.uniform1f(u.u_grainRough, d.grainRoughness); gl.uniform1f(u.u_seed, o.seed ?? 0)
+    const kc = o.key ? parseInt(o.key.replace('#', ''), 16) : 0  // one colour made see-through (green screen), as ffmpeg's chromakey does it
+    gl.uniform4f(u.u_key, (kc >> 16) / 255, ((kc >> 8) & 255) / 255, (kc & 255) / 255, o.key ? Math.max(0.01, o.keyStrength ?? 0.15) : 0)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     return true
   }

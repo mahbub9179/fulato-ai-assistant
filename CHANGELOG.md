@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Changed
+- The phone without a PC opens the same Video Studio as the PC, with effects, transitions, text styles, sound effects, LUTs,
+  speed curves, stabilise and all export formats made on the phone. Tools with large AI models still need a PC.
+- New first page for the Video Studio.
+- Lighter phone app: full-speed Android build, and the offline model leaves the memory when it is not used.
+
+### Fixed
+- Letter-by-letter and curved text keep joined letters together in scripts that need it.
+
 ### Added
 - Video Studio on the phone without a PC, for every account: videos, pictures, text and music on one timeline, cut, speed,
   volume, looks and fades, then export in 720p or 1080p to the gallery. Everything stays on the phone.

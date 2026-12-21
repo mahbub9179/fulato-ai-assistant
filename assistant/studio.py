@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 import urllib.parse
 from pathlib import Path
 
@@ -105,6 +106,20 @@ def mask_css(mk: dict, aspect: float) -> str:
         return ""
     u = "url('data:image/svg+xml;charset=utf-8," + urllib.parse.quote(mask_svg(mk, aspect)) + "')"  # single quotes: it sits in a style="..." attribute
     return f"-webkit-mask-image:{u};mask-image:{u};-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;"
+
+
+def _letters(s: str) -> list[str]:
+    """Letters as people read them: a Bengali or Hindi letter keeps its vowel signs and joined letters (the preview: graphemes)."""
+    out: list[str] = []
+    for ch in s:
+        joined = bool(out) and out[-1] != " " and (
+            unicodedata.category(ch)[0] == "M" or ch in "\u200c\u200d" or 0x1F3FB <= ord(ch) <= 0x1F3FF or out[-1][-1] == "\u200d"
+            or (unicodedata.combining(out[-1][-1]) == 9 and unicodedata.category(ch) == "Lo"))
+        if joined:
+            out[-1] += ch
+        else:
+            out.append(ch)
+    return out
 
 
 def _tfx_css(k: str, color: str, skip: tuple = ()) -> str:
@@ -1800,7 +1815,7 @@ def composition(pr: dict, folder: Path) -> Path:
             for n_, line in enumerate(lines):
                 if n_:
                     parts.append("<br>")
-                for ch in line:
+                for ch in _letters(line):
                     if ch == " ":
                         wi += 1
                         parts.append('<span class="ch"><span class="lt">&nbsp;</span></span>')
@@ -1829,7 +1844,7 @@ def composition(pr: dict, folder: Path) -> Path:
         tl += _follow(f"#t{i}", x, w, h)
         spans = k == "letters" or bool(x.get("arc"))
         if k == "letters":
-            n = sum(1 for ch in x["text"] if ch not in " \n")
+            n = sum(1 for ch in _letters(x["text"]) if ch not in " \n")
             gap = min(0.1, max(0.02, (x["dur"] - 0.5) * 0.5 / max(n, 1)))
             wd, we, wf = WORD_MOVES.get(x.get("wm") or "pop", WORD_MOVES["pop"])
             for j in range(n):

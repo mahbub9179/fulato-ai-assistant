@@ -842,7 +842,11 @@ type StandaloneFile = {
 const _wsDocs = new Map<string, StandaloneDoc>()
 const _wsFiles = new Map<string, StandaloneFile>()
 
+let _studioUrl: ((path: string) => string) | null = null
+/** Set by phoneStudioApi once it is loaded: addresses of the Studio's files on this phone. */
+export const setStudioUrl = (f: (path: string) => string) => { _studioUrl = f }
 export function getStandaloneMediaUrl(path: string): string {
+  if (path.startsWith('/api/video/studio/')) return _studioUrl?.(path) || ''
   const m = path.match(/^\/api\/ws\/files\/([^/]+)\/raw/)
   if (!m) return ''
   return _wsFiles.get(m[1])?.dataUrl || ''
@@ -904,6 +908,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   const body = typeof opts.body === 'string' && opts.body ? JSON.parse(opts.body) : {}
   const st = useStore.getState()
 
+  if (pathname.startsWith('/api/video/')) return (await import('./phoneStudioApi')).studioApi(reqUrl, method, body) as Promise<T>
   if (path === '/api/ping') return { ok: true } as T
   if (path === '/api/site') return { ...DEFAULT_SITE, signup_open: true } as T
   if (path === '/api/auth/me') {

@@ -27,7 +27,6 @@ const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
 const OnlineAdmin = lazy(() => import('./OnlineAdmin'))
 const Studio = lazy(() => import('./Studio'))
-const PhoneStudio = lazy(() => import('./PhoneStudio'))
 const SetupWizard = lazy(() => import('./SetupWizard'))
 const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Workspace })))
 const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Autopilot })))
@@ -293,7 +292,7 @@ export default function App() {
           {panel && <SettingsPanel key="s" initial={panel} onClose={() => setPanel(null)} onAdmin={() => { setPanel(null); setAdmin(true) }} />}
           {admin && (user?.role === 'admin' ? <AdminPanel key="adm" onClose={() => setAdmin(false)} /> : <OnlineAdmin key="oadm" onClose={() => setAdmin(false)} />)}
           {apps && <AppsSheet key="a" onClose={() => setApps(false)} />}
-          {studio && canVideo && (isStandaloneConn(conn) ? <PhoneStudio key="v" onClose={() => set({ studio: false })} /> : <Studio key="v" onClose={() => set({ studio: false })} />)}
+          {studio && canVideo && <Studio key="v" onClose={() => set({ studio: false })} />}
         </AnimatePresence>
         {wsOpen && <Workspace />}
         {apOpen && <Autopilot />}
