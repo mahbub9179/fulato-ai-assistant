@@ -8,7 +8,7 @@ import { askSignOut } from './ConfirmDialog'
 import { openTranslate } from './overlays'
 import { useMedia } from './hooks'
 import { applyTheme, getTheme, ThemeMode } from './theme'
-import { APP_VERSION, applyPcUpdate, checkAppUpdate, UpdateInfo } from './updater'
+import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
 import { ProviderLogo } from './ProviderLogos'
 
@@ -594,6 +594,8 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
 
   const standalone = isStandaloneConn(conn)
   const apply = info?.apply
+  const [app, setApp] = useState('')
+  useEffect(() => { installedApp().then(setApp) }, [])
   return (
     <Section title="Software Update" right={
       <span className="stg-badge font-mono">v{info?.current_version || APP_VERSION}</span>
@@ -602,6 +604,11 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
         <p className="text-[12px] text-[var(--text-3)] leading-snug">
           Automatic live updates keep your app, AI providers, and security fixes current.
         </p>
+        {app && isNewerVersion(APP_VERSION, app) && (
+          <p className="text-[12px] text-amber-300 leading-snug">
+            The installed Android app is still v{app}; only its pages are v{APP_VERSION}. For everything new, install the newest <a className="underline" href="https://github.com/mahbub9179/fulato-ai-assistant/releases/latest" target="_blank" rel="noreferrer">FULATO.apk</a>.
+          </p>
+        )}
         {info?.applied_now && (
           <p className="text-[12px] text-emerald-300">Updated to v{info.latest_version}. Reloading…</p>
         )}

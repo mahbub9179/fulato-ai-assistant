@@ -6,7 +6,7 @@ Written 2026-12-21 for the next coding agent (Google Antigravity or any other). 
 
 1. The project folder is `C:\Users\MAHBUB\Desktop\Jarvis Ai`. The repository is https://github.com/mahbub9179/fulato-ai-assistant (public, MIT).
 2. Read `AGENTS.md` completely before you change anything. Its rules win over this list.
-3. Start from the branch **`phone-studio`** (`git checkout phone-studio`). It holds the newest work and is **not** merged into `main`. Do not start from `main`, or you will build things again that exist.
+3. Update `main` first (`git checkout main`, `git pull`) and make a new branch from it for your work. If version 1.5.0 is not in `main` yet, start from the branch `phone-studio` instead.
 4. Before each task, search the code. If the task is already done, write that down and go to the next one.
 5. Finish one task at a time: build it, test it in the running app at phone size (390 px) and desktop size (1440 px), run the unit tests, commit, tick it here, and add a row to the work log in `AGENTS.md`.
 6. **Never** push to `main`, force-push, publish a release or delete user data in `data/`. Pushing a branch or releasing needs the owner's yes each time.
@@ -24,9 +24,9 @@ cd app; npm run build
 
 ## What is finished (do not build again)
 
-- **Version 1.4.0 is released** for Windows and Android, with automatic updates, online admin and one lasting Android signing key.
+- **Version 1.5.0** for Windows and Android, with automatic updates, online admin, one lasting Android signing key and the phone Studio below. Check the GitHub releases page to see that it is published.
 - Video Studio on the PC: roadmap items 1 to 29 in `docs/studio-roadmap.md`.
-- On `phone-studio`, not released yet:
+- New in 1.5.0:
   - The phone without a PC now opens the **same Video Studio as the PC** (the small separate phone editor is gone).
   - New first page for the Studio.
   - Lighter phone app: full-speed APK build, the offline model leaves memory when idle, no live blur.
@@ -40,16 +40,15 @@ cd app; npm run build
 
 ### 1. Test on a real Android phone (needs the owner)
 Everything so far was tested in Chrome at phone size, not on a phone.
-- Install the test APK (`release\FULATO-1.4.0-test.apk`, signed with the lasting key, so it installs over 1.4.0).
+- Install `FULATO.apk` from the newest GitHub release. It installs over 1.4.0; an app older than 1.4.0 has another signing key and must be removed once, which clears its data on the phone.
+- Look in the phone's Settings, Apps, FULATO for the real version. The number inside FULATO is the version of its pages.
 - Check: open the Studio, import a phone video, cut, add text, filter, transition and voice effect, play, export at 720p and 1080p.
 - Check that the video appears in the Gallery (Movies/FULATO), pictures and GIFs in Pictures/FULATO, sound in Music/FULATO, and that Share opens.
 - Check speed and heat on a video of 3 minutes or more, and an incoming call or screen lock during export.
 - **Done when:** each point has PASSED or a fixed bug behind it.
 
-### 2. Old projects from the first phone editor
-Version 1.4.0 stored phone projects in another shape. `bringOld()` in `phoneStudioApi.ts` moves them to the new one but is **not tested**.
-- Make a project with 1.4.0 (or write one into IndexedDB `fulato-phone-studio`, store `projects`), then open the new version.
-- **Done when:** old projects open with their clips, text and music, and nothing is deleted.
+### 2. Old projects from the first phone editor: done 2026-12-21
+Projects written in the 1.4.0 shape opened and exported in Chrome with their clips, text and music, and the old copies stayed. Look at it once more on a real phone.
 
 ### 3. Studio on the phone: remaining checks through the screen
 Test by tapping, not only by code: folders, rename, trash, restore, version history, storage clean-up, the 9:16 + 1:1 + 16:9 export queue, compound clips, a project used as a clip, LUT import, green screen, camera recording, keyframes, light theme.
@@ -60,15 +59,11 @@ Test by tapping, not only by code: folders, rename, trash, restore, version hist
 - Search `app/src/Editor.tsx` for "on this PC" and make sure none of it can appear on a phone without a PC.
 - **Done when:** a phone user never reads an instruction that a phone cannot do.
 
-### 5. The PC version still works as before
-`voice_fx.json` is now shared by PC and phone, letter-by-letter text was changed in `studio.py`, and the first page is new.
-- Restart the engine, open the Studio on the PC, and test: the new first page, one export with letter-by-letter text in a script with joined letters (for example Hindi, Arabic), one voice effect, one LUT.
-- **Done when:** the exports look and sound right and all unit tests pass.
+### 5. The PC version: look at it once through the screen
+A PC export with Hindi letter-by-letter text and a voice effect passed on 2026-12-21, called from code. Not done: the new first page and one LUT export in the signed-in app on the PC. Arabic letters shown one by one do not join; decide whether such text should appear word by word.
 
-### 6. Release the next version (needs the owner's yes)
-- Merge `phone-studio` through a pull request with a green `tests` check.
-- Raise the version in: `app/package.json`, `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`, `app/android/app/build.gradle` (`versionName`, and `versionCode` 23), `assistant/updater.py`. Update `CHANGELOG.md`.
-- After the release: check the SHA-256 sums, and tell the owner to install the new APK once (the faster build and the wider save formats are in the APK, not in the automatic web update).
+### 6. Release 1.5.0: done if the GitHub releases page shows v1.5.0
+For the next release raise the version in `app/package.json`, `app/package-lock.json`, `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`, `app/android/app/build.gradle` (`versionName`, and `versionCode` one higher than 24) and `assistant/updater.py`, and update `CHANGELOG.md`. It needs the owner's yes.
 
 ---
 

@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-21
+
 ### Changed
 - The phone without a PC opens the same Video Studio as the PC, with effects, transitions, text styles, sound effects, LUTs,
   speed curves, stabilise and all export formats made on the phone. Tools with large AI models still need a PC.
@@ -11,7 +13,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Lighter phone app: full-speed Android build, and the offline model leaves the memory when it is not used.
 
 ### Fixed
+- Settings on the phone say when the installed Android app is older than the pages inside it.
 - Letter-by-letter and curved text keep joined letters together in scripts that need it.
+
+## [1.1.1 to 1.4.0] - up to 2026-12-21
 
 ### Added
 - Video Studio on the phone without a PC, for every account: videos, pictures, text and music on one timeline, cut, speed,
