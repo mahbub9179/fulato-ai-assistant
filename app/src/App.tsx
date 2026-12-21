@@ -724,7 +724,7 @@ function AccountCard({ onOpen, wide = false, compact = false }: { onOpen: (t: st
       {showDetails && (
         <div className="min-w-0 flex-1">
           <div className="text-[13.5px] font-semibold text-[var(--text-1)] truncate">{name}</div>
-          <div className="text-[11px] text-[var(--text-3)]">Member</div>
+          <div className="text-[11px] text-[var(--text-3)]">{user.online_admin ? 'Online admin' : 'Member'}</div>
         </div>
       )}
     </button>

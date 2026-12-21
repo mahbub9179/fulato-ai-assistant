@@ -358,7 +358,7 @@ function Account({ onAdmin, say }: { onAdmin: () => void; say: (t: string) => vo
             {user.role === 'admin' ? <Shield size={16} /> : (user.first[0] || '') + (user.last[0] || '')}</span>
           <div className="min-w-0 flex-1">
             <div className="text-[13.5px] text-[var(--text-1)] font-semibold truncate">{user.first} {user.last}</div>
-            <div className="text-[11.5px] text-[var(--text-3)] truncate">{user.email} · {user.role === 'admin' ? 'Admin' : 'Member'}</div>
+            <div className="text-[11.5px] text-[var(--text-3)] truncate">{user.email} · {user.role === 'admin' ? 'Admin' : user.online_admin ? 'Online admin' : 'Member'}</div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">

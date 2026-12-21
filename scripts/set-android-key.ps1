@@ -27,6 +27,10 @@ foreach ($name in $names) {
 }
 $there = (& $gh secret list --repo $repo) -join "`n"
 $missing = $names | Where-Object { $there -notmatch "(?m)^$_\s" }
-if ($signedInHere) { & $gh auth logout --hostname github.com *> $null }
+if ($signedInHere) {
+    & $gh auth logout --hostname github.com *> $null
+    # gh made itself Git's sign-in helper; signed out it would block "git push", so put Git back as it was.
+    foreach ($h in 'github.com', 'gist.github.com') { git config --global --unset-all "credential.https://$h.helper" 2>$null }
+}
 if ($missing) { Write-Host "NOT DONE. Missing on GitHub: $($missing -join ', ')" -ForegroundColor Red; exit 1 }
 Write-Host 'DONE: all four keys are on GitHub.' -ForegroundColor Green
