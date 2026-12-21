@@ -24,7 +24,7 @@ from .config import ROOT
 
 log = logging.getLogger(__name__)
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 REPO = "mahbub9179/fulato-ai-assistant"
 LATEST_WEB = f"https://github.com/{REPO}/releases/latest"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -303,6 +303,8 @@ def auto_update_if_available() -> None:
         if is_git_checkout():
             log.debug("Skipping background auto-update inside git checkout")
             return
+        if _apply_state["done"]:
+            return  # installed already; this process keeps its old version number until the app is opened again
         info = check_update(force=False)
         if info.get("update_available"):
             log.info("Auto-updating FULATO from v%s to v%s", APP_VERSION, info.get("latest_version"))

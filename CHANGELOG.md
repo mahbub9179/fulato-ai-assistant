@@ -10,6 +10,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Phones can reach the PC from anywhere through the owner's own Tailscale network: Settings, Phone lists that address first.
 
 ### Fixed
+- An installed update is no longer downloaded again every 30 minutes until the app is restarted.
 - With Tailscale, a new Wi-Fi address from the router no longer changes the certificate and disconnects paired phones.
 
 ### Changed
