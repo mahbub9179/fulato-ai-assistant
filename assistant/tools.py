@@ -988,7 +988,7 @@ def is_member() -> bool:
 
 
 def video_on() -> bool:
-    """Video editing is for the admin until it is switched on for customers (Admin → Sign-in → Video Studio)."""
+    """Video editing is for every account unless the admin switches it off for customers (Admin → Sign-in → Video Studio)."""
     if not is_member():
         return True
     try:

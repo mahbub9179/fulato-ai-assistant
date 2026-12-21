@@ -48,6 +48,13 @@ class CloudSignInTests(unittest.TestCase):
         with mock.patch.object(self.a, "_cloud_verify", return_value=cloud):
             self.assertEqual(self.a.login("member@example.com", self.other, "127.0.0.1")["role"], "user")
 
+    def test_video_studio_is_on_for_everyone_unless_the_admin_turned_it_off(self):
+        self.assertTrue(self.a.feature("video_studio"))  # a new install
+        self.assertIn("Edit a video", [t["label"] for t in self.a.public_site()["tasks"]])
+        self.a._write(self.a.SITE, {"features": {"video_studio": False}})
+        self.assertFalse(self.a.feature("video_studio"))  # a saved choice is kept
+        self.assertNotIn("Edit a video", [t["label"] for t in self.a.public_site()["tasks"]])
+
     def test_unconfirmed_cloud_email_is_refused(self):
         user = {"email": "member@example.com"}
         reply = mock.MagicMock(ok=True)

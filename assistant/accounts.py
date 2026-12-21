@@ -76,8 +76,8 @@ DEFAULT_SITE = {
         {"label": "Research a topic", "short": "Research", "prompt": "Research "},
         {"label": "Open my apps", "short": "Apps", "prompt": ""},
     ],
-    # parts of the app the admin switches on when they are ready for customers
-    "features": {"video_studio": False},
+    # parts of the app the admin can switch off for customers
+    "features": {"video_studio": True},
     "oauth": {
         "google": {"client_id": "", "client_secret": ""},
         "facebook": {"client_id": "", "client_secret": ""},

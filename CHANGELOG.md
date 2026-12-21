@@ -5,6 +5,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ## [Unreleased]
 
 ### Changed
+- Video Studio is on for every account by default. An admin can still turn it off for customers in Admin, Sign-in.
 - Google Play build (`bundleRelease`) leaves out the background wake listener and its foreground-service and boot permissions. Voice input while the app is open is unchanged, and the GitHub APK keeps hands-free listening. Android `versionCode` is now 19.
 
 ### Added
