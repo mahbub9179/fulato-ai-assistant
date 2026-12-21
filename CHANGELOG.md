@@ -4,6 +4,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Changed
+- Google Play build (`bundleRelease`) leaves out the background wake listener and its foreground-service and boot permissions. Voice input while the app is open is unchanged, and the GitHub APK keeps hands-free listening. Android `versionCode` is now 19.
+
 ### Added
 - Video Studio 1.3.0: a full timeline editor with several tracks, keyframes, transitions, colour tools, audio mixer,
   graphics and project templates, custom shortcuts, version history, folders, trash and storage tools. Export to

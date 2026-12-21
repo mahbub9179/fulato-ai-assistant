@@ -6,6 +6,7 @@ recipes, and the music packs are composed here by music_gen.py, so they need no 
 """
 from __future__ import annotations
 
+import os
 import hashlib
 import json
 import subprocess
@@ -172,11 +173,13 @@ def item_path(pid: str, file: str) -> Path | None:
         name = next((it["file"] for it in _items(pid) if it["file"] == file), None)
     except Problem:
         return None
-    pack = next((p["id"] for p in catalog() if p["id"] == pid), None)
-    if not name or not pack:
+    if not name:
         return None
-    f = PACKS / pack / name  # both names come from the catalogue, not from the request
-    return f if f.exists() else None
+    root = os.path.realpath(PACKS)
+    f = os.path.realpath(os.path.join(root, pid, name))
+    if not f.startswith(root + os.sep):  # never outside the packs folder
+        return None
+    return Path(f) if os.path.isfile(f) else None
 
 
 def use(pid: str, file: str, uid: str) -> dict:
