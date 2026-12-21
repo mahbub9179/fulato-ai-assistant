@@ -4,7 +4,7 @@ chatterbox-tts==0.1.2
 transformers==4.46.3
 tokenizers==0.20.3
 huggingface_hub==0.36.2
-diffusers==0.29.0
+diffusers==0.38.0
 safetensors==0.5.3
 librosa==0.11.0
 numba==0.68.1
