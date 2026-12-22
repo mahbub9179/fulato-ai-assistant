@@ -40,6 +40,7 @@ import KeysWin from './studio/menu/KeysWin'
 import { keyLabel, loadKeys, saveKeys, type KeyMap } from './studio/menu/keys'
 import { emit } from './studio/menu/bus'
 import { tr, useLang } from './studio/menu/i18n'
+import { askName } from './studio/menu/ask'
 import { PAGE_NAMES, VW0, type Vw } from './studio/menu/menus'
 import { all as allItems, bare, copy as copyItems, dress, duplicate as dupItems, find as findItem, ioOf, kept, paste as pasteItems, without } from './studio/menu/ops'
 import { micOf, pref, prefs, setOf, usePrefs } from './studio/menu/prefs'
@@ -1102,7 +1103,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   useEffect(() => { const f = (e: Event) => setBusy((x) => (x ? (e as CustomEvent).detail : x)); window.addEventListener('nle-busy', f); return () => window.removeEventListener('nle-busy', f) }, [])
   const [scopes, setScopes] = useState(() => localStorage.getItem('nle.scopes') === '1')
   const [link, setLink] = useState(false)
-  const [recOn, setRecOn] = useState(false)
+  const [recOn, setRecOn] = useState(false), [arm, setArm] = useState<number | null>(null)  // arm: the sound track a recording goes to
   const recRef = useRef<{ r: MediaRecorder; chunks: Blob[]; at: number } | null>(null)
   const stageBox = useRef<HTMLElement>(null)
   const acts = useRef<{ trim?: (s: 'l' | 'r') => void }>({})
@@ -1240,8 +1241,8 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const [presets, setPresets] = useState<{ name: string; a: Partial<Clip> }[]>(() => { try { return JSON.parse(localStorage.getItem('studio.clipPresets') || '[]') } catch { return [] } })
   const keepPresets = (x: { name: string; a: Partial<Clip> }[]) => { localStorage.setItem('studio.clipPresets', JSON.stringify(x)); setPresets(x) }
   /** Clip preset: a clip's settings (color, effects, mask, animation, transform, sound, speed) kept under a name, for any clip later. */
-  const savePreset = (c: Clip) => {
-    const name = prompt('Name for this preset', `Preset ${presets.length + 1}`)?.trim().slice(0, 40); if (!name) return
+  const savePreset = async (c: Clip) => {
+    const name = await askName('Name for this preset', `Preset ${presets.length + 1}`); if (!name) return
     const a: Partial<Clip> = {}
     for (const [, keys] of ATTR_GROUPS) for (const k of keys) if ((c as any)[k] !== undefined) (a as any)[k] = JSON.parse(JSON.stringify((c as any)[k]))
     keepPresets([{ name, a }, ...presets.filter((x) => x.name !== name)].slice(0, 60)); toast(`Preset "${name}" saved`)
@@ -1944,6 +1945,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   }
   const voice = async () => {
     if (recRef.current) { recRef.current.r.stop(); return }
+    const row = arm || 0; if (rowFlags(flags, 'A', row).lock) return toast('That track is locked. Unlock it to record on it.', false)
     let stream: MediaStream
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: micOf({ echoCancellation: true, noiseSuppression: true }) }) }
     catch { return toast('The microphone is not available. Allow it and try again.', false) }
@@ -1958,13 +1960,13 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         const wav = await toWav(new Blob(o.chunks, { type: r.mimeType || 'audio/webm' }))
         const j = await sendFile(wav, `Voice-over ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.wav`)
         const { id, ...m } = j.media; setMedia((x) => ({ ...x, [id]: m }))
-        const cur = pRef.current!, a: Aud = { id: uid(), media: id, start: o.at, in: 0, out: m.duration, volume: 1 }
+        const cur = pRef.current!, a: Aud = { id: uid(), media: id, start: o.at, in: 0, out: m.duration, volume: 1, ...(row ? { row } : {}) }
         commit({ ...cur, audio: [...cur.audio, a] }); setSel({ kind: 'audio', id: a.id }); toast('Voice-over added')
       } catch (e) { err(e) } finally { setBusy('') }
     }
     r.start(); setRecOn(true); startMeter(); setPlaying(true)
   }
-  const vflags: Flags = recOn ? { ...flags, V: { ...flags.V, mute: true }, O: { ...flags.O, mute: true }, A: { ...flags.A, mute: true } } : flags
+  const vflags: Flags = recOn ? { ...flags, V: { ...flags.V, mute: true }, O: { ...flags.O, mute: true }, A: { ...flags.A, mute: true }, rows: Object.fromEntries([...new Set([...Object.keys(flags.rows || {}), ...(p?.audio || []).filter((a) => a.row).map((a) => 'A' + (a.row! + 1)), ...(p?.overlays || []).filter((o) => (o as any).row).map((o) => 'O' + ((o as any).row + 1))])].map((k) => [k, { ...flags.rows?.[k], mute: true }])) } as Flags : flags  // silent while recording, so the microphone does not hear the film
   const razor = (s: Sel, at: number) => { setPlaying(false); seek(at); setSel(s); split(s, at) }
   const dropMedia = (mid: string, lane: Lane, at: number) => {
     const m = media[mid]; if (!m || !p) return
@@ -2005,7 +2007,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         {busy && <span role="status" title={busy} className="nh-busy relative hidden md:inline-flex shrink-0 items-center gap-1.5 h-7 pl-2.5 pr-3 max-w-[240px] rounded-full overflow-hidden text-[12px] text-[var(--nle-t1)] bg-[var(--nle-panel)] border border-[var(--nle-line)]">
           <Loader2 size={13} className="animate-spin shrink-0 text-[var(--nle-acc-hi)]" /><span className="truncate">{busy}</span>
           <span className="absolute left-0 right-0 bottom-0 h-[2px] overflow-hidden"><i className="block h-full w-1/3 bg-[var(--nle-acc-hi)] animate-[fx-busy_1.2s_ease-in-out_infinite]" /></span></span>}
-        {recOn && <span className="inline-flex items-center gap-1.5 text-[12px] text-rose-300"><span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />Recording</span>}
+        {recOn && <span className="inline-flex items-center gap-1.5 text-[12px] text-rose-300"><span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />Recording{arm !== null && ` on ${rowFlags(flags, 'A', arm).name || `Audio ${arm + 1}`}`}</span>}
         <div className="nh-hist hidden md:flex items-center shrink-0">
           <HistoryMenu pid={pid} onRestore={(q) => { commit(q, p); toast(`Went back to that version. ${say('Ctrl+Z', 'Undo')} brings your edit back.`) }} />
         </div>
@@ -2119,7 +2121,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         {!mob && <div role="separator" aria-orientation="horizontal" aria-label="Resize this part" title="Drag to make this part taller or shorter" className="absolute -top-1.5 inset-x-0 h-3 cursor-row-resize z-10 group" onPointerDown={resizePage}><div className="mx-auto mt-1 w-12 h-1 rounded-full bg-[var(--nle-line)] group-hover:bg-[var(--nle-acc-hi)]" /></div>}
         <div ref={slotRef.B} className="flex-1 min-h-0 min-w-0 flex" /></div>}
       {!own && mode !== 'edit' && mode !== 'photo' && <div ref={slotRef.X} className="shrink-0" hidden={cinema} />}
-      {(mode !== 'edit' || mixOn) && <Suspense fallback={null}><Pages mixer={mixOn} setMixer={(v) => setPanel('MX', v)} setDual={(v) => setPanel('DV', v)} page={mode} slots={slot} p={p} media={media} setMedia={setMedia} pid={pid} t={t} dur={dur} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} pRef={pRef} tRef={tRef} mob={mob} stage={stageBox}
+      {(mode !== 'edit' || mixOn) && <Suspense fallback={null}><Pages arm={arm} setArm={setArm} recording={recOn} mixer={mixOn} setMixer={(v) => setPanel('MX', v)} setDual={(v) => setPanel('DV', v)} page={mode} slots={slot} p={p} media={media} setMedia={setMedia} pid={pid} t={t} dur={dur} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} pRef={pRef} tRef={tRef} mob={mob} stage={stageBox}
         seek={(v) => { setPlaying(false); seek(v) }} busy={busy} setBusy={setBusy} derive={derive} addMedia={addMedia} addOverlay={addOverlay} split={() => split()} doExport={doExport} placePart={placePart} setMode={pickMode} play={playToggle} rate={(r) => { startMeter(); setShuttle(r); setPlaying(true) }} openSource={(id) => { setPlaying(false); setSource(id) }} exporting={exporting} zoomFit={zoomFit} saveNow={saveNow} /></Suspense>}
 
       {/* timeline */}
@@ -2685,8 +2687,8 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick, setMed
 function Templates({ p, commit }: { p: Project; commit: (p: Project) => void }) {
   const [mine, setMine] = useState<Tpl[]>(myTemplates)
   const first = p.clips[0]
-  const save = () => {
-    const name = prompt('Name for this template', 'My style')?.trim()
+  const save = async () => {
+    const name = await askName('Name for this template', 'My style')
     if (!name || !first) return
     const c1 = p.clips[1], cap = p.texts.find((x) => x.cap) || p.texts[0]
     const t: Tpl = { name, note: 'Your template', look: first.look || {}, mine: true,

@@ -15,3 +15,4 @@
 .vu-t{container-type:size}@container (max-height:110px){.vu-t span:is([data-d='-6'],[data-d='-36']){display:none}}@container (max-height:56px){.vu-t span:is([data-d='-12'],[data-d='-24']){display:none}}
 .nle .tb-wide{display:inline-flex;align-items:center;gap:2px}
 @media (min-width:900px) and (max-width:1459px){.nle .tb-wide{display:none}.nle .nle-tbar{gap:0;padding:0 6px}.nle .nle-tbar .nle-icon{width:29px}html body .nle .nle-tbar .nle-sep{margin:0 4px}.nle .nle-tbar input[type=range]{width:72px}}
+.nle .mx-dock .mx-ch .mx-out.is-none{display:none}

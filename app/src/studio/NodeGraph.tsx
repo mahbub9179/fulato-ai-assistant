@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { askName } from './menu/ask'
 import { Bookmark, ChevronRight, Diamond, Focus, GitBranch, Layers, Link2, Maximize, Minus, Plus, Search, SquareDashed, Workflow } from 'lucide-react'
 import { connect, insertAfter, type GNode, type Graph } from '../gfx/graph'
 import { CATS, KIND, KINDS } from '../gfx/nodes'
@@ -202,7 +203,7 @@ export function NodeGraph({ ed, target, setTarget, sel, setSel, color, thumbs, t
         const n = menu.node ? by.get(menu.node) : undefined, ids = n && !sel.includes(n.id) ? [n.id] : sel
         const each = (f: (x: GNode) => Partial<GNode>) => { let q = ed.p(); for (const i of ids) q = patchNode(q, target, i, f); ed.now(q) }
         if (!n) return [['Add a tool…', () => setAdd({ x: Math.min(innerWidth - 290, menu.x), y: menu.y })], ['Paste', () => { if (board) { const [q, i] = pasteInto(cur(), board, last); now(q); setSel(i) } }, !board], ['Select all', () => setSel(g.n.map((x) => x.id))], ['Tidy up', () => now(tidy(cur()))], ['Show everything', () => fit()], ['Clear the graph', () => { now({ n: [], l: [{ a: 'in', b: 'out', i: 0 }] }); setSel([]) }, !g.n.length]]
-        return [[n.off ? 'Turn on' : 'Turn off', () => each(() => ({ off: !n.off })), false, 'D'], ['Rename…', () => { const x = prompt('Name of this node', nodeName(n))?.trim(); if (x !== undefined) each(() => ({ name: (x || '').slice(0, 40) || undefined })) }], ['Reset settings', () => each(() => ({ p: {}, kf: undefined, mod: undefined }))], '-',
+        return [[n.off ? 'Turn on' : 'Turn off', () => each(() => ({ off: !n.off })), false, 'D'], ['Rename…', async () => { const x = await askName('Name of this node', nodeName(n), { empty: true }); if (x !== null) each(() => ({ name: (x || '').slice(0, 40) || undefined })) }], ['Reset settings', () => each(() => ({ p: {}, kf: undefined, mod: undefined }))], '-',
           ['Copy', () => { board = cutOut(cur(), ids) }, false, 'Ctrl+C'], ['Duplicate', () => { const [q, i] = pasteInto(cur(), cutOut(cur(), ids), n.id); now(q); setSel(i) }, false, 'Ctrl+D'], ['Delete', () => { now(cutNodes(cur(), ids)); setSel([]) }, false, 'Del'], '-',
           ['Add outside node', () => act(addOutside(cur(), n.id)), false, 'Alt+O'], ['Make compound node', () => act(makeCompound(cur(), ids), 'These nodes have several ways in or out. Choose nodes in one line.'), false, 'Ctrl+G'], ...(n.k === 'comp' ? [['Open compound', () => { setTarget({ ...target, path: [...crumbs, n.id] }); setSel([]) }], ['Break compound apart', () => { now(breakCompound(cur(), n.id)); setSel([]) }]] : []),
           [n.sh ? 'Make it its own again' : 'Share with other clips', () => share(n.id)], ['Save as my effect…', () => saveMine(ids.length > 1 ? cutOut(cur(), ids) : { n: [full(ed.p(), n)], l: [] }, nodeName(n))], '-',
@@ -252,8 +253,8 @@ export function NodeMenu({ m, items, close }: { m: { x: number; y: number }; ite
 export type Mine = { name: string; g: Graph }
 export const mine = (): Mine[] => { try { return JSON.parse(localStorage.getItem('studio.myfx') || '[]') } catch { return [] } }
 export const keepMine = (l: Mine[]) => { localStorage.setItem('studio.myfx', JSON.stringify(l)); dispatchEvent(new Event('studio-myfx')) }
-export function saveMine(g: Graph, name = 'My effect') {
-  const x = prompt('Name of your effect', name)?.trim().slice(0, 40); if (!x) return
+export async function saveMine(g: Graph, name = 'My effect') {
+  const x = await askName('Name of your effect', name); if (!x) return
   keepMine([{ name: x, g }, ...mine().filter((m) => m.name !== x)].slice(0, 80)); toast(`Saved. “${x}” is under My effects.`)
 }
 export { label }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { askName } from '../menu/ask'
 import { AudioLines, ChevronDown, Film, Globe, Music2, Paperclip, Play, RotateCcw, Save, SlidersHorizontal, Smartphone, X } from 'lucide-react'
 import { MARK_COLORS } from '../../Editor'
 import { api, toast } from '../../api'
@@ -49,7 +50,7 @@ export function RenderSettings({ h, j, set, replace, tab, setTab, own, setOwn, e
       <button type="button" className="nle-icon" title={tr('Back to the standard settings')} aria-label={tr('Back to the standard settings')} onClick={() => replace(fresh(p))}><RotateCcw size={14} /></button></div>
     <div className="dv-strip" ref={row} role="radiogroup" aria-label={tr('Export presets')}>
       {D.presets.map((x) => <button type="button" key={x.id} role="radio" aria-checked={j.pre === x.id} onClick={() => { replace(withPreset(p, x.id, j)); setTab(x.id === 'audio' ? 'audio' : 'video') }}><Mark x={x} /><span>{tr(x.name)}</span></button>)}
-      {own.map((x) => <span key={x.id}><button type="button" role="radio" aria-checked={j.pre === x.id} onDoubleClick={() => { const n = window.prompt(tr('Name of the preset'), x.name)?.trim(); if (n) setOwn(own.map((y) => (y.id === x.id ? { ...y, name: n.slice(0, 30) } : y))) }} title={tr('Double-click to rename')} onClick={() => replace(fit({ ...fresh(p), ...x.s, pre: x.id, name: j.name }))}><Mark x={{ id: 'own', name: '', icon: 'own', job: {} }} /><span>{x.name}</span></button><button type="button" className="dv-x" aria-label={`${tr('Delete')} ${x.name}`} title={tr('Delete')} onClick={() => setOwn(own.filter((y) => y.id !== x.id))}><X size={11} /></button></span>)}</div>
+      {own.map((x) => <span key={x.id}><button type="button" role="radio" aria-checked={j.pre === x.id} onDoubleClick={async () => { const n = await askName('Name of the preset', x.name, { max: 30 }); if (n) setOwn(own.map((y) => (y.id === x.id ? { ...y, name: n.slice(0, 30) } : y))) }} title={tr('Double-click to rename')} onClick={() => replace(fit({ ...fresh(p), ...x.s, pre: x.id, name: j.name }))}><Mark x={{ id: 'own', name: '', icon: 'own', job: {} }} /><span>{x.name}</span></button><button type="button" className="dv-x" aria-label={`${tr('Delete')} ${x.name}`} title={tr('Delete')} onClick={() => setOwn(own.filter((y) => y.id !== x.id))}><X size={11} /></button></span>)}</div>
     <div className="st-scroll">
       <div className="dv-form">
         <F l="File Name"><input type="text" aria-label={tr('File Name')} maxLength={90} placeholder={p.name} value={j.name} onChange={(e) => set({ name: e.target.value })} /></F>
