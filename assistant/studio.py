@@ -1056,6 +1056,9 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
         if re.fullmatch(r"[0-9a-f]{6,16}", str(body.get("fam") or "")):  # timelines that belong together share one family id
             pr["fam"] = body["fam"]
         pr["burn"] = _burn(body.get("burn", pr.get("burn")))
+        d = body.get("dlv")  # the Deliver page: the settings used last, and the owner's own presets
+        if isinstance(d, dict) and len(json.dumps(d)) < 200000:
+            pr["dlv"] = {"cur": d.get("cur") if isinstance(d.get("cur"), dict) else {}, "own": [x for x in d.get("own") or [] if isinstance(x, dict)][:40] if isinstance(d.get("own"), list) else []}
         ms = body.get("master", pr.get("master"))  # the whole film's sound: loudness target in LUFS
         lufs = (ms or {}).get("lufs") if isinstance(ms, dict) else None
         pr["master"] = {"lufs": round(float(lufs), 1)} if isinstance(lufs, (int, float)) and not isinstance(lufs, bool) and -40 <= lufs <= -5 else {}

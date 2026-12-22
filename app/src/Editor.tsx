@@ -29,6 +29,8 @@ import type { Mix, Strip } from './sound/types'
 import { filmCss, stepsAt, touched, type Group } from './gfx/steps'
 import { GfxCanvas } from './studio/GfxCanvas'
 import { useView } from './studio/view'
+import { Frame } from './studio/deliver/Frame'
+import './studio/deliver/deliver.css'
 import { regPic } from './studio/frame'
 import type { LiveOpts } from './gfx/live'
 import MenuHost from './studio/menu/Host'
@@ -116,10 +118,10 @@ export type Project = { id: string; name: string; w: number; h: number; bg: stri
   /** the mixer */
   mix?: Mix
   /** project settings (studioset.json), In and Out, the family of timelines it belongs to, data shown over the picture */
-  set?: Record<string, any>; io?: [number | null, number | null] | null; fam?: string; burn?: { k: string; at: string; t?: string }[] }
+  set?: Record<string, any>; io?: [number | null, number | null] | null; fam?: string; dlv?: any; burn?: { k: string; at: string; t?: string }[] }
 /** A timeline marker: a moment with a name, color and note (for editing; it is not drawn in the video). */
 export type Mark = { id: string; t: number; name: string; color: string; note?: string; dur?: number }
-const MARK_COLORS: [string, string][] = [['#f5b301', 'Yellow'], ['#ef4444', 'Red'], ['#22c55e', 'Green'], ['#3b82f6', 'Blue'], ['#a855f7', 'Purple'], ['#ec4899', 'Pink']]
+const MARK_COLORS: [string, string][] = [['#f5b301', 'Yellow'], ['#ef4444', 'Red'], ['#22c55e', 'Green'], ['#3b82f6', 'Blue'], ['#06b6d4', 'Cyan'], ['#a855f7', 'Purple'], ['#ec4899', 'Pink']]
 /** Markers as YouTube chapters: "0:00 Name" lines (YouTube needs the first one at 0:00). */
 const chapters = (ms: Mark[]) => {
   const f = (t: number) => { const s = Math.floor(t), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}` }
@@ -649,7 +651,8 @@ function Scopes({ box, t, playing }: { box: React.RefObject<HTMLElement | null>;
   )
 }
 
-function VuMeter({ on }: { on: boolean }) {
+const pctOf = (d: number) => ((d + 48) / 48) * 100
+function VuMeter({ on, flat }: { on: boolean; flat?: boolean }) {
   const bars = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
   const peaks = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
   const clip = useRef<HTMLDivElement>(null), lu = useRef<HTMLSpanElement>(null)
@@ -680,8 +683,8 @@ function VuMeter({ on }: { on: boolean }) {
       const ds = on ? [level(meterL), level(meterR)] : [-60, -60]
       ds.forEach((d, i) => {
         if (d >= hold[i]) { hold[i] = d; held[i] = now } else if (now - held[i] > 1500) hold[i] = Math.max(d, hold[i] - 0.5)
-        if (bars[i].current) bars[i].current!.style.clipPath = `inset(${100 - pct(d)}% 0 0 0)`
-        if (peaks[i].current) { peaks[i].current!.style.bottom = `${pct(hold[i])}%`; peaks[i].current!.style.opacity = hold[i] > -47 ? '1' : '0' }
+        if (bars[i].current) bars[i].current!.style.clipPath = flat ? `inset(0 ${100 - pct(d)}% 0 0)` : `inset(${100 - pct(d)}% 0 0 0)`
+        if (peaks[i].current) { peaks[i].current!.style[flat ? 'left' : 'bottom'] = `${pct(hold[i])}%`; peaks[i].current!.style.opacity = hold[i] > -47 ? '1' : '0' }
       })
       if (clip.current) clip.current.style.opacity = Math.max(...hold) > -1 ? '1' : '0.15'
       raf = requestAnimationFrame(tick)
@@ -689,6 +692,7 @@ function VuMeter({ on }: { on: boolean }) {
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
   }, [on])
+  if (flat) return <div className="dv-vu" title="Audio level, left and right (dB)">{(['L', 'R'] as const).map((n, i) => [<span key={n}>{n}</span>, <div key={n + 1}><i ref={bars[i] as any} style={{ clipPath: 'inset(0 100% 0 0)' }} /><b ref={peaks[i] as any} style={{ opacity: 0 }} /></div>])}<p>{[-48, -36, -24, -12, -6, 0].map((d) => <span key={d} style={{ left: `${pctOf(d)}%` }}>{d}</span>)}</p></div>
   const bar = 'absolute inset-0 rounded-sm bg-[linear-gradient(to_top,#22c55e_0%,#22c55e_62%,#eab308_80%,#ef4444_100%)]'
   return (
     <div className="w-[72px] shrink-0 border-l border-[var(--nle-line)] flex flex-col py-2 pr-2 pl-1 gap-1" title="Audio level, left and right (dB). The thin line holds the last peak; the red dot lights when the sound clips.">
@@ -1079,7 +1083,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const [mode, setMode] = useState<Mode>('edit')
   useEffect(() => { if (p) setDesk(p.mix, [...p.clips, ...p.audio, ...p.overlays].map((x) => x.sfx), mode === 'audio') }, [p?.mix, p?.clips, p?.audio, p?.overlays, mode])
   const [slot, setSlot] = useState<Record<string, HTMLElement | null>>({})
-  const slotRef = useMemo(() => Object.fromEntries(['L', 'R', 'B', 'X', 'F', 'O'].map((k) => [k, (el: HTMLElement | null) => setSlot((x) => (x[k] === el ? x : { ...x, [k]: el }))])), [])
+  const slotRef = useMemo(() => Object.fromEntries(['L', 'R', 'B', 'X', 'F', 'O', 'G', 'C'].map((k) => [k, (el: HTMLElement | null) => setSlot((x) => (x[k] === el ? x : { ...x, [k]: el }))])), [])
   const [pageH, setPageH] = useState<Record<string, number>>(() => { try { return JSON.parse(localStorage.getItem('fulato.pageH') || '{}') } catch { return {} } })
   const [vsub, setVsub] = useState<VSub>('basic')
   const [busy, setBusy] = useState('')
@@ -1151,8 +1155,10 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   // Project Settings > Transcription: the words of new clips are found in the background, so subtitles come at once
   const heard = useRef(new Set<string>()), talk = p && setOf(p).trauto && !phoneOnly() ? [...new Set(p.clips.map((c) => c.media))].filter((k) => media[k]?.kind === 'video' && media[k].has_audio).join(',') : ''
   useEffect(() => { for (const k of talk ? talk.split(',') : []) if (!heard.current.has(k)) { heard.current.add(k); const s = setOf(pRef.current!); post(`/api/video/studio/media/${k}/words`, { lang: s.trlang, engine: s.treng }).catch(() => {}) } }, [talk])
-  const undo = () => { const x = past.current.pop(); if (x && p) { future.current.push(p); setP(x); persist(x) } }
-  const redo = () => { const x = future.current.pop(); if (x && p) { past.current.push(p); setP(x); persist(x) } }
+  // the Deliver page's settings and presets are not steps of the edit: they stay as they are
+  const withDlv = (x: Project): Project => ({ ...x, dlv: p?.dlv })
+  const undo = () => { const q = past.current.pop(), x = q && withDlv(q); if (x && p) { future.current.push(p); setP(x); persist(x) } }
+  const redo = () => { const q = future.current.pop(), x = q && withDlv(q); if (x && p) { past.current.push(p); setP(x); persist(x) } }
 
   const seek = (v: number) => { tRef.current = Math.max(0, Math.min(v, p ? total(p) : 0)); setT(tRef.current) }
 
@@ -2000,7 +2006,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
       </header>}
       {mob && <nav role="tablist" aria-label="Pages" className="nle-pages is-mob">{MODES.map(([k, l]) => <button key={k} role="tab" aria-selected={mode === k} onClick={(e) => { pickMode(k); e.currentTarget.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }) }}>{l}</button>)}</nav>}
       {keysOpen && <KeysWin map={keyMap} set={(m, k) => { saveKeys(m, k); setKeyMap(loadKeys()) }} close={() => setKeysOpen(false)} />}
-      <AnimatePresence>{(exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
+      <AnimatePresence>{(mob || mode !== 'deliver') && (exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
         <motion.div key="exp" initial={{ opacity: 0, y: -12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12 }}
           className="nle-excard fixed right-3 sm:right-5 top-16 z-[80] w-[min(380px,calc(100vw-24px))]">
           {exporting ? <Working compact title={ex.batch ? `Exporting ${ex.batch.aspect || ''} · ${ex.batch.i} of ${ex.batch.of}` : 'Exporting your video'} step={ex.step || 'Getting ready'} pct={ex.pct ?? 0}
@@ -2055,11 +2061,12 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
             <span className="nle-tbw tc text-[12px] text-[var(--nle-t2)] pl-1 whitespace-nowrap">{tc(t)} <span className="text-[var(--nle-t3)]">/ {tc(dur)}</span></span>
           </div>
           <div className="flex-1 min-h-0 flex">
-            <div className="relative flex-1 min-w-0 min-h-0 flex"><Stage p={shown!} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={undress(setP)} commit={undress(commit)} grid={grid} pz={pz} flags={vflags} vw={vw} compare={compare} peek={peek}
-              scan={ai?.status === 'running' ? ai.step || 'Working…' : ''} /><div ref={slotRef.O} className="absolute inset-0 pointer-events-none z-[20]" /></div>
+            <div className="relative flex-1 min-w-0 min-h-0 flex"><Frame on={mode === 'deliver'} p={shown!}>{(fp, tight) => <Stage p={fp} tight={tight} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={undress(setP)} commit={undress(commit)} grid={grid} pz={pz} flags={vflags} vw={vw} compare={compare} peek={peek}
+              scan={ai?.status === 'running' ? ai.step || 'Working…' : ''} />}</Frame><div ref={slotRef.O} className="absolute inset-0 pointer-events-none z-[20]" /></div>
             {scopes && !mob && mode !== 'color' && <Scopes box={stageBox} t={t} playing={playing} />}
-            {!mob && mode !== 'audio' && !hide.V && <VuMeter on={playing} />}
+            {!mob && mode !== 'audio' && mode !== 'deliver' && !hide.V && <VuMeter on={playing} />}
           </div>
+          {!mob && mode === 'deliver' && <div ref={slotRef.G} className="shrink-0" />}
           <div className="flex items-center gap-1 h-12 px-2 border-t border-[var(--nle-line)] shrink-0">
             <div className="flex-1 flex items-center gap-0.5">{mob && <>
               <span className="tc text-[11px] text-[var(--nle-t2)] whitespace-nowrap">{tc(t).slice(3, 8)} <span className="text-[var(--nle-t3)]">/ {tc(dur).slice(3, 8)}</span></span></>}</div>
@@ -2080,6 +2087,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
               <button className="nle-icon" title="Full screen preview (Esc to leave)" onClick={() => stageBox.current?.requestFullscreen?.().catch(() => {})}><Maximize size={15} /></button>
             </div>
           </div>
+          {!mob && mode === 'deliver' && <div ref={slotRef.C} className="shrink-0" />}
         </section>
         {!mob && !classic && mode !== 'photo' && <div ref={slotRef.R} hidden={hide.R} className={`st-side is-right ${mode === 'color' || mode === 'effects' ? 'is-wide' : mode === 'audio' ? 'is-mix' : ''}`} data-page={mode} />}
         {classic && (mob || !hide.R) && <MobSheet mob={mob} open={sheet === 'insp'} close={() => setSheet('')} title="Edit">
@@ -2095,7 +2103,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         seek={(v) => { setPlaying(false); seek(v) }} busy={busy} setBusy={setBusy} derive={derive} addMedia={addMedia} addOverlay={addOverlay} split={() => split()} doExport={doExport} placePart={placePart} setMode={pickMode} play={playToggle} rate={(r) => { startMeter(); setShuttle(r); setPlaying(true) }} openSource={(id) => { setPlaying(false); setSource(id) }} exporting={exporting} zoomFit={zoomFit} saveNow={saveNow} /></Suspense>}
 
       {/* timeline */}
-      {!own && mode !== 'photo' && <div hidden={hide.T} className="border-t border-[var(--nle-line)] shrink-0 bg-[var(--nle-panel)] relative">
+      {!own && mode !== 'photo' && <div hidden={hide.T || (mode === 'deliver' && !mob)} className="border-t border-[var(--nle-line)] shrink-0 bg-[var(--nle-panel)] relative">
         <div role="separator" aria-orientation="horizontal" aria-label="Resize the timeline" title="Drag to make the timeline taller or shorter (double-click to reset)" tabIndex={0}
           className="absolute -top-1.5 inset-x-0 h-3 cursor-row-resize z-10 group" onPointerDown={resizeTl} onDoubleClick={() => { setTlH(300); localStorage.setItem('fulato.tlH', '300') }}
           onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setTlH((h) => { const n = Math.max(200, Math.min(640, h + (e.key === 'ArrowUp' ? 20 : -20))); localStorage.setItem('fulato.tlH', String(n)); return n }) } }}>
@@ -3876,7 +3884,7 @@ export const clipOpts = (proj: Project, media: Record<string, Media>, c: Clip, s
 export const ovlOpts = (proj: Project, media: Record<string, Media>, o: Ovl, t: number, playing: boolean): LiveOpts => ({
   look: o.look, steps: gfxAlive(o.gfx) ? [{ g: o.gfx!, t: t - o.start, dur: o.dur }] : [], share: proj.gshare, t, dur: o.dur, fps: proj.fps || FPS, fit: 'stretch', fx: 0.5, fy: 0.5, playing,
   key: phoneOnly() ? o.key || '' : '', keyStrength: o.keyStrength, audio: (x) => loudAt(proj, media, x), kind: (id) => media[id]?.kind || 'image', url: pic })
-export { rowFlags, setRowFlags, FLAGS0, sendFile, toWav, clipLen, kfCut, clipGeo, fmt, tc, starts, total, uid, tfOf, pic, aspectOf, stagePixels, startMeter, soundUrl, TF0, MARK_COLORS, TRANS }
+export { rowFlags, setRowFlags, FLAGS0, sendFile, toWav, clipLen, kfCut, clipGeo, fmt, tc, starts, total, uid, tfOf, pic, aspectOf, stagePixels, startMeter, soundUrl, TF0, MARK_COLORS, TRANS, VuMeter }
 
 /** One layer of the main track. Two of these take turns (odd / even clips), so a transition can show both
  *  clips and the next clip is already loaded before the cut. */
@@ -4063,8 +4071,8 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted, pro
   )
 }
 
-function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz, flags, vw, compare, peek, out, second }: {
-  out?: { w: number; h: number }; second?: boolean
+function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz, flags, vw, compare, peek, out, second, tight }: {
+  out?: { w: number; h: number }; second?: boolean; tight?: boolean
   p: Project; media: Record<string, Media>; t: number; playing: boolean; sel: Sel; setSel: (s: Sel) => void
   setP: (p: Project) => void; commit: (p: Project, before?: Project) => void; scan?: string; grid?: boolean; pz: 'fit' | number; flags: Flags; vw?: Vw; compare?: boolean; peek?: Peek
 }) {
@@ -4076,13 +4084,13 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
     const el = box.current!
     const ro = new ResizeObserver(() => {
       if (pz !== 'fit') { const d = window.devicePixelRatio || 1; setSize({ w: (p.w * pz) / d, h: (p.h * pz) / d }); return }
-      const pad = second ? 0 : 28
+      const pad = second || tight ? 0 : 28
       const W = Math.max(40, el.clientWidth - pad), H = Math.max(40, el.clientHeight - pad), r = p.w / p.h
       setSize(W / H > r ? { w: H * r, h: H } : { w: W, h: W / r })
     })
     ro.observe(el)
     return () => ro.disconnect()
-  }, [p.w, p.h, pz])
+  }, [p.w, p.h, pz, tight])
   const sc = size.w / p.w
 
   // the clips under the playhead (two during a crossfade); each parity has its own layer

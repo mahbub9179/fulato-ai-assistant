@@ -11,6 +11,7 @@ import { pref, setPrefs, layouts, saveLayouts } from './prefs'
 import { tr } from './i18n'
 import { Preferences, ProjectSettings } from './Settings'
 import { Btn, Check, Pick, Row, Win } from './Win'
+import { QuickExport } from '../deliver/QuickExport'
 
 export type Ask = { k: string; arg?: any }
 type P = { E: any; arg?: any; close: () => void }
@@ -110,7 +111,7 @@ function Bounce({ E, close }: P) {
 function Burn({ E, close }: P) {
   const PL: [string, string][] = [['tl', 'Top left'], ['tc', 'Top'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['bc', 'Bottom'], ['br', 'Bottom right']], KS: [string, string][] = [['tc', 'Timecode'], ['clip', 'Clip name'], ['name', 'Project name'], ['date', 'Date'], ['text', 'Custom text']]
   const l = (E.p.burn || []) as any[], put = (n: any[]) => E.commit({ ...E.pRef.current, burn: n })
-  return <Win title="Data Burn-In" close={close} size="is-s" foot={<Btn l="Done" main on={close} />}><p className="fm-p">{tr('Shown over the viewer now, and written into the picture when “Data burn-in” is on in Deliver.')}</p>
+  return <Win title="Data Burn-In" close={close} size="is-s" foot={<Btn l="Done" main on={close} />}><p className="fm-p">{tr('Shown over the viewer only. To write it into the exported picture, press “Same as the viewer” under Data Burn-In in the File tab of the Deliver page.')}</p>
     <div className="fm-burn">{KS.map(([k, n]) => { const x = l.find((y) => y.k === k); return <div key={k}><Check l={n} v={!!x} set={(v) => put(v ? [...l, { k, at: k === 'tc' ? 'bc' : k === 'clip' ? 'bl' : k === 'name' ? 'tl' : k === 'date' ? 'tr' : 'tc', ...(k === 'text' ? { t: 'DRAFT' } : {}) }] : l.filter((y) => y.k !== k))} />
       <select aria-label={`${tr(n)}: ${tr('Position')}`} disabled={!x} value={x?.at || 'bc'} onChange={(e) => put(l.map((y) => (y.k === k ? { ...y, at: e.target.value } : y)))}>{PL.map(([a, b]) => <option key={a} value={a}>{tr(b)}</option>)}</select>
       {k === 'text' && x && <input type="text" maxLength={80} aria-label={tr(n)} defaultValue={x.t} onBlur={(e) => put(l.map((y) => (y.k === k ? { ...y, t: e.target.value } : y)))} />}</div> })}</div></Win>
@@ -166,7 +167,7 @@ function Console({ E, arg, close }: P) {
 export const transitionNames = () => TRANS.filter(([k]) => k !== 'none')
 export { uid }
 
-const MAP: Record<string, (x: P) => React.ReactNode> = { pset: ProjectSettings, prefs: Preferences, about: About, update: Update, new: New, history: History, speed: Speed, clipDur: Duration, goTime: GoTime, marker: Marker, attrs: Attributes, norm: Norm, fades: Fades, subs: Subs, bounce: Bounce, burn: Burn, tracks: Tracks, buses: Buses, layout: Layout, manual: Manual, pm: Manager, console: Console }
+const MAP: Record<string, (x: P) => React.ReactNode> = { pset: ProjectSettings, prefs: Preferences, about: About, update: Update, new: New, history: History, speed: Speed, clipDur: Duration, goTime: GoTime, marker: Marker, attrs: Attributes, norm: Norm, fades: Fades, subs: Subs, bounce: Bounce, burn: Burn, tracks: Tracks, buses: Buses, layout: Layout, manual: Manual, pm: Manager, console: Console, quick: QuickExport }
 export default function Dialogs({ d, E, close }: { d: Ask; E: any; close: () => void }) {
   if (d.k === 'revert') return <Sure title="Revert to Last Saved" text="Every change since you opened this project is taken back. Undo brings the changes again." yes="Revert" on={E.revert} close={close} />
   if (d.k === 'inplace') { const c = E.pickClip(); return <Sure title="Render in Place" text="The clip is rendered with its effects into a new video and put in the same place. Decompose in Place brings the original back." yes="Render" on={() => c && E.compound(c, 1)} close={close} /> }

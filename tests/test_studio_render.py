@@ -43,6 +43,17 @@ class Spec(unittest.TestCase):
         self.assertEqual((w, h, view["w"]), (1440, 1080, 1920))
         self.assertIn("pad=1080:1920", R._size(pr, R.spec({"w": 1080, "h": 1920, "scale": "fit"}))[1][1])
 
+    def test_same_as_project(self):
+        pr = {"w": 1920, "h": 1080, "set": {"res": "3840x2160", "cs": "2020", "gm": "pq", "nits": 600}}
+        s = R.resolved(R.spec({}), pr)
+        self.assertEqual((s["w"], s["h"], s["cs"], s["gm"], s["nits"]), (3840, 2160, "2020", "pq", 600))
+        own = R.resolved(R.spec({"w": 1280, "h": 720, "cs": "709", "gm": "24", "nits": 1000}), pr)
+        self.assertEqual((own["w"], own["h"], own["cs"], own["gm"], own["nits"]), (1280, 720, "709", "24", 1000))
+
+    def test_cover_is_kept_only_when_asked(self):
+        self.assertFalse(R.spec({}).get("cov"))
+        self.assertTrue(R.spec({"cov": True})["cov"])
+
     def test_chapters_and_subtitles(self):
         m = [{"t": 1, "name": "A", "color": "#111111"}, {"t": 3, "name": "", "color": "#222222"}]
         self.assertEqual(R.chapters(m, "all", 0, 5), [[0, "Start"], [1, "A"], [3, "Chapter 2"]])

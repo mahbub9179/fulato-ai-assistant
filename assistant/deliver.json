@@ -32,6 +32,26 @@
   "gamma": {"": "Same as Project", "709a": "Rec.709-A", "22": "Gamma 2.2", "24": "Gamma 2.4", "pq": "PQ", "hlg": "HLG"},
   "levels": {"": "Auto", "video": "Video", "full": "Full"},
   "scale": {"fill": "Scale full frame with crop", "fit": "Scale entire image to fit", "center": "Center crop with no resizing", "stretch": "Stretch frame to all corners"},
+  "names": {"h264": "H.264 Master", "h265": "H.265 Master", "prores": "Apple ProRes 422 HQ"},
+  "sizes": [[1920, 1080, "Full HD"], [3840, 2160, "Ultra HD"], [2560, 1440, "QHD"], [1280, 720, "HD"], [4096, 2160, "DCI 4K"], [1080, 1920, "Vertical"], [2160, 3840, "Vertical 4K"], [720, 1280, "Vertical HD"], [1080, 1080, "Square"], [1080, 1350, "Portrait 4:5"]],
+  "bpp": {"h264": 0.11, "h265": 0.07, "av1": 0.05, "vp9": 0.06, "gif": 0.9, "png": 12, "tiff": 24, "exr": 28, "prores": {"proxy": 0.72, "lt": 1.64, "422": 2.36, "hq": 3.54, "4444": 5.3}, "dnxhr": {"lb": 0.72, "sq": 2.33, "hq": 3.54, "hqx": 3.54}},
+  "presets": [
+    {"id": "custom", "name": "Custom Export", "icon": "film", "job": {}},
+    {"id": "h264", "name": "H.264", "text": "H.264", "quick": true, "job": {"fmt": "mp4", "codec": "h264"}},
+    {"id": "h265", "name": "H.265", "text": "H.265", "quick": true, "job": {"fmt": "mp4", "codec": "h265"}},
+    {"id": "prores", "name": "ProRes", "text": "ProRes", "quick": true, "job": {"fmt": "mov", "codec": "prores", "prof": "hq", "ac": "pcm", "bits": 24}},
+    {"id": "youtube", "name": "YouTube", "icon": "play", "color": "#ff3d3d", "quick": true, "shape": "wide", "job": {"fmt": "mp4", "codec": "h264", "norm": {"i": -14, "tp": -1}, "std": "youtube", "site": "youtube"}},
+    {"id": "vimeo", "name": "Vimeo", "icon": "clip", "color": "#22b8ee", "quick": true, "shape": "wide", "job": {"fmt": "mp4", "codec": "h264", "kbps": 20000, "norm": {"i": -14, "tp": -1}, "std": "custom", "site": "vimeo"}},
+    {"id": "tiktok", "name": "TikTok", "icon": "note", "color": "#2de2dc", "quick": true, "shape": "tall", "job": {"fmt": "mp4", "codec": "h264", "fps": 60, "norm": {"i": -14, "tp": -1}, "std": "tiktok", "site": "tiktok"}},
+    {"id": "audio", "name": "Audio Only", "icon": "sound", "job": {"on": false, "ac": "pcm", "bits": 24}},
+    {"id": "reels", "name": "Reels, Shorts", "icon": "phone", "shape": "tall", "job": {"fmt": "mp4", "codec": "h264", "kbps": 12000, "norm": {"i": -14, "tp": -1}, "std": "tiktok"}},
+    {"id": "feed", "name": "Feed 4:5", "icon": "phone", "job": {"fmt": "mp4", "codec": "h264", "w": 1080, "h": 1350, "kbps": 10000, "norm": {"i": -14, "tp": -1}, "std": "custom"}},
+    {"id": "x", "name": "X", "icon": "globe", "shape": "wide", "job": {"fmt": "mp4", "codec": "h264", "kbps": 10000, "norm": {"i": -14, "tp": -1}, "std": "custom"}},
+    {"id": "small", "name": "Small File", "icon": "globe", "job": {"fmt": "mp4", "codec": "h265", "w": 1280, "h": 720, "kbps": 2500, "ac": "aac", "akbps": 128}},
+    {"id": "review", "name": "Review Copy", "icon": "film", "job": {"fmt": "mp4", "codec": "h264", "w": 1280, "h": 720, "q": "draft", "burn": [{"k": "tc", "at": "bc"}, {"k": "clip", "at": "bl"}], "size": 2.6}}
+  ],
+  "youtube": {"visibility": ["Public", "Unlisted", "Private"], "category": ["Film & Animation", "Education", "Entertainment", "Gaming", "People & Blogs", "Science & Technology", "Music", "Howto & Style", "News & Politics", "Sports", "Travel & Events"]},
+  "tiktok": {"visibility": ["Public", "Friends Only", "Private"]},
   "loudness": {
     "youtube": {"name": "YouTube", "i": -14, "tp": -1}, "tiktok": {"name": "TikTok", "i": -14, "tp": -1}, "netflix": {"name": "Netflix", "i": -27, "tp": -2},
     "ebu": {"name": "Broadcast EBU R128", "i": -23, "tp": -1}, "podcast": {"name": "Podcast", "i": -16, "tp": -1}, "spotify": {"name": "Spotify", "i": -14, "tp": -1}, "custom": {"name": "Custom", "i": -14, "tp": -1}

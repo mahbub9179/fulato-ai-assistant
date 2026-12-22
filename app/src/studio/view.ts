@@ -15,6 +15,8 @@ export type View = {
   /** what the next click with the color picker does */
   picked?: (c: [number, number, number], add: 'set' | 'add' | 'sub', at: [number, number]) => void
   brush?: { m: 'paint' | 'erase' | 'clone' | 'blur' | 'restore'; s: number; c: string; op: number; soft: number; str: number; dx?: number; dy?: number; whole: boolean }
+  /** Deliver: the size of the file, and how the picture is brought to it */
+  out?: { w: number; h: number; scale: string } | null
   /** a still wiped over the picture */
   wipe?: { url: string; m: 'v' | 'h' | 'd' | 'mix'; at: number } | null
 }

@@ -55,8 +55,8 @@ def spec(v) -> dict:
          "norm": None, "name": _name(v.get("name")), "src": bool(v.get("src")), "uniq": pick("uniq", ("prefix", "suffix"), ""), "dir": str(v.get("dir") or "")[:400],
          "sub": "/".join(x for x in (_name(q, 60) for q in re.split(r"[\\/]+", str(v.get("sub") or ""))) if x)[:160],
          "srt": pick("srt", ("", "burn", "srt", "vtt", "embed"), "burn"), "ch": v.get("ch") if v.get("ch") == "all" or re.fullmatch(r"#[0-9a-fA-F]{6}", str(v.get("ch"))) else "",
-         "hnd": int(_num(v.get("hnd"), 0, 240, 0)), "part": None, "proxy": bool(v.get("proxy")), "pre": _name(v.get("pre"), 40), "site": pick("site", ("youtube", "tiktok", "vimeo"), ""), "par": round(_num(v.get("par"), 0.5, 3, 1), 4), "conv": pick("conv", ("hdr",), "") or bool(v.get("conv")),
-         "nits": int(_num(v.get("nits"), 400, 4000, 1000)), "white": int(_num(v.get("white"), 100, 400, 203))}
+         "hnd": int(_num(v.get("hnd"), 0, 240, 0)), "part": None, "proxy": bool(v.get("proxy")), "cov": bool(v.get("cov")), "pre": _name(v.get("pre"), 40), "site": pick("site", ("youtube", "tiktok", "vimeo"), ""), "par": round(_num(v.get("par"), 0.5, 3, 1), 4) if v.get("par") else 0, "conv": pick("conv", ("hdr",), "") or bool(v.get("conv")),
+         "nits": int(_num(v.get("nits"), 400, 4000, 1000)) if v.get("nits") else 0, "white": int(_num(v.get("white"), 100, 400, 203)) if v.get("white") else 0}
     if s["srt"] == "embed" and not (on and c["subs"]):
         s["srt"] = "srt"
     if bool(s["w"]) != bool(s["h"]):
@@ -80,6 +80,15 @@ def spec(v) -> dict:
         s["meta"].update({k: bool(m.get(k)) for k in ("upload", "comments")})
     s.update({k: x for k, x in studio_deliver.opts({**v, "fmt": "mp4"}).items() if k in ("burn", "size", "tc0")})
     return s
+
+
+def resolved(s: dict, pr: dict) -> dict:
+    """"Same as Project" filled in from Project Settings when the job starts."""
+    o = studio_set.of(pr)
+    par, (w, h) = s["par"] or float(o["par"]), (int(x) // 2 * 2 for x in str(o["res"]).split("x"))
+    w, h = (s["w"], s["h"]) if s["w"] else (round(w / par / 2) * 2, h)
+    return {**s, "w": w, "h": h, "cs": s["cs"] or o["cs"], "gm": s["gm"] or o["gm"], "conv": s["conv"] or o["cm"] != "yrgb",
+            "nits": s["nits"] or int(o["nits"]), "white": s["white"] or int(o["white"]), "par": par}
 
 
 # ── encoders of this PC ──
@@ -447,7 +456,8 @@ def _unique(d: Path, base: str, ext: str) -> Path:
 
 
 def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
-    s, pr = j["s"], studio.get(pid, uid, admin)
+    pr = studio.get(pid, uid, admin)
+    s = resolved(j["s"], pr)
     if not pr["clips"] and not pr["texts"] and not pr["overlays"] and not (pr["audio"] and not s["on"]):
         raise studio.Problem("Add a clip or some text first.")
     fps = s["fps"] or pr.get("fps") or 30  # "Same as Project" follows Project Settings
@@ -485,8 +495,13 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
     seq, gif = s["on"] and s["fmt"] == "seq", s["on"] and s["fmt"] == "gif"
     studio._update(pid, status="running", pct=0, step="Getting ready", output=str(out), started=time.time(), error="", batch=None, range=[a, b], opts={"fmt": s["fmt"], "fps": fps})
 
+    seen = []  # the last seconds of drawing, for the speed
+
     def tell(pct, step):
-        _job(pid, j["id"], pct=round(pct, 1), step=step, frame=round(secs * fps * min(1, pct / 90)), fps=fps, frames=round(secs * fps))
+        n, now = round(secs * fps * min(1, pct / 90)), time.time()
+        seen[:] = [x for x in seen if now - x[0] < 6 and x[1] <= n] + [(now, n)] if step == "Drawing frames" else []
+        rate = (n - seen[0][1]) / (now - seen[0][0]) if len(seen) > 1 and now - seen[0][0] > 0.8 else 0
+        _job(pid, j["id"], pct=round(pct, 1), step=step, frame=n, fps=fps, frames=round(secs * fps), rate=round(rate, 1))
         studio._update(pid, pct=round(pct, 1), step=step)
 
     made, note = [], ""
@@ -635,9 +650,18 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
         out = _unique(d, base, ext)
         shutil.move(str(part), out)
     made += _site(s, pr, out, ch, a)
+    if s["cov"] and s["on"] and not out.is_dir() and pr.get("cover") is not None:
+        made += _still(out, min(max(0, pr["cover"] - a), max(0, secs - 0.1)), min(w, h))
     shutil.rmtree(tmp, ignore_errors=True)
     size = sum(x.stat().st_size for x in out.rglob("*") if x.is_file()) if out.is_dir() else out.stat().st_size
     return {"out": str(out), "files": made, "loud": loud, "size": size, **({"note": note} if note else {})}
+
+
+def _still(out: Path, at: float, short: int) -> list:
+    """One frame of the finished video as a picture beside it."""
+    f = _unique(out.parent, f"{out.stem} - cover", ".jpg")
+    subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at:.3f}", "-i", str(out), "-frames:v", "1", "-vf", f"scale='if(gt(iw,ih),-2,{short})':'if(gt(iw,ih),{short},-2)'", "-q:v", "2", str(f)], capture_output=True, creationflags=NO_WINDOW, timeout=120)
+    return [str(f)] if f.exists() else []
 
 
 def _site(s: dict, pr: dict, out: Path, ch: list, a: float) -> list:
@@ -653,10 +677,7 @@ def _site(s: dict, pr: dict, out: Path, ch: list, a: float) -> list:
         made.append(str(f))
     at = str(m.get("thumb") or "")
     if s["site"] == "youtube" and re.fullmatch(r"\d+(\.\d+)?", at):
-        f = _unique(out.parent, f"{out.stem} - cover", ".jpg")
-        subprocess.run(["ffmpeg", "-v", "error", "-ss", str(max(0, float(at) - a)), "-i", str(out), "-frames:v", "1", "-vf", "scale=1280:-2", "-q:v", "2", str(f)], capture_output=True, creationflags=NO_WINDOW, timeout=120)
-        if f.exists():
-            made.append(str(f))
+        made += _still(out, max(0, float(at) - a), 720)
     return made
 
 

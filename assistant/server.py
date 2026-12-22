@@ -1064,7 +1064,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.get("/api/video/studio/projects/{pid}/rq")
     def studio_rq(pid: str, request: Request):
         from . import studio_render as R
-        return _sp(lambda: {"queue": R.queue(pid, *_who(request)), "busy": R.busy(pid)})
+        return _sp(lambda: {"queue": R.queue(pid, *_who(request)), "busy": R.busy(pid), "now": time.time()})
 
     @app.post("/api/video/studio/projects/{pid}/rq/{what}")
     def studio_rq_do(pid: str, what: str, body: dict, request: Request):
@@ -1081,7 +1081,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
             if not do:
                 raise studio.Problem("Unknown action.")
             do()
-            return {"queue": R.queue(pid, *who), "busy": R.busy(pid)}
+            return {"queue": R.queue(pid, *who), "busy": R.busy(pid), "now": time.time()}
         return _sp(go)
 
     @app.post("/api/video/studio/projects/{pid}/reveal")
