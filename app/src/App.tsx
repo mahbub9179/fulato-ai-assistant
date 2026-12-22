@@ -19,6 +19,8 @@ import { ModelPicker, chatModel } from './ModelPicker'
 import { openAutopilot, openTranslate, openWorkspace, useAutopilot, useTranslate, useWs, type WsId } from './overlays'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
+import ChatPictures from './ChatPictures'
+import { backgroundAsk } from './pictureAsk'
 import { ConfirmHost, askSignOut } from './ConfirmDialog'
 import { isSetupWizardDone } from './SetupWizard'
 import FloatingAssistant from './FloatingAssistant'
@@ -413,6 +415,8 @@ async function captureMemberScreenFrame(): Promise<string | null> {
   }
 }
 
+const canShareScreen = !!navigator.mediaDevices?.getDisplayMedia
+const canHearHere = !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
 function MemberScreenSwitch() {
   const [on, setOn] = useState(!!_memberScreenStream)
   useEffect(() => {
@@ -497,9 +501,16 @@ function MemberMicSwitch() {
   )
 }
 
+/** The signed-in member's own Auto / Online / Offline choice ('' for an admin, whose choice is the PC's). */
+const memberModeKey = (uid?: string) => `fulato.member_mode.${uid || 'member'}`
+function memberMode(): string {
+  const u = useStore.getState().user
+  if (!u || u.role === 'admin') return ''
+  try { return localStorage.getItem(memberModeKey(u.id)) || 'auto' } catch { return 'auto' }
+}
 function MemberModeSwitch() {
   const uid = useStore((s) => s.user?.id || 'member')
-  const key = `fulato.member_mode.${uid}`
+  const key = memberModeKey(uid)
   const [mMode, setMMode] = useState<string>(() => {
     try { return localStorage.getItem(key) || 'auto' } catch { return 'auto' }
   })
@@ -638,7 +649,7 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
       <ScreenSwitch />
       <MicSwitch />
       <EmergencyStop /></>}
-      {!isAdmin && <><MemberModeSwitch /><MemberScreenSwitch /><MemberMicSwitch /></>}
+      {!isAdmin && <><MemberModeSwitch />{canShareScreen && <MemberScreenSwitch />}{canHearHere && <MemberMicSwitch />}</>}
       {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="no-drag hidden lg:inline">
         {online ? <Wifi size={18} className="text-[#4aa8ff]" /> : <WifiOff size={18} className="text-slate-500" />}
       </span>}
@@ -1245,23 +1256,13 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
               <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
                 {me ? (
                   <div dir="auto" className="bn max-w-[84%] rounded-[20px] rounded-br-md bg-[#1b2332] border border-white/[.08] px-3.5 py-2.5 text-[14.5px] leading-relaxed text-slate-100 whitespace-pre-wrap break-words select-text">
-                    {m.thumbs && m.thumbs.length > 0 && (
-                      <div className="flex gap-1.5 mb-1.5 flex-wrap">{m.thumbs.map((t, j) => <img key={j} src={t} className="max-h-40 max-w-full rounded-lg" />)}</div>
-                    )}
+                    {!!m.thumbs?.length && <ChatPictures list={m.thumbs} />}
                     {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-200/80 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
                     <Linked text={m.text} />
                   </div>
                 ) : (
                   <div className="w-full max-w-full">
-                    {m.thumbs && m.thumbs.length > 0 && (
-                      <div className="flex gap-2 mb-2 flex-wrap">
-                        {m.thumbs.map((t, j) => (
-                          <a key={j} href={t} download={`fulato-image-${j + 1}.png`} className="block rounded-xl overflow-hidden border border-white/10">
-                            <img src={t} alt="Generated result" className="max-h-64 max-w-full object-contain" />
-                          </a>
-                        ))}
-                      </div>
-                    )}
+                    {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made />}
                     <div dir="auto" className="bn text-[15px] leading-[1.62] text-slate-100 whitespace-pre-wrap break-words select-text">
                       <Linked text={m.text} />
                     </div>
@@ -1284,9 +1285,7 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
               <div className={`min-w-0 max-w-[82%] flex flex-col ${me ? 'items-end' : 'items-start'}`}>
                 <div dir="auto" className={`bn rounded-2xl px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words select-text ${
                   me ? 'bg-[#1a2436] border border-white/10 text-slate-100 rounded-tr-md' : 'bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white rounded-tl-md'}`}>
-                  {m.thumbs && m.thumbs.length > 0 && (
-                    <div className="flex gap-1.5 mb-1.5 flex-wrap">{m.thumbs.map((t, j) => <img key={j} src={t} className="max-h-40 max-w-full rounded-lg" />)}</div>
-                  )}
+                  {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made={!me} />}
                   {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-200/80 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
                   <Linked text={m.text} />
                 </div>
@@ -1433,6 +1432,10 @@ function Composer({ big = false }: { big?: boolean }) {
     const t = text.trim()
     if (!t && !pics.length) return
     const images = [...pics]
+    if (!images.length && backgroundAsk(t)) {  // "remove the background" right after a picture means that picture
+      const last = [...useStore.getState().msgs].reverse().find((m) => m.thumbs?.length)
+      if (last) images.push(...last.thumbs!)
+    }
     if (!images.length && _memberScreenStream) {
       const frame = await captureMemberScreenFrame()
       if (frame) images.push(frame)
@@ -1441,7 +1444,7 @@ function Composer({ big = false }: { big?: boolean }) {
     setBusy(true)
     if (images.length) set({ thumbs: images })
     const model = chatModel()
-    try { const r = await post('/api/command', { text: t, speak: true, images, model }); play(r.audio) }
+    try { const r = await post('/api/command', { text: t, speak: true, images, model, mode: memberMode() }); play(r.audio) }
     catch (e: any) { toast(String(e.message || e) + (model !== 'auto' ? ' Pick Auto in the model menu to use the best available model.' : ''), false); if (t) setText(t) }
     finally { setBusy(false) }
   }

@@ -3,6 +3,7 @@
  *  OpenRouter, GitHub Models, SambaNova, Cerebras, Mistral, Hugging Face, Anthropic Claude,
  *  OpenAI, DeepSeek, xAI Grok, Perplexity, Together, Fireworks).
  */
+import { backgroundAsk, backgroundDone } from './pictureAsk'
 import { registerPlugin } from '@capacitor/core'
 import { DEFAULT_SITE, isNative, Msg, useStore } from './api'
 
@@ -1379,15 +1380,33 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     st.set({ state: 'thinking', status: 'Thinking…' })
     const afterUser = [...hist, userMsg]
     await saveStandaloneHistory(afterUser)
+    const cut = images.length ? backgroundAsk(text) : null
+    if (cut) {  // done on this phone with a free model, with or without an API key
+      let replyText = '', thumbs: string[] = []
+      try {
+        const { cutPicture } = await import('./ondevice')
+        for (const im of images.slice(0, 4)) {
+          const png = await cutPicture(dataUrlToBlob(im).blob, { color: cut.color, onPct: (p) => st.set({ status: `Getting the free model… ${Math.round(p)}%` }) })
+          st.set({ status: 'Removing the background…' })
+          thumbs.push(await readAsDataUrl(new File([png], 'cut.png', { type: 'image/png' })))
+        }
+        replyText = backgroundDone(text, cut.color)
+      } catch (e: any) { replyText = String(e?.message || 'The background could not be removed from this picture.') }
+      const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: 'On this phone', ...(thumbs.length ? { thumbs } : {}) }
+      st.add(replyMsg)
+      await saveStandaloneHistory([...afterUser, replyMsg])
+      st.set({ state: 'idle', status: 'Ready' })
+      return { ok: true, reply: replyText } as T
+    }
     try {
       const hasCloud = loadStandaloneProviders().some((p) => p.enabled && p.models.length)
       const requestedLocalId = typeof body.model === 'string' && body.model.startsWith('local:') ? body.model.slice(6) : ''
       const wantsImageEdit = IMAGE_EDIT_RE.test(text)
-      const useLocalOffline = isNative && (requestedLocalId || isOfflineLocalMode() || !hasCloud)
-      if (useLocalOffline && !(images.length > 0 && hasCloud && !requestedLocalId && !isOfflineLocalMode())) {
+      const useLocalOffline = isNative && (requestedLocalId || isOfflineLocalMode() || body.mode === 'offline' || !hasCloud)
+      if (useLocalOffline && !(images.length > 0 && hasCloud && !requestedLocalId && !isOfflineLocalMode() && body.mode !== 'offline')) {
         if (images.length > 0) {
           const replyText = wantsImageEdit
-            ? 'On-device local AI models currently support text only and cannot edit photos or remove backgrounds. Add a Google Gemini or OpenAI API key in Settings → API Keys (with internet on) to edit images.'
+            ? 'On-device local AI models currently support text only and cannot edit photos this way. Removing a background works without a key: write "remove background". For other edits, add a Google Gemini or OpenAI API key in Settings → API Keys (with internet on) to edit images.'
             : 'On-device local AI models currently support text only and cannot inspect photos. Connect online with a vision-capable API key (such as Google Gemini or OpenAI in Settings → API Keys) to analyze images.'
           const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: 'local-guard' }
           st.add(replyMsg)
@@ -1426,7 +1445,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
           const hasImgProvider = loadStandaloneProviders().some((p) => p.enabled && p.api_key && (p.kind === 'gemini' || p.kind === 'openai'))
           const replyText = hasImgProvider
             ? `Image editing could not complete right now${imgAttempt.error ? ` (${imgAttempt.error})` : ''}. Check your Google Gemini or OpenAI API key quota in Settings → API Keys and try again.`
-            : 'Editing photos (such as removing a background) requires an image-capable AI provider. Add a Google Gemini or OpenAI API key in Settings → API Keys to enable image editing.'
+            : 'This kind of edit needs an image-capable AI provider. Add a Google Gemini or OpenAI API key in Settings → API Keys. Removing a background works without a key: write "remove background".'
           const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: 'image-guard' }
           st.add(replyMsg)
           await saveStandaloneHistory([...afterUser, replyMsg])

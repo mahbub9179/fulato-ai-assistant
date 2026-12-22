@@ -79,6 +79,8 @@ class Hub:
             self.status = data.get("text", self.status)
         elif kind in ("user", "reply"):
             self.recent.append(ev)
+            for old in [e for e in self.recent if e.get("thumbs")][:-4]:  # pictures are big: keep the last few
+                old.pop("thumbs", None)
         if self.loop:
             asyncio.run_coroutine_threadsafe(self._broadcast(ev), self.loop)
 
@@ -199,6 +201,7 @@ class Text(BaseModel):
     text: str = ""
     speak: bool = True
     images: list[str] = []  # base64 JPEG/PNG, without the data: prefix
+    mode: str = ""  # a member's own Auto / Online / Offline choice; it can only narrow what the PC allows
     model: str = ""  # "" or "auto" = Auto; otherwise the exact model from /api/ws/info
 
 
@@ -706,15 +709,19 @@ def create_app(hub: Hub, asst) -> FastAPI:
         text = c.text.strip() or ("What is in this picture?" if c.images else "")
         images = [i.split(",", 1)[-1] for i in c.images[:4]] or None
         model = ""
+        online = asst.online() and not (u.get("role") != "admin" and c.mode == "offline")
+        if u.get("role") != "admin" and c.mode == "online" and online and c.model in ("", "auto"):
+            best = wsp.best_auto_model(asst.brain.model if asst.brain else "", online=True, images=bool(images))
+            model = best if providers.is_api_model(best) else ""  # one of this account's own online models, if it has any
         if c.model and c.model != "auto":
             try:  # checked against the same model list the selector shows; never swapped for another
-                model, _ = wsp.pick_model(c.model, asst.brain.model if asst.brain else "", bool(images), asst.online())
+                model, _ = wsp.pick_model(c.model, asst.brain.model if asst.brain else "", bool(images), online)
             except ValueError as e:
                 return JSONResponse({"error": str(e)}, status_code=400)
         if is_local(request.client.host if request.client else None, request.headers) and request.state.user.get("role") == "admin":
             asst.submit_pc(text, "app", images, model)
             return {"queued": True}
-        reply = asst.ask(text, "phone", images, model=model)
+        reply = asst.ask(text, "phone", images, model=model, online=online)
         return {"reply": reply, "model": getattr(asst.brain, "last_model", ""),
                 "audio": asst.reply_audio(reply) if c.speak else None}
 

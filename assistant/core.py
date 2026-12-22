@@ -138,7 +138,8 @@ class Assistant:
 
     # ── conversation ────────────────────────────────────────────────────────
     def ask(self, text: str, source: str, images: list[str] | None = None, on_text=None, settle: bool = True,
-            model: str = "") -> str:
+            model: str = "", online: bool | None = None) -> str:
+        """online: False keeps this one answer off the internet (a member's own Offline choice)."""
         if not self.ready.wait(300):
             return "I am still starting, please try again in a moment."
         self.hub.emit("user", text=text, source=source, images=len(images or []))
@@ -146,10 +147,18 @@ class Assistant:
             from .voice_out import text_lang
             self.speaker.lang_hint = text_lang(text)
         self.hub.emit("state", state="thinking")
+        reply = self._picture_edit(text, source, images) if images else ""
+        if reply:
+            if on_text:
+                on_text(reply)
+            if settle:
+                self.hub.emit("state", state="listening" if self.mic_live() else "idle")
+            return reply
+        online = self.online() if online is None else online and self.online()
         try:
             lang = getattr(self.speaker, "lang_hint", "") if self.speaker else ""
             with self._lock:
-                reply = self.brain.ask(text, online=self.online(), images=images, lang=lang, on_text=on_text,
+                reply = self.brain.ask(text, online=online, images=images, lang=lang, on_text=on_text,
                                        model=model)
             if model:
                 from . import workspace
@@ -167,6 +176,24 @@ class Assistant:
         self.hub.emit("reply", text=reply, source=source, model=getattr(self.brain, "last_model", ""))
         if settle:
             self.hub.emit("state", state="listening" if self.mic_live() else "idle")
+        return reply
+
+    def _picture_edit(self, text: str, source: str, images: list[str]) -> str:
+        """"Remove the background" with a picture: done here with a free model, not talked about by the chat model."""
+        from . import picture_ask
+        color = picture_ask.background_ask(text)
+        if color is None:
+            return ""
+        thumbs = []
+        try:
+            thumbs = [picture_ask.cut(i, color) for i in images[:4]]
+            reply = picture_ask.said(text, color)
+        except ValueError as e:
+            reply = str(e)
+        except Exception:
+            log.exception("background removal failed")
+            reply = "The background could not be removed from this picture. Try another picture."
+        self.hub.emit("reply", text=reply, source=source, model="On this PC", **({"thumbs": thumbs} if thumbs else {}))
         return reply
 
     def answer_aloud(self, text: str, source: str, images: list[str] | None = None, model: str = "") -> str:

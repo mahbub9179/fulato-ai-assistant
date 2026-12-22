@@ -1,7 +1,8 @@
 /** Makes the finished video on the phone itself. The preview's own picture (ExportStage in Editor.tsx) is laid out at the video's
  *  size and drawn onto a canvas frame by frame, so colours, effects, text and transitions match the editor. Videos are decoded
  *  and encoded by the phone's video chip (WebCodecs, through mediabunny); nothing is uploaded. */
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Capacitor } from '@capacitor/core'
+import { Saver, b64, holdSaver, saveBlob } from './saver'
 import * as M from 'mediabunny'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
@@ -287,31 +288,12 @@ export class Painter {
 }
 
 // ------------------------------------------------------------------ saving
-interface SaverPlugin {
-  /** Only in apps that can save more than MP4 (FULATO 1.5 and newer). */
-  types(): Promise<{ types: string[] }>
-  open(): Promise<void>
-  write(o: { position: number; data: string }): Promise<void>
-  /** side: a picture that goes with the video (its cover); Share keeps pointing at the video. */
-  finish(o: { name: string; mime?: string; side?: boolean }): Promise<{ inGallery: boolean }>
-  cancel(): Promise<void>
-  share(): Promise<void>
-}
-const Saver = registerPlugin<SaverPlugin>('VideoSaver')
-const b64 = (d: Uint8Array<ArrayBuffer>) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(r.error); r.readAsDataURL(new Blob([d])) })
 let lastFile: { name: string; url: string }[] = []
 /** Share the last export (in the app), or download it (in a browser). */
 export async function shareLast() {
   if (Capacitor.isNativePlatform()) return Saver.share()
   if (!lastFile.length) throw new Error('Export the video again to save it.')
   for (const f of lastFile) { const a = document.createElement('a'); a.href = f.url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove() }
-}
-const saveBlob = async (b: Blob, name: string, side = false) => {
-  await Saver.open()
-  try {
-    for (let i = 0; i < b.size; i += 2 ** 20) await Saver.write({ position: i, data: await b64(new Uint8Array(await b.slice(i, i + 2 ** 20).arrayBuffer())) })
-    return (await Saver.finish({ name, mime: b.type, side })).inGallery
-  } catch (e) { await Saver.cancel().catch(() => {}); throw e }
 }
 /** Why this phone can't export, or '' when it can. */
 export function cantExport(fmt: string): string {
@@ -369,6 +351,7 @@ export async function exportProject(p: PProject, b: { quality?: string; opts?: O
   const [ext, mime] = { mp4: ['mp4', 'video/mp4'], hevc: ['mp4', 'video/mp4'], webm: ['webm', 'video/webm'], gif: ['gif', 'image/gif'], audio: ['m4a', 'audio/mp4'] }[fmt], name = `${base}.${ext}`
   const step = (n: number) => onPct(Math.min(99, n), n < 99 ? 'Making the frames' : 'Saving')
   let lock: any = null
+  const free = native ? holdSaver() : () => {}
   try { lock = await (navigator as any).wakeLock?.request('screen') } catch { /* the native saver keeps the screen on */ }
   await document.fonts.ready
   let gallery = false, blob: Blob | null = null
@@ -402,5 +385,5 @@ export async function exportProject(p: PProject, b: { quality?: string; opts?: O
       lastFile.push({ name, url: URL.createObjectURL(blob!) }); if (cover) lastFile.push({ name: cname!, url: URL.createObjectURL(cover) })
     }
     return { name, native, gallery, cover: cname }
-  } catch (e) { if (native) await Saver.cancel().catch(() => {}); throw e } finally { lock?.release?.().catch?.(() => {}) }
+  } catch (e) { if (native) await Saver.cancel().catch(() => {}); throw e } finally { free(); lock?.release?.().catch?.(() => {}) }
 }

@@ -1758,3 +1758,6 @@ html[data-theme="light"] .topbar-icon-btn:hover {
   color: #0f172a !important;
   background: #f1f5f9 !important;
 }
+
+/* see-through pictures in the chat are shown on a checkerboard */
+.chat-checker { background: repeating-conic-gradient(#cfd6e0 0 25%, #f4f6f9 0 50%) 0 0 / 18px 18px; }

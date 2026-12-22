@@ -64,7 +64,8 @@ class Rules(unittest.TestCase):
         finally:
             tools._WHO.reset(tok)
         self.assertFalse(set(b.TOOLS) & set(tools.tools_for(True, pc_access=False)))
-        self.assertTrue(set(b.TOOLS) <= set(tools.tools_for(True)))
+        with mock.patch("assistant.safety.halted", return_value=False):  # whatever this PC's own switch says
+            self.assertTrue(set(b.TOOLS) <= set(tools.tools_for(True)))
 
 
 def _has_playwright() -> bool:

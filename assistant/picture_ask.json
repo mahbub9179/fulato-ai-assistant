@@ -1,0 +1,27 @@
+{
+  "background": "back\\s?ground|\\bbg\\b|b[ae]ckgr?[ao]u?nd|ব্যাকগ্রাউন্ড|ব্যাকগ্রাউণ্ড|বেকগ্রাউন্ড|পটভূমি|পেছনের|पृष्ठभूमि|बैकग्राउंड|बैकग्राउन्ड|fondo|arrière-plan|hintergrund|خلفية|الخلفية|پس\\s?منظر|фон|背景|배경|arka\\s?plan|latar\\s?belakang|sfondo",
+  "remove": "remov|eras|delet|clear|cut\\s?out|transparen|get rid|take (off|away|out)|without|রিমুভ|মুছ|মুছে|সরা|সরিয়ে|সরিয়ে|বাদ দ|কেটে|ট্রান্সপারেন্ট|\\b(muche|mucho|soriye|sorao|bad dao|kete)\\b|हटा|निकाल|मिटा|quita|elimina|borra|supprim|enlev|entfern|freistell|أزل|إزالة|ازالة|احذف|ہٹا|убер|удал|去除|去掉|移除|删除|抠|削除|消して|切り抜|제거|지워|kaldır|sil\\b|hapus|rimuov",
+  "alone": "remove\\s?bg|bg\\s?remov|\\bcut\\s?out\\b (the|this|my)|抠图|切り抜いて|누끼",
+  "change": "chang|make|put|set|replac|turn|add|give|করে দাও|করো|কর|দাও|বানা|চেঞ্জ|বদল|kore dao|koro|कर|बदल|cambia|pon|chang|mets|mach|اجعل|غير|сдела|замен|换|変え|바꿔|yap|ganti|jadikan",
+  "not": "(what|which|who|where|describe|explain)\\b.{0,40}(background|bg)|(don'?t|do not|never|keep|without (changing|removing))\\b.{0,30}(background|bg)|(noise|music|sound|audio)|how (do|can|to)\\b",
+  "done": {
+    "en": "The background is removed. Tap the picture to save it.",
+    "bn": "ব্যাকগ্রাউন্ড মুছে দিয়েছি। ছবিটা সেভ করতে ছবির ওপর চাপ দিন।",
+    "hi": "बैकग्राउंड हटा दिया है। तस्वीर सेव करने के लिए उस पर टैप करें।"
+  },
+  "colored": {
+    "en": "The background is changed. Tap the picture to save it.",
+    "bn": "ব্যাকগ্রাউন্ড বদলে দিয়েছি। ছবিটা সেভ করতে ছবির ওপর চাপ দিন।",
+    "hi": "बैकग्राउंड बदल दिया है। तस्वीर सेव करने के लिए उस पर टैप करें।"
+  },
+  "colors": {
+    "#ffffff": "\\bwhite\\b|সাদা|\\bs[ha]*ada\\b|सफ़ेद|सफेद|blanco|blanc\\b|weiß|weiss|أبيض|ابيض|سفید|белый|белым|白|흰|beyaz|putih|bianco",
+    "#000000": "\\bblack\\b|কালো|\\bkalo\\b|काला|काले|negro|noir\\b|schwarz|أسود|اسود|чёрн|черн|黑|黒|검은|siyah|hitam|nero",
+    "#1e66ff": "\\bblue\\b|নীল|\\bnil\\b|नीला|नीले|azul|bleu|blau|أزرق|ازرق|синий|蓝|青|파란|mavi|biru|\\bblu\\b",
+    "#e02424": "\\bred\\b|লাল|\\blal\\b|लाल|rojo|rouge|\\brot\\b|أحمر|احمر|красн|红|赤|빨간|kırmızı|merah|rosso",
+    "#16a34a": "\\bgreen\\b|সবুজ|\\bsobuj\\b|हरा|हरे|verde|vert\\b|grün|أخضر|اخضر|зелён|зелен|绿|緑|초록|yeşil|hijau",
+    "#facc15": "\\byellow\\b|হলুদ|\\bholud\\b|पीला|पीले|amarillo|jaune|gelb|أصفر|اصفر|жёлт|желт|黄|노란|sarı|kuning|giallo",
+    "#9ca3af": "\\bgr[ae]y\\b|ধূসর|ছাই|धूसर|\\bgris\\b|grau|رمادي|серый|灰|회색|\\bgri\\b|abu-abu|grigio",
+    "#ec4899": "\\bpink\\b|গোলাপি|गुलाबी|rosado|\\brose\\b|\\brosa\\b|وردي|розов|粉|ピンク|분홍|pembe"
+  }
+}

@@ -10,6 +10,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -412,8 +413,11 @@ class Members(unittest.TestCase):
         for t in (tools.ask_agent, tools.web_answer, tools.get_weather, tools.set_reminder, tools.remember):
             self.assertIn(t, got)
         self.assertTrue(tools.who()["admin"])  # outside a request it is the owner again
-        owner = set(tools.tools_for(True, True, True))
+        with mock.patch("assistant.safety.halted", return_value=False):
+            owner = set(tools.tools_for(True, True, True))
         self.assertIn(tools.run_command, owner)  # the owner keeps full control
+        with mock.patch("assistant.safety.halted", return_value=True):
+            self.assertNotIn(tools.run_command, tools.tools_for(True, True, True))  # but not after an emergency stop
 
     def test_memory_is_private_per_account(self):
         import tempfile
