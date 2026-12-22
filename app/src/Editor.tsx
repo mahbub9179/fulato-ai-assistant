@@ -313,15 +313,15 @@ const bounceOut = (k: number) => { const n = 7.5625, d = 2.75; return k < 1 / d 
 /** Preview of the extra transitions; the export has the same tweens in studio.TRANS_TWEENS. k = 0..1 through the transition. */
 const TRANS_FX: Record<string, (k: number) => React.CSSProperties> = {
   ...Object.fromEntries(Object.entries(TRANSX).map(([k, d]) => [k, (x: number) => txCss(d, x)])),
-  'slide-right': (k) => ({ transform: `translateX(${-(1 - easeIO(k)) * 100}%)` }), 'slide-down': (k) => ({ transform: `translateY(${-(1 - easeIO(k)) * 100}%)` }),
+  'slide-right': (k) => ({ transform: `translateX(${-(1 - io4(k)) * 100}%)` }), 'slide-down': (k) => ({ transform: `translateY(${-(1 - io4(k)) * 100}%)` }),
   'wipe-right': (k) => ({ clipPath: `inset(0% 0% 0% ${(1 - easeIO(k)) * 100}%)` }), 'wipe-up': (k) => ({ clipPath: `inset(${(1 - easeIO(k)) * 100}% 0% 0% 0%)` }),
   'wipe-down': (k) => ({ clipPath: `inset(0% 0% ${(1 - easeIO(k)) * 100}% 0%)` }),
   'split-v': (k) => ({ clipPath: `inset(0% ${(1 - easeIO(k)) * 50}% 0% ${(1 - easeIO(k)) * 50}%)` }), 'split-h': (k) => ({ clipPath: `inset(${(1 - easeIO(k)) * 50}% 0% ${(1 - easeIO(k)) * 50}% 0%)` }),
   iris: (k) => ({ clipPath: `circle(${easeIO(k) * 75}% at 50% 50%)` }), diagonal: (k) => ({ clipPath: `polygon(0% 0%, ${easeIO(k) * 200}% 0%, 0% ${easeIO(k) * 200}%)` }),
-  'zoom-out': (k) => ({ opacity: ease3(k), transform: `scale(${0.6 + 0.4 * ease3(k)})` }),
-  spin: (k) => ({ opacity: ease3(k), transform: `rotate(${-90 * (1 - ease3(k))}deg) scale(${0.5 + 0.5 * ease3(k)})` }),
-  blur: (k) => ({ opacity: ease3(k), filter: `blur(${24 * (1 - ease3(k))}px)` }), drop: (k) => ({ transform: `translateY(${-(1 - bounceOut(k)) * 100}%)` }),
-  pop: (k) => ({ opacity: Math.min(1, ease3(k)), transform: `scale(${0.3 + 0.7 * backOut(k)})` }),
+  'zoom-out': (k) => ({ opacity: out4(k), transform: `scale(${0.6 + 0.4 * out4(k)})` }),
+  spin: (k) => ({ opacity: out4(k), transform: `rotate(${-90 * (1 - out4(k))}deg) scale(${0.5 + 0.5 * out4(k)})` }),
+  blur: (k) => ({ opacity: out4(k), filter: `blur(${24 * (1 - out4(k))}px)` }), drop: (k) => ({ transform: `translateY(${-(1 - bounceOut(k)) * 100}%)` }),
+  pop: (k) => ({ opacity: Math.min(1, backOut(k)), transform: `scale(${0.3 + 0.7 * backOut(k)})` }),
   'whip-left': (k) => { const e = 1 - Math.pow(1 - k, 5); return { transform: `translateX(${(1 - e) * 100}%)`, filter: `blur(${16 * (1 - e)}px)` } },
   'box': (k) => { const e = easeOf('power2.inOut')(k); return ({ clipPath: `inset(${(1 - e) * 50}% ${(1 - e) * 50}% ${(1 - e) * 50}% ${(1 - e) * 50}%)` }) },
   'corner': (k) => { const e = easeOf('power2.inOut')(k); return ({ clipPath: `circle(${e * 150}% at 0% 0%)` }) },
@@ -846,7 +846,7 @@ function easeOf(n: string): (t: number) => number {
   const outOf = (fin: (t: number) => number) => (t: number) => 1 - fin(1 - t)
   let fin: (t: number) => number
   if (base === 'none') return (easeCache[n] = (t) => t)
-  if (base.startsWith('steps')) { const k = args[0] || 1; return (easeCache[n] = (t) => (t >= 1 ? 1 : Math.floor(t * k) / k)) }
+  if (base.startsWith('steps')) { const k = args[0] || 1; return (easeCache[n] = (t) => Math.floor((k + 1) * Math.min(0.99999999, Math.max(0, t))) / k) } // like GSAP: k + 1 places, the last one is 1
   if (/^power\d$/.test(base)) { const k = +base.slice(5) + 1; fin = (t) => Math.pow(t, k) }
   else if (base === 'sine') fin = (t) => 1 - Math.cos((t * Math.PI) / 2)
   else if (base === 'expo') fin = (t) => (t <= 0 ? 0 : Math.pow(2, 10 * t - 10))
@@ -870,7 +870,7 @@ function push(cur: Required<MState>, st: MState | undefined, k: number) {
   }
 }
 function stateCss(c: Required<MState>, sc: number): React.CSSProperties {
-  const tr = `${c.rx || c.ry ? 'perspective(600px) ' : ''}translate(${c.x * sc}px,${c.y * sc}px) rotate(${c.r}deg)${c.ry ? ` rotateY(${c.ry}deg)` : ''}${c.rx ? ` rotateX(${c.rx}deg)` : ''}${c.sk ? ` skewX(${c.sk}deg)` : ''} scale(${c.s * c.sx},${c.s * c.sy})`
+  const tr = `${c.rx || c.ry ? `perspective(${Math.max(90, 600 * sc)}px) ` : ''}translate(${c.x * sc}px,${c.y * sc}px) rotate(${c.r}deg)${c.ry ? ` rotateY(${c.ry}deg)` : ''}${c.rx ? ` rotateX(${c.rx}deg)` : ''}${c.sk ? ` skewX(${c.sk}deg)` : ''} scale(${c.s * c.sx},${c.s * c.sy})`
   return { opacity: Math.max(0, Math.min(1, c.o)), transform: tr, filter: [c.b > 0.05 ? `blur(${c.b * sc}px)` : '', Math.abs(c.br - 1) > 0.005 ? `brightness(${c.br})` : ''].filter(Boolean).join(' ') || undefined, clipPath: c.clip.some(Boolean) ? `inset(${c.clip.map((v) => `${v}%`).join(' ')})` : undefined }
 }
 /** In and out on the outer box, loop on the inner one: the same split as the export (#t{i}i / #t{i}l). */
@@ -881,11 +881,7 @@ function motionStyle(m: { anim: string; out?: string; loop?: string }, local: nu
   const ok = m.out || (m.anim !== 'none' ? 'fade' : 'none'), o = MOTION.out[ok]
   if (o && dur > 0.8) push(outer, o.to, easeOf(o.ease)(Math.min(1, Math.max(0, (local - (dur - o.d - 0.02)) / o.d))))
   const l = m.loop ? MOTION.loop[m.loop] : undefined, s0 = a && m.anim !== 'words' ? a.d : 0
-  if (l && dur - s0 >= l.d * 2 && local > s0) {
-    const n = Math.floor((dur - s0) / l.d), u = Math.min((local - s0) / l.d, n), it = Math.min(Math.floor(u), n - 1), fr = u - it
-    const e = easeOf(l.ease)
-    push(inner, l.to, l.yoyo && it % 2 === 1 ? e(1 - fr) : e(fr))
-  }
+  if (l && local > s0) push(inner, l.to, loopK(l.d, l.ease, !!l.yoyo, local - s0, dur - s0))
   return { outer: stateCss(outer, sc), inner: l ? stateCss(inner, sc) : {} }
 }
 // ── picture effects from assistant/effects.json (the export draws the same: studio._efx_html) ──
@@ -904,10 +900,10 @@ function ensureFxSvg() {
   const d = document.createElement('div'); d.setAttribute('aria-hidden', 'true'); d.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden'
   d.innerHTML = `<svg width="0" height="0"><defs>${EFX_ALL._svg}</defs></svg>`; document.body.appendChild(d)
 }
-/** Where a repeating move is at `local` seconds: the same as GSAP repeat / yoyo in the export. */
+/** Where a repeating move is at `local` seconds. It goes on until the clip ends (studio._loop does the same in the export). */
 function loopK(d: number, ease: string, yoyo: boolean, local: number, dur: number) {
-  if (dur < d * 2 || local < 0) return 0
-  const n = Math.floor(dur / d), u = Math.min(local / d, n), it = Math.min(Math.floor(u), n - 1), fr = u - it, e = easeOf(ease)
+  if (local < 0) return 0
+  const u = Math.min(local, dur) / d, it = Math.floor(u), fr = u - it, e = easeOf(ease)
   return yoyo && it % 2 === 1 ? e(1 - fr) : e(fr)
 }
 /** Where an effect's move is: repeating, or once at the clip's start (at: in) or end (at: out), 0..1. */
@@ -933,7 +929,7 @@ function EfxLayers({ efx, local, dur, sc, children }: { efx?: Efx[]; local: numb
     return (e.ov || []).map((o, j) => {
       const lp = o.loop, k = lp ? efxK(lp, local, dur) : 0
       const base = (o.o ?? 1) * x.amt
-      const st: React.CSSProperties = { background: pxs(o.bg, sc), opacity: lp?.o ? base * (lp.o[0] + (lp.o[1] - lp.o[0]) * k) : base, backgroundSize: o.size ? pxs(o.size, sc) : undefined,
+      const st: React.CSSProperties = { background: pxs(o.bg, sc), opacity: lp?.o ? base * (lp.o[0] + (lp.o[1] - lp.o[0]) * k) : base, ...(o.size ? { backgroundSize: pxs(o.size, sc) } : {}),
         mixBlendMode: (o.blend as any) || undefined, backdropFilter: o.bf ? pxs(o.bf, sc) : undefined, WebkitBackdropFilter: o.bf ? pxs(o.bf, sc) : undefined,
         maskImage: o.mask && pxs(o.mask, sc), WebkitMaskImage: o.mask && pxs(o.mask, sc) }
       if (lp?.bgp) st.backgroundPosition = lerpNums(pxs(lp.bgp[0], sc), pxs(lp.bgp[1], sc), k)
@@ -3858,27 +3854,35 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, onSource, only, p
 // ── preview stage ────────────────────────────────────────────────────────────
 const ease3 = (k: number) => 1 - Math.pow(1 - k, 3)
 const easeIO = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2)
+const out4 = (k: number) => 1 - Math.pow(1 - k, 4) // power3.out
+const io4 = (k: number) => (k < 0.5 ? 8 * k ** 4 : 1 - Math.pow(-2 * k + 2, 4) / 2) // power3.inOut
 /** How a main-track clip looks at time t because of transitions (into it, or a dip to black out of it). */
-function transStyle(p: Project, st: number[], k: number, t: number): React.CSSProperties {
+function transStyle(p: Project, st: number[], k: number, t: number, sc: number): React.CSSProperties {
   const out: React.CSSProperties = {}
   const c = p.clips[k], tr = c.trans
   if (k > 0 && tr && tr.kind !== 'none') {
     const lt = t - st[k], d = tr.dur
     if (lt < d) {
-      const e = easeIO(Math.max(0, lt / d))
+      const e = easeIO(Math.max(0, lt / d)), sl = io4(Math.max(0, lt / d))
       if (tr.kind === 'fade') out.opacity = Math.max(0, lt / d)
-      if (tr.kind === 'slide-left') out.transform = `translateX(${(1 - e) * 100}%)`
-      if (tr.kind === 'slide-up') out.transform = `translateY(${(1 - e) * 100}%)`
+      if (tr.kind === 'slide-left') out.transform = `translateX(${(1 - sl) * 100}%)`
+      if (tr.kind === 'slide-up') out.transform = `translateY(${(1 - sl) * 100}%)`
       if (tr.kind === 'zoom') { const z = ease3(Math.max(0, lt / d)); out.opacity = z; out.transform = `scale(${1.35 - 0.35 * z})` }
       if (tr.kind === 'wipe') out.clipPath = `inset(0% ${(1 - e) * 100}% 0% 0%)`
-      if (tr.kind === 'black' && lt < d / 2) out.opacity = lt / (d / 2)
-      if (TRANS_FX[tr.kind]) Object.assign(out, TRANS_FX[tr.kind](Math.max(0, lt / d)))
+      if (tr.kind === 'black' && lt < d / 2) out.opacity = 1 - (1 - lt / (d / 2)) ** 2
+      if (TRANS_FX[tr.kind]) {
+        Object.assign(out, TRANS_FX[tr.kind](Math.max(0, lt / d)))
+        // blur and depth are written for the full-size picture: smaller here, as large as the preview is
+        const px = (s: string) => s.replace(/(-?[\d.]+)px/g, (_, n) => `${+(+n * sc).toFixed(3)}px`)
+        if (out.filter) out.filter = px(String(out.filter))
+        if (out.transform) out.transform = px(String(out.transform))
+      }
     }
   }
   const nx = p.clips[k + 1]
   if (nx?.trans?.kind === 'black') {
     const half = nx.trans.dur / 2, s = st[k + 1] - half
-    if (t >= s) out.opacity = Math.max(0, 1 - (t - s) / half)
+    if (t >= s) out.opacity = Math.max(0, 1 - ((t - s) / half) ** 2)
   }
   return out
 }
@@ -4135,8 +4139,8 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
   p.clips.forEach((c, k) => {
     if (k > 0 && c.trans?.kind === 'white') {
       const h = c.trans.dur / 2, d = t - st[k]
-      if (d >= -h && d < 0) flash = Math.max(flash, (d + h) / h)
-      else if (d >= 0 && d < h) flash = Math.max(flash, 1 - d / h)
+      if (d >= -h && d < 0) flash = Math.max(flash, ((d + h) / h) ** 3)
+      else if (d >= 0 && d < h) flash = Math.max(flash, (1 - d / h) ** 3)
     }
   })
 
@@ -4239,11 +4243,11 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
       <div className="relative" style={{ width: size.w, height: size.h }}>
       <div data-stage className="relative overflow-hidden shadow-2xl ring-1 ring-[color:rgba(255,255,255,0.1)]" style={{ width: size.w, height: size.h, background: p.bg }}>
         {out && act.map((k) => { const c = p.clips[k], m = media[c.media]
-          return m && !flags.V.hide && !c.off && <OutClip key={c.id} proj={p} c={c} m={m} start={st[k]} t={t} sc={sc} aspect={p.h / p.w} style={transStyle(p, st, k, t)} z={1 + (k % 1000)} /> })}
+          return m && !flags.V.hide && !c.off && <OutClip key={c.id} proj={p} c={c} m={m} start={st[k]} t={t} sc={sc} aspect={p.h / p.w} style={transStyle(p, st, k, t, sc)} z={1 + act.indexOf(k)} /> })}
         {!out && slots.map((k, s) => {
           const c0 = k >= 0 ? p.clips[k] : null, c = c0 && peek ? peek.f(c0) : c0
           return <ClipLayer key={s} proj={p} media={media} c={c} m={c ? media[c.media] : undefined} start={k >= 0 ? st[k] : 0} t={t} playing={playing} sc={sc} aspect={p.h / p.w}
-            show={k >= 0 && act.includes(k) && !flags.V.hide && !p.clips[k]?.off} muted={second || flags.V.mute} second={second} split={compare ? 0.5 : 0} style={k >= 0 && act.includes(k) ? transStyle(p, st, k, t) : {}} z={k >= 0 ? 1 + (k % 1000) : 0} />
+            show={k >= 0 && act.includes(k) && !flags.V.hide && !p.clips[k]?.off} muted={second || flags.V.mute} second={second} split={compare ? 0.5 : 0} style={k >= 0 && act.includes(k) ? transStyle(p, st, k, t, sc) : {}} z={1 + Math.max(0, act.indexOf(k))} />
         })}
         {flash > 0 && <div className="absolute inset-0 pointer-events-none" style={{ opacity: flash, zIndex: 5, background: '#fff' }} />}
         {(p.adjust || []).filter((x) => !x.off && t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'O', rowOf(x)).hide).map((x) => (

@@ -1463,6 +1463,16 @@ def _efx_filter(e: dict, a: float) -> str:
     return " ".join(f)
 
 
+def _loop(sel: str, a: dict, b: dict, lp: dict, start: float, dur: float, yoyo: bool) -> str:
+    """A move that repeats until its clip ends, cut off exactly there (loopK in Editor.tsx draws the same)."""
+    if dur <= 0:
+        return ""
+    y = ",yoyo:true" if yoyo else ""
+    n = math.ceil(dur / lp["d"])
+    return (f'tl.fromTo(gsap.fromTo("{sel}",{json.dumps(a)},{{...{json.dumps(b)},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{n}{y},paused:true,immediateRender:false}}),'
+            f'{{totalTime:0}},{{totalTime:{round(dur, 4)},duration:{round(dur, 4)},ease:"none",immediateRender:false}},{start});')
+
+
 def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]:
     """Wrappers (opening, closing) around a clip's picture for its effects, plus their GSAP moves."""
     op, cl = "", ""
@@ -1482,10 +1492,9 @@ def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]
             dd = round(min(lp["d"], d), 4)
             a0, a1 = (_gs(to), _rest(to)) if lp["at"] == "in" else (_rest(to), _gs(to))
             tl.append(f'tl.fromTo("#k{i}_{n}",{json.dumps(a0)},{{...{json.dumps(a1)},duration:{dd},ease:"{lp["ease"]}"}},{t0 if lp["at"] == "in" else round(t0 + d - dd, 4)});')
-        elif lp and d >= lp["d"] * 2:
+        elif lp:
             to = {k: (v - (1 if k in one else 0)) * a + (1 if k in one else 0) for k, v in lp["to"].items()}
-            rep_n = int(d / lp["d"]) - 1
-            tl.append(f'tl.fromTo("#k{i}_{n}",{json.dumps(_rest(to))},{{...{json.dumps(_gs(to))},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{",yoyo:true" if lp.get("yoyo", True) else ""}}},{t0});')
+            tl.append(_loop(f"#k{i}_{n}", _rest(to), _gs(to), lp, t0, d, lp.get("yoyo", True)))
     lay = ""
     for n, x in enumerate(c.get("efx") or []):
         e, a = EFX[x["id"]], x["amt"]
@@ -1503,19 +1512,19 @@ def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]
             lay += f'<div class="fq" id="{sid}" style="{st}"></div>'
             lp = o.get("loop")
             once = bool(lp) and lp.get("at") in ("in", "out")
-            if lp and (once or d >= lp["d"] * 2):
-                rep_n = 0 if once else int(d / lp["d"]) - 1
-                yo = ",yoyo:true" if lp.get("yoyo", True) and not once else ""
-                s0 = t0
-                if once:
-                    lp = {**lp, "d": round(min(lp["d"], d), 4)}
-                    s0 = t0 if lp["at"] == "in" else round(t0 + d - lp["d"], 4)
+            if lp:
+                a0, a1 = {}, {}
                 if "o" in lp:
-                    lo, hi = (round(v * o.get("o", 1) * a, 3) for v in lp["o"])
-                    tl.append(f'tl.fromTo("#{sid}",{{opacity:{lo}}},{{opacity:{hi},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{yo}}},{s0});')
+                    a0["opacity"], a1["opacity"] = (round(v * o.get("o", 1) * a, 3) for v in lp["o"])
                 if "bgp" in lp:
-                    a0, a1 = (_px(v) for v in lp["bgp"])
-                    tl.append(f'tl.fromTo("#{sid}",{{backgroundPosition:"{a0}"}},{{backgroundPosition:"{a1}",duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{yo}}},{s0});')
+                    a0["backgroundPosition"], a1["backgroundPosition"] = (_px(v) for v in lp["bgp"])
+                if not a0:
+                    continue
+                if once:
+                    dd = round(min(lp["d"], d), 4)
+                    tl.append(f'tl.fromTo("#{sid}",{json.dumps(a0)},{{...{json.dumps(a1)},duration:{dd},ease:"{lp["ease"]}"}},{t0 if lp["at"] == "in" else round(t0 + d - dd, 4)});')
+                else:
+                    tl.append(_loop(f"#{sid}", a0, a1, lp, t0, d, lp.get("yoyo", True)))
     return op, lay + cl
 
 
@@ -1703,12 +1712,7 @@ def _anim_out(sel: str, k: str, end: float) -> list[str]:
 
 def _anim_loop(sel: str, k: str, start: float, dur: float) -> list[str]:
     a = MOTION["loop"].get(k)
-    if not a or dur < a["d"] * 2:
-        return []
-    n = int(dur / a["d"]) - 1
-    if a.get("yoyo"):
-        return [f'tl.fromTo({sel},{json.dumps(_rest(a["to"]))},{{...{json.dumps(_gs(a["to"]))},duration:{a["d"]},ease:"{a["ease"]}",repeat:{n},yoyo:true}},{start});']
-    return [f'tl.fromTo({sel},{json.dumps(_rest(a["to"]))},{{...{json.dumps(_gs(a["to"]))},duration:{a["d"]},ease:"{a["ease"]}",repeat:{n}}},{start});']
+    return [_loop(sel.strip('"'), _rest(a["to"]), _gs(a["to"]), a, start, dur, bool(a.get("yoyo")))] if a and dur > 0 else []
 
 
 # adjustment layer settings: key -> (min, max, neutral). Drawn with a CSS backdrop-filter, the same in the preview and the export.
@@ -1797,6 +1801,9 @@ def composition(pr: dict, folder: Path) -> Path:
         _link(src, folder / "assets" / name)
         return f"assets/{name}"
 
+    # overlays above every clip and adjustment layer, texts above every overlay, however many there are
+    oz = max(100, len(pr["clips"]) + len(pr.get("adjust") or []) + 20)
+    tz = max(200, oz + len(pr.get("overlays") or []) + 10)
     els, tl = [], []
     plan = []  # every sound of the film, for the mixer
     clips = [c for c in pr["clips"] if c["media"] in m]
@@ -1968,7 +1975,7 @@ def composition(pr: dict, folder: Path) -> Path:
             oh = max(2, round(ow * (it.get("h") or 1) / (it.get("w") or 1)))
             el = f'<div style="position:relative;overflow:hidden;{rnd}">{el}{gfx.item(f"o{i}", og, o["start"], o["dur"], ow, oh, "stretch", 0.5, 0.5, _look(o.get("look")))}</div>'
         els.append(f'<div id="ov{i}" class="ov" style="left:{round(o["x"] * w)}px;top:{round(o["y"] * h)}px;width:{round(o["w"] * w)}px;'
-                   f'z-index:{100 + i};opacity:{o["opacity"]}"><div id="o{i}i" class="ovi">{el}</div></div>')
+                   f'z-index:{oz + i};opacity:{o["opacity"]}"><div id="o{i}i" class="ovi">{el}</div></div>')
         tl += _follow(f"#ov{i}", o, w, h)
         tl += _anim_in(f'"#o{i}i"', o["anim"] if o["anim"] != "words" else "pop", o["start"])
         if o["anim"] != "none" and o["dur"] > 0.8:
@@ -2010,7 +2017,7 @@ def composition(pr: dict, folder: Path) -> Path:
             body = "<br>".join(html.escape(line) for line in x["text"].split("\n"))
         arca = f' data-arc="{x["arc"]}"' if x.get("arc") else ""
         els.append(pre + f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" '
-                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{200 + i}{ANCHOR.get(x.get("al"), "")}">'
+                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{tz + i}{ANCHOR.get(x.get("al"), "")}">'
                    f'<div id="t{i}i" class="ti" style="{sty}"><div id="t{i}l"{arca}>{body}</div></div></div>')
         s0, e = x["start"], x["start"] + x["dur"]
         tl += _follow(f"#t{i}", x, w, h)
