@@ -128,7 +128,8 @@ New installs get torch 2.14.1, transformers 5.27.1, diffusers 0.43.0 without cha
 Real fault found and closed: HTML in an AI answer or saved document could run a script in the Writing and Research workspaces (shown live before, blocked after, with DOMPurify). The alert list itself needs the owner's GitHub login
 Go through the open Dependabot and CodeQL alerts (in particular `Workspace.tsx`). Fix real ones and dismiss others only with a written reason.
 
-### 19. Capacitor 9
+### 19. Capacitor 9: partly 2026-12-22
+Looked at, not upgraded. Capacitor 9.2.0 needs Android SDK 37, the Android Gradle plugin 9.4, a new Gradle and at least Android 8 (now Android 7), so some old phones would lose the app: the owner decides that, and it needs a real phone to test. Capacitor 8 still gets updates (8.7.1), so nothing is urgent
 Dependabot pull requests 4, 5 and 6: a large upgrade. Migrate the Android project on its own branch and test on a phone.
 
 ### 20. Out-of-date security test, SBOM and licences: done 2026-12-22

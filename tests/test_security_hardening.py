@@ -160,7 +160,12 @@ class SecurityHardeningTests(unittest.TestCase):
 
     def test_windows_close_to_exit_and_android_keystore(self):
         tauri_src = (ROOT / "app" / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
-        self.assertNotIn("api.prevent_close()", tauri_src)
+        # Closing the main window always ends the program; only the small quick window may hide itself instead
+        quick = tauri_src[tauri_src.index("fn toggle_quick_window"):tauri_src.index("fn bridge_script")]
+        self.assertEqual((tauri_src.count("prevent_close()"), quick.count("prevent_close()")), (1, 1))
+        closing = tauri_src[tauri_src.index("let close_state = Arc::clone"):tauri_src.index("let boot_handle")]
+        self.assertIn("stop_backend(&close_state)", closing)
+        self.assertIn("close_app.exit(0)", closing)
         # The visible close button must close (which stops the engine), never hide to the tray
         self.assertIn("close: function () { invokeWindow('close'); }", tauri_src)
         self.assertNotIn("invokeWindow('hide')", tauri_src)

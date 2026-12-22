@@ -38,7 +38,7 @@ class InstallerTests(unittest.TestCase):
         bat = (ROOT / "Install-Assistant.bat").read_text(encoding="utf-8")
         self.assertIn("setup\\bootstrap.ps1", bat)
         self.assertIn("--no-pause", bat)
-        self.assertIn("uv venv .venv --python 3.11", bat)
+        self.assertIn('uv venv .venv --python ">=3.11.5,<3.12"', bat)
         self.assertIn("setup\\install.py %*", bat)
 
     def test_electron_main_has_safe_bootstrap_installer(self):

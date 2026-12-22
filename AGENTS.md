@@ -199,6 +199,7 @@ npm audit
 | 2026-12-22 | Claude | Compare models side by side; the voice stops when somebody talks over it; web pages and folders in the knowledge base, with Index again | tests/test_interrupt.py (6), tests/test_knowledge.py (10), real speech models on mixed recordings, clicked through at 1440 px |
 | 2026-12-22 | Claude | Desktop overlay: Ctrl+Alt+J opens a small window over other programs; the hotkey, lost in v1.2.15, is registered again | cargo test (4), isolated debug build driven with real key presses, page answered in Chrome at 460 px |
 | 2026-12-22 | Claude | Voice translation in the Studio, 12 more templates, the name FULATO with the old wake words kept; fixed: using Translate before a graphics-card tool could end the whole program when voice was off, and the Bengali voice lost the last word without an end mark | tests/test_dub.py (7), clicked through at 1440 px, LUT export measured, voices heard back with Whisper |
+| 2026-12-22 | Claude | Everything checked together after the remaining tasks | 241 unit tests, live security 81/81, parts list clean, every screen at 360, 430, 1280, 1366 and 1920 px, desktop tests 4 |
 
 ## 6. Verified state (2026-12-14)
 
