@@ -1,4 +1,4 @@
-/** Single pictures for the pages: node thumbnails, the colour picker, stills and scopes. They come from the same engine as the preview. */
+/** Single pictures for the pages: node thumbnails, the color picker, stills and scopes. They come from the same engine as the preview. */
 import type { Clip, Media, Project } from '../Editor'
 import type { LiveOpts } from '../gfx/live'
 
@@ -17,7 +17,7 @@ export async function shoot(id: string, o: LiveOpts, w: number, aspect: number, 
   const c = document.createElement('canvas'); c.width = Math.max(2, Math.round(w)); c.height = Math.max(2, Math.round(w / aspect))
   return L.drawLive(c, el, { ...o, playing: false, split: 0, view: more.view, ...(more.raw ? { look: undefined, steps: [], lut: undefined, key: '' } : {}) }) ? c : null
 }
-/** The colour (0..1) around a point of a canvas, averaged over a few pixels. */
+/** The color (0..1) around a point of a canvas, averaged over a few pixels. */
 export function colorAt(c: HTMLCanvasElement, x: number, y: number, r = 2): [number, number, number] {
   const g = c.getContext('2d', { willReadFrequently: true })!, X = Math.round(x * c.width), Y = Math.round(y * c.height)
   const d = g.getImageData(Math.max(0, Math.min(c.width - 1, X - r)), Math.max(0, Math.min(c.height - 1, Y - r)), 2 * r + 1, 2 * r + 1).data

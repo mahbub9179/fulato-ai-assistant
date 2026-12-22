@@ -7,7 +7,7 @@ import { drawText } from './draw2d'
 export type Obj3 = {
   id: string; t: 'plane' | 'box' | 'ball' | 'tube' | 'cone' | 'ring' | 'text' | 'model'; name?: string; off?: boolean
   x?: number; y?: number; z?: number; rx?: number; ry?: number; rz?: number; s?: number; sx?: number; sy?: number; sz?: number
-  /** what covers it: input picture 1 or 2, or a colour */ m?: 'pic' | 'pic2' | 'col'; c?: string
+  /** what covers it: input picture 1 or 2, or a color */ m?: 'pic' | 'pic2' | 'col'; c?: string
   ro?: number; me?: number; em?: number; op?: number
   /** turns by itself, degrees a second */ sp?: number
   tx?: string; dp?: number; file?: string; ext?: string; n?: number; gap?: number

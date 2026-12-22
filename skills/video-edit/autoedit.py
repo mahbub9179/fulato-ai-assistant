@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import re
 import shutil
@@ -83,11 +84,12 @@ def transcribe(path: Path, lang: str):
     except ImportError:
         pass
     from faster_whisper import WhisperModel
+    how = os.environ.get("FULATO_STT", "")  # the Video Studio's choice: fast or exact
 
     def run(model_path: str, language):
         model = WhisperModel(model_path, device="cuda", compute_type="int8_float16")
         segs, info = model.transcribe(str(path), language=language, word_timestamps=True, vad_filter=True,
-                                      beam_size=5, condition_on_previous_text=False)
+                                      beam_size={"fast": 1, "exact": 10}.get(how, 5), condition_on_previous_text=False)
         return [{"w": w.word.strip(), "s": w.start, "e": w.end} for s in segs for w in (s.words or [])
                 if w.word.strip()], info
 

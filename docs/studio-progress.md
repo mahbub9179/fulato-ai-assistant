@@ -17,3 +17,12 @@ Read `docs/studio-brief.md` first. Update this file after every finished piece.
 
 ## How to test
 Scratchpad `C:/Users/MAHBUB/AppData/Local/Temp/claude/s/436654194689/scratchpad`: `bld.sh` builds to its own `dist`, `eng.py` is the test engine (port 8775), `sx.mjs` drives it. Never build a broken `app/dist`: the owner's engine serves it live.
+
+## Render engine (written, no render tried yet)
+
+- `assistant/deliver.json`: containers, codecs, profiles, encoders, loudness targets. The new Deliver page must read this same file.
+- `assistant/studio_render.py`: checked settings (`spec`), encoder probe, a queue saved in the project (`rq`), final FFmpeg encode, sound tracks, loudness, subtitles, chapters.
+- `assistant/server.py`: `GET .../encoders`, `GET .../projects/{pid}/rq`, `POST .../rq/{add,edit,remove,order,start,stop,reveal}`.
+- Checked: `spec()` on two inputs and the encoder probe (NVENC, QuickSync and CPU work here; AMF does not).
+- Next: restart the test engine, render short clips in every container, check them with ffprobe, test stop and restart, add unit tests.
+- Then: 14 menus, Project Settings, Preferences, Quick Export, Deliver page, page layouts, size checks, all tests, AGENTS.md row, local commit.

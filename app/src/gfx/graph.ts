@@ -39,7 +39,7 @@ export type Win = {
   /** tracking: [seconds in the clip, dx, dy, scale, degrees] */
   path?: [number, number, number, number, number][]
 }
-/** The qualifier: picks pixels by colour. lo/hi with soft edges; hue in turns 0..1. */
+/** The qualifier: picks pixels by color. lo/hi with soft edges; hue in turns 0..1. */
 export type Qual = {
   m: 'hsl' | 'rgb' | 'lum' | '3d'; h?: [number, number, number]; s?: [number, number, number]; l?: [number, number, number]
   r?: [number, number, number]; g?: [number, number, number]; b?: [number, number, number]

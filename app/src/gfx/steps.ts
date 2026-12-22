@@ -4,21 +4,38 @@ import { COLOR_PRESETS, PRESET_CSS, type Grade } from '../grade'
 
 /** What the picture engine reads from a project. The PC export gets the same list from studio_gfx.steps. */
 export type Group = { id: string; name: string; col?: string; pre?: Graph; post?: Graph }
-export type GfxClip = { id: string; gfx?: Graph; grp?: string }
-export type GfxProject = { groups?: Group[]; gshare?: Record<string, Partial<GNode>>; gtl?: Graph | null; adjust?: { start: number; dur: number; gfx?: Graph; row?: number }[] }
+export type GfxClip = { id: string; gfx?: Graph; grp?: string; media?: string }
+export type GfxProject = { groups?: Group[]; gshare?: Record<string, Partial<GNode>>; gtl?: Graph | null; adjust?: { start: number; dur: number; gfx?: Graph; row?: number; off?: boolean }[]; set?: Record<string, any> }
+/** The media that came from camera RAW files; the editor keeps this up to date. */
+export const RAWS = new Set<string>()
+const one = (k: string, p: Record<string, any>): Graph => ({ n: [{ id: 'set', k, x: 0, y: 0, p }], l: [{ a: 'in', b: 'set', i: 0 }, { a: 'set', b: 'out', i: 0 }] })
+const kept = new WeakMap<object, { raw?: Graph; end?: Graph }>(), r3 = (v: number) => Math.round(v * 1000) / 1000, in1 = (v: number, m: number) => Math.max(-m, Math.min(m, v))
+/** The graphs Project Settings add: `raw` on RAW photos, `end` on the finished picture. The same as studio_set.look. */
+export function setLook(s?: Record<string, any>): { raw?: Graph; end?: Graph } {
+  if (!s) return {}; const had = kept.get(s); if (had) return had
+  const o: { raw?: Graph; end?: Graph } = {}
+  if (s.rawon === 'project') {
+    const p: Record<string, any> = {}, ex = (s.rawexp || 0) + (s.rawiso ? Math.log2(s.rawiso / 800) : 0)
+    if (ex) p.exp = r3(in1(ex, 4)); if (s.rawwb) p.temp = r3(in1((s.rawwb - 5600) / 5000, 1)); if (s.rawtint) p.tint = r3(s.rawtint / 100); if (s.rawhl) p.hl = -0.6
+    if (Object.keys(p).length) o.raw = one('corr', p)
+  }
+  if (s.cm === 'aces') o.end = one('cst', { tm: 'film', ex: -0.7 })
+  kept.set(s, o); return o
+}
 /** Every graph that changes a clip at moment t of the film, in the order they work: group before, clip, group after, adjustment layers, timeline. */
 export function stepsAt(p: GfxProject, c: GfxClip, start: number, len: number, t: number, total: number): Step[] {
   const out: Step[] = [], add = (g: Graph | null | undefined, t0: number, dur: number) => { if (alive(g)) out.push({ g: g!, t: Math.max(0, t - t0), dur }) }
-  const gr = c.grp ? p.groups?.find((x) => x.id === c.grp) : undefined
+  const gr = c.grp ? p.groups?.find((x) => x.id === c.grp) : undefined, own = setLook(p.set)
+  if (own.raw && c.media && RAWS.has(c.media)) add(own.raw, start, len)
   add(gr?.pre, start, len); add(c.gfx, start, len); add(gr?.post, start, len)
-  for (const a of p.adjust || []) if (a.gfx && t >= a.start && t < a.start + a.dur) add(a.gfx, a.start, a.dur)
-  add(p.gtl, 0, total)
+  for (const a of p.adjust || []) if (a.gfx && !a.off && t >= a.start && t < a.start + a.dur) add(a.gfx, a.start, a.dur)
+  add(p.gtl, 0, total); add(own.end, 0, total)
   return out
 }
 /** Does the engine work on this clip at any time? (then it gets its own canvas) */
 export const touched = (p: GfxProject, c: GfxClip, start: number, len: number): boolean => {
-  const gr = c.grp ? p.groups?.find((x) => x.id === c.grp) : undefined
-  return alive(c.gfx) || alive(gr?.pre) || alive(gr?.post) || alive(p.gtl) || (p.adjust || []).some((a) => alive(a.gfx) && a.start < start + len && a.start + a.dur > start)
+  const gr = c.grp ? p.groups?.find((x) => x.id === c.grp) : undefined, own = setLook(p.set)
+  return !!own.end || (!!own.raw && !!c.media && RAWS.has(c.media)) || alive(c.gfx) || alive(gr?.pre) || alive(gr?.post) || alive(p.gtl) || (p.adjust || []).some((a) => alive(a.gfx) && !a.off && a.start < start + len && a.start + a.dur > start)
 }
 
 const N = (k: string, p: Record<string, any>): GNode => ({ id: 'fx_' + k, k, x: 0, y: 0, p })
@@ -27,7 +44,7 @@ export function lookStep(l: Grade | undefined, t: number, dur: number): Step[] {
   const e = l?.effects || {}, n = [...(e.blur ? [N('gblur', { r: e.blur * 14 })] : []), ...(e.pixelate ? [N('mosaic', { s: 4 + e.pixelate * 60 })] : []), ...(e.bloom ? [N('glow', { g: e.bloom * 0.6 })] : [])]
   return n.length ? [{ g: chain(n), t, dur }] : []
 }
-/** The CSS part of a look: film presets that are not plain colour values. */
+/** The CSS part of a look: film presets that are not plain color values. */
 export const filmCss = (l?: Grade) => (l?.preset && (l.intensity ?? 1) > 0.25 && !COLOR_PRESETS.some(([id]) => id === l.preset) ? PRESET_CSS[l.preset] || '' : '')
 /** The media nodes with what their shared node says. */
 export const usedMedia = (steps: Step[], share: Record<string, Partial<GNode>> = {}): { id: string; m: string; at: number }[] => {

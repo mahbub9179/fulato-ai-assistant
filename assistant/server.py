@@ -1208,6 +1208,12 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"media": studio.compound(pid, list(body.get("ids") or []), uid, admin, str(body.get("inside") or ""))})
 
+    @app.post("/api/video/studio/projects/{pid}/bounce")
+    async def studio_bounce(pid: str, body: dict, request: Request):
+        """The mixed sound, or one track of it, as a new sound file for the timeline."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio.bounce(pid, str(body.get("trk") or "main"), body.get("range"), uid, admin)})
+
     @app.post("/api/video/studio/track")
     async def studio_track(body: dict, request: Request):
         """Follow an object or a face through a video (motion tracking)."""

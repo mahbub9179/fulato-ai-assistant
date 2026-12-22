@@ -16,7 +16,7 @@
         {"k": "ofit", "l": "When the export has another shape", "t": "sel", "d": "fill", "o": [["fill", "Scale full frame with crop"], ["fit", "Scale entire image to fit"], ["center", "Center crop with no resizing"], ["stretch", "Stretch frame to all corners"]]}]}]},
     {"id": "color", "name": "Color Management", "groups": [
       {"name": "Color space and transforms", "items": [
-        {"k": "cm", "l": "Color science", "t": "sel", "d": "yrgb", "o": [["yrgb", "Standard YRGB"], ["managed", "Color Managed YRGB"], ["aces", "ACES"]], "note": "Standard writes the colour tags only. Color Managed converts the picture to the output colour space. ACES adds its film-like tone curve to the viewer and the export."},
+        {"k": "cm", "l": "Color science", "t": "sel", "d": "yrgb", "o": [["yrgb", "Standard YRGB"], ["managed", "Color Managed YRGB"], ["aces", "ACES"]], "note": "Standard writes the color tags only. Color Managed converts the picture to the output color space. ACES adds its film-like tone curve to the viewer and the export."},
         {"k": "cs", "l": "Output color space", "t": "sel", "d": "709", "o": [["709", "Rec.709"], ["2020", "Rec.2020"], ["p3", "P3-D65"], ["srgb", "sRGB"]]},
         {"k": "gm", "l": "Output gamma", "t": "sel", "d": "709a", "o": [["709a", "Rec.709-A"], ["22", "Gamma 2.2"], ["24", "Gamma 2.4"], ["pq", "PQ (HDR10)"], ["hlg", "HLG"]]}]},
       {"name": "HDR", "items": [
@@ -117,7 +117,7 @@
     {"id": "editing", "name": "Editing", "groups": [
       {"name": "New timeline", "items": [
         {"k": "tdur", "l": "Default transition duration", "t": "num", "d": 0.5, "min": 0.1, "max": 5, "step": 0.1, "u": "s"},
-        {"k": "tkind", "l": "Default transition", "t": "tkind", "d": "crossfade"},
+        {"k": "tkind", "l": "Default transition", "t": "tkind", "d": "fade"},
         {"k": "still", "l": "Default still image duration", "t": "num", "d": 3, "min": 0.2, "max": 60, "step": 0.1, "u": "s"},
         {"k": "nudge", "l": "Fast nudge length", "t": "num", "d": 5, "min": 2, "max": 60, "step": 1, "u": "frames"},
         {"k": "roll", "l": "Seconds before and after for Play Around", "t": "num", "d": 2, "min": 0.5, "max": 10, "step": 0.5, "u": "s"}]}]},

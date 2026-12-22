@@ -446,7 +446,7 @@ def projects(uid: str, admin: bool, trash: bool = False) -> list[dict]:
         pr = _read(p)
         if pr and (admin or pr.get("owner") == uid) and bool(pr.get("trashed")) == trash:
             first = next((c["media"] for c in pr.get("clips", [])), "")
-            out.append({k: pr.get(k) for k in ("id", "name", "w", "h", "updated", "created", "export", "trashed")}
+            out.append({k: pr.get(k) for k in ("id", "name", "w", "h", "updated", "created", "export", "trashed", "fam", "fps")}
                        | {"folder": pr.get("folder", "")}
                        | {"duration": duration(pr), "thumb": first, "clips": len(pr.get("clips", []))})
     return sorted(out, key=lambda x: -(x["updated"] or 0))
@@ -848,6 +848,26 @@ def _kf_ease(q: list, u: float) -> float:
     return u
 
 
+def _tag(x: dict) -> dict:
+    """What a menu puts on an item on the timeline: its colour, a flag, and the group of items it is linked with."""
+    out = {k: x[k] for k in ("col", "flag") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(x.get(k) or ""))}
+    if re.fullmatch(r"[0-9a-z]{4,12}", str(x.get("lk") or "")):
+        out["lk"] = x["lk"]
+    if x.get("off"):  # switched off: stays on the timeline, is neither shown nor heard
+        out["off"] = True
+    return out
+
+
+def _burn(v) -> list:
+    """Data shown over the viewer (timecode, clip name, date, a text), and burned into the export when asked for."""
+    from . import studio_deliver as D
+    out = []
+    for b in v[:6] if isinstance(v, list) else []:
+        if isinstance(b, dict) and b.get("k") in D.BURNS and b.get("at") in D.PLACES:
+            out.append({"k": b["k"], "at": b["at"], **({"t": str(b.get("t") or "")[:80]} if b["k"] == "text" else {})})
+    return out
+
+
 def _clean_clips(raw: list, m: dict) -> list:
     """Every value of every clip checked (the project's clips, and a compound clip's own clips when it is edited)."""
     clips = []
@@ -873,7 +893,8 @@ def _clean_clips(raw: list, m: dict) -> list:
                       "mk": _mk(c.get("mk")),
                       "sub": _sub(c.get("sub")), **_mc(c.get("mc"), m),
                       "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
-                      "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx")), **_seq(c.get("seq")), **studio_gfx.clip(c, m, _look), **studio_mix.of(c)})
+                      "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx")), **_seq(c.get("seq")), **studio_gfx.clip(c, m, _look), **studio_mix.of(c), **_tag(c),
+                      **({"rc": True} if c.get("rc") else {})})
     for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
         tr = clips[i]["trans"]
         room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
@@ -987,7 +1008,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
                           "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t), **_path(t.get("path")),
                           **({"arc": round(_num(t.get("arc"), -1, 1, 0), 2)} if _num(t.get("arc"), -1, 1, 0) else {}),
-                          **({"al": t["al"]} if t.get("al") in ("l", "r") else {})})
+                          **({"al": t["al"]} if t.get("al") in ("l", "r") else {}), **_tag(t)})
         audio = []
         for a in (body.get("audio") or [])[:100]:
             it = m.get(str(a.get("media")))
@@ -999,7 +1020,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "out": round(_num(a.get("out"), i + 0.05, it["duration"], it["duration"]), 3),
                           "volume": _num(a.get("volume"), 0, 2, 1), "denoise": bool(a.get("denoise")), "voice": _voice_opts(a.get("voice")),
                           "fadeIn": round(_num(a.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(a.get("fadeOut"), 0, 10, 0), 2), **_row(a),
-                          **({"duck": round(_num(a.get("duck"), 3, 30, 12), 1)} if a.get("duck") else {}), **studio_mix.of(a)})
+                          **({"duck": round(_num(a.get("duck"), 3, 30, 12), 1)} if a.get("duck") else {}), **studio_mix.of(a), **_tag(a)})
         overlays = []
         for o in (body.get("overlays") or [])[:100]:
             it = m.get(str(o.get("media")))
@@ -1014,12 +1035,12 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                              "opacity": _num(o.get("opacity"), 0, 1, 1), "round": bool(o.get("round")),
                              "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", "volume": _num(o.get("volume"), 0, 2, 0),
                              "key": o.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("key", ""))) else "",
-                             "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look")), **_row(o), **_path(o.get("path")), **studio_gfx.of(o, m), **studio_mix.of(o)})
+                             "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look")), **_row(o), **_path(o.get("path")), **studio_gfx.of(o, m), **studio_mix.of(o), **_tag(o)})
         adjust = []
         for x in (body.get("adjust") or [])[:100]:
             if isinstance(x, dict):
                 adjust.append({"id": str(x.get("id") or secrets.token_hex(4))[:12], "start": round(_num(x.get("start"), 0, 36000, 0), 3),
-                               "dur": round(_num(x.get("dur"), 0.1, 36000, 3), 3), **{k: round(_num(x.get(k), lo, hi, d), 3) for k, (lo, hi, d) in ADJ_LAYER.items()}, **_row(x), **studio_gfx.of(x, m)})
+                               "dur": round(_num(x.get("dur"), 0.1, 36000, 3), 3), **{k: round(_num(x.get(k), lo, hi, d), 3) for k, (lo, hi, d) in ADJ_LAYER.items()}, **_row(x), **studio_gfx.of(x, m), **_tag(x)})
         marks = []  # timeline markers: a time, a name, a colour and a note (editing only; not in the video)
         for x in (body.get("marks", pr.get("marks")) or [])[:500]:
             if isinstance(x, dict):
@@ -1029,6 +1050,12 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                               "note": str(x.get("note") or "").strip()[:300],
                               **({"dur": round(_num(x.get("dur"), 0.1, 36000, 1), 3)} if x.get("dur") else {})})
         pr["marks"] = sorted(marks, key=lambda x: x["t"])
+        io = body.get("io", pr.get("io"))  # In and Out on the timeline: [in, out], each may be missing
+        io = [None if x is None else round(_num(x, 0, 36000, 0), 3) for x in io] if isinstance(io, list) and len(io) == 2 else [None, None]
+        pr["io"] = io if any(x is not None for x in io) and not (None not in io and io[1] <= io[0]) else None
+        if re.fullmatch(r"[0-9a-f]{6,16}", str(body.get("fam") or "")):  # timelines that belong together share one family id
+            pr["fam"] = body["fam"]
+        pr["burn"] = _burn(body.get("burn", pr.get("burn")))
         ms = body.get("master", pr.get("master"))  # the whole film's sound: loudness target in LUFS
         lufs = (ms or {}).get("lufs") if isinstance(ms, dict) else None
         pr["master"] = {"lufs": round(float(lufs), 1)} if isinstance(lufs, (int, float)) and not isinstance(lufs, bool) and -40 <= lufs <= -5 else {}
@@ -1470,10 +1497,10 @@ def speech_regions(pr: dict) -> list[list[float]]:
     clips = [c for c in pr.get("clips") or [] if c.get("media") in m]
     if not trk["V"]["mute"]:
         for c, t0 in zip(clips, clip_starts(clips)):
-            if c.get("volume", 1) > 0 and m[c["media"]].get("has_audio"):
+            if c.get("volume", 1) > 0 and not c.get("off") and m[c["media"]].get("has_audio"):
                 src.append((_sound(c) or Path(m[c["media"]]["path"]), c["in"], c["out"], t0, c.get("speed", 1), c["volume"]))
     for a in pr.get("audio") or []:
-        if a.get("media") in m and not a.get("duck") and a.get("volume", 1) > 0 and not _off(trk, "A", a, "mute"):
+        if a.get("media") in m and not a.get("duck") and not a.get("off") and a.get("volume", 1) > 0 and not _off(trk, "A", a, "mute"):
             src.append((_sound(a) or Path(m[a["media"]]["path"]), a["in"], a["out"], a["start"], 1, a["volume"]))
     on = []
     for path, i, o, t0, sp, vol in src:
@@ -1685,6 +1712,8 @@ def composition(pr: dict, folder: Path) -> Path:
     pr["adjust"] = [x for x in pr.get("adjust") or [] if not _off(trk, "O", x, "hide")]
     pr["texts"] = [x for x in pr.get("texts") or [] if not _off(trk, "T", x, "hide")]
     pr["audio"] = [a for a in pr.get("audio") or [] if not _off(trk, "A", a, "mute")]
+    for k in ("overlays", "adjust", "texts", "audio"):
+        pr[k] = [x for x in pr[k] if not x.get("off")]
     (folder / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy2(GSAP, folder / "assets" / "gsap.min.js")
     m = media()
@@ -2047,8 +2076,8 @@ def compound(pid: str, ids: list, uid: str, admin: bool, inside: str = "") -> di
     else:
         want = [str(x) for x in ids][:60]
         idx = [i for i, c in enumerate(pr["clips"]) if c["id"] in want]
-        if len(idx) < 2:
-            raise Problem("Choose at least two clips.")
+        if not idx:  # one clip is "Render in Place": the same clip as finished video
+            raise Problem("Choose a clip first.")
         if idx != list(range(idx[0], idx[0] + len(idx))):
             raise Problem("The clips must sit next to each other.")
         clips = json.loads(json.dumps([pr["clips"][i] for i in idx]))
@@ -2071,6 +2100,33 @@ def compound(pid: str, ids: list, uid: str, admin: bool, inside: str = "") -> di
         raise Problem("The compound clip could not be made.")
     m = add_media(out, uid)
     return {k: v for k, v in m.items() if k != "path"}
+
+
+def bounce(pid: str, trk: str, rng, uid: str, admin: bool) -> dict:
+    """The finished sound of the film, or of one track, as a new sound file in the media list (Bounce Mix to Track)."""
+    from . import studio_deliver, studio_render
+    pr = get(pid, uid, admin)
+    if trk != "main" and not re.fullmatch(r"[VO]|A\d{1,2}|bus:B\d{1,2}", trk):
+        raise Problem("Choose a track.")
+    end = max(duration(pr), 0.5)
+    a, b = (_num(rng[0], 0, end, 0), _num(rng[1], 0, end, end)) if isinstance(rng, list) and len(rng) == 2 else (0, end)
+    if b - a < 0.1:
+        raise Problem("That part is too short.")
+    tag = secrets.token_hex(4)
+    folder = RENDERS / f"bounce-{tag}"
+    DERIVED.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r"[^\w \-]", "", pr["name"]).strip()[:40] or "Project"
+    out = DERIVED / f"{name} mix {tag}.wav"
+    try:
+        composition({**pr, "gtl": None}, folder)
+        plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+        got = studio_render._sounds(plan, {"trk": trk, "disc": False}) if plan["items"] else []
+        if not got or not got[0][1]["items"]:
+            raise Problem("There is no sound on that track.")
+        studio_mix.render(folder, got[0][1], a, b, out, studio_deliver.SOUND["wav"])
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return {k: v for k, v in add_media(out, uid).items() if k != "path"}
 
 
 def _path(v) -> dict:

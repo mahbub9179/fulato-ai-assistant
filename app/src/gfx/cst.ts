@@ -1,4 +1,4 @@
-/** Camera colour spaces: gamuts (primaries and white) and gammas, from the makers' published papers. */
+/** Camera color spaces: gamuts (primaries and white) and gammas, from the makers' published papers. */
 const D65 = [0.3127, 0.329], D60 = [0.32168, 0.33767]
 export const GAMUTS: Record<string, [string, number[], number[]]> = {
   '709': ['Rec.709 / sRGB', [0.64, 0.33, 0.3, 0.6, 0.15, 0.06], D65],

@@ -41,7 +41,7 @@ export function picture(url: string): Promise<HTMLImageElement> {
   p = new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.decoding = 'async'; i.onload = () => ok(i); i.onerror = () => { pics.delete(url); no(new Error('The picture could not be read.')) }; i.src = url })
   pics.set(url, p); if (pics.size > 4) pics.delete(pics.keys().next().value!); return p
 }
-/** A photo with its edits. The colour work runs at the photo's own size, or at half of it when the graphics card can't hold it; `scale` tells which. */
+/** A photo with its edits. The color work runs at the photo's own size, or at half of it when the graphics card can't hold it; `scale` tells which. */
 export async function develop(url: string, o: LiveOpts, c: Crop | undefined, long = 0, type = 'image/jpeg'): Promise<{ cv: HTMLCanvasElement; scale: number }> {
   const i = await picture(url), w = i.naturalWidth, h = i.naturalHeight, edited = !!o.look || !!o.steps.length, back = type === 'image/jpeg' ? '#000' : ''
   if (!edited) return { cv: cut(i, w, h, c, long, back), scale: 1 }

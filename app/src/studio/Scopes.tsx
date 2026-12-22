@@ -3,11 +3,11 @@ import { stagePixels } from '../Editor'
 import { VEC_TARGETS, renderScope, vecPoint, cbcr, type ScopeKind } from '../scopes'
 
 type K = ScopeKind | 'yrgb' | 'ycc' | 'cie'
-const KS: [K, string][] = [['parade', 'Parade (RGB)'], ['yrgb', 'Parade (YRGB)'], ['ycc', 'Parade (YCbCr)'], ['wave', 'Waveform'], ['vector', 'Vectorscope'], ['hist', 'Histogram'], ['cie', 'CIE colours']]
+const KS: [K, string][] = [['parade', 'Parade (RGB)'], ['yrgb', 'Parade (YRGB)'], ['ycc', 'Parade (YCbCr)'], ['wave', 'Waveform'], ['vector', 'Vectorscope'], ['hist', 'Histogram'], ['cie', 'CIE colors']]
 const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
 const LOCUS = [[.1741, .005], [.144, .0297], [.1241, .0578], [.0913, .1327], [.0454, .295], [.0082, .5384], [.0139, .7502], [.0743, .8338], [.1547, .8059], [.2296, .7543], [.3016, .6923], [.3731, .6245], [.4441, .5547], [.5125, .4866], [.5752, .4242], [.627, .3725], [.6658, .334], [.6915, .3083], [.714, .2859], [.7347, .2653]]
 type Pic = { px: Uint8ClampedArray; w: number; h: number }
-/** Four lanes or the colour chart: what the common scopes do not draw. */
+/** Four lanes or the color chart: what the common scopes do not draw. */
 function extra(q: Pic, k: K, out: ImageData) {
   const { width: W, height: H, data: o } = out, add = (x: number, y: number, r: number, g: number, b: number) => { if (x < 0 || y < 0 || x >= W || y >= H) return; const i = (y * W + x) * 4; o[i] = Math.min(255, o[i] + r); o[i + 1] = Math.min(255, o[i + 1] + g); o[i + 2] = Math.min(255, o[i + 2] + b); o[i + 3] = 255 }
   for (let i = 3; i < o.length; i += 4) o[i] = 255

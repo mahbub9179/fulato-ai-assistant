@@ -61,7 +61,7 @@ async function pass() {
     if (e.error) { window.__gfxErr = e.error; console.error('gfx', e.error) }
   }
 }
-/** Waits for the renderer's own colour step, then draws ours. Set before or after the renderer's script: both work. */
+/** Waits for the renderer's own color step, then draws ours. Set before or after the renderer's script: both work. */
 function hook() {
   const w = window as any, wrap = (cg: any) => {
     if (!cg || cg.__gfx) return cg

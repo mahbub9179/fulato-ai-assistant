@@ -5,6 +5,8 @@ export type Pt = [number, number, ...number[]]
 export type Strip = {
   /** gain in dB, -1 left .. 1 right, stereo width is an effect */
   g?: number; pan?: number; mute?: boolean; solo?: boolean; ph?: boolean; name?: string; col?: string
+  /** link group 1..8: faders, mute and solo of a group move together */
+  lg?: number
   eq?: Band[]; eqOff?: boolean
   gate?: { th: number; ra: number; at: number; ho: number; re: number; off?: boolean }
   comp?: { th: number; ra: number; at: number; re: number; kn: number; mk: number; off?: boolean }

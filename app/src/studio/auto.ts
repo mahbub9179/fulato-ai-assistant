@@ -7,7 +7,7 @@ export function autoCurves(q: HTMLCanvasElement) {
 }
 
 const KEYS = ['exposure', 'whites', 'blacks', 'temperature', 'tint', 'contrast'] as const
-/** Finds the light and colour sliders that give a picture an even middle, clean black and white points and no colour cast. `draw` shows a small copy with a look. */
+/** Finds the light and color sliders that give a picture an even middle, clean black and white points and no color cast. `draw` shows a small copy with a look. */
 export async function autoLight(draw: (g: Grade) => Promise<HTMLCanvasElement | null>): Promise<Grade['adjust'] | null> {
   const a: Record<string, number> = Object.fromEntries(KEYS.map((k) => [k, 0]))
   let aim = 0, cast = [0, 0]

@@ -5,12 +5,16 @@ import { clipLen, clipOpts, starts } from '../Editor'
 import { Slider } from '../ui'
 import { emptyGraph, freshIds, type Graph } from '../gfx/graph'
 import { addNode, getG, pasteInto, setG } from './edit'
+import { useBus } from './menu/bus'
 import { loadLive, shoot, still } from './frame'
 import { dropShelf, shelf, shelfUrl, toShelf, type ShelfItem } from './shelf'
 import { setView, useView } from './view'
 import type { Host } from './host'
 import type { Work } from './work'
 
+export const freshCopy = (g: Graph): Graph => freshIds(JSON.parse(JSON.stringify(g))) as Graph
+/** The versions of a clip with the open one brought up to date. */
+export const keepVers = (c: any): { id: string; name: string; look?: any; gfx?: Graph }[] => { const vs = c.vers || [], cur = c.ver || vs[0]?.id; return vs.length ? vs.map((v: any) => (v.id === cur ? { ...v, look: c.look, gfx: c.gfx } : v)) : [{ id: Math.random().toString(16).slice(2, 10), name: 'Version 1', look: c.look, gfx: c.gfx }] }
 type Still = { img: string; look?: any; gfx?: Graph }
 const cache = new Map<string, Still>()
 /** Stills with their grade: grab, compare, and use on another clip. */
@@ -27,6 +31,14 @@ export function Stills({ w }: { w: Work }) {
     if (!g) return toast('This still has no nodes to add.', false); const base = getG(p, w.target), last = base.l.find((e) => e.b === 'out')?.a; let out = base, at = last === 'in' ? undefined : last
     for (const n of g.n) { const r = pasteInto(out, { n: [n], l: [] }, at); out = r[0]; at = r[1][0] } w.ed.now(setG(p, w.target, out))
   }
+  useBus({ stills: async (m: string) => {
+    if (m === 'still') return void grab()
+    try {
+      const id = cur || (l || (await shelf('still')))[0]?.id; if (!id) return toast('Grab a still first.', false)
+      if (!cache.has(id)) cache.set(id, await (await fetch(shelfUrl('still', id))).json()); setCur(id)
+      if (m === 'apply') use(cache.get(id)!, 'all'); else setView({ wipe: { url: cache.get(id)!.img, m: 'v', at: 0.5 } })
+    } catch (e: any) { toast(e.message, false) }
+  } })
   const shown = (l || []).filter((x) => x.name.toLowerCase().includes(q.toLowerCase())), d = cache.get(cur)
   return <><div className="st-bar"><button className="hud-btn" disabled={busy || !w.pic} onClick={grab} title="Keep this picture with its grade">{busy ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}Grab still</button><input className="field flex-1 min-w-0" placeholder="Search" aria-label="Search stills" value={q} onChange={(e) => setQ(e.target.value)} /></div>
     {d && <div className="st-bar"><button className="nle-chip" aria-pressed={!!v.wipe && v.wipe.url === d.img} onClick={() => setView({ wipe: v.wipe?.url === d.img ? null : { url: d.img, m: 'v', at: 0.5 } })}>Compare</button><button className="nle-chip" onClick={() => use(d, 'all')}>Use grade</button><button className="nle-chip" onClick={() => use(d, 'add')}>Add its nodes</button><span className="flex-1" /><button className="nle-icon" title="Delete this still" aria-label="Delete this still" onClick={async () => { try { await dropShelf('still', cur); setL((x) => x!.filter((i) => i.id !== cur)); if (v.wipe?.url === d.img) setView({ wipe: null }) } catch (e: any) { toast(e.message, false) } }}><Trash2 size={13} /></button></div>}
@@ -48,10 +60,11 @@ export function Luts({ w }: { w: Work }) {
     const k = t.length / size ** 3; let s = `TITLE "${w.p.name.replace(/"/g, '')}"\nLUT_3D_SIZE ${size}\n`; for (let i = 0; i < t.length; i += k) s += `${t[i].toFixed(6)} ${t[i + 1].toFixed(6)} ${t[i + 2].toFixed(6)}\n`
     const f = new File([s], `${w.p.name || 'Grade'}.cube`); if (!keep) return saveFile(f, f.name); try { await addLutFile(f); await load(); toast('Saved to your LUTs') } catch (e: any) { toast(e.message, false) }
   }
+  useBus({ lutbox: (keep: boolean) => void make(keep), luts: () => void load() })
   return <><div className="st-bar"><label className="hud-btn cursor-pointer"><FileUp size={13} />Import .cube<input type="file" accept=".cube" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) try { await addLutFile(f); await load() } catch (x: any) { toast(x.message, false) } }} /></label></div>
     <div className="st-list">{l.map((x) => <div key={x.id} className="st-item"><button className="flex-1 text-left truncate" title="Add as a node" onClick={() => { const [g, id] = addNode(w.g, 'lut', w.sel.at(-1), { id: x.id }); w.ed.now(setG(w.ed.p(), w.target, g)); w.setSel([id]) }}>{x.name}</button><small>{x.size}</small><button className="nle-icon" title="Delete this LUT" aria-label="Delete this LUT" onClick={() => api(`/api/video/studio/luts/${x.id}`, { method: 'DELETE' }).then(load).catch((e: any) => toast(e.message, false))}><Trash2 size={13} /></button></div>)}</div>
     <div className="st-sub px-2">Make a LUT from this clip</div><div className="st-bar"><select className="field" aria-label="LUT size" value={size} onChange={(e) => setSize(+e.target.value)}><option value={17}>17 points</option><option value={33}>33 points</option><option value={65}>65 points</option></select><button className="hud-btn" onClick={() => make(true)}><FilePlus2 size={13} />Keep</button><button className="hud-btn" onClick={() => make(false)}><Download size={13} />File</button></div>
-    <p className="st-desc px-2">A LUT holds only colour: windows, blur and other effects that need the picture around them are left out.</p></>
+    <p className="st-desc px-2">A LUT holds only color: windows, blur and other effects that need the picture around them are left out.</p></>
 }
 /** A small picture of a clip with its grade. */
 export function Shot({ h, id, wide = 150 }: { h: Host; id: string; wide?: number }) {
@@ -74,7 +87,7 @@ export function LightBox({ h, w, close }: { h: Host; w: Work; close: () => void 
 /** Saved versions of one clip's grade, and the group it belongs to. */
 export function Versions({ w }: { w: Work }) {
   const c = w.clip; if (!c) return null
-  const vs = c.vers || [], cur = c.ver || vs[0]?.id, put = (x: any) => { const p = w.ed.p(); w.ed.now({ ...p, clips: p.clips.map((y) => (y.id === c.id ? { ...y, ...x } : y)) }) }, rid = () => Math.random().toString(16).slice(2, 10), keep = () => (vs.length ? vs.map((v) => (v.id === cur ? { ...v, look: c.look, gfx: c.gfx } : v)) : [{ id: rid(), name: 'Version 1', look: c.look, gfx: c.gfx }])
+  const vs = c.vers || [], cur = c.ver || vs[0]?.id, put = (x: any) => { const p = w.ed.p(); w.ed.now({ ...p, clips: p.clips.map((y) => (y.id === c.id ? { ...y, ...x } : y)) }) }, rid = () => Math.random().toString(16).slice(2, 10), keep = () => keepVers(c) as typeof vs
   const gs = w.p.groups || [], g = gs.find((x) => x.id === c.grp)
   return <div className="p-2 space-y-2"><div className="st-sub">Versions of this clip</div>{vs.map((v) => <div key={v.id} className={`st-item ${v.id === cur ? 'is-on' : ''}`}><button className="flex-1 text-left truncate" onClick={() => v.id !== cur && put({ vers: keep(), ver: v.id, look: v.look, gfx: v.gfx })}>{v.name}</button><button className="nle-icon" disabled={v.id === cur} aria-label="Delete this version" title="Delete this version" onClick={() => put({ vers: vs.filter((x) => x.id !== v.id) })}><Trash2 size={13} /></button></div>)}
     <button className="hud-btn w-full justify-center" disabled={vs.length > 19} onClick={() => { const k = keep(), id = rid(); put({ vers: [...k, { id, name: `Version ${k.length + 1}`, look: c.look, gfx: c.gfx }], ver: id }) }}><Layers size={13} />New version from this grade</button>

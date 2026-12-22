@@ -39,11 +39,11 @@ const TH = [0, 120, 240].map((d) => (d * Math.PI) / 180)
 /** [r,g,b] offsets as a place on the wheel, and back. Hue 0 is at the right and turns clockwise, as the ring shows. */
 export const toWheel = (v: number[]): [number, number] => [(2 / 3) * TH.reduce((s, a, i) => s + v[i] * Math.cos(a), 0), (2 / 3) * TH.reduce((s, a, i) => s + v[i] * Math.sin(a), 0)]
 export const fromWheel = (x: number, y: number) => TH.map((a) => x * Math.cos(a) + y * Math.sin(a))
-/** Colour wheel: drag anywhere on it, the point moves slowly for fine work (Ctrl = jump to the pointer). */
+/** Color wheel: drag anywhere on it, the point moves slowly for fine work (Ctrl = jump to the pointer). */
 export function Disc({ x, y, onLive, onDone, label, size }: { x: number; y: number; onLive: (x: number, y: number) => void; onDone: () => void; label: string; size?: number }) {
   const cb = useLatest({ onLive, onDone }), ref = useRef<HTMLDivElement>(null)
   const lim = (a: number, b: number) => { const r = Math.hypot(a, b), k = r > 1 ? 1 / r : 1; cb.current.onLive(a * k, b * k) }
-  return <div ref={ref} className="st-disc" role="slider" tabIndex={0} aria-label={`${label} colour wheel`} aria-valuetext={`${Math.round(Math.hypot(x, y) * 100)}%`} style={size ? { width: size } : undefined} title="Drag to tint, double-click to reset. Ctrl+drag jumps to the pointer."
+  return <div ref={ref} className="st-disc" role="slider" tabIndex={0} aria-label={`${label} color wheel`} aria-valuetext={`${Math.round(Math.hypot(x, y) * 100)}%`} style={size ? { width: size } : undefined} title="Drag to tint, double-click to reset. Ctrl+drag jumps to the pointer."
     onDoubleClick={() => { onLive(0, 0); setTimeout(() => cb.current.onDone()) }}
     onKeyDown={(e) => { const s = e.shiftKey ? 0.005 : 0.02, d = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (d) { e.preventDefault(); lim(x + d[0], y + d[1]) } }} onKeyUp={() => cb.current.onDone()}
     onPointerDown={(e) => {
@@ -55,7 +55,7 @@ export function Disc({ x, y, onLive, onDone, label, size }: { x: number; y: numb
     <i className="st-disc-x" /><i className="st-disc-y" /><b style={{ left: `calc(50% + ${x} * (50% - 8px))`, top: `calc(50% + ${y} * (50% - 8px))` }} />
   </div>
 }
-/** A picker button for colours in the picture. */
+/** A picker button for colors in the picture. */
 export const PickBtn = ({ on, onClick, title }: { on: boolean; onClick: () => void; title: string }) => <button className="nle-icon" aria-pressed={on} title={title} aria-label={title} onClick={onClick}><Pipette size={14} /></button>
 export const ResetBtn = ({ onClick, label, off }: { onClick: () => void; label: string; off?: boolean }) => <button className="nle-icon st-reset" disabled={off} title={`Reset ${label}`} aria-label={`Reset ${label}`} onClick={onClick}><RotateCcw size={12} /></button>
 
@@ -76,7 +76,7 @@ export function FlatCurve({ pts, onLive, onDone, hue, bg, label }: { pts?: Pt[];
   }
   const add = (e: React.PointerEvent) => {
     const [x] = pos(e), y = tab ? tab[Math.round((x / top) * 180)] : 0
-    // a first point on the hue circle brings two neighbours that hold the other colours still
+    // a first point on the hue circle brings two neighbours that hold the other colors still
     const next0 = list.length ? list : (hue ? [[(x + 320) % 360, 0], [(x + 40) % 360, 0]] : [[0, 0], [1, 0]]) as Pt[]
     if (next0.some((q) => Math.abs(q[0] - x) < top / 90)) return
     const next = [...next0, [x, y] as Pt].sort((a, b) => a[0] - b[0]); onLive(next); grab(next.findIndex((q) => q[0] === x), e, next)
@@ -87,7 +87,7 @@ export function FlatCurve({ pts, onLive, onDone, hue, bg, label }: { pts?: Pt[];
     {list.map(([x, y], i) => <ellipse key={i} cx={(x / top) * W} cy={(1 - y) * H / 2} rx={5} ry={5} className="st-dot" vectorEffect="non-scaling-stroke" onPointerDown={(e) => grab(i, e, list)} onDoubleClick={(e) => { e.stopPropagation(); const n = list.filter((_, j) => j !== i); onLive(n.length > 2 || (!hue && n.length > 1) ? n : undefined); setTimeout(() => cb.current.onDone()) }} />)}
   </svg>
 }
-/** A colour strip with a chosen range and soft edges: [low, high, softness]. Hue ranges may wrap around. */
+/** A color strip with a chosen range and soft edges: [low, high, softness]. Hue ranges may wrap around. */
 export function RangeStrip({ v, onLive, onDone, bg, wrap, label }: { v: number[]; onLive: (v: [number, number, number]) => void; onDone: () => void; bg: string; wrap?: boolean; label: string }) {
   const ref = useRef<HTMLDivElement>(null), cb = useLatest({ onLive, onDone }), [lo, hi, s] = v, m1 = (x: number) => ((x % 1) + 1) % 1
   const go = (e: React.PointerEvent, k: 'lo' | 'hi' | 'mv' | 'soft') => {

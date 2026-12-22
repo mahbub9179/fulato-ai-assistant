@@ -63,6 +63,6 @@ export function Tracker({ w }: { w: Work }) {
       <p className="st-desc">Red and green: place. Yellow: size. Blue: turn.</p></> : <p className="st-desc">Put window {cur + 1} on the thing to follow, then press Forward. The window keeps up with its place, size and turn.</p>}</div>
 }
 /** From shares of the frame to shares of the source video (the clip may be cropped to fill), and back for a movement. */
-function cover(w: Work) { const c = w.clip!, m = w.media[c.media], ar = w.p.w / w.p.h, mr = (m.w || 16) / (m.h || 9), k = c.fit === 'contain' ? Math.min(ar / mr, 1) : Math.max(ar / mr, 1); const sw = (mr * k) / ar, sh = k; return { sw, sh, ox: (1 - sw) * (c.fx ?? 0.5), oy: (1 - sh) * (c.fy ?? 0.5) } }
+function cover(w: Work) { const c = w.clip!; if (c.fit === 'fill') return { sw: 1, sh: 1, ox: 0, oy: 0 }; const m = w.media[c.media], ar = w.p.w / w.p.h, mr = (m.w || 16) / (m.h || 9), k = c.fit === 'contain' ? Math.min(ar / mr, 1) : Math.max(ar / mr, 1); const sw = (mr * k) / ar, sh = k; return { sw, sh, ox: (1 - sw) * (c.fx ?? 0.5), oy: (1 - sh) * (c.fy ?? 0.5) } }
 const toMedia = (w: Work, [x, y, bw, bh]: number[]) => { const q = cover(w); return [(x - q.ox) / q.sw - bw / q.sw / 2, (y - q.oy) / q.sh - bh / q.sh / 2, bw / q.sw, bh / q.sh] }
 const toFrame = (w: Work, [dx, dy]: number[]) => { const q = cover(w); return [dx * q.sw, dy * q.sh] }

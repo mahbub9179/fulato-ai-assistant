@@ -49,6 +49,8 @@ def strip(v) -> dict:
     for k in ("mute", "solo", "ph", "eqOff"):
         if v.get(k):
             o[k] = True
+    if v.get("lg") in range(1, 9):  # link group: faders, mute and solo move together
+        o["lg"] = int(v["lg"])
     if str(v.get("name") or "").strip():
         o["name"] = str(v["name"]).strip()[:24]
     if isinstance(v.get("col"), str) and _HEX.fullmatch(v["col"]):

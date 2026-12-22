@@ -218,7 +218,7 @@ export class Grader {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, px)
   }
   /** Draw `el` graded into the canvas, fitted like CSS object-fit/object-position. */
-  draw(el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement, g: Grade, o: { fit?: 'cover' | 'contain'; fx?: number; fy?: number; split?: number; seed?: number; key?: string; keyStrength?: number; lut?: { id: string; amt: number } } = {}) {
+  draw(el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement, g: Grade, o: { fit?: 'cover' | 'contain' | 'stretch'; fx?: number; fy?: number; split?: number; seed?: number; key?: string; keyStrength?: number; lut?: { id: string; amt: number } } = {}) {
     const gl = this.gl, cv = this.canvas
     const sw = (el as HTMLVideoElement).videoWidth || (el as HTMLImageElement).naturalWidth || el.width, sh = (el as HTMLVideoElement).videoHeight || (el as HTMLImageElement).naturalHeight || el.height
     if (!sw || !sh || !cv.width || !cv.height) return false
@@ -231,7 +231,7 @@ export class Grader {
     if (table && this.lutId !== o.lut!.id) { this.lutId = o.lut!.id; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, table.n * table.n, table.n, 0, gl.RGBA, gl.UNSIGNED_BYTE, table.px) }
     gl.uniform2f(this.loc.u_lutOn, table?.n || 2, table ? o.lut!.amt : 0)
     const k = (o.fit === 'contain' ? Math.min : Math.max)(cv.width / sw, cv.height / sh)
-    const sx = (sw * k) / cv.width, sy = (sh * k) / cv.height
+    const sx = o.fit === 'stretch' ? 1 : (sw * k) / cv.width, sy = o.fit === 'stretch' ? 1 : (sh * k) / cv.height
     const u = this.loc, a = g.adjust || {}, d = { ...DETAIL_ID, ...(g.details || {}) }
     gl.uniform2f(u.u_res, cv.width, cv.height); gl.uniform2f(u.u_uvScale, sx, sy)
     gl.uniform2f(u.u_uvOffset, (1 - sx) * (o.fx ?? 0.5), (1 - sy) * (o.fy ?? 0.5))

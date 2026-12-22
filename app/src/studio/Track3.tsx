@@ -12,6 +12,7 @@ function source(w: Work) {
   if (o) return { mid: o.media, a: o.in || 0, b: (o.in || 0) + o.dur, sp: 1, sw: 1, sh: 1, ox: 0, oy: 0 }
   if (!c) return null
   const m = w.media[c.media], ar = w.p.w / w.p.h, mr = (m?.w || 16) / (m?.h || 9), k = c.fit === 'contain' ? Math.min(ar / mr, 1) : Math.max(ar / mr, 1), sw = (mr * k) / ar
+  if (c.fit === 'fill') return { mid: c.media, a: c.in, b: c.out, sp: c.speed, sw: 1, sh: 1, ox: 0, oy: 0 }
   return { mid: c.media, a: c.in, b: c.out, sp: c.speed, sw, sh: k, ox: (1 - sw) * ((c as any).fx ?? 0.5), oy: (1 - k) * ((c as any).fy ?? 0.5) }
 }
 const old = (e: any) => { const m = String(e?.message || e); toast(/not found/i.test(m) && !/media/i.test(m) ? 'Close FULATO and open it again to use this tool.' : m, false) }

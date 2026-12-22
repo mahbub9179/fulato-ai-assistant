@@ -191,7 +191,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
             className={`h-14 flex flex-col items-center justify-center gap-1 text-[12px] ${view === k ? 'text-white [&_svg]:text-[var(--nle-acc-hi)] font-semibold' : 'text-[var(--nle-t2)]'}`}>{ic}{k === 'projects' ? 'Projects' : l}</button>))}
       </nav>}
       {meta && <MetaDialog pr={meta.pr} what={meta.what} folders={folders} onSave={(b) => saveMeta(meta.pr, b)} onClose={() => setMeta(null)} />}
-      {editing && <div data-editor><Editor pid={editing} startTab={startTab} onClose={() => { setEditing(''); loadProjects() }} onHome={onClose} /></div>}
+      {editing && <div data-editor><Editor key={editing} pid={editing} startTab={startTab} onOpen={setEditing} onClose={() => { setEditing(''); loadProjects() }} onHome={onClose} /></div>}
     </motion.div>
   )
 }

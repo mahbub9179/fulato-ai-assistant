@@ -450,7 +450,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
     s, pr = j["s"], studio.get(pid, uid, admin)
     if not pr["clips"] and not pr["texts"] and not pr["overlays"] and not (pr["audio"] and not s["on"]):
         raise studio.Problem("Add a clip or some text first.")
-    fps = s["fps"] or 30
+    fps = s["fps"] or pr.get("fps") or 30  # "Same as Project" follows Project Settings
     total = max(studio.duration(pr), 0.5)
     a, b = s["part"] or [0, total]
     a, b = max(0, a - s["hnd"] / fps), min(total, b + s["hnd"] / fps)

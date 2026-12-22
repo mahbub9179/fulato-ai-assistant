@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Bookmark, ChevronRight, Diamond, Focus, GitBranch, Layers, Link2, Maximize, Minus, Plus, Search, SquareDashed, Workflow } from 'lucide-react'
 import { connect, insertAfter, type GNode, type Graph } from '../gfx/graph'
 import { CATS, KIND, KINDS } from '../gfx/nodes'
+import { useBus } from './menu/bus'
 import { addBranch, addNode, addOutside, addSplitter, breakCompound, cutNodes, cutOut, full, getG, label, makeCompound, nodeName, pasteInto, patchNode, setG, tidy, type Ed, type Target } from './edit'
 import { toast } from '../api'
 
@@ -13,7 +14,7 @@ let board: Graph | null = null
 
 export type GraphProps = {
   ed: Ed; target: Target; setTarget: (t: Target) => void; sel: string[]; setSel: (ids: string[]) => void
-  /** colour page: + adds a colour node; effects page: + opens the list of tools */
+  /** color page: + adds a color node; effects page: + opens the list of tools */
   color?: boolean; thumbs?: (ids: string[], put: (id: string, c: HTMLCanvasElement) => void) => void; tools?: React.ReactNode; mobile?: boolean
 }
 /** The node tree: drag to move, pull from a round output to an input to connect, wheel to zoom, drag the empty space to pan. */
@@ -40,6 +41,7 @@ export function NodeGraph({ ed, target, setTarget, sel, setSel, color, thumbs, t
     setV({ k, x: (el.clientWidth - (R - x0) * k) / 2 - x0 * k, y: (el.clientHeight - (y1 - y0) * k) / 2 - y0 * k })
   }, [key])
   useLayoutEffect(() => { fit() }, [key])
+  useBus({ graph: () => requestAnimationFrame(() => fit()) })
   useEffect(() => { const el = box.current!; const ro = new ResizeObserver(() => fit()); ro.observe(el); return () => ro.disconnect() }, [fit])
   useEffect(() => {
     const el = box.current!
@@ -165,7 +167,7 @@ export function NodeGraph({ ed, target, setTarget, sel, setSel, color, thumbs, t
         <span className="flex-1" />
         {g.n.length > 6 && !mobile && <label className="ng-find"><Search size={12} /><input placeholder="Find a node" value={find} onChange={(e) => { setFind(e.target.value); const q = e.target.value.trim().toLowerCase(), h = q ? g.n.filter((n) => nodeName(n).toLowerCase().includes(q)) : []; if (h.length) { setSel(h.map((n) => n.id)); fit(h.map((n) => n.id)) } }} /></label>}
         {g.n.some((n) => n.bm) && <select className="ng-bm" aria-label="Bookmarks" value="" onChange={(e) => { setSel([e.target.value]); fit([e.target.value]) }}><option value="">Bookmarks</option>{g.n.filter((n) => n.bm).map((n) => <option key={n.id} value={n.id}>{nodeName(n)}</option>)}</select>}
-        {color && <><button className="nle-icon" title="Add a colour node after this one (Alt+S)" onClick={() => act(addNode(cur(), 'corr', last))}><SquareDashed size={14} /></button>
+        {color && <><button className="nle-icon" title="Add a color node after this one (Alt+S)" onClick={() => act(addNode(cur(), 'corr', last))}><SquareDashed size={14} /></button>
           <button className="nle-icon" title="Add a parallel node (Alt+P)" onClick={() => act(addBranch(cur(), 'par', last))}><GitBranch size={14} /></button>
           <button className="nle-icon" title="Add a layer node (Alt+L)" onClick={() => act(addBranch(cur(), 'lay', last))}><Layers size={14} /></button></>}
         <button className="nle-icon" title="Add any tool (Tab)" aria-label="Add a tool" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAdd(add ? null : { x: Math.min(innerWidth - 290, r.left - 130), y: r.bottom + 4 }) }}><Plus size={15} /></button>
@@ -190,7 +192,7 @@ export function NodeGraph({ ed, target, setTarget, sel, setSel, color, thumbs, t
           {g.n.map((n) => <NodeBox key={n.id} n={n.sh ? full(p, n) : n} on={sel.includes(n.id)} main={last === n.id} thumb={!!thumbs} pic={(c) => { if (c) pics.current.set(n.id, c); else pics.current.delete(n.id) }} grab={grab} pull={pull} pick={pick} open={() => { if (n.k === 'comp') { setTarget({ ...target, path: [...crumbs, n.id] }); setSel([]) } }} />)}
           {band && <div className="ng-band" style={{ left: band[0], top: band[1], width: band[2] - band[0], height: band[3] - band[1] }} />}
         </div>
-        {!g.n.length && <div className="ng-empty">{color ? 'Move any colour control and a node appears here, or press + to add one.' : 'Pick an effect on the left, or press + to add a node.'}</div>}
+        {!g.n.length && <div className="ng-empty">{color ? 'Move any color control and a node appears here, or press + to add one.' : 'Pick an effect on the left, or press + to add a node.'}</div>}
       </div>
       {add && <AddMenu at={add} close={() => setAdd(null)} pick={(k) => put(k, add)} extra={[
         ['Parallel node', () => act(addBranch(cur(), 'par', last))], ['Layer node', () => act(addBranch(cur(), 'lay', last))],
@@ -243,7 +245,7 @@ export function NodeMenu({ m, items, close }: { m: { x: number; y: number }; ite
   const ref = useRef<HTMLDivElement>(null), [pos, setPos] = useState([m.x, m.y])
   useLayoutEffect(() => { const r = ref.current!.getBoundingClientRect(); setPos([Math.min(m.x, innerWidth - r.width - 6), Math.max(6, Math.min(m.y, innerHeight - r.height - 6))]) }, [])
   useEffect(() => { const f = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) close() }; const k = (e: KeyboardEvent) => e.key === 'Escape' && close(); addEventListener('pointerdown', f, true); addEventListener('keydown', k); return () => { removeEventListener('pointerdown', f, true); removeEventListener('keydown', k) } }, [])
-  return <div ref={ref} role="menu" className="nle-ctx" style={{ left: pos[0], top: pos[1] }}>{items.map((x, i) => x === '-' ? <hr key={i} /> : 'cols' in x ? <div key={i} className="ng-cols">{COLS.map((c) => <button key={c} aria-label={c ? `Colour ${c}` : 'No colour'} style={{ background: c || 'transparent' }} onClick={() => { x.cols(c); close() }} />)}</div>
+  return <div ref={ref} role="menu" className="nle-ctx" style={{ left: pos[0], top: pos[1] }}>{items.map((x, i) => x === '-' ? <hr key={i} /> : 'cols' in x ? <div key={i} className="ng-cols">{COLS.map((c) => <button key={c} aria-label={c ? `Color ${c}` : 'No color'} style={{ background: c || 'transparent' }} onClick={() => { x.cols(c); close() }} />)}</div>
     : <button key={i} role="menuitem" disabled={x[2]} onClick={() => { close(); x[1]() }}>{x[0]}{x[3] && <kbd>{x[3]}</kbd>}</button>)}</div>
 }
 // ── my own effects (macros), kept in this browser ──

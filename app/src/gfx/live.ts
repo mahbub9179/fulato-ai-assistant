@@ -59,7 +59,7 @@ export function drawLive(cv: HTMLCanvasElement, src: Src, o: LiveOpts): boolean 
   if (look || o.key || o.lut) {
     grader ||= new Grader(document.createElement('canvas'))
     const g = grader.canvas; if (g.width !== cv.width || g.height !== cv.height) { g.width = cv.width; g.height = cv.height }
-    if (!grader.draw(src as any, look || {}, { fit: fit === 'contain' ? 'contain' : 'cover', fx: o.fx, fy: o.fy, seed: Math.floor(o.t * 24) % 997, key: o.key || '', keyStrength: o.keyStrength ?? 0.15, lut: o.lut })) return false
+    if (!grader.draw(src as any, look || {}, { fit, fx: o.fx, fy: o.fy, seed: Math.floor(o.t * 24) % 997, key: o.key || '', keyStrength: o.keyStrength ?? 0.15, lut: o.lut })) return false
     s = g; fit = 'stretch'
   }
   let steps = [...lookStep(o.look, o.t, o.dur), ...o.steps]
@@ -83,7 +83,7 @@ export function drawLive(cv: HTMLCanvasElement, src: Src, o: LiveOpts): boolean 
   if (ok && o.split) {  // before / after: the untouched picture on the right
     const g = cv.getContext('2d')!, w = cv.width, h = cv.height, sw = (src as any).videoWidth || (src as any).naturalWidth || (src as any).width, sh = (src as any).videoHeight || (src as any).naturalHeight || (src as any).height
     const k = (o.fit === 'contain' ? Math.min : Math.max)(w / sw, h / sh)
-    g.save(); g.beginPath(); g.rect(w * o.split, 0, w, h); g.clip(); g.clearRect(0, 0, w, h); g.drawImage(src as any, (w - sw * k) * o.fx, (h - sh * k) * o.fy, sw * k, sh * k); g.restore()
+    g.save(); g.beginPath(); g.rect(w * o.split, 0, w, h); g.clip(); g.clearRect(0, 0, w, h); if (o.fit === 'stretch') g.drawImage(src as any, 0, 0, w, h); else g.drawImage(src as any, (w - sw * k) * o.fx, (h - sh * k) * o.fy, sw * k, sh * k); g.restore()
   }
   const css = filmCss(o.look); if (cv.style.filter !== css) cv.style.filter = css
   return ok
@@ -96,5 +96,5 @@ export async function settled(o: LiveOpts): Promise<boolean> {
   return true
 }
 export const redraw = () => touch()
-/** Turns a chain of colour nodes into a table (for "Save as LUT"). */
+/** Turns a chain of color nodes into a table (for "Save as LUT"). */
 export const lutTable = (steps: Step[], n: number, env: Env) => engine()?.table(steps.map((x) => x.g), n, env) || null

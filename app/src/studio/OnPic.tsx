@@ -9,7 +9,7 @@ import { dragging } from './parts'
 import { camAt, project } from '../gfx/cam'
 
 type M = { a: number; b: number; c: number; d: number; e: number; f: number }
-/** Handles drawn over the viewer: windows, points, brush strokes and the colour picker. An unseen <svg data-pic> inside the clip tells where the picture is, turned and scaled as it may be. */
+/** Handles drawn over the viewer: windows, points, brush strokes and the color picker. An unseen <svg data-pic> inside the clip tells where the picture is, turned and scaled as it may be. */
 export function OnPic({ p, t, dur, ed, optsOf, box }: { p: Project; media: Record<string, Media>; t: number; dur: number; ed: Ed; optsOf: () => LiveOpts | null; box: React.RefObject<HTMLElement | null> }) {
   const v = useView(), svg = useRef<SVGSVGElement>(null), [m, setM] = useState<M | null>(null), [cursor, setCursor] = useState<[number, number] | null>(null), [drop, setDrop] = useState<string>('')
   const fps = (p as any).fps || 30, nv = v.node, g = nv ? getG(p, nv.target) : null, raw = g?.n.find((x) => x.id === nv!.id), n = raw && full(p, raw)

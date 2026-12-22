@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useBus } from './studio/menu/bus'
 import { ArrowDownToLine, ArrowRightToLine, Layers, Pause, Play, Replace, RotateCcw, StretchHorizontal, SquareStack, X } from 'lucide-react'
 
 export type PlaceHow = 'insert' | 'overwrite' | 'replace' | 'fit' | 'ripple' | 'top' | 'append'
@@ -31,9 +32,10 @@ export default function SourceView({ src, name, dur, audio, touch, close, place 
     const tick = () => { const m = el.current; if (m) { setT(m.currentTime); if (m.currentTime >= b) m.pause() } f = requestAnimationFrame(tick) }
     f = requestAnimationFrame(tick); return () => cancelAnimationFrame(f)
   }, [on, b])
+  useBus({ source: (how: PlaceHow) => { if (bad) return; el.current?.pause(); if (place(a, b, audio ? 'insert' : how)) close() } })
   const keys = (e: React.KeyboardEvent) => {
     const k = e.key.toLowerCase()
-    if (k === 'tab') return
+    if (k === 'tab' || /^f\d+$/.test(k)) return  // F9 to F12 are menu commands
     if (k === 'enter' || k === ' ') { if ((e.target as HTMLElement).closest('button')) { e.stopPropagation(); return } }
     e.stopPropagation(); e.nativeEvent.stopImmediatePropagation()
     if (k === 'escape') close()

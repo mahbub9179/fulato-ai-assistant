@@ -481,7 +481,7 @@ export class Engine {
     for (const { g, t, dur } of graphs) if (!g.off) { const r = this.graph(g, cur, { ...env, t, dur, audio: env.audio && ((x) => env.audio!(x + env.t - t)) }); if (r !== cur) { this.free(cur); cur = r; cur.busy = true } }
     return cur
   }
-  /** Bakes the colour part of a graph into a table of n³ colours (for a .cube file). */
+  /** Bakes the color part of a graph into a table of n³ colors (for a .cube file). */
   table(graphs: Graph[], n: number, env: Env): Float32Array {
     this.idle(); this.gl.bindVertexArray(this.vao)
     let cur = this.tex(n * n, n); this.run(this.small('ident', IDENT), cur, {}, { u_n: n }, env)

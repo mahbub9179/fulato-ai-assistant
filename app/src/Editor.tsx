@@ -4,7 +4,7 @@ import { HomeButton, BackTo } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ChevronsRight, Gauge, LayoutGrid, SeparatorVertical, ListX, FoldHorizontal, ClipboardPaste, CopyPlus, Power, Paintbrush, PaintBucket, ArrowUpToLine,
-  Eraser, Brush, Expand, Flag, ListOrdered, MousePointer2, Slice, ChevronsLeftRight, ArrowLeftRight, Columns2, Hand,
+  Eraser, Brush, Expand, Flag, ListOrdered, MousePointer2, Slice, ChevronsLeftRight, ArrowLeftRight, Columns2, Hand, UnfoldHorizontal,
   Copy, Download, ExternalLink, FolderOpen, Share2, Loader2, Minus, Music, Pause, Play, Plus, Redo2,
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, Rocket, Rows3, Workflow, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
@@ -31,17 +31,26 @@ import { GfxCanvas } from './studio/GfxCanvas'
 import { useView } from './studio/view'
 import { regPic } from './studio/frame'
 import type { LiveOpts } from './gfx/live'
+import MenuHost from './studio/menu/Host'
+import ViewOver from './studio/menu/ViewOver'
+import KeysWin from './studio/menu/KeysWin'
+import { keyLabel, loadKeys, saveKeys, type KeyMap } from './studio/menu/keys'
+import { VW0, type Vw } from './studio/menu/menus'
+import { all as allItems, bare, copy as copyItems, dress, duplicate as dupItems, find as findItem, ioOf, kept, paste as pasteItems, without } from './studio/menu/ops'
+import { pref, setOf } from './studio/menu/prefs'
 
 // ── types ────────────────────────────────────────────────────────────────────
 export type Look = Grade
 export type Trans = { kind: string; dur: number }
 export type Clip = {
-  id: string; media: string; in: number; out: number; speed: number; volume: number; fit: 'cover' | 'contain'
+  id: string; media: string; in: number; out: number; speed: number; volume: number; fit: 'cover' | 'contain' | 'fill'
   look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut; efx?: Efx[]; mk?: Mk; ca?: { in?: string; out?: string; loop?: string }
   tf?: TF; kf?: KF; orig?: string; off?: boolean; fadeIn?: number; fadeOut?: number; sfx?: Strip
   ramp?: { name: string; in: number; out: number } | null
   /** compound clip: the clips it was made from (Break apart puts them back) */
   sub?: Clip[]
+  /** from the menus: clip color, flag, the items it is linked with, keep its drawn frames in memory */
+  col?: string; flag?: string; lk?: string; rc?: boolean
   /** nested sequence: the project this clip was made from, its name then and when it was made */
   seq?: { id: string; name: string; at: number }
   /** multicam: every angle (media, seconds after the first angle it started) and the one this part shows */
@@ -62,6 +71,7 @@ export type Ovl = {
   /** motion tracking: [seconds after its start, x, y] (share of the frame) */
   path?: [number, number, number][]
   gfx?: Graph
+  col?: string; flag?: string; lk?: string; off?: boolean
 }
 export type Txt = {
   id: string; text: string; start: number; dur: number; x: number; y: number; size: number; color: string; bg: string
@@ -70,7 +80,7 @@ export type Txt = {
   font: string; anim: string; stroke: boolean; cap?: boolean; out?: string; loop?: string
   /** a caption's second, translated line (bilingual captions) */
   tr?: boolean
-  /** word by word: spoken-word colour, its box, colour once said, how each word comes in */
+  /** word by word: spoken-word color, its box, color once said, how each word comes in */
   hl?: string; hbg?: string; said?: string; wm?: string
   /** text effect style from assistant/textfx.json */
   tfx?: string
@@ -79,9 +89,10 @@ export type Txt = {
   /** anchored by its left or right edge at x (centre when unset) */
   al?: 'l' | 'r'
   row?: number
+  col?: string; flag?: string; lk?: string; off?: boolean
 }
 /** duck: dB this sound (music) is lowered while other sound (speech) plays; studio.speech_regions / _ducked do the same in the export */
-export type Aud = { id: string; media: string; start: number; in: number; out: number; volume: number; denoise?: boolean; voice?: Voice; fadeIn?: number; fadeOut?: number; row?: number; duck?: number; sfx?: Strip }
+export type Aud = { id: string; media: string; start: number; in: number; out: number; volume: number; denoise?: boolean; voice?: Voice; fadeIn?: number; fadeOut?: number; row?: number; duck?: number; sfx?: Strip; col?: string; flag?: string; lk?: string; off?: boolean }
 const DUCK_IN = 0.25, DUCK_OUT = 0.6
 /** how far down a ducked sound is at timeline time t (0 = not at all, 1 = fully), same shape as the export */
 const duckAt = (regs: number[][], t: number) => {
@@ -93,7 +104,7 @@ const duckAt = (regs: number[][], t: number) => {
 /** Sound settings, made into a copy on this PC (studio_ai.voice): voice effect, channels, loudness, and mixing:
  *  eq = bass / mid / treble in dB, comp / rev / echo = amount 0..1, lim = limiter, vclean = voice clean-up */
 export type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean; eq?: [number, number, number]; comp?: number; rev?: number; echo?: number; lim?: boolean; vclean?: boolean }
-/** A .cube colour table the user imported, baked into a copy of the clip on this PC (studio_ai.voice) for the preview and the export. */
+/** A .cube color table the user imported, baked into a copy of the clip on this PC (studio_ai.voice) for the preview and the export. */
 export type Lut = { id: string; amt: number }
 export type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready' }
 export type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string; batch?: { i: number; of: number; files: string[]; aspect?: string } }
@@ -101,8 +112,10 @@ export type Project = { id: string; name: string; w: number; h: number; bg: stri
   /** nodes shared by several clips, clip groups, and the graph that works on the whole timeline */
   gshare?: Record<string, Partial<GNode>>; groups?: Group[]; gtl?: Graph | null
   /** the mixer */
-  mix?: Mix }
-/** A timeline marker: a moment with a name, colour and note (for editing; it is not drawn in the video). */
+  mix?: Mix
+  /** project settings (studioset.json), In and Out, the family of timelines it belongs to, data shown over the picture */
+  set?: Record<string, any>; io?: [number | null, number | null] | null; fam?: string; burn?: { k: string; at: string; t?: string }[] }
+/** A timeline marker: a moment with a name, color and note (for editing; it is not drawn in the video). */
 export type Mark = { id: string; t: number; name: string; color: string; note?: string; dur?: number }
 const MARK_COLORS: [string, string][] = [['#f5b301', 'Yellow'], ['#ef4444', 'Red'], ['#22c55e', 'Green'], ['#3b82f6', 'Blue'], ['#a855f7', 'Purple'], ['#ec4899', 'Pink']]
 /** Markers as YouTube chapters: "0:00 Name" lines (YouTube needs the first one at 0:00). */
@@ -113,7 +126,7 @@ const chapters = (ms: Mark[]) => {
 }
 export type Sel = { kind: 'clip' | 'text' | 'audio' | 'overlay' | 'trans' | 'adjust'; id: string } | null
 /** Adjustment layer: changes everything below it while it runs (CSS backdrop-filter; studio.adj_css draws the same in the export). */
-export type Adj = { id: string; start: number; dur: number; b: number; c: number; s: number; h: number; w: number; g: number; bl: number; row?: number; gfx?: Graph }
+export type Adj = { id: string; start: number; dur: number; b: number; c: number; s: number; h: number; w: number; g: number; bl: number; row?: number; gfx?: Graph; col?: string; flag?: string; lk?: string; off?: boolean }
 const ADJ0 = { b: 1, c: 1, s: 1, h: 0, w: 0, g: 0, bl: 0 }
 const adjCss = (x: Adj, sc = 1) => `brightness(${x.b}) contrast(${x.c}) saturate(${x.s}) hue-rotate(${x.h}deg) sepia(${x.w}) grayscale(${x.g})${x.bl > 0 ? ` blur(${x.bl * sc}px)` : ''}`
 const ADJ_PRESETS: [string, Partial<Adj>][] = [['Neutral', {}], ['Fade', { c: 0.82, b: 1.08, s: 0.85 }], ['Vivid', { s: 1.5, c: 1.12 }], ['Warm', { w: 0.25, s: 1.1 }],
@@ -197,24 +210,24 @@ function shiftItem<T extends { x: number; y: number; path?: [number, number, num
  *  Follows fit, focus point, position and scale (not rotation). */
 function clipGeo(c: Clip, m: Media, W: number, H: number) {
   const tf = tfOf(c), kf = c.kf || {}
-  const k = (c.fit === 'contain' ? Math.min : Math.max)(W / m.w, H / m.h)
-  const ox = (W - m.w * k) * (c.fx ?? 0.5), oy = (H - m.h * k) * (c.fy ?? 0.5)
+  const k0 = (c.fit === 'contain' ? Math.min : Math.max)(W / m.w, H / m.h), kx = c.fit === 'fill' ? W / m.w : k0, ky = c.fit === 'fill' ? H / m.h : k0
+  const ox = (W - m.w * kx) * (c.fx ?? 0.5), oy = (H - m.h * ky) * (c.fy ?? 0.5)
   const at = (local: number) => {
     const s = kfAt(kf.s, local, tf.s)
     return { sx: s * (tf.fh ? -1 : 1), sy: s * (tf.fv ? -1 : 1), tx: kfAt(kf.x, local, tf.x) * W, ty: kfAt(kf.y, local, tf.y) * H }
   }
   return {
     toFrame: (u: number, v: number, local: number): [number, number] => {
-      const g = at(local), px = ox + u * m.w * k, py = oy + v * m.h * k
+      const g = at(local), px = ox + u * m.w * kx, py = oy + v * m.h * ky
       return [(W / 2 + g.tx + (px - W / 2) * g.sx) / W, (H / 2 + g.ty + (py - H / 2) * g.sy) / H]
     },
     toMedia: (x: number, y: number, local: number): [number, number] => {
       const g = at(local), qx = W / 2 + (x * W - W / 2 - g.tx) / g.sx, qy = H / 2 + (y * H - H / 2 - g.ty) / g.sy
-      return [(qx - ox) / (m.w * k), (qy - oy) / (m.h * k)]
+      return [(qx - ox) / (m.w * kx), (qy - oy) / (m.h * ky)]
     },
   }
 }
-/** Brightness, contrast and colour fixes read from a clip's picture (for Auto color). */
+/** Brightness, contrast and color fixes read from a clip's picture (for Auto color). */
 async function autoAdjust(mid: string) {
   const img = new Image(); img.crossOrigin = 'anonymous'; img.src = thumb(mid); await img.decode()
   const cv = document.createElement('canvas'); cv.width = 64; cv.height = Math.max(1, Math.round((64 * img.naturalHeight) / Math.max(1, img.naturalWidth)))
@@ -256,7 +269,7 @@ const PRESETS: [string, string][] = [
   ['soft-boost', 'Soft boost'], ['bright-pop', 'Bright pop'], ['deep-contrast', 'Contrast'], ['creator-camcorder', 'Camcorder'],
   ['vhs-playback', 'VHS'], ['home-movie-8mm', '8mm film'], ['editorial-halftone', 'Halftone'], ['two-ink-print', 'Two ink'],
 ]
-/** Stylised HyperFrames looks (texture and print effects); colour looks live in the Color panel. */
+/** Stylised HyperFrames looks (texture and print effects); color looks live in the Color panel. */
 const FILM_LOOKS: [string, string][] = [['vintage-wash', 'Vintage'], ['creator-camcorder', 'Camcorder'], ['vhs-playback', 'VHS'], ['home-movie-8mm', '8mm film'], ['editorial-halftone', 'Halftone'], ['two-ink-print', 'Two ink']]
 /** Close CSS stand-ins for the HyperFrames looks, for the live preview only (the export uses the real shader). */
 const FX: [string, string, string, number][] = [['details', 'vignette', 'Vignette', 1], ['details', 'grain', 'Film grain', 1], ['effects', 'blur', 'Blur', 1], ['effects', 'pixelate', 'Pixelate', 1], ['effects', 'bloom', 'Glow', 3]]
@@ -329,7 +342,8 @@ function lookCss(l: Look | undefined, sc = 1, fxOnly = false) {
   return f.join(' ')
 }
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
-const FPS = 30
+/** Frames a second of the open project: timecode and frame steps follow it. */
+let FPS = 30
 const uid = () => Math.random().toString(16).slice(2, 10)
 const err = (e: any) => toast(String(e?.message || e), false)
 const clipLen = (c: Clip) => (c.out - c.in) / c.speed
@@ -339,10 +353,11 @@ const tc = (t: number) => {
   const f = Math.max(0, Math.round(t * FPS)), s = Math.floor(f / FPS), p2 = (n: number) => String(n).padStart(2, '0')
   return `${p2(Math.floor(s / 3600))}:${p2(Math.floor(s / 60) % 60)}:${p2(s % 60)}:${p2(f % FPS)}`
 }
-type ToolKind = 'select' | 'track' | 'razor' | 'stretch' | 'roll' | 'slip' | 'slide' | 'hand' | 'zoom'
+type ToolKind = 'select' | 'trim' | 'track' | 'razor' | 'stretch' | 'roll' | 'slip' | 'slide' | 'hand' | 'zoom'
 /** Timeline tools: [kind, name, key, what it does]. Select trims with ripple on the main track (later clips move up). */
 const TOOLS: [ToolKind, string, string, string][] = [
   ['select', 'Select', 'V', 'Move, and trim the ends (ripple: later clips on the main track move to close the gap)'],
+  ['trim', 'Trim', 'T', 'Drag the ends to trim, a cut to roll it, the upper half of a clip to slip it, the lower half to slide it'],
   ['track', 'Track forward', 'A', 'Drag anywhere: every text, overlay and sound from that point on moves together'],
   ['razor', 'Razor', 'C', 'Click a clip to cut it there'],
   ['stretch', 'Rate stretch', 'R', 'Drag the end of a video clip: it plays slower or faster to fill the new length, and nothing is cut'],
@@ -354,7 +369,7 @@ const TOOLS: [ToolKind, string, string, string][] = [
 ]
 export type Lane = 'T' | 'O' | 'V' | 'A'
 export type Flags = Record<Lane, { lock: boolean; mute: boolean; hide: boolean }> & { rows?: Record<string, RowMeta> }
-/** One track of text, overlays or sound: its name, colour, collapse and (from the second track on) its own switches. */
+/** One track of text, overlays or sound: its name, color, collapse and (from the second track on) its own switches. */
 type RowMeta = { name?: string; color?: string; lock?: boolean; hide?: boolean; mute?: boolean; collapse?: boolean }
 type RowLane = 'T' | 'O' | 'A'
 const MAX_ROWS = 50
@@ -543,7 +558,7 @@ function Waveform({ mid, from, to, width, color = 'rgba(204,251,241,.85)' }: { m
 }
 
 const SCOPES: [ScopeKind, string][] = [['wave', 'Waveform'], ['parade', 'Parade'], ['vector', 'Vector'], ['hist', 'Histogram']]
-/** The picture of the main clip at the playhead (after its colour grade), as pixels for the scopes. */
+/** The picture of the main clip at the playhead (after its color grade), as pixels for the scopes. */
 function stagePixels(box: HTMLElement | null, work: HTMLCanvasElement) {
   if (!box) return null
   const layers = [...box.querySelectorAll<HTMLElement>('[data-clip-layer]')].filter((l) => l.style.visibility !== 'hidden')
@@ -618,7 +633,7 @@ function Scopes({ box, t, playing }: { box: React.RefObject<HTMLElement | null>;
         aria-label={`${SCOPES.find(([k]) => k === kind)?.[1]} of the picture at the playhead`} />
       <div className="text-[10px] text-[var(--nle-t3)] leading-snug">{msg || (kind === 'wave' ? 'Brightness across the picture, left to right. 0 is black, 100 is white; keep the picture between them.'
         : kind === 'parade' ? 'Red, green and blue side by side. Even tops on something white or grey mean neutral white balance.'
-        : kind === 'vector' ? 'Colour direction and strength. Grey sits in the middle; skin tones fall near the orange line; the boxes are 75% colour.'
+        : kind === 'vector' ? 'Color direction and strength. Grey sits in the middle; skin tones fall near the orange line; the boxes are 75% color.'
         : 'How many pixels at each level, dark on the left. A pile against either edge means lost detail.')}</div>
     </div>
   )
@@ -759,7 +774,15 @@ function followClips(before: Project, next: Project): Project {
       const s = retime(o.start, before, next)
       return { ...o, start: Math.max(0, +s.toFixed(3)) }
     }),
+    audio: followLinks(before, next),
   }
+}
+/** Sounds linked with a clip move with it. */
+function followLinks(a: Project, b: Project): Aud[] {
+  const as = starts(a), bs = starts(b), d = new Map<string, number>()
+  b.clips.forEach((c, k) => { if (!c.lk) return; const i = a.clips.findIndex((y) => y.id === c.id); if (i >= 0 && !d.has(c.lk)) d.set(c.lk, bs[k] - as[i]) })
+  if (![...d.values()].some((v) => Math.abs(v) > 0.001)) return b.audio
+  return b.audio.map((x) => { const v = x.lk ? d.get(x.lk) : 0, was = a.audio.find((y) => y.id === x.id); return v && was && was.start === x.start ? { ...x, start: Math.max(0, +(x.start + v).toFixed(3)) } : x })
 }
 
 // ── text motion: in / out / loop from assistant/motion.json (the export runs the same values through GSAP) ──
@@ -852,7 +875,7 @@ type EfxOv = { bg: string; o?: number; size?: string; blend?: string; bf?: strin
 type EfxDef = { name: string; cat: string; f?: [string, number, number][]; fs?: string; body?: boolean; svg?: string; ov?: EfxOv[]; loop?: EfxLoop & { to: MState } }
 const EFX_ALL = EFX_DATA as unknown as Record<string, any>
 const EFX: Record<string, EfxDef> = Object.fromEntries(Object.entries(EFX_ALL).filter(([k]) => !k.startsWith('_')))
-const EFX_CATS: [string, string][] = [['intro', 'Intro'], ['outro', 'Outro'], ['party', 'Party'], ['body', 'Body'], ['glitch', 'Glitch'], ['light', 'Light'], ['retro', 'Retro'], ['distort', 'Distortion'], ['decor', 'Decor'], ['art', 'Art'], ['weather', 'Weather'], ['color', 'Colour']]
+const EFX_CATS: [string, string][] = [['intro', 'Intro'], ['outro', 'Outro'], ['party', 'Party'], ['body', 'Body'], ['glitch', 'Glitch'], ['light', 'Light'], ['retro', 'Retro'], ['distort', 'Distortion'], ['decor', 'Decor'], ['art', 'Art'], ['weather', 'Weather'], ['color', 'Color']]
 const pxs = (t: string, sc: number) => t.replace(/\{(-?[\d.]+)\}/g, (_, n) => `${+(+n * sc).toFixed(2)}px`)
 let fxSvgDone = false
 function ensureFxSvg() {
@@ -970,7 +993,10 @@ const WORD_MOVES: Record<string, { d: number; ease: string; from: MState }> = {
 function animStyle(kind: string, local: number, dur: number, sc = 1): React.CSSProperties { return motionStyle({ anim: kind }, local, dur, sc).outer }
 
 // ── editor ───────────────────────────────────────────────────────────────────
-export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { pid: string; onClose: () => void; onHome?: () => void; startTab?: LTab }) {
+/** What the menus hide on each page (L left, R right, B bottom, T timeline, K its toolbar, V meters), and the page bar. */
+type Hides = Partial<Record<Mode, Partial<Record<'L' | 'R' | 'B' | 'T' | 'K' | 'V', boolean>>>> & { bar?: { on: boolean } }
+const stored = <T,>(k: string, d: T): T => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v && typeof v === 'object' ? { ...d, ...v } : d } catch { return d } }
+export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media' }: { pid: string; onClose: () => void; onHome?: () => void; onOpen?: (id: string) => void; startTab?: LTab }) {
   const [p, setP] = useState<Project | null>(null)
   const [media, setMedia] = useState<Record<string, Media>>({})
   const [proxyOn, setProxyOn] = useState(PROXY.on)
@@ -988,7 +1014,16 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     const id = setInterval(() => { api(`/api/video/studio/projects/${pid}`).then((r) => setMedia((x) => ({ ...x, ...r.media }))).catch(() => {}) }, 4000)
     return () => clearInterval(id)
   }, [proxyMaking, pid])
-  const [sel, setSel] = useState<Sel>(null)
+  const [sel, setSelRaw] = useState<Sel>(null)
+  /** more than one chosen item: hold Ctrl or Shift and click, or draw a box on the timeline */
+  const [multi, setMulti] = useState<string[]>([])
+  const setSel = useCallback((s: Sel) => { setSelRaw(s); setMulti((m) => (s && s.kind !== 'trans' && m.includes(s.id) ? m : m.length ? [] : m)) }, [])
+  const [vw, setVwRaw] = useState<Vw>(() => stored('fulato.vw', VW0)), setVw = (v: Vw) => { setVwRaw(v); localStorage.setItem('fulato.vw', JSON.stringify(v)) }
+  const [hides, setHidesRaw] = useState<Hides>(() => stored('fulato.hides', {})), setHides = (v: Hides) => { setHidesRaw(v); localStorage.setItem('fulato.hides', JSON.stringify(v)) }
+  const [big, setBig] = useState<'' | 'enhanced' | 'cinema'>(''), [bypass, setBypass] = useState(false)
+  const [burger, setBurger] = useState<HTMLElement | null>(null)
+  /** playing one part: where it stops, and where the playhead goes then */
+  const until = useRef<{ a: number; b: number; back?: number } | null>(null), vwRef = useRef(vw); vwRef.current = vw
   const [t, setT] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [zoom, setZoom] = useState(40)  // pixels per second
@@ -1010,6 +1045,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
   const shuttleRef = useRef(1); shuttleRef.current = shuttle
   const [keysOpen, setKeysOpen] = useState(false)
   const [keyMap, setKeyMap] = useState<KeyMap>(loadKeys)
+  const setTlHs = (h: number) => { setTlH(h); localStorage.setItem('fulato.tlH', String(h)) }
   const [grid, setGrid] = useState(false)
   const [compare, setCompare] = useState(false)
   const [tlH, setTlH] = useState(() => Math.max(200, Math.min(640, +(localStorage.getItem('fulato.tlH') || 300))))
@@ -1019,7 +1055,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); setTlH((h) => { localStorage.setItem('fulato.tlH', String(h)); return h }) }
     addEventListener('pointermove', mv); addEventListener('pointerup', up)
   }
-  const [pz, setPz] = useState<'fit' | 0.5 | 1>('fit')
+  const [pz, setPz] = useState<'fit' | 0.25 | 0.5 | 1 | 2>('fit')
   const [snap, setSnap] = useState(true)
   const [posLock, setPosLock] = useState(false), posFrom = useRef<Project | null>(null)
   /** Dynamic trim: play from a cut, stop where the cut should be. */
@@ -1042,7 +1078,6 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
   }, [!!busy, ai?.status])
   // a long job on the phone itself says how far it is
   useEffect(() => { const f = (e: Event) => setBusy((x) => (x ? (e as CustomEvent).detail : x)); window.addEventListener('nle-busy', f); return () => window.removeEventListener('nle-busy', f) }, [])
-  const [safe, setSafe] = useState(false)
   const [scopes, setScopes] = useState(() => localStorage.getItem('nle.scopes') === '1')
   const [link, setLink] = useState(false)
   const [recOn, setRecOn] = useState(false)
@@ -1056,6 +1091,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
   const [peek, setPeek] = useState<Peek>(null)
   const [itab, setItab] = useState<ITab>('video')
   pRef.current = p
+  FPS = p?.fps || 30
 
   useEffect(() => {
     api(`/api/video/studio/projects/${pid}`).then((r) => { setP(packRows({ ...r.project, overlays: r.project.overlays || [] })); setMedia(r.media) }).catch((e) => { err(e); onClose() })
@@ -1082,6 +1118,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
   const persist = useCallback((next: Project) => {
     setSaved('unsaved')
     clearTimeout(saveTimer.current)
+    if (pref('live') === false) return  // Preferences > Project Save and Load: only Save Project writes it
     saveTimer.current = setTimeout(async () => {
       setSaved('saving')
       try {
@@ -1135,44 +1172,35 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     const clips = [...p.clips]; clips.splice(i, 1, { ...c, out: cut, ...cutAt(c, local, true) }, { ...c, id: uid(), in: cut, trans: undefined, ...cutAt(c, local, false) })
     commit({ ...p, clips }); setSel({ kind: 'clip', id: clips[i + 1].id })
   }
+  /** Everything chosen: the selection, the others chosen with it, and what is linked with them. */
+  const ids = useMemo(() => {
+    const s = new Set(multi); if (sel && sel.kind !== 'trans') s.add(sel.id)
+    if (!p || !s.size || !vw.linksel) return s
+    const l = allItems(p), lk = new Set(l.filter((i) => s.has(i.x.id) && i.x.lk).map((i) => i.x.lk)); if (lk.size) for (const i of l) if (i.x.lk && lk.has(i.x.lk)) s.add(i.x.id)
+    return s
+  }, [p, sel, multi, vw.linksel])
+  /** Ctrl+click adds or takes away one item; Shift+click takes everything on that track up to it. */
+  const pickMore = (s: NonNullable<Sel>, range: boolean) => {
+    if (!p) return
+    const has = new Set(multi); if (sel && sel.kind !== 'trans') has.add(sel.id)
+    const from = sel && sel.kind !== 'trans' ? findItem(p, sel.id) : undefined, to = findItem(p, s.id)
+    if (range && from && to && from.kind === to.kind && from.row === to.row) { const a = Math.min(from.start, to.start), b = Math.max(from.end, to.end); for (const i of allItems(p)) if (i.kind === to.kind && i.row === to.row && i.start >= a - 0.001 && i.end <= b + 0.001) has.add(i.x.id); return setMulti([...has]) }
+    if (has.has(s.id)) { has.delete(s.id); const rest = [...has]; if (sel?.id === s.id) { const n = rest.length ? findItem(p, rest[0]) : undefined; setSelRaw(n ? { kind: n.kind, id: n.x.id } : null) } setMulti(rest.length > 1 ? rest : []); return }
+    has.add(s.id); setSelRaw(s); setMulti([...has])
+  }
+  const pickBox = (l: string[]) => { const n = p && l.length ? findItem(p, l[0]) : undefined; setSelRaw(n ? { kind: n.kind, id: n.x.id } : null); setMulti(l.length > 1 ? l : []) }
   const remove = () => {
     if (!p || !sel) return
     if (sel.kind === 'trans') { commit({ ...p, clips: p.clips.map((c) => (c.id === sel.id ? { ...c, trans: { kind: 'none', dur: 0.5 } } : c)) }); setSel(null); return }
-    const key = sel.kind === 'clip' ? 'clips' : sel.kind === 'text' ? 'texts' : sel.kind === 'overlay' ? 'overlays' : sel.kind === 'adjust' ? 'adjust' : 'audio'
-    commit({ ...p, [key]: ((p as any)[key] || []).filter((x: any) => x.id !== sel.id) }); setSel(null)
+    commit(without(p, ids)); setSel(null)
   }
-  const duplicate = () => {
-    if (!p || !sel) return
-    if (sel.kind === 'clip') { const i = p.clips.findIndex((c) => c.id === sel.id); const clips = [...p.clips]; clips.splice(i + 1, 0, { ...p.clips[i], id: uid() }); commit({ ...p, clips }) }
-    if (sel.kind === 'text') { const x = p.texts.find((y) => y.id === sel.id)!; commit({ ...p, texts: [...p.texts, { ...x, id: uid(), start: x.start + x.dur }] }) }
-    if (sel.kind === 'audio') { const x = p.audio.find((y) => y.id === sel.id)!; commit({ ...p, audio: [...p.audio, { ...x, id: uid(), start: x.start + x.out - x.in }] }) }
-    if (sel.kind === 'adjust') { const x = (p.adjust || []).find((y) => y.id === sel.id)!; commit({ ...p, adjust: [...(p.adjust || []), { ...x, id: uid(), start: x.start + x.dur }] }) }
-    if (sel.kind === 'overlay') { const x = p.overlays.find((y) => y.id === sel.id)!; commit({ ...p, overlays: [...p.overlays, { ...x, id: uid(), x: Math.min(0.9, x.x + 0.05), y: Math.min(0.9, x.y + 0.05) }] }) }
-  }
+  const duplicate = () => { if (!p || !ids.size) return; const [n, l] = dupItems(p, ids); commit(n); const f = findItem(n, l[0]); if (f) setSelRaw({ kind: f.kind, id: f.x.id }); setMulti(l.length > 1 ? l : []) }
   // clipboard and right-click menu
-  const board = useRef<{ kind: NonNullable<Sel>['kind']; item: any } | null>(null)
   const attrs = useRef<Partial<Clip> | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const keyOf = (k: NonNullable<Sel>['kind']) => (k === 'clip' || k === 'trans' ? 'clips' : k === 'text' ? 'texts' : k === 'overlay' ? 'overlays' : k === 'adjust' ? 'adjust' : 'audio') as 'clips' | 'texts' | 'overlays' | 'audio' | 'adjust'
-  const copySel = () => {
-    if (!p || !sel || sel.kind === 'trans') return false
-    const it = ((p[keyOf(sel.kind)] || []) as any[]).find((x) => x.id === sel.id)
-    if (it) board.current = { kind: sel.kind, item: it }
-    return !!it
-  }
+  const copySel = () => (p ? copyItems(p, ids, media) > 0 : false)
   const cutSel = () => { if (copySel()) remove() }
-  const paste = () => {
-    const b = board.current; if (!p || !b) return
-    const it = { ...b.item, id: uid() }, now = tRef.current
-    if (b.kind === 'clip') {
-      const i = sel?.kind === 'clip' ? p.clips.findIndex((c) => c.id === sel.id) : p.clips.length - 1
-      const clips = [...p.clips]; clips.splice(i + 1, 0, { ...it, trans: undefined }); commit({ ...p, clips })
-    } else if (b.kind === 'text') commit({ ...p, texts: [...p.texts, { ...it, start: now }] })
-    else if (b.kind === 'overlay') commit({ ...p, overlays: [...p.overlays, { ...it, start: now }] })
-    else if (b.kind === 'adjust') commit({ ...p, adjust: [...(p.adjust || []), { ...it, start: now }] })
-    else commit({ ...p, audio: [...p.audio, { ...it, start: now }] })
-    setSel({ kind: b.kind, id: it.id })
-  }
+  const paste = () => { if (!p) return; const r = pasteItems(p, tRef.current, sel?.kind === 'clip' ? sel.id : ''); if (!r) return; setMedia((x) => ({ ...kept()!.media, ...x })); commit(r[0]); const f = findItem(r[0], r[1][0]); if (f) setSelRaw({ kind: f.kind, id: f.x.id }); setMulti(r[1].length > 1 ? r[1] : []) }
   const mapClip = (c: Clip, f: (y: Clip) => Clip) => { const cur = pRef.current!; commit({ ...cur, clips: cur.clips.map((y) => (y.id === c.id ? f(y) : y)) }) }
   const copyAttrs = (c: Clip) => {
     const a: Partial<Clip> = {}
@@ -1182,7 +1210,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
   /** Paste copied attributes: every group, or only one (color, effects, mask...), onto one clip or every clip. */
   const [presets, setPresets] = useState<{ name: string; a: Partial<Clip> }[]>(() => { try { return JSON.parse(localStorage.getItem('studio.clipPresets') || '[]') } catch { return [] } })
   const keepPresets = (x: { name: string; a: Partial<Clip> }[]) => { localStorage.setItem('studio.clipPresets', JSON.stringify(x)); setPresets(x) }
-  /** Clip preset: a clip's settings (colour, effects, mask, animation, transform, sound, speed) kept under a name, for any clip later. */
+  /** Clip preset: a clip's settings (color, effects, mask, animation, transform, sound, speed) kept under a name, for any clip later. */
   const savePreset = (c: Clip) => {
     const name = prompt('Name for this preset', `Preset ${presets.length + 1}`)?.trim().slice(0, 40); if (!name) return
     const a: Partial<Clip> = {}
@@ -1205,8 +1233,8 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
   const compound = async (c: Clip, n: number) => {
     const cur = pRef.current; if (!cur) return
     const i = cur.clips.findIndex((y) => y.id === c.id), group = cur.clips.slice(i, i + n)
-    if (group.length < 2) return
-    setBusy('Making the compound clip…')
+    if (!group.length) return
+    setBusy(n > 1 ? 'Making the compound clip…' : 'Rendering the clip…')
     try {
       await post(`/api/video/studio/projects/${pid}`, whole(cur))  // the server renders what is saved
       const r = await post(`/api/video/studio/projects/${pid}/compound`, { ids: group.map((y) => y.id) })
@@ -1215,7 +1243,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
       if (j < 0) return
       const one: Clip = { id: uid(), media: id, in: 0, out: m.duration, speed: 1, volume: 1, fit: 'cover', trans: group[0].trans, sub: group }
       commit({ ...now, clips: [...now.clips.slice(0, j), one, ...now.clips.slice(j + group.length)] }); setSel({ kind: 'clip', id: one.id })
-      toast(`${group.length} clips joined into one`)
+      toast(group.length > 1 ? `${group.length} clips joined into one` : 'Rendered in place. Decompose in Place brings the original back.')
     } catch (e) { err(e) } finally { setBusy('') }
   }
   /** Open a compound clip: its own clips on the timeline, to change them; Done renders it again. */
@@ -1365,7 +1393,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     if (!p || !sel) return []
     const common: MenuItem[] = [
       { label: 'Copy', kbd: 'Ctrl+C', run: copySel }, { label: 'Cut', kbd: 'Ctrl+X', run: cutSel },
-      { label: 'Paste', kbd: 'Ctrl+V', run: paste, dis: !board.current }, { label: 'Duplicate', kbd: 'Ctrl+D', run: duplicate },
+      { label: 'Paste', kbd: 'Ctrl+V', run: paste, dis: !kept() }, { label: 'Duplicate', kbd: 'Ctrl+D', run: duplicate },
       { label: 'Delete', kbd: 'Del', run: remove }, '-', { label: 'Split', kbd: 'S', run: () => split() },
     ]
     const lane = sel.kind === 'clip' || sel.kind === 'trans' ? 'V' : sel.kind === 'text' ? 'T' : sel.kind === 'overlay' || sel.kind === 'adjust' ? 'O' : 'A'
@@ -1413,7 +1441,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
   }
   const addOverlay = (mid: string, m: Media) => {
     if (!p) return
-    const o: Ovl = { id: uid(), media: mid, start: tRef.current, dur: m.kind === 'video' ? Math.min(m.duration, 5) : 4, in: 0, x: 0.5, y: 0.3, w: 0.4,
+    const o: Ovl = { id: uid(), media: mid, start: tRef.current, dur: m.kind === 'video' ? Math.min(m.duration, 5) : pref<number>('still') || 3, in: 0, x: 0.5, y: 0.3, w: 0.4,
       opacity: 1, round: false, anim: 'pop', volume: 0, key: '', keyStrength: 0.15 }
     commit({ ...p, overlays: [...p.overlays, o] }); setSel({ kind: 'overlay', id: o.id })
   }
@@ -1428,7 +1456,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
       const o: Ovl = { id: uid(), media: mid, start: now, dur: b - a, in: a, x: 0.5, y: 0.3, w: 0.4, opacity: 1, round: false, anim: 'pop', volume: 0, key: '', keyStrength: 0.15 }
       commit({ ...q, overlays: [...q.overlays, o] }); setSel({ kind: 'overlay', id: o.id }); return true
     }
-    let nc: Clip = { id: uid(), media: mid, in: a, out: b, speed: 1, volume: 1, fit: 'cover' }
+    let nc: Clip = { id: uid(), media: mid, in: a, out: b, speed: 1, volume: 1, ...newFit(q, m) }
     if (how === 'insert') { addMedia(mid, m, { in: a, out: b }); return true }
     const st = starts(q), i = q.clips.findIndex((c, k) => now >= st[k] - 0.01 && now < st[k] + clipLen(c) - 0.01), under = q.clips[i]
     let clips: Clip[]
@@ -1449,7 +1477,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
         if (m.duration < want - 0.05) { toast(`That file is shorter than the clip (${fmt(m.duration)}). Try Fit to fill.`, false); return false }
         const from = Math.min(a, Math.max(0, m.duration - want)); nc = { ...nc, in: from, out: Math.min(m.duration, from + want) }
       }
-      nc = { ...nc, trans: under.trans, volume: under.volume, fit: under.fit }
+      nc = { ...nc, trans: under.trans, volume: under.volume, fit: under.fit, tf: under.tf }
       clips = q.clips.map((c) => (c.id === under.id ? nc : c))
     }
     commit({ ...q, clips }); setSel({ kind: 'clip', id: nc.id }); return true
@@ -1483,7 +1511,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     if (!p) return
     if (m.kind === 'audio') commit({ ...p, audio: [...p.audio, { id: uid(), media: mid, start: tRef.current, in: 0, out: m.duration, volume: 1 }] })
     else {  // video / picture: in at the playhead (cuts the clip there if needed)
-      const nc: Clip = { id: uid(), media: mid, in: 0, out: m.kind === 'image' ? 3 : m.duration, speed: 1, volume: 1, fit: 'cover', ...extra }
+      const nc: Clip = { id: uid(), media: mid, in: 0, out: m.kind === 'image' ? pref<number>('still') || 3 : m.duration, speed: 1, volume: 1, ...newFit(p, m), ...extra }
       const st = starts(p), now = tRef.current, clips = [...p.clips]
       const i = p.clips.findIndex((c, k) => now > st[k] + 0.05 && now < st[k] + clipLen(c) - 0.05)
       if (i >= 0) {
@@ -1608,39 +1636,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     const n = trimCut(cur, media, i, 'roll', d), moved = starts(n)[i] - starts(cur)[i]; if (Math.abs(moved) < 0.01) return toast('There is no more footage on that side.', false)
     commit(n); toast(`Cut moved ${moved > 0 ? '+' : ''}${moved.toFixed(2)} s`)
   }, [playing])
-  // keyboard shortcuts: every action has a key the user can change (KEY_ACTIONS, saved on this PC)
-  const keyRun: Record<string, () => void> = {
-    play: () => { startMeter(); setShuttle(1); setPlaying((v) => !v) }, back: () => shuttleGo(-1), stop: () => { setPlaying(false); setShuttle(1) }, fwd: () => shuttleGo(1),
-    frameL: () => seek(tRef.current - 1 / FPS), frameR: () => seek(tRef.current + 1 / FPS), secL: () => seek(tRef.current - 1), secR: () => seek(tRef.current + 1),
-    home: () => seek(0), end: () => seek(pRef.current ? total(pRef.current) : 0),
-    split, select: () => setTool('select'), razor: () => setTool('razor'), hand: () => setTool('hand'), zoom: () => setTool('zoom'),
-    track: () => setTool('track'), stretch: () => setTool('stretch'), toolbox: () => setBox((x) => !x), splitAll: more.splitAll, extend: more.extend, ripple: more.ripple, gaps: more.gaps,
-    nudgeL: () => more.nudge(-1), nudgeR: () => more.nudge(1), cutP: () => more.cut(-1), cutN: () => more.cut(1), pick: more.pick,
-    roll: () => setTool('roll'), slip: () => setTool('slip'), slide: () => setTool('slide'), trimL: () => acts.current.trim?.('l'), trimR: () => acts.current.trim?.('r'),
-    text: () => addText(), mark: () => addMark(), markN: () => jumpMark(1), markP: () => jumpMark(-1),
-    del: () => remove(), copy: () => copySel(), cut: () => cutSel(), paste: () => paste(), dup: () => duplicate(),
-    attrC: () => { const c = sel?.kind === 'clip' ? p?.clips.find((y) => y.id === sel.id) : undefined; if (c) copyAttrs(c) },
-    attrV: () => { const c = sel?.kind === 'clip' ? p?.clips.find((y) => y.id === sel.id) : undefined; if (c) pasteAttrs(c) },
-    swapL: () => swapSel(-1), swapR: () => swapSel(1), dyn: () => { dynAt.current = null; setDyn(!dyn); toast(dyn ? 'Dynamic trim off' : 'Dynamic trim on: put the playhead near a cut, play, and stop where the cut should be') },
-    compare: () => setCompare((x) => !x), desel: () => setSel(null), keys: () => setKeysOpen(true),
-  }
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if (keysOpen) return  // the shortcut list is open (it may be waiting for a new key)
-      const typing = (e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"]')
-      const mod = e.ctrlKey || e.metaKey
-      if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return }
-      if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return }
-      if (typing) return
-      if (!mod && !e.altKey && /^[1-9]$/.test(e.key) && mcAt()) { e.preventDefault(); switchAngle(+e.key - 1); return }
-      const combo = comboOf(e)
-      const id = KEY_ACTIONS.find(([a]) => (keyMap[a] || []).includes(combo))?.[0]
-      if (!id || !keyRun[id]) return
-      e.preventDefault(); keyRun[id]()
-    }
-    window.addEventListener('keydown', k)
-    return () => window.removeEventListener('keydown', k)
-  })
+  const toggleDyn = () => { dynAt.current = null; setDyn(!dyn); toast(dyn ? 'Dynamic trim off' : 'Dynamic trim on: put the playhead near a cut, play, and stop where the cut should be') }
 
   // playback clock
   useEffect(() => {
@@ -1648,9 +1644,15 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     let raf = 0, last = performance.now()
     const end = total(p)
     if (tRef.current >= end - 0.05 && shuttleRef.current > 0) tRef.current = 0
+    let late = 0
     const tick = (now: number) => {
-      tRef.current += (now - last) / 1000 * shuttleRef.current; last = now
-      if (tRef.current >= end) { if (loopRef.current && end > 0) tRef.current = 0; else { tRef.current = end; setPlaying(false) } }
+      const d = (now - last) / 1000; last = now
+      if (d > 0.2 && document.visibilityState === 'visible') { if (vwRef.current.stopDrop && ++late > 1) { setPlaying(false); return toast('Playback stopped: this PC dropped frames here. Try a lower Timeline Proxy Resolution.', false) } } else if (d < 0.05) late = 0
+      tRef.current += (vwRef.current.skip ? d : Math.min(d, 1 / FPS)) * shuttleRef.current
+      const u = until.current, io = !u && loopRef.current && pRef.current ? ioOf(pRef.current) : null
+      if (u && tRef.current >= u.b) { if (loopRef.current) tRef.current = u.a; else { until.current = null; tRef.current = u.back ?? u.b; setPlaying(false) } }
+      else if (io && tRef.current >= io[1]) tRef.current = io[0]
+      else if (tRef.current >= end) { if (loopRef.current && end > 0) tRef.current = 0; else { tRef.current = end; setPlaying(false) } }
       if (tRef.current <= 0 && shuttleRef.current < 0) { tRef.current = 0; setPlaying(false) }
       setT(tRef.current)
       raf = requestAnimationFrame(tick)
@@ -1658,6 +1660,8 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
   }, [playing])
+  useEffect(() => { if (!playing) until.current = null }, [playing])
+  const shown = useMemo(() => (p && bypass ? bare(p) : p), [p, bypass])
 
   if (!p) return <div className="nle fixed inset-0 z-[60] grid place-items-center"><Loader2 className="animate-spin text-slate-400" /></div>
   const dur = total(p)
@@ -1689,7 +1693,15 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
   }
 
   const aspect = aspectOf(p)
-  const playToggle = () => { startMeter(); setShuttle(1); setPlaying((v) => !v) }
+  const playToggle = () => { startMeter(); setShuttle(1); until.current = null; setPlaying((v) => !v) }
+  /** Plays from a to b and stops there (or goes on from a again while Loop is on). */
+  const playSpan = (a: number, b: number, back?: number) => { if (b - a < 0.02) return; startMeter(); setShuttle(1); tRef.current = a; setT(a); until.current = { a, b, back }; setPlaying(true) }
+  const hide = { ...(hides[mode] || {}), ...(big ? { L: true, R: true } : {}), ...(big === 'cinema' ? { B: true, T: true, V: true } : {}) }, cinema = big === 'cinema'
+  const safe = vw.title || vw.action || vw.app, setSafe = (v: boolean) => setVw({ ...vw, title: v, action: v, app: v })
+  const undress = (f: (n: Project, b?: Project) => void) => (n: Project, b?: Project) => (bypass ? f(dress(n, pRef.current!), b && dress(b, pRef.current!)) : f(n, b))
+  /** The picture again, for a second window: no sound, nothing to drag. */
+  const stageView = (dual: boolean) => <div className="fm-feed-in"><Stage p={shown!} media={media} t={t} playing={playing && shuttle === 1} sel={null} setSel={() => {}} setP={() => {}} commit={() => {}} pz="fit" flags={flags} second />
+    {dual && <footer><b>{p.name}</b><span className="tc">{tc(t)} / {tc(total(p))}</span></footer>}</div>
   /** J (dir -1) and L (dir 1): start playing that way, or go faster (1x, 2x, 4x, 8x); K stops. */
   const shuttleGo = (dir: 1 | -1) => {
     startMeter()
@@ -1697,7 +1709,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     const next = Math.sign(cur) === dir ? Math.min(8, Math.abs(cur) * 2) * dir : dir
     setShuttle(next); setPlaying(true)
   }
-  const pickMode = (m: Mode) => { setMode(m); setSheet(''); if (m === 'audio') setLtab('audio'); if (m === 'cut') setLtab('media') }
+  const pickMode = (m: Mode) => { setMode(m); setBig(''); setSheet(''); if (m === 'audio') setLtab('audio'); if (m === 'cut') setLtab('media') }
   /** pages with their own bottom part take the timeline's place */
   const own = mode === 'media' || mode === 'effects' || mode === 'color', classic = mode === 'edit' || mode === 'cut'
   const botH = Math.min(pageH[mode] || PAGE_H[mode] || 360, Math.round(innerHeight * 0.68))
@@ -1798,7 +1810,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     commit({ ...cur, clips: cur.clips.map((y) => (y.id === c.id ? { ...y, media: got[0], orig: c.orig || c.media } : y)) })
     toast(fam === 'deflicker' ? 'Flicker removed' : fam === 'mblur' ? 'Motion blur added' : 'Retouched')
   }
-  /** Colour match: the selected clip (or every clip) gets a grade that makes it look like the reference clip. */
+  /** Color match: the selected clip (or every clip) gets a grade that makes it look like the reference clip. */
   const matchColor = async (refId: string, all: boolean) => {
     const cur = pRef.current!, ref = cur.clips.find((y) => y.id === refId); if (!ref) return
     const ok = (y: Clip) => y.id !== refId && ['video', 'image'].includes(media[y.media]?.kind || '') && !isCut(media[y.media])
@@ -1807,7 +1819,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     if (one && one.id === refId) return toast('Pick another clip as the reference.', false)
     const list = all ? cur.clips.filter(ok) : [one!].filter(ok)
     if (!list.length) return toast('Nothing to match.', false)
-    setBusy(`Matching the colours (${list.length} ${list.length === 1 ? 'clip' : 'clips'})…`)
+    setBusy(`Matching the colors (${list.length} ${list.length === 1 ? 'clip' : 'clips'})…`)
     try {
       const got: Record<string, Record<string, number>> = {}
       for (const y of list) {
@@ -1816,7 +1828,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
       }
       const now = pRef.current!
       commit({ ...now, clips: now.clips.map((y) => (got[y.id] ? { ...y, look: { ...(y.look || {}), adjust: { ...(y.look?.adjust || {}), ...got[y.id] } } } : y)) })
-      toast(`Colours matched to ${media[ref.media]?.name || 'the reference'}${list.length > 1 ? ` on ${list.length} clips` : ''}. Fine-tune in Color.`)
+      toast(`Colors matched to ${media[ref.media]?.name || 'the reference'}${list.length > 1 ? ` on ${list.length} clips` : ''}. Fine-tune in Color.`)
     } catch (e) { err(e) } finally { setBusy('') }
   }
   /** Where the playhead is inside a clip's own file, in seconds (its start if the playhead is elsewhere). */
@@ -1924,16 +1936,21 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
     if (m.kind === 'audio') { commit({ ...p, audio: [...p.audio, { id: uid(), media: mid, start: Math.max(0, at), in: 0, out: m.duration, volume: 1 }] }); return }
     seek(at); addMedia(mid, m)
   }
+  const kl = (id: string, _d = '') => (keyMap[id] || []).slice(0, 1).map(keyLabel).join('')
   const zoomBy = (k: number) => setZoom((z) => Math.max(6, Math.min(300, z * k)))
 
   return (
     <motion.div className="nle fixed inset-0 z-[60] flex flex-col pt-safe pb-safe select-none" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+      <MenuHost c={{ p, pid, mode, ids, sel, media, t, tRef, pRef, past, future, pickClip, setSel, setMulti, commit, setP, persist, whole, saveNow, onOpen: onOpen || (() => {}), onClose, onHome, setMedia, setBusy, busy, vw, setVw, flags, setFlags, compound, breakApart, openCompound, insideOn, ATTR_GROUPS, stageView, pickMode, hides, hide: hides[mode] || {}, setHides,
+        scopes, setScopes: (v: boolean) => { localStorage.setItem('nle.scopes', v ? '1' : '0'); setScopes(v) }, big, setBig, tlH, setTlH: setTlHs, pageH, setPageH: (v: Record<string, number>) => { setPageH(v); localStorage.setItem('fulato.pageH', JSON.stringify(v)) }, pz, setPz, keyMap, setKeyMap, keysOpen, setKeysOpen, seek: (v: number) => { setPlaying(false); seek(v) }, runAi, tool, setTool, dyn, toggleDyn, snap, setSnap, posLock, togglePosLock: () => { posFrom.current = null; setPosLock(!posLock) }, loop, setLoop, playing, setPlaying, playToggle, shuttleGo,
+        stopAt: () => { until.current = null; setShuttle(1) }, playSpan, grid, setGrid, bypass, setBypass, compare, setCompare, undo, redo, openCut, openSource: (id: string) => { setPlaying(false); setSource(id) }, reverse, freeze, setLtab, setSheet, setItab, openMarks, jumpMark, proxyOn, setProxy: (v: boolean) => { localStorage.setItem('nle.proxy', v ? '1' : '0'); setProxyOn(v) }, hfPreview, phone: phoneOnly(), remove, trimTo, more, split, swapSel, addText, stageBox, box, setBox, zoomBy, zoomFit, switchAngle, mcAt, mob, slot: burger, dur, exporting, doExport }} />
       {/* top bar */}
-      <header className="nle-head relative z-[700] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-2 h-12 bg-[var(--nle-panel)] border-b border-[var(--nle-line)] shrink-0">
+      {!cinema && <header className="nle-head relative z-[700] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-2 h-12 bg-[var(--nle-panel)] border-b border-[var(--nle-line)] shrink-0">
         <div className="flex items-center gap-3 min-w-0">
         <div className="flex items-center gap-1 shrink-0">
           {onHome && <HomeButton title="Home (your work is saved)" onClick={() => { onClose(); onHome() }} />}
           <BackTo onClick={onClose} label="Projects" title="Back to your projects" />
+          {mob && <span ref={setBurger} className="contents" />}
         </div>
         <div className="min-w-0 leading-tight pl-1">
           <input aria-label="Project name" maxLength={40} title={`${p.name} (click to rename)`} className="block bg-transparent font-medium text-[14px] outline-none rounded px-1 -mx-1 border border-transparent hover:border-[var(--nle-line)] focus:border-[var(--nle-acc-hi)] min-w-0 w-[clamp(120px,17vw,300px)] text-ellipsis overflow-hidden"
@@ -1962,9 +1979,9 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
           : <ExportMenu onPick={doExport} t={t} dur={dur} span={selSpan()} cover={p.cover} setCover={(v) => commit({ ...p, cover: v })}
             lufs={p.master?.lufs} setLufs={(v) => commit({ ...p, master: v ? { lufs: v } : {} })} short={Math.min(p.w, p.h)} aspect={p.w * 16 === p.h * 9 ? '9:16' : p.w * 9 === p.h * 16 ? '16:9' : p.w === p.h ? '1:1' : p.w * 5 === p.h * 4 ? '4:5' : ''} />}
         </div>
-      </header>
+      </header>}
       {mob && <nav role="tablist" aria-label="Pages" className="nle-pages is-mob">{MODES.map(([k, l]) => <button key={k} role="tab" aria-selected={mode === k} onClick={(e) => { pickMode(k); e.currentTarget.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }) }}>{l}</button>)}</nav>}
-      {keysOpen && <KeysPanel map={keyMap} set={(m) => { setKeyMap(m); saveKeys(m) }} close={() => setKeysOpen(false)} />}
+      {keysOpen && <KeysWin map={keyMap} set={(m, k) => { saveKeys(m, k); setKeyMap(loadKeys()) }} close={() => setKeysOpen(false)} />}
       <AnimatePresence>{(exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
         <motion.div key="exp" initial={{ opacity: 0, y: -12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12 }}
           className="nle-excard fixed right-3 sm:right-5 top-16 z-[80] w-[min(380px,calc(100vw-24px))]">
@@ -1996,9 +2013,9 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
       )}</AnimatePresence>
 
       <div className={`flex-1 min-h-0 flex ${mob ? 'flex-col p-1.5' : 'flex-row gap-2 p-2'}`}>
-        {!mob && (mode === 'effects' || mode === 'color' || mode === 'media' || mode === 'deliver') && <div ref={slotRef.L} className="st-side" data-page={mode} />}
+        {!mob && (mode === 'effects' || mode === 'color' || mode === 'media' || mode === 'deliver') && <div ref={slotRef.L} className="st-side" hidden={hide.L} data-page={mode} />}
         {mode === 'photo' && <div ref={slotRef.F} className="flex-1 min-w-0 min-h-0" />}
-        {(classic || mode === 'audio') && <MobSheet mob={mob} open={sheet === 'left'} close={() => setSheet('')} title={(RAIL.find(([k]) => k === ltab)?.[1] as string) || 'AI Tools'}>
+        {(classic || mode === 'audio') && (mob || !hide.L) && <MobSheet mob={mob} open={sheet === 'left'} close={() => setSheet('')} title={(RAIL.find(([k]) => k === ltab)?.[1] as string) || 'AI Tools'}>
         <LeftPanel bare={mob} tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onSource={(id) => { setPlaying(false); setSource(id) }} onText={addText} pid={pid} onNest={nestProject} onMulticam={makeMulticam} setPeek={setPeek}
           p={p} ai={ai} run={runAi} commit={commit} beats={beats} latest={() => pRef.current!} seek={(v) => { setPlaying(false); seek(v) }} />
         </MobSheet>}
@@ -2010,20 +2027,20 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
               <Grid3x3 size={13} /><span className="nle-tbl">Grid</span></button>
             <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={safe} onClick={() => setSafe(!safe)} title="Show safe areas: titles inside the yellow line; on phones keep clear of the red app-button area" aria-label="Safe zone">
               <ScanIcon size={13} /><span className="nle-tbl">Safe Zone</span></button>
-            <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={compare} onClick={() => setCompare(!compare)} title="Before / after the colour grade, split down the middle (\\)" aria-label="Before and after">
+            <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={compare} onClick={() => setCompare(!compare)} title="Before / after the color grade, split down the middle (\\)" aria-label="Before and after">
               <Blend size={13} /><span className="nle-tbl">Before/After</span></button>
             <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={scopes} onClick={() => { localStorage.setItem('nle.scopes', scopes ? '0' : '1'); setScopes(!scopes) }}
               title="Scopes: waveform, RGB parade, vectorscope and histogram of the picture" aria-label="Scopes"><Activity size={13} /><span className="nle-tbl">Scopes</span></button>
             <select aria-label="Preview zoom" className="nle-tbw field !h-7 !min-h-0 !py-0 !w-20 !text-xs" value={String(pz)} onChange={(e) => setPz(e.target.value === 'fit' ? 'fit' : (+e.target.value as 0.5 | 1))}>
-              <option value="fit">Fit</option><option value="0.5">50%</option><option value="1">100%</option>
+              <option value="fit">Fit</option><option value="0.25">25%</option><option value="0.5">50%</option><option value="1">100%</option><option value="2">200%</option>
             </select>
             <span className="nle-tbw tc text-[12px] text-[var(--nle-t2)] pl-1 whitespace-nowrap">{tc(t)} <span className="text-[var(--nle-t3)]">/ {tc(dur)}</span></span>
           </div>
           <div className="flex-1 min-h-0 flex">
-            <div className="relative flex-1 min-w-0 min-h-0 flex"><Stage p={p} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={setP} commit={commit} grid={grid} pz={pz} flags={vflags} safe={safe} compare={compare} peek={peek}
+            <div className="relative flex-1 min-w-0 min-h-0 flex"><Stage p={shown!} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={undress(setP)} commit={undress(commit)} grid={grid} pz={pz} flags={vflags} vw={vw} compare={compare} peek={peek}
               scan={ai?.status === 'running' ? ai.step || 'Working…' : ''} /><div ref={slotRef.O} className="absolute inset-0 pointer-events-none z-[20]" /></div>
             {scopes && !mob && mode !== 'color' && <Scopes box={stageBox} t={t} playing={playing} />}
-            {!mob && mode !== 'audio' && <VuMeter on={playing} />}
+            {!mob && mode !== 'audio' && !hide.V && <VuMeter on={playing} />}
           </div>
           <div className="flex items-center gap-1 h-12 px-2 border-t border-[var(--nle-line)] shrink-0">
             <div className="flex-1 flex items-center gap-0.5">{mob && <>
@@ -2046,26 +2063,26 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
             </div>
           </div>
         </section>
-        {!mob && !classic && mode !== 'photo' && <div ref={slotRef.R} className={`st-side is-right ${mode === 'color' || mode === 'effects' ? 'is-wide' : mode === 'audio' ? 'is-mix' : ''}`} data-page={mode} />}
-        {classic && <MobSheet mob={mob} open={sheet === 'insp'} close={() => setSheet('')} title="Edit">
+        {!mob && !classic && mode !== 'photo' && <div ref={slotRef.R} hidden={hide.R} className={`st-side is-right ${mode === 'color' || mode === 'effects' ? 'is-wide' : mode === 'audio' ? 'is-mix' : ''}`} data-page={mode} />}
+        {classic && (mob || !hide.R) && <MobSheet mob={mob} open={sheet === 'insp'} close={() => setSheet('')} title="Edit">
         <Inspector bare={mob} tab={itab} setTab={setItab} p={p} media={media} sel={sel} setP={setP} commit={commit} onSplit={() => split()} onDelete={remove} onDuplicate={duplicate}
           t={t} vsub={vsub} setVsub={setVsub} busy={busy} onStab={stabilize} onAuto={autoColor} onCut={cutBg} onRamp={rampClip} onRenest={renest} onAngle={switchAngle} onTrack={trackItem} />
         </MobSheet>}
       </div>
-      {own && <div className="st-bottom" style={{ height: mob ? '52dvh' : botH }}>
+      {own && <div className="st-bottom" hidden={hide.B} style={{ height: mob ? '52dvh' : botH }}>
         {!mob && <div role="separator" aria-orientation="horizontal" aria-label="Resize this part" title="Drag to make this part taller or shorter" className="absolute -top-1.5 inset-x-0 h-3 cursor-row-resize z-10 group" onPointerDown={resizePage}><div className="mx-auto mt-1 w-12 h-1 rounded-full bg-[var(--nle-line)] group-hover:bg-[var(--nle-acc-hi)]" /></div>}
         <div ref={slotRef.B} className="flex-1 min-h-0 min-w-0 flex" /></div>}
-      {!own && mode !== 'edit' && mode !== 'photo' && <div ref={slotRef.X} className="shrink-0" />}
+      {!own && mode !== 'edit' && mode !== 'photo' && <div ref={slotRef.X} className="shrink-0" hidden={cinema} />}
       {mode !== 'edit' && <Suspense fallback={null}><Pages page={mode} slots={slot} p={p} media={media} setMedia={setMedia} pid={pid} t={t} dur={dur} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} pRef={pRef} tRef={tRef} mob={mob} stage={stageBox}
         seek={(v) => { setPlaying(false); seek(v) }} busy={busy} setBusy={setBusy} derive={derive} addMedia={addMedia} addOverlay={addOverlay} split={() => split()} doExport={doExport} placePart={placePart} setMode={pickMode} play={playToggle} rate={(r) => { startMeter(); setShuttle(r); setPlaying(true) }} openSource={(id) => { setPlaying(false); setSource(id) }} exporting={exporting} zoomFit={zoomFit} saveNow={saveNow} /></Suspense>}
 
       {/* timeline */}
-      {!own && mode !== 'photo' && <div className="border-t border-[var(--nle-line)] shrink-0 bg-[var(--nle-panel)] relative">
+      {!own && mode !== 'photo' && <div hidden={hide.T} className="border-t border-[var(--nle-line)] shrink-0 bg-[var(--nle-panel)] relative">
         <div role="separator" aria-orientation="horizontal" aria-label="Resize the timeline" title="Drag to make the timeline taller or shorter (double-click to reset)" tabIndex={0}
           className="absolute -top-1.5 inset-x-0 h-3 cursor-row-resize z-10 group" onPointerDown={resizeTl} onDoubleClick={() => { setTlH(300); localStorage.setItem('fulato.tlH', '300') }}
           onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setTlH((h) => { const n = Math.max(200, Math.min(640, h + (e.key === 'ArrowUp' ? 20 : -20))); localStorage.setItem('fulato.tlH', String(n)); return n }) } }}>
           <div className="mx-auto mt-1 w-12 h-1 rounded-full bg-[var(--nle-line)] group-hover:bg-[var(--nle-acc-hi)]" /></div>
-        <div className="nle-tbar" role="toolbar" aria-label="Timeline tools">
+        <div className="nle-tbar" hidden={hide.K} role="toolbar" aria-label="Timeline tools">
           {!mob && <><button className="nle-icon" title="Undo (Ctrl+Z)" onClick={undo} disabled={!past.current.length}><Undo2 size={16} /></button>
           <button className="nle-icon" title="Redo (Ctrl+Y)" onClick={redo} disabled={!future.current.length}><Redo2 size={16} /></button>
           <span className="nle-sep" /></>}
@@ -2074,8 +2091,8 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
           <span className="nle-sep" />
           <div className="nle-tgroup" role="radiogroup" aria-label="Edit tool">
             {TOOLS.filter(([k]) => !mob || (k !== 'hand' && k !== 'zoom')).map(([k, name, key, what]) => {
-              const Ic = { select: MousePointer2, track: ChevronsRight, stretch: Gauge, razor: Slice, roll: Columns2, slip: ArrowLeftRight, slide: ChevronsLeftRight, hand: Hand, zoom: ZoomIn }[k]
-              return <button key={k} role="radio" aria-checked={tool === k} aria-label={name} className="nle-icon" title={`${name} (${key}): ${what}`} onClick={() => setTool(k)}><Ic size={16} /></button>
+              const Ic = { select: MousePointer2, trim: UnfoldHorizontal, track: ChevronsRight, stretch: Gauge, razor: Slice, roll: Columns2, slip: ArrowLeftRight, slide: ChevronsLeftRight, hand: Hand, zoom: ZoomIn }[k]
+              return <button key={k} role="radio" aria-checked={tool === k} aria-label={name} className="nle-icon" title={`${name}${kl(k, key) ? ` (${kl(k, key)})` : ''}: ${what}`} onClick={() => setTool(k)}><Ic size={16} /></button>
             })}
           </div>
           <button className="nle-alltools" data-toolbox aria-expanded={box} aria-haspopup="dialog" title="Every tool, with its name and key (F2)" onClick={() => setBox(!box)}><LayoutGrid size={15} />All tools</button>
@@ -2092,11 +2109,11 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
           <button className={`nle-icon ${recOn ? '!text-rose-400' : ''}`} aria-pressed={recOn} title={recOn ? 'Stop recording' : 'Record a voice-over from the playhead (the video plays while you talk)'} onClick={voice} disabled={!!busy && !recOn}><Mic size={16} /></button>
           <span className="nle-sep" />
           <button className="nle-icon" title="Add a marker at the playhead (M). Shift+M goes to the next one" onClick={addMark}><Flag size={16} /></button>
-          <button className="nle-icon" data-marks-btn aria-pressed={!!markList} title="All markers: rename, colour, notes, chapters" onClick={() => (markList ? setMarkList(null) : openMarks())}><ListOrdered size={16} /></button>
+          <button className="nle-icon" data-marks-btn aria-pressed={!!markList} title="All markers: rename, color, notes, chapters" onClick={() => (markList ? setMarkList(null) : openMarks())}><ListOrdered size={16} /></button>
           <div className="flex-1 min-w-4" />
           <button className="nle-icon" aria-pressed={snap} title="Snap to the playhead, clip edges and markers" onClick={() => setSnap(!snap)}><Magnet size={16} /></button>
           <button className="nle-icon" aria-pressed={posLock} title="Position lock: clips can be trimmed but not moved" onClick={() => { posFrom.current = null; setPosLock(!posLock) }}><Lock size={15} /></button>
-          <button className="nle-icon" aria-pressed={dyn} title="Dynamic trim (Shift+W): play from a cut and stop where the cut should be" onClick={() => keyRun.dyn()}><FastForward size={16} /></button>
+          <button className="nle-icon" aria-pressed={dyn} title="Dynamic trim (Shift+W): play from a cut and stop where the cut should be" onClick={toggleDyn}><FastForward size={16} /></button>
           <button className="nle-icon" aria-pressed={link} title={link ? 'Track linkage on: Split cuts every track at the playhead' : 'Track linkage off: Split cuts only the selected item'} onClick={() => setLink(!link)}>{link ? <Link2 size={16} /> : <Unlink2 size={16} />}</button>
           <button className="nle-icon" title="Zoom to fit the whole video" onClick={zoomFit}><MoveHorizontal size={16} /></button>
           <span className="nle-sep" />
@@ -2105,19 +2122,19 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
           <button className="nle-icon" title="Zoom in" onClick={() => zoomBy(1.4)}><Plus size={15} /></button>
         </div>
         <Timeline marks={beatMarks(p, beats)} p={p} media={media} t={t} playing={playing} zoom={zoom} sel={sel} setSel={setSel} seek={(v) => { setPlaying(false); seek(v) }} setP={posLock ? ((n) => setP((c) => (c && typeof n !== 'function' && n ? holdPlace((posFrom.current ||= c), n) : (n as any)))) : setP} commit={posLock ? ((n, b) => { const from = b || posFrom.current || p; posFrom.current = null; commit(holdPlace(from, n), b) }) : commit}
-          tool={tool} flags={flags} setFlags={setFlags} snap={snap} onRazor={razor} zoomBy={zoomBy} onDrop={dropMedia} height={mob ? 200 : tlH} onMenu={(x, y) => setMenu({ x, y })} onMark={openMarks} />
+          tool={tool} flags={flags} setFlags={setFlags} snap={snap} onRazor={razor} zoomBy={zoomBy} onDrop={dropMedia} height={mob ? 200 : tlH} onMenu={(x, y) => setMenu({ x, y })} onMark={openMarks} ids={ids} onPick={pickMore} onBox={pickBox} vw={vw} />
         {box && <ToolBox close={() => setBox(false)} groups={(() => {
           const k = (id: string) => (keyMap[id] || []).slice(0, 1).map(keyLabel).join(''), z = 17, c = pickClip(), vid = !!c && media[c.media]?.kind === 'video', free = !!sel && sel.kind !== 'clip' && sel.kind !== 'trans'
           const on = (f: (c: Clip) => void) => () => { const x = pickClip(); if (x) f(x); else noClip() }
           return [
-            ['Pointer', TOOLS.map(([id, n]) => [{ select: <MousePointer2 size={z} />, track: <ChevronsRight size={z} />, razor: <Slice size={z} />, stretch: <Gauge size={z} />, roll: <Columns2 size={z} />, slip: <ArrowLeftRight size={z} />, slide: <ChevronsLeftRight size={z} />, hand: <Hand size={z} />, zoom: <ZoomIn size={z} /> }[id], n, k(id), () => setTool(id), false, tool === id] as BoxItem)],
+            ['Pointer', TOOLS.map(([id, n]) => [{ select: <MousePointer2 size={z} />, trim: <UnfoldHorizontal size={z} />, track: <ChevronsRight size={z} />, razor: <Slice size={z} />, stretch: <Gauge size={z} />, roll: <Columns2 size={z} />, slip: <ArrowLeftRight size={z} />, slide: <ChevronsLeftRight size={z} />, hand: <Hand size={z} />, zoom: <ZoomIn size={z} /> }[id], n, k(id), () => setTool(id), false, tool === id] as BoxItem)],
             ['Cut', [
               [<Scissors size={z} />, 'Split', k('split'), () => split()], [<SeparatorVertical size={z} />, 'Split all tracks', k('splitAll'), more.splitAll],
               [<ArrowLeftToLine size={z} />, 'Trim start', k('trimL'), () => trimTo('l')], [<ArrowRightToLine size={z} />, 'Trim end', k('trimR'), () => trimTo('r')],
               [<MoveHorizontal size={z} />, 'Extend to playhead', k('extend'), more.extend, !sel], [<Trash2 size={z} />, 'Delete', k('del'), remove, !sel],
               [<ListX size={z} />, 'Ripple delete', k('ripple'), more.ripple, !sel], [<FoldHorizontal size={z} />, 'Close gaps', k('gaps'), more.gaps, !free]]],
             ['Clip', [
-              [<Copy size={z} />, 'Copy', k('copy'), copySel, !sel], [<ClipboardPaste size={z} />, 'Paste', k('paste'), paste, !board.current], [<CopyPlus size={z} />, 'Duplicate', k('dup'), duplicate, !sel || sel.kind === 'trans'],
+              [<Copy size={z} />, 'Copy', k('copy'), copySel, !sel], [<ClipboardPaste size={z} />, 'Paste', k('paste'), paste, !kept()], [<CopyPlus size={z} />, 'Duplicate', k('dup'), duplicate, !sel || sel.kind === 'trans'],
               [<Gauge size={z} />, 'Speed', '', on((x) => { setSel({ kind: 'clip', id: x.id }); setItab('speed'); setSheet('insp') }), !c], [<Rewind size={z} />, 'Reverse', '', reverse, !vid || !!busy], [<Snowflake size={z} />, 'Freeze frame', '', freeze, !vid || !!busy],
               [<AudioLines size={z} />, 'Separate audio', '', on(detachAudio), !vid || !media[c!.media]?.has_audio || c!.volume === 0 || c!.speed !== 1 || !!c!.ramp], [<Power size={z} />, c?.off ? 'Turn clip on' : 'Turn clip off', '', on((x) => mapClip(x, (y) => ({ ...y, off: !y.off }))), !c]]],
             ['Picture', [
@@ -2129,7 +2146,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
             ['Timeline', [
               [<ArrowUpToLine size={z} className="-rotate-90" />, 'Previous cut', k('cutP'), () => more.cut(-1)], [<ArrowUpToLine size={z} className="rotate-90" />, 'Next cut', k('cutN'), () => more.cut(1)], [<Crosshair size={z} />, 'Select at playhead', k('pick'), more.pick],
               [<ChevronLeft size={z} />, 'One frame earlier', k('nudgeL'), () => more.nudge(-1), !free], [<ChevronRight size={z} />, 'One frame later', k('nudgeR'), () => more.nudge(1), !free],
-              [<ChevronLeft size={z} />, 'Swap back', k('swapL'), () => swapSel(-1), !c], [<ChevronRight size={z} />, 'Swap on', k('swapR'), () => swapSel(1), !c], [<FastForward size={z} />, 'Dynamic trim', k('dyn'), keyRun.dyn, false, dyn], [<Lock size={z} />, 'Position lock', '', () => { posFrom.current = null; setPosLock(!posLock) }, false, posLock],
+              [<ChevronLeft size={z} />, 'Swap back', k('swapL'), () => swapSel(-1), !c], [<ChevronRight size={z} />, 'Swap on', k('swapR'), () => swapSel(1), !c], [<FastForward size={z} />, 'Dynamic trim', k('dyn'), toggleDyn, false, dyn], [<Lock size={z} />, 'Position lock', '', () => { posFrom.current = null; setPosLock(!posLock) }, false, posLock],
               [<Captions size={z} />, 'Script cut', '', () => { setView({ want: 'script' }); pickMode('cut') }, !Object.keys(media).length], [<Clapperboard size={z} />, 'Angles', '', () => { setView({ want: 'angles' }); pickMode('cut') }, !p.clips.some((x) => x.mc)],
               [<Flag size={z} />, 'Marker', k('mark'), addMark], [<Type size={z} />, 'Text', k('text'), addText], [<Mic size={z} />, 'Record voice', '', voice, !!busy && !recOn]]],
           ] as [string, BoxItem[]][]
@@ -2138,7 +2155,7 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
         {source && media[source] && createPortal(<div className="nle"><SourceView key={source} src={mediaUrl(`/api/video/studio/media/${source}/file`)} name={media[source].name} dur={media[source].duration} audio={media[source].kind === 'audio'} touch={TOUCH} close={() => setSource('')} place={(a, b, how) => placePart(source, a, b, how)} /></div>, document.body)}
         {markList && <MarkerList at={markList} p={p} t={t} commit={commit} seek={(v) => { setPlaying(false); seek(v) }} close={() => setMarkList(null)} onAdd={addMark} />}
       </div>}
-      {!mob && <nav role="tablist" aria-label="Pages" className="nle-pagebar">{MODES.map(([k, l, d]) => { const Ic = PAGE_IC[k]; return <button key={k} role="tab" aria-selected={mode === k} title={d} onClick={() => pickMode(k)}><Ic size={17} strokeWidth={1.7} /><span>{l}</span></button> })}</nav>}
+      {!mob && !cinema && !hides.bar && <nav role="tablist" aria-label="Pages" className="nle-pagebar">{MODES.map(([k, l, d]) => { const Ic = PAGE_IC[k]; return <button key={k} role="tab" aria-selected={mode === k} title={d} onClick={() => pickMode(k)}><Ic size={17} strokeWidth={1.7} /><span>{l}</span></button> })}</nav>}
       {mob && (busy || ai?.status === 'running') && <div role="status" className="nle-mobbusy"><Loader2 size={15} className="animate-spin shrink-0" /><span className="truncate">{busy || ai?.step || 'Working…'}</span></div>}
       {mob && (classic || mode === 'audio') && <nav className="nle-mobbar" aria-label="Tools">
         <button aria-current={sheet === 'insp' ? 'page' : undefined} disabled={!sel} onClick={() => setSheet('insp')} className={sel ? 'nle-mob-on' : ''}><SlidersHorizontal size={20} /><span>Edit</span></button>
@@ -2148,6 +2165,16 @@ export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { p
   )
 }
 
+/** How a new clip fits the frame, from Project Settings > Image Scaling. */
+export function newFit(p: Project, m?: Media): Pick<Clip, 'fit' | 'tf'> {
+  const f = setOf(p).fit as string
+  if (f === 'fit' || f === 'contain') return { fit: 'contain' }
+  if (f === 'center' && m?.w && m.h) {  // its own pixels in the middle: neither made bigger nor smaller
+    const s = setOf(p), [w, h] = String(s.res).split('x').map(Number), k = Math.min(w / m.w, h / m.h)
+    return { fit: 'contain', tf: { ...TF0, s: +Math.max(0.05, Math.min(10, 1 / k)).toFixed(4) } }
+  }
+  return { fit: f === 'stretch' ? 'fill' : 'cover' }
+}
 const FREE_KEY = { text: 'texts', overlay: 'overlays', adjust: 'adjust', audio: 'audio' } as const
 /** Overlays and adjustment layers share their tracks. */
 const sameTrack = (key: string) => (key === 'overlays' || key === 'adjust' ? ['overlays', 'adjust'] : [key])
@@ -2231,102 +2258,6 @@ function ExportSettings({ o, set, short }: { o: ExpOpts; set: (o: ExpOpts) => vo
   </div>
 }
 // ── keyboard shortcuts: a list of every action and its keys; any key can be changed (saved on this PC) ──
-type KeyMap = Record<string, string[]>
-const KEY_ACTIONS: [string, string, string, string[]][] = [
-  ['play', 'Play / pause', 'Playback', ['space']], ['back', 'Play backward (again: faster)', 'Playback', ['j']], ['stop', 'Stop', 'Playback', ['k']],
-  ['fwd', 'Play forward (again: faster)', 'Playback', ['l']], ['frameL', 'One frame back', 'Playback', ['arrowleft']], ['frameR', 'One frame forward', 'Playback', ['arrowright']],
-  ['secL', 'One second back', 'Playback', ['shift+arrowleft']], ['secR', 'One second forward', 'Playback', ['shift+arrowright']],
-  ['home', 'Go to the start', 'Playback', ['home']], ['end', 'Go to the end', 'Playback', ['end']],
-  ['split', 'Split at the playhead', 'Edit', ['s']], ['del', 'Delete', 'Edit', ['delete', 'backspace']], ['dup', 'Duplicate', 'Edit', ['ctrl+d']],
-  ['copy', 'Copy', 'Edit', ['ctrl+c']], ['cut', 'Cut', 'Edit', ['ctrl+x']], ['paste', 'Paste', 'Edit', ['ctrl+v']],
-  ['attrC', 'Copy clip look (effects, colour, motion)', 'Edit', ['ctrl+alt+c']], ['attrV', 'Paste clip look', 'Edit', ['ctrl+alt+v']],
-  ['trimL', 'Trim the start to the playhead', 'Edit', ['q']], ['trimR', 'Trim the end to the playhead', 'Edit', ['w']], ['text', 'Add text', 'Edit', ['t']],
-  ['splitAll', 'Split every track at the playhead', 'Edit', ['shift+s']], ['extend', 'Extend to the playhead', 'Edit', ['e']], ['ripple', 'Ripple delete (close the gap)', 'Edit', ['shift+delete']],
-  ['gaps', 'Close the gaps on this track', 'Edit', ['shift+g']], ['nudgeL', 'Move one frame earlier', 'Edit', ['alt+arrowleft']], ['nudgeR', 'Move one frame later', 'Edit', ['alt+arrowright']],
-  ['cutP', 'Previous cut', 'Playback', ['arrowup']], ['cutN', 'Next cut', 'Playback', ['arrowdown']], ['pick', 'Select what is at the playhead (again: the next one)', 'Edit', ['d']],
-  ['swapL', 'Swap with the clip before', 'Edit', ['ctrl+shift+,', 'ctrl+<']], ['swapR', 'Swap with the clip after', 'Edit', ['ctrl+shift+.', 'ctrl+>']], ['dyn', 'Dynamic trim', 'Edit', ['shift+w']],
-  ['toolbox', 'All tools', 'Tools', ['f2']],
-  ['select', 'Select tool', 'Tools', ['v']], ['razor', 'Blade tool', 'Tools', ['c']], ['hand', 'Hand tool', 'Tools', ['h']], ['zoom', 'Zoom tool', 'Tools', ['z']],
-  ['track', 'Track forward tool', 'Tools', ['a']], ['stretch', 'Rate stretch tool', 'Tools', ['r']], ['roll', 'Roll edit tool', 'Tools', ['n']], ['slip', 'Slip tool', 'Tools', ['y']], ['slide', 'Slide tool', 'Tools', ['u']],
-  ['mark', 'Add a marker', 'Markers and view', ['m']], ['markN', 'Next marker', 'Markers and view', ['shift+m']], ['markP', 'Previous marker', 'Markers and view', ['ctrl+shift+m']],
-  ['compare', 'Before / after', 'Markers and view', ['\\']], ['desel', 'Clear the selection', 'Markers and view', ['escape']], ['keys', 'Show this list', 'Markers and view', ['?']],
-]
-const KEY_DEFAULTS: KeyMap = Object.fromEntries(KEY_ACTIONS.map(([id, , , k]) => [id, k]))
-function loadKeys(): KeyMap {
-  try { return { ...KEY_DEFAULTS, ...JSON.parse(localStorage.getItem('nle.keys') || '{}') } } catch { return { ...KEY_DEFAULTS } }
-}
-function saveKeys(m: KeyMap) {  // only the changed ones are kept, so new defaults still arrive
-  const diff = Object.fromEntries(Object.entries(m).filter(([id, k]) => JSON.stringify(k) !== JSON.stringify(KEY_DEFAULTS[id])))
-  localStorage.setItem('nle.keys', JSON.stringify(diff))
-}
-/** "ctrl+shift+m", "space", "?": the same text for the same key press on any keyboard layout. */
-function comboOf(e: KeyboardEvent | React.KeyboardEvent) {
-  let k = e.key === ' ' ? 'space' : e.key.toLowerCase()
-  if (k === 'spacebar') k = 'space'
-  const letter = /^[a-z0-9]$/.test(k) || k.length > 1  // a symbol already shows its shift (? is shift+/)
-  return [(e.ctrlKey || e.metaKey) && 'ctrl', e.altKey && 'alt', e.shiftKey && letter && 'shift', k].filter(Boolean).join('+')
-}
-const KEY_NAMES: Record<string, string> = { arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓', space: 'Space', escape: 'Esc', delete: 'Del', backspace: 'Backspace', home: 'Home', end: 'End' }
-const keyLabel = (c: string) => c.split('+').map((x) => KEY_NAMES[x] || (x.length === 1 ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1))).join(' + ')
-function KeysPanel({ map, set, close }: { map: KeyMap; set: (m: KeyMap) => void; close: () => void }) {
-  const [q, setQ] = useState('')
-  const [wait, setWait] = useState('')  // the action waiting for its new key
-  const [note, setNote] = useState('')
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if (!wait) { if (e.key === 'Escape') close(); return }
-      if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return
-      e.preventDefault(); e.stopPropagation()
-      if (e.key === 'Escape') { setWait(''); return }
-      const combo = comboOf(e)
-      if (['ctrl+z', 'ctrl+y', 'ctrl+shift+z'].includes(combo)) { setNote('Undo and redo keep Ctrl+Z and Ctrl+Y.'); setWait(''); return }
-      const next: KeyMap = {}
-      let took = ''
-      for (const [id] of KEY_ACTIONS) {
-        const had = map[id] || []
-        if (id !== wait && had.includes(combo)) took = KEY_ACTIONS.find(([a]) => a === id)![1]
-        next[id] = id === wait ? [combo] : had.filter((x) => x !== combo)
-      }
-      set(next); setWait('')
-      setNote(took ? `${keyLabel(combo)} was taken from "${took}", which now has ${next[KEY_ACTIONS.find(([, l]) => l === took)![0]].length ? 'its other key' : 'no key'}.` : '')
-    }
-    addEventListener('keydown', k, true)
-    return () => removeEventListener('keydown', k, true)
-  })
-  const groups = [...new Set(KEY_ACTIONS.map((a) => a[2]))]
-  const hit = (a: (typeof KEY_ACTIONS)[number]) => !q || (a[1] + ' ' + (map[a[0]] || []).join(' ')).toLowerCase().includes(q.toLowerCase())
-  const changed = KEY_ACTIONS.some(([id]) => JSON.stringify(map[id]) !== JSON.stringify(KEY_DEFAULTS[id]))
-  return <div className="fixed inset-0 z-[90] grid place-items-center bg-black/60 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) close() }}>
-    <div className="w-[min(620px,100%)] max-h-[85vh] flex flex-col rounded-2xl bg-[color:#171a23] ring-1 ring-[#262a38] shadow-2xl">
-      <div className="flex items-center gap-3 px-4 pt-4 pb-3 border-b border-white/10">
-        <Keyboard size={18} className="text-[var(--nle-acc-hi)]" />
-        <div className="flex-1"><div className="text-white font-medium">Keyboard shortcuts</div>
-          <div className="text-[11px] text-slate-400">Click a key to change it. Undo is Ctrl+Z, redo Ctrl+Y; 1 to 9 switch multicam angles.</div></div>
-        <button className="p-1 text-slate-400 hover:text-white" title="Close (Esc)" onClick={close}><X size={16} /></button>
-      </div>
-      <div className="px-4 py-2 flex items-center gap-2">
-        <label className="nle-search flex-1 min-w-0"><Search size={13} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an action or a key" aria-label="Find a shortcut" /></label>
-        <button className="hud-btn !h-8 !text-[12px]" disabled={!changed} onClick={() => { set({ ...KEY_DEFAULTS }); setNote('All keys are back to the defaults.') }}>Reset all</button>
-      </div>
-      {note && <div className="mx-4 mb-1 text-[11.5px] text-amber-300/90">{note}</div>}
-      <div className="overflow-y-auto scroll-thin px-4 pb-4">{groups.map((g) => {
-        const rows = KEY_ACTIONS.filter((a) => a[2] === g && hit(a))
-        return rows.length ? <div key={g} className="mt-2">
-          <div className="text-[10.5px] uppercase tracking-wider text-slate-500 mb-1">{g}</div>
-          {rows.map(([id, label]) => (
-            <div key={id} className="flex items-center gap-2 py-1.5 border-b border-white/5">
-              <span className="flex-1 text-[12.5px] text-slate-200">{label}</span>
-              <button className={`min-w-[88px] h-7 px-2 rounded-md text-[11.5px] font-mono ring-1 ${wait === id ? 'ring-[var(--nle-acc-hi)] text-[var(--nle-acc-hi)] animate-pulse' : 'ring-white/10 text-slate-200 hover:ring-white/30'}`}
-                title="Click, then press the new key (Esc to keep it)" onClick={() => { setWait(wait === id ? '' : id); setNote('') }}>
-                {wait === id ? 'Press a key…' : (map[id] || []).length ? (map[id] || []).map(keyLabel).join('  or  ') : 'None'}</button>
-              {JSON.stringify(map[id]) !== JSON.stringify(KEY_DEFAULTS[id]) && <button className="text-[11px] text-slate-500 hover:text-white" title="Back to the default key"
-                onClick={() => set({ ...map, [id]: KEY_DEFAULTS[id].filter((x) => !KEY_ACTIONS.some(([o]) => o !== id && (map[o] || []).includes(x))) })}>Default</button>}
-            </div>))}
-        </div> : null
-      })}</div>
-    </div>
-  </div>
-}
 // ── version history: earlier versions kept from the autosaves (studio.history) ──
 type Version = { id: string; at: number; label: string; name: string; clips: number; texts: number; audio: number; dur: number }
 function ago(at: number) {
@@ -2478,7 +2409,7 @@ const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
   ['minimal', 'Minimal', { color: '#ffffff', bg: '', font: 'sans', stroke: false, anim: 'fade', size: 46, tfx: 'soft-shadow' }],
 ] as [CapStyle, string, Partial<Txt>][]).map(([k, l, v]) => [k, l, { ...CAP0, ...v }])
 const capStyle = (s: CapStyle) => (CAP_STYLES.find(([k]) => k === s) || CAP_STYLES[0])[2]
-/** The translated line under a caption: smaller, plain, no per-word moves (keeps the caption's colours and effect). */
+/** The translated line under a caption: smaller, plain, no per-word moves (keeps the caption's colors and effect). */
 const trLine = (c: Txt, text: string, h: number): Txt => ({ ...c, id: uid(), text, tr: true, size: Math.round(c.size * 0.62), anim: 'fade', wm: 'none', hl: '', hbg: '', said: '',
   y: Math.min(0.97, c.y + (c.size * 1.25) / h), out: '', loop: '' })
 /** languages with a natural voice on the PC (DUB in studio_tools.py) */
@@ -2487,13 +2418,13 @@ const LANGS: [string, string][] = [['en', 'English'], ['bn', 'Bengali'], ['hi', 
   ['pt', 'Portuguese'], ['ru', 'Russian'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['ko', 'Korean'], ['id', 'Indonesian'], ['tr', 'Turkish'], ['it', 'Italian']]
 type Tpl = { name: string; note: string; look: Look; motion: 'none' | 'zoom' | 'pan' | 'slow'; trans: Trans; cap: CapStyle; mine?: boolean }
 const TEMPLATES: Tpl[] = [
-  { name: 'Reel Pop', note: 'Punchy colour, zooms, word-by-word captions', look: { preset: 'bright-pop', intensity: 0.8 }, motion: 'zoom', trans: { kind: 'zoom', dur: 0.3 }, cap: 'yellow' },
-  { name: 'Clean Vlog', note: 'True colour, soft crossfades, clean captions', look: { preset: 'clean-studio', intensity: 0.7 }, motion: 'none', trans: { kind: 'fade', dur: 0.4 }, cap: 'clean' },
+  { name: 'Reel Pop', note: 'Punchy color, zooms, word-by-word captions', look: { preset: 'bright-pop', intensity: 0.8 }, motion: 'zoom', trans: { kind: 'zoom', dur: 0.3 }, cap: 'yellow' },
+  { name: 'Clean Vlog', note: 'True color, soft crossfades, clean captions', look: { preset: 'clean-studio', intensity: 0.7 }, motion: 'none', trans: { kind: 'fade', dur: 0.4 }, cap: 'clean' },
   { name: 'Cinematic', note: 'Deep contrast, vignette, grain, dips to black', look: { preset: 'deep-contrast', intensity: 0.7, details: { vignette: 0.45, grain: 0.15 } }, motion: 'slow', trans: { kind: 'black', dur: 0.8 }, cap: 'clean' },
   { name: 'Warm Story', note: 'Golden light, gentle pans, boxed captions', look: { preset: 'warm-daylight', intensity: 0.85 }, motion: 'pan', trans: { kind: 'fade', dur: 0.5 }, cap: 'boxed' },
-  { name: 'Retro Tape', note: 'VHS colour, film grain, flash cuts', look: { preset: 'vhs-playback', intensity: 1, details: { grain: 0.4 } }, motion: 'none', trans: { kind: 'white', dur: 0.4 }, cap: 'words' },
+  { name: 'Retro Tape', note: 'VHS color, film grain, flash cuts', look: { preset: 'vhs-playback', intensity: 1, details: { grain: 0.4 } }, motion: 'none', trans: { kind: 'white', dur: 0.4 }, cap: 'words' },
   { name: 'Monochrome', note: 'Black and white, soft vignette', look: { preset: 'mono-clean', intensity: 1, details: { vignette: 0.3 } }, motion: 'slow', trans: { kind: 'fade', dur: 0.6 }, cap: 'clean' },
-  { name: 'Food & Product', note: 'Rich colour that makes things pop', look: { preset: 'food-pop', intensity: 0.8 }, motion: 'zoom', trans: { kind: 'slide-left', dur: 0.35 }, cap: 'boxed' },
+  { name: 'Food & Product', note: 'Rich color that makes things pop', look: { preset: 'food-pop', intensity: 0.8 }, motion: 'zoom', trans: { kind: 'slide-left', dur: 0.35 }, cap: 'boxed' },
   { name: 'Soft Portrait', note: 'Gentle skin tones, calm movement', look: { preset: 'skin-soft', intensity: 0.8 }, motion: 'slow', trans: { kind: 'fade', dur: 0.5 }, cap: 'clean' },
 ]
 const myTemplates = (): Tpl[] => { try { return JSON.parse(localStorage.getItem('studio.templates') || '[]') } catch { return [] } }
@@ -2716,7 +2647,7 @@ function Templates({ p, commit }: { p: Project; commit: (p: Project) => void }) 
   const del = (name: string) => { const next = mine.filter((x) => x.name !== name); localStorage.setItem('studio.templates', JSON.stringify(next)); setMine(next) }
   return (
     <div className="space-y-2.5">
-      <div className="text-[11px] text-[var(--nle-t2)] leading-snug">{say('One click', 'One tap')} sets the colour, movement, transitions and caption style of the whole video.{say(' Undo with Ctrl+Z.', '')}</div>
+      <div className="text-[11px] text-[var(--nle-t2)] leading-snug">{say('One click', 'One tap')} sets the color, movement, transitions and caption style of the whole video.{say(' Undo with Ctrl+Z.', '')}</div>
       <button className="hud-btn w-full justify-center !text-xs" disabled={!first} onClick={save}><Plus size={13} />Save this video's style as a template</button>
       <div className="grid grid-cols-2 gap-2">
         {[...mine, ...TEMPLATES].map((tp) => (
@@ -2861,7 +2792,7 @@ function PixPic({ mid }: { mid?: string }) {
   }, [src])
   return <span className="nle-pic"><canvas ref={cv} style={{ imageRendering: 'pixelated' }} /></span>
 }
-/** A frame of the user's clip drawn through the real colour engine (same as the preview and export). */
+/** A frame of the user's clip drawn through the real color engine (same as the preview and export). */
 const GRADE_THUMBS = new Map<string, string>()
 function GradePic({ mid, g, id }: { mid?: string; g: Grade; id: string }) {
   const base = usePicSrc()(mid)
@@ -2932,7 +2863,7 @@ const TEXT_CAT: Record<string, string[]> = {
   'Big headline': ['titles', 'bold'], 'Red alert': ['labels', 'bold'], 'Neon pink': ['titles', 'elegant'], 'Mint label': ['labels'], 'Sky title': ['titles', 'elegant'], 'Orange punch': ['bold'],
   'Clean caption': ['captions'], 'Yellow words': ['captions', 'bold'], 'Boxed caption': ['captions'], 'Purple box': ['labels'], 'Mono tag': ['labels'], 'Quiet note': ['elegant', 'captions'], 'Indic title': ['titles'], Countdown: ['bold', 'titles'],
 }
-// more original text styles: each of the five groups gets 10 colours x 3 looks
+// more original text styles: each of the five groups gets 10 colors x 3 looks
 const TEXT_TONES: [string, string, string][] = [['White', '#ffffff', '#111827'], ['Gold', '#facc15', '#422006'], ['Coral', '#fb7185', '#ffffff'], ['Sky', '#7dd3fc', '#0c4a6e'], ['Mint', '#6ee7b7', '#052e16'],
   ['Lilac', '#c4b5fd', '#2e1065'], ['Orange', '#fb923c', '#ffffff'], ['Lime', '#a3e635', '#1a2e05'], ['Rose', '#f9a8d4', '#500724'], ['Ice', '#e0f2fe', '#0f172a']]
 const TEXT_LOOKS: [string, string, string, (c: string, d: string) => Partial<Txt>][] = [
@@ -3281,7 +3212,7 @@ function FxPane({ p, sel, commit, setPeek, at, setSel, media, onCut }: { p: Proj
   const live = first ? FX.filter(([g, k]) => amount(first, g, k) > 0) : []
   return <Library store="effects" setPeek={setPeek} cats={[['lens', 'Lens'], ['texture', 'Texture'], ['film', 'Film'], ['motion', 'Motion'], ...EFX_CATS]} items={items}
     demo={none}
-    top={<><button className="hud-btn w-full justify-center" onClick={addAdj} title="A layer on the timeline that changes the colour of everything below it while it runs"><Layers size={14} />Add adjustment layer</button>
+    top={<><button className="hud-btn w-full justify-center" onClick={addAdj} title="A layer on the timeline that changes the color of everything below it while it runs"><Layers size={14} />Add adjustment layer</button>
       <div className="text-[11px] text-[var(--nle-t3)]">{none ? 'Every effect is already here. Add a video, then pick one.' : <>{one ? 'Applies to the selected clip.' : 'Applies to every clip. Select a clip to change only that one.'} {say('Point at an effect to preview it.', '')}</>}</div></>}
     foot={(live.length > 0 || liveX.length > 0) && <div className="pt-3 mt-2 border-t border-[var(--nle-line)]">{liveX.map((x) => (
       <Slider key={x.id} label={EFX[x.id]?.name || x.id} value={draft['x-' + x.id] ?? x.amt} min={0.05} max={1} step={0.01} mul={100} unit="%"
@@ -3493,7 +3424,7 @@ const AI_TOOLS: [string, string, string, React.ReactNode, string][] = [
   ['separate', 'Voice and music apart', 'Split a voice from its music', <AudioLines size={20} key="f" />, 'audio'],
   ['clean', 'Clean voice', 'Remove hum, hiss and noise', <AudioLines size={20} key="g" />, 'voice'],
   ['tts', 'Text to speech', 'Read your text aloud', <Speech size={20} key="h" />, 'voice'],
-  ['match', 'Colour match', 'Same colours as another clip', <Palette size={20} key="i" />, 'video'],
+  ['match', 'Color match', 'Same colors as another clip', <Palette size={20} key="i" />, 'video'],
   ['flicker', 'Remove flicker', 'Steady light, no flashing', <Zap size={20} key="j" />, 'video'],
   ['mblur', 'Motion blur', 'Smooth blur on movement', <Wind size={20} key="k" />, 'video'],
   ['retouch', 'Face & body', 'Smooth skin, slim face or body', <ScanFace size={20} key="l" />, 'video'],
@@ -3536,7 +3467,7 @@ function AiPane(props: LeftProps) {
     </>}
   </CatPanel>
 }
-/** Colour match, remove flicker, motion blur and face retouch, on the selected clip (or the clip under the playhead). */
+/** Color match, remove flicker, motion blur and face retouch, on the selected clip (or the clip under the playhead). */
 function FixTools({ only, p, media, sel, at, busy, onFix, onMatch }: {
   only: string; p: Project; media: Record<string, Media>; sel: Sel; at: number; busy: string; onFix: (op: string) => void; onMatch: (ref: string, all: boolean) => void
 }) {
@@ -3562,7 +3493,7 @@ function FixTools({ only, p, media, sel, at, busy, onFix, onMatch }: {
       {fixed && only !== 'match' && <button className="text-[11px] text-[var(--nle-acc-hi)] hover:underline self-start" disabled={!!busy} onClick={() => onFix('off')}>Back to the original clip</button>}
     </div>)
   const ic = 'text-[var(--nle-acc-hi)]'
-  if (only === 'match') return card(<Palette size={15} className={ic} />, 'Colour match', 'Gives a clip the colours and brightness of another clip, so shots from different cameras fit together. It comes in as a normal grade: change it in Color, or undo it.',
+  if (only === 'match') return card(<Palette size={15} className={ic} />, 'Color match', 'Gives a clip the colors and brightness of another clip, so shots from different cameras fit together. It comes in as a normal grade: change it in Color, or undo it.',
     pics.length < 2 ? <div className="text-[11px] text-[var(--nle-t3)]">Add at least two video or picture clips.</div> : <>
       <label className="text-[11px] text-[var(--nle-t2)]">Look like
         <select className="field !h-8 !text-xs w-full mt-1" value={refC?.id || ''} onChange={(e) => setRef(e.target.value)} aria-label="Reference clip">
@@ -3848,7 +3779,7 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, onSource, only, p
         {!list.length && <div className="text-[12px] text-[var(--nle-t3)] leading-relaxed py-4 text-center">{cat === 'fav' ? say('Click the ☆ on an item to keep it here.', 'Tap the ☆ on an item to keep it here.') : q.trim() ? 'Nothing matches your search.' : all.length && cat !== 'all' && cat !== 'mine' ? 'Nothing of this kind yet.' : only ? 'No music or sounds yet. Import one, or open Sound effects.' : say('Import or drop videos, music or pictures here. Double-click or drag one onto the timeline.', 'Import videos, music or pictures here. Tap + on one to put it on the timeline.')}</div>}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-2 gap-y-2.5">
           {list.map(([mid, m]) => (
-            <div key={mid} draggable onDragStart={(e) => { e.dataTransfer.setData(MEDIA_DND, mid); e.dataTransfer.effectAllowed = 'copy' }}
+            <div key={mid} data-mid={mid} draggable onDragStart={(e) => { e.dataTransfer.setData(MEDIA_DND, mid); e.dataTransfer.effectAllowed = 'copy' }}
               onDoubleClick={() => onAdd(mid, m)} title={`${m.name}: double-click or drag to the timeline`} className="nle-lib group cursor-grab">
               <div className="relative aspect-video rounded overflow-hidden bg-[var(--nle-card)] border border-[var(--nle-line)] group-hover:border-[var(--nle-acc-hi)] grid place-items-center">
                 {m.kind === 'audio' ? <AudioLines size={22} className="text-teal-300" /> : <img src={thumb(mid)} alt="" className="w-full h-full object-cover" loading="lazy" />}
@@ -3905,7 +3836,7 @@ function motionOf(c: Clip, u: number) {
   if (c.motion === 'pan-right') return `scale(1.15) translateX(${-4 + 8 * u}%)`
   return undefined
 }
-/** The grade the WebGL preview draws: a colour preset's values with the clip's own values on top. Null when nothing to grade. */
+/** The grade the WebGL preview draws: a color preset's values with the clip's own values on top. Null when nothing to grade. */
 /** Volume multiplier for a fade-in / fade-out at time `u` inside an item of length `len` (same as the export). */
 function fadeGain(u: number, len: number, fi = 0, fo = 0) {
   let g = 1
@@ -3921,17 +3852,18 @@ const vignette = (l?: Look) => {
 /** How the picture engine draws a clip or an overlay on the viewer. */
 export const clipOpts = (proj: Project, media: Record<string, Media>, c: Clip, start: number, t: number, playing: boolean): LiveOpts => {
   const ph = phoneOnly()
-  return { look: c.look, steps: stepsAt(proj, c, start, clipLen(c), t, total(proj)), share: proj.gshare, t, dur: clipLen(c), fps: proj.fps || FPS, fit: c.fit, fx: c.fx ?? 0.5, fy: c.fy ?? 0.5, playing,
+  return { look: c.look, steps: stepsAt(proj, c, start, clipLen(c), t, total(proj)), share: proj.gshare, t, dur: clipLen(c), fps: proj.fps || FPS, fit: c.fit === 'fill' ? 'stretch' : c.fit, fx: c.fx ?? 0.5, fy: c.fy ?? 0.5, playing,
     key: ph ? tfOf(c).key : '', keyStrength: tfOf(c).keyStrength, lut: ph && c.lut?.id ? c.lut : undefined, audio: (x) => loudAt(proj, media, x), kind: (id) => media[id]?.kind || 'image', url: pic }
 }
 export const ovlOpts = (proj: Project, media: Record<string, Media>, o: Ovl, t: number, playing: boolean): LiveOpts => ({
   look: o.look, steps: gfxAlive(o.gfx) ? [{ g: o.gfx!, t: t - o.start, dur: o.dur }] : [], share: proj.gshare, t, dur: o.dur, fps: proj.fps || FPS, fit: 'stretch', fx: 0.5, fy: 0.5, playing,
   key: phoneOnly() ? o.key || '' : '', keyStrength: o.keyStrength, audio: (x) => loudAt(proj, media, x), kind: (id) => media[id]?.kind || 'image', url: pic })
-export { rowFlags, setRowFlags, FLAGS0, sendFile, toWav, clipLen, kfCut, clipGeo, fmt, tc, starts, total, uid, tfOf, pic, aspectOf, stagePixels, startMeter, soundUrl, TF0 }
+export { rowFlags, setRowFlags, FLAGS0, sendFile, toWav, clipLen, kfCut, clipGeo, fmt, tc, starts, total, uid, tfOf, pic, aspectOf, stagePixels, startMeter, soundUrl, TF0, MARK_COLORS, TRANS }
 
 /** One layer of the main track. Two of these take turns (odd / even clips), so a transition can show both
  *  clips and the next clip is already loaded before the cut. */
-function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split = 0, aspect = 16 / 9, proj, media }: {
+function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split = 0, aspect = 16 / 9, proj, media, second }: {
+  second?: boolean
   proj?: Project; media?: Record<string, Media>
   c: Clip | null; m?: Media; start: number; t: number; playing: boolean; sc: number; show: boolean; style: React.CSSProperties; z: number; muted?: boolean; split?: number; aspect?: number
 }) {
@@ -3941,7 +3873,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
   const nodes = !!c && !!proj && touched(proj, c, start, clipLen(c)), view = useView()
   const g = nodes ? null : gradeOf(c?.look) || (pkey || plut ? {} : null), gl = !!g && !glFail && !!c && (m?.kind === 'video' || m?.kind === 'image')
   const live = useRef({ g, c, split, pkey, plut }); live.current = { g, c, split, pkey, plut }
-  // colour grade on the GPU: the same maths as the export, redrawn every frame while visible
+  // color grade on the GPU: the same maths as the export, redrawn every frame while visible
   useEffect(() => {
     if (!gl || !show) return
     let raf = 0, alive = true, grader: Grader | null = null
@@ -3952,7 +3884,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
         const d = Math.min(2, window.devicePixelRatio || 1), w = Math.max(1, Math.round(canvas.clientWidth * d)), h = Math.max(1, Math.round(canvas.clientHeight * d))
         if (canvas.width !== w) canvas.width = w
         if (canvas.height !== h) canvas.height = h
-        try { grader = grader || new Grader(canvas); grader.draw(el, L.g, { fit: L.c.fit, fx: L.c.fx, fy: L.c.fy, split: L.split, seed: Math.floor(performance.now() / 42) % 997, key: L.pkey, keyStrength: tfOf(L.c).keyStrength, lut: L.plut }) }
+        try { grader = grader || new Grader(canvas); grader.draw(el, L.g, { fit: L.c.fit === 'fill' ? 'stretch' : L.c.fit, fx: L.c.fx, fy: L.c.fy, split: L.split, seed: Math.floor(performance.now() / 42) % 997, key: L.pkey, keyStrength: tfOf(L.c).keyStrength, lut: L.plut }) }
         catch { alive = false; setGlFail(true); return }
       }
       raf = requestAnimationFrame(loop)
@@ -3961,7 +3893,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
     return () => { alive = false; cancelAnimationFrame(raf) }
   }, [gl, show, m?.kind, c?.media])
   const isVid = !!c && m?.kind === 'video'
-  useEffect(() => (c && show ? regPic(c.id, () => (isVid ? v.current : im.current)) : undefined), [c?.id, show, isVid])
+  useEffect(() => (c && show && !second ? regPic(c.id, () => (isVid ? v.current : im.current)) : undefined), [c?.id, show, isVid])
   const blur = !!c && !!c.bgblur && c.fit === 'contain'
   useEffect(() => {
     for (const el of [v.current, blur ? b.current : null]) {
@@ -4011,7 +3943,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
   )
 }
 
-/** Green screen on a phone: draws the picture beside it with one colour see-through, and hides the original. */
+/** Green screen on a phone: draws the picture beside it with one color see-through, and hides the original. */
 function KeyedView({ color, strength, on, r }: { color: string; strength: number; on: boolean; r: number }) {
   const cv = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
@@ -4113,10 +4045,10 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted, pro
   )
 }
 
-function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz, flags, safe, compare, peek, out }: {
-  out?: { w: number; h: number }
+function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz, flags, vw, compare, peek, out, second }: {
+  out?: { w: number; h: number }; second?: boolean
   p: Project; media: Record<string, Media>; t: number; playing: boolean; sel: Sel; setSel: (s: Sel) => void
-  setP: (p: Project) => void; commit: (p: Project, before?: Project) => void; scan?: string; grid?: boolean; pz: 'fit' | 0.5 | 1; flags: Flags; safe?: boolean; compare?: boolean; peek?: Peek
+  setP: (p: Project) => void; commit: (p: Project, before?: Project) => void; scan?: string; grid?: boolean; pz: 'fit' | number; flags: Flags; vw?: Vw; compare?: boolean; peek?: Peek
 }) {
   const box = useRef<HTMLDivElement>(null)
   const auds = useRef<Record<string, HTMLAudioElement | null>>({})
@@ -4126,7 +4058,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
     const el = box.current!
     const ro = new ResizeObserver(() => {
       if (pz !== 'fit') { const d = window.devicePixelRatio || 1; setSize({ w: (p.w * pz) / d, h: (p.h * pz) / d }); return }
-      const pad = 28
+      const pad = second ? 0 : 28
       const W = Math.max(40, el.clientWidth - pad), H = Math.max(40, el.clientHeight - pad), r = p.w / p.h
       setSize(W / H > r ? { w: H * r, h: H } : { w: W, h: W / r })
     })
@@ -4155,14 +4087,14 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
 
   // where speech plays, for music set to duck under it (worked out by the engine from the saved project)
   const [speech, setSpeech] = useState<number[][]>([])
-  const duckKey = !out && p.audio.some((a) => a.duck) ? JSON.stringify([p.clips.map((c) => [c.media, c.in, c.out, c.speed, c.volume, c.voice, c.denoise]), p.audio.map((a) => [a.media, a.start, a.in, a.out, a.volume, a.duck, a.voice, a.denoise, a.row]), p.tracks]) : ''
+  const duckKey = !out && !second && p.audio.some((a) => a.duck) ? JSON.stringify([p.clips.map((c) => [c.media, c.in, c.out, c.speed, c.volume, c.voice, c.denoise]), p.audio.map((a) => [a.media, a.start, a.in, a.out, a.volume, a.duck, a.voice, a.denoise, a.row]), p.tracks]) : ''
   useEffect(() => {
     if (!duckKey) { setSpeech([]); return }
     let live = true
     const h = window.setTimeout(() => { api(`/api/video/studio/projects/${p.id}/speech`).then((r) => { if (live) setSpeech(r.regions || []) }).catch(() => {}) }, 1500)  // after the autosave
     return () => { live = false; window.clearTimeout(h) }
   }, [duckKey, p.id])
-  useEffect(() => { if (!out) deskTime(t, playing ? 1 : 0) }, [t, playing])
+  useEffect(() => { if (!out && !second) deskTime(t, playing ? 1 : 0) }, [t, playing])
   // keep every <audio> in step with the playhead
   useEffect(() => {
     for (const a of p.audio) {
@@ -4170,7 +4102,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
       if (!el) continue
       const inside = t >= a.start && t < a.start + a.out - a.in
       const duck = a.duck ? 1 - (1 - 10 ** (-a.duck / 20)) * duckAt(speech, t) : 1
-      el.volume = Math.min(1, a.volume * duck * fadeGain(t - a.start, a.out - a.in, a.fadeIn, a.fadeOut)); el.muted = rowFlags(flags, 'A', rowOf(a)).mute
+      el.volume = Math.min(1, a.volume * duck * fadeGain(t - a.start, a.out - a.in, a.fadeIn, a.fadeOut)); el.muted = !!a.off || rowFlags(flags, 'A', rowOf(a)).mute
       if (inside && playing) { meter(el); liveVoice(el, a.media, a.voice, !!a.denoise); deskPlug(el, wires.get(el)?.[1], 'A' + rowOf(a), a.sfx) }
       if (!inside || !playing) { if (!el.paused) el.pause(); if (inside) { const w = a.in + t - a.start; if (Math.abs(el.currentTime - w) > 0.05) el.currentTime = w } continue }
       const want = a.in + t - a.start
@@ -4248,26 +4180,27 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
 
 
   return (
-    <div ref={box} className={`flex-1 min-w-0 min-h-0 bg-[color:#0a0b0f] overflow-auto scroll-thin ${pz === 'fit' ? 'grid place-items-center' : 'grid place-items-center p-10'}`} onPointerDown={() => setSel(null)}>
+    <div ref={box} className={`flex-1 min-w-0 min-h-0 bg-[color:#0a0b0f] scroll-thin ${pz === 'fit' ? 'overflow-hidden grid place-items-center' : 'overflow-auto ' + 'grid place-items-center p-10'}`} onPointerDown={() => setSel(null)}>
+      <div className="relative" style={{ width: size.w, height: size.h }}>
       <div data-stage className="relative overflow-hidden shadow-2xl ring-1 ring-[color:rgba(255,255,255,0.1)]" style={{ width: size.w, height: size.h, background: p.bg }}>
         {out && act.map((k) => { const c = p.clips[k], m = media[c.media]
           return m && !flags.V.hide && !c.off && <OutClip key={c.id} proj={p} c={c} m={m} start={st[k]} t={t} sc={sc} aspect={p.h / p.w} style={transStyle(p, st, k, t)} z={1 + (k % 1000)} /> })}
         {!out && slots.map((k, s) => {
           const c0 = k >= 0 ? p.clips[k] : null, c = c0 && peek ? peek.f(c0) : c0
           return <ClipLayer key={s} proj={p} media={media} c={c} m={c ? media[c.media] : undefined} start={k >= 0 ? st[k] : 0} t={t} playing={playing} sc={sc} aspect={p.h / p.w}
-            show={k >= 0 && act.includes(k) && !flags.V.hide && !p.clips[k]?.off} muted={flags.V.mute} split={compare ? 0.5 : 0} style={k >= 0 && act.includes(k) ? transStyle(p, st, k, t) : {}} z={k >= 0 ? 1 + (k % 1000) : 0} />
+            show={k >= 0 && act.includes(k) && !flags.V.hide && !p.clips[k]?.off} muted={second || flags.V.mute} second={second} split={compare ? 0.5 : 0} style={k >= 0 && act.includes(k) ? transStyle(p, st, k, t) : {}} z={k >= 0 ? 1 + (k % 1000) : 0} />
         })}
         {flash > 0 && <div className="absolute inset-0 pointer-events-none" style={{ opacity: flash, zIndex: 5, background: '#fff' }} />}
-        {(p.adjust || []).filter((x) => t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'O', rowOf(x)).hide).map((x) => (
+        {(p.adjust || []).filter((x) => !x.off && t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'O', rowOf(x)).hide).map((x) => (
           <div key={x.id} aria-hidden className="absolute inset-0 pointer-events-none" style={{ zIndex: 5, backdropFilter: adjCss(x, sc), WebkitBackdropFilter: adjCss(x, sc) }} />))}
         {/* only overlays near the playhead are mounted (3 s ahead so a video is loaded before it shows): 100+ layers stay light */}
-        {out && (p.overlays || []).filter((o) => media[o.media] && !rowFlags(flags, 'O', rowOf(o)).hide && t >= o.start && t < o.start + o.dur)
+        {out && (p.overlays || []).filter((o) => !o.off && media[o.media] && !rowFlags(flags, 'O', rowOf(o)).hide && t >= o.start && t < o.start + o.dur)
           .map((o) => <OutOverlay key={o.id} o={o} m={media[o.media]} t={t} sc={sc} W={size.w} H={size.h} />)}
-        {!out && (p.overlays || []).filter((o) => !rowFlags(flags, 'O', rowOf(o)).hide && t >= o.start - 3 && t < o.start + o.dur + 1).map((o) => (
-          <OverlayLayer key={o.id} proj={p} media={media} muted={rowFlags(flags, 'O', rowOf(o)).mute} o={o} m={media[o.media]} t={t} playing={playing} sc={sc} W={size.w} H={size.h} selected={sel?.id === o.id}
+        {!out && (p.overlays || []).filter((o) => !o.off && !rowFlags(flags, 'O', rowOf(o)).hide && t >= o.start - 3 && t < o.start + o.dur + 1).map((o) => (
+          <OverlayLayer key={o.id} proj={p} media={media} muted={second || rowFlags(flags, 'O', rowOf(o)).mute} o={o} m={media[o.media]} t={t} playing={playing} sc={sc} W={size.w} H={size.h} selected={sel?.id === o.id}
             onDown={(e) => drag(e, 'overlay', o.id, ...posAt(o, t))} />
         ))}
-        {p.texts.filter((x) => t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'T', rowOf(x)).hide).map((x) => (
+        {p.texts.filter((x) => !x.off && t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'T', rowOf(x)).hide).map((x) => (
           <div key={x.id} data-txt="" onPointerDown={(e) => drag(e, 'text', x.id, ...posAt(x, t))}
             className={`absolute cursor-move text-center ${sel?.id === x.id ? 'outline outline-2 outline-cyan-400/80 outline-offset-4' : ''}`}
             style={{ left: posAt(x, t)[0] * size.w, top: posAt(x, t)[1] * size.h, transform: x.al === 'l' ? 'translate(0,-50%)' : x.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)',
@@ -4277,15 +4210,6 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
           </div>
         ))}
         {scan && <Scan label={scan} />}
-        {safe && <div className="absolute inset-0 pointer-events-none z-[900]">
-          <div className="absolute inset-[5%] border border-dashed border-[color:rgba(255,255,255,0.5)]" />
-          <div className="absolute inset-[10%] border border-dashed border-[color:rgba(250,204,21,0.7)]" />
-          {aspectOf(p) === '9:16' && <>
-            <div className="absolute inset-x-0 bottom-0 h-[20%] bg-[color:rgba(239,68,68,0.14)] border-t border-dashed border-[color:rgba(239,68,68,0.7)] text-[10px] text-rose-200 px-1.5 pt-0.5">Caption and app button area</div>
-            <div className="absolute right-0 top-[42%] bottom-[20%] w-[15%] bg-[color:rgba(239,68,68,0.14)] border-l border-dashed border-[color:rgba(239,68,68,0.7)]" />
-          </>}
-          {aspectOf(p) === '16:9' && <div className="absolute inset-x-0 bottom-0 h-[12%] bg-[color:rgba(239,68,68,0.12)] border-t border-dashed border-[color:rgba(239,68,68,0.6)] text-[10px] text-rose-200 px-1.5 pt-0.5">Player controls area</div>}
-        </div>}
         {grid && <div className="absolute inset-0 pointer-events-none z-[890]">
           {[1, 2].map((k) => <div key={'v' + k} className="absolute inset-y-0 w-px bg-[color:rgba(255,255,255,0.35)]" style={{ left: `${(k * 100) / 3}%` }} />)}
           {[1, 2].map((k) => <div key={'h' + k} className="absolute inset-x-0 h-px bg-[color:rgba(255,255,255,0.35)]" style={{ top: `${(k * 100) / 3}%` }} />)}
@@ -4293,7 +4217,9 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
         </div>}
         {!out && !p.clips.length && !p.texts.length && <div className="absolute inset-0 grid place-items-center text-sm text-slate-500 p-6 text-center">{say('Import a video, then double-click it or drag it to the timeline.', 'Open Media, import a video, then tap + on it.')}</div>}
       </div>
-      {!out && p.audio.map((a) => <audio key={a.id} ref={(el) => { auds.current[a.id] = el }} src={soundUrl(a.media, a.denoise, a.voice)} preload="auto" />)}
+      {vw && !out && size.w > 0 && <ViewOver p={p} media={media} t={t} playing={playing} sel={sel} vw={vw} W={size.w} H={size.h} setP={setP} commit={commit} />}
+      </div>
+      {!out && !second && p.audio.map((a) => <audio key={a.id} ref={(el) => { auds.current[a.id] = el }} src={soundUrl(a.media, a.denoise, a.voice)} preload="auto" />)}
     </div>
   )
 }
@@ -4304,7 +4230,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 const chip = (on: boolean) => `px-2 h-7 rounded-md text-xs border ${on ? 'bg-[color:#2a2d45] text-white border-[var(--nle-acc-hi)]' : 'bg-[var(--nle-card)] text-[var(--nle-t2)] border-[var(--nle-line)] hover:text-white'}`
 
-/** Colour grade + effects. `live` while a slider moves, `done` when it is let go, `now` for one-click changes. */
+/** Color grade + effects. `live` while a slider moves, `done` when it is let go, `now` for one-click changes. */
 /** Audio settings shared by clips and audio tracks: volume, fades, clean voice. */
 const VOICE_FX: [string, string][] = [['', 'None'], ['chipmunk', 'Chipmunk'], ['high', 'Higher'], ['deep', 'Deeper'], ['giant', 'Giant'], ['robot', 'Robot'],
   ['telephone', 'Telephone'], ['radio', 'Radio'], ['megaphone', 'Megaphone'], ['echo', 'Echo'], ['hall', 'Big hall'],
@@ -4481,7 +4407,7 @@ function LutBox({ lut, keyed, set }: { lut?: Lut; keyed: boolean; set: (l: Lut |
       {lut && <div className="grid grid-cols-4 gap-1">{[0.25, 0.5, 0.75, 1].map((a) => (
         <button key={a} className="nle-chip !h-8" aria-pressed={lut.amt === a} onClick={() => set({ ...lut, amt: a })}>{a * 100}%</button>))}</div>}
       {cur && <button className="text-[11px] text-[var(--nle-t3)] hover:text-rose-300 self-start" onClick={() => del(cur.id)}>Remove “{cur.name}” from my LUTs</button>}
-      <div className="text-[11px] text-[var(--nle-t3)] leading-snug">{lut ? phoneOnly() ? 'Your file is not changed. Colour settings below still apply on top.' : `Baked into a copy on ${here()} (your file is not changed); a long clip takes a moment. Colour settings below still apply on top.` : 'Use a 3D .cube colour table from any camera or grading app.'}</div>
+      <div className="text-[11px] text-[var(--nle-t3)] leading-snug">{lut ? phoneOnly() ? 'Your file is not changed. Color settings below still apply on top.' : `Baked into a copy on ${here()} (your file is not changed); a long clip takes a moment. Color settings below still apply on top.` : 'Use a 3D .cube color table from any camera or grading app.'}</div>
     </>}
   </Section>
 }
@@ -4608,7 +4534,7 @@ function MotionPicker({ x, set }: { x: Pick<Txt, 'anim' | 'out' | 'loop'>; set: 
 function Swatches({ value, set, done, label }: { value: string; set: (v: string, now?: boolean) => void; done: () => void; label: string }) {
   return <div className="flex items-center gap-1.5 flex-wrap" role="radiogroup" aria-label={label}>
     {SWATCHES.map((k) => <button key={k} role="radio" aria-checked={value.toLowerCase() === k} title={k} className="nle-sw" style={{ background: k }} onClick={() => set(k, true)} />)}
-    <label className="nle-sw nle-sw-pick" title="Any colour"><input type="color" aria-label={`${label}: any colour`} value={value || '#ffffff'} onChange={(e) => set(e.target.value)} onBlur={done} /></label>
+    <label className="nle-sw nle-sw-pick" title="Any color"><input type="color" aria-label={`${label}: any color`} value={value || '#ffffff'} onChange={(e) => set(e.target.value)} onBlur={done} /></label>
   </div>
 }
 function TextBody({ x, set, done, tools, onAllCaps, track }: {
@@ -4628,10 +4554,10 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
     </Section>
     <Section title="Style" onReset={() => set({ color: '#ffffff', bg: '', stroke: true }, true)}>
       <div className="text-[11.5px] text-[var(--nle-t3)]">Fill</div>
-      <Swatches value={x.color} set={(v, now) => set({ color: v }, now)} done={done} label="Text colour" />
+      <Swatches value={x.color} set={(v, now) => set({ color: v }, now)} done={done} label="Text color" />
       <Switch on={x.stroke} set={(v) => set({ stroke: v }, true)} label="Outline" note="A dark edge so the text reads on any picture." />
       <Switch on={!!x.bg} set={(v) => set({ bg: v ? '#000000' : '' }, true)} label="Background box" />
-      {x.bg && <Swatches value={x.bg} set={(v, now) => set({ bg: v }, now)} done={done} label="Box colour" />}
+      {x.bg && <Swatches value={x.bg} set={(v, now) => set({ bg: v }, now)} done={done} label="Box color" />}
       <Slider label="Curve" value={x.arc || 0} def={0} min={-1} max={1} step={0.05} fmt={(v) => (v ? `${v > 0 ? 'Arch' : 'Bowl'} ${Math.round(Math.abs(v) * 100)}` : 'Straight')}
         onChange={(v) => set({ arc: Math.abs(v) < 0.025 ? undefined : +v.toFixed(2) })} onCommit={done} />
       {!!x.arc && <div className="text-[11px] text-[var(--nle-t3)]">Bent text is kept on one line.</div>}
@@ -4640,7 +4566,7 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
       <NameGrid label="Text effects" value={x.tfx || ''} set={(k) => set({ tfx: k || undefined }, true)} cats={TFX_CATS}
         items={[{ k: '', name: 'None' }, ...Object.entries(TFX).map(([k, fx]) => ({ k, name: fx.name, cat: fx.cat,
           icon: <b className="nle-fxicon" style={{ fontFamily: FONT_CSS.bold, color: '#ffffff', ...tfxStyle(k, x.color === '#ffffff' ? '#ffd84a' : x.color) }}>Aa</b> }))]} />
-      {x.tfx && <div className="text-[11px] text-[var(--nle-t3)]">Uses the text colour above where the effect has one. Replaces the outline and box.</div>}
+      {x.tfx && <div className="text-[11px] text-[var(--nle-t3)]">Uses the text color above where the effect has one. Replaces the outline and box.</div>}
     </Section>
     <Section title="Position" onReset={() => set({ x: 0.5, y: 0.3, path: undefined }, true)}>
       {track}
@@ -4658,12 +4584,12 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
         <div className="flex flex-wrap gap-1">{Object.keys(WORD_MOVES).map((k) => (
           <button key={k} className="nle-chip capitalize" aria-pressed={(x.wm || 'pop') === k} onClick={() => set({ wm: k }, true)}>{k === 'none' ? (x.anim === 'letters' ? 'Typed' : 'All at once') : k}</button>))}</div>
         {x.anim === 'words' && <>
-        <Switch on={!!x.hl} set={(v) => set({ hl: v ? '#facc15' : '' }, true)} label="Colour the spoken word" />
-        {x.hl && <Swatches value={x.hl} set={(v, now) => set({ hl: v }, now)} done={done} label="Spoken word colour" />}
+        <Switch on={!!x.hl} set={(v) => set({ hl: v ? '#facc15' : '' }, true)} label="Color the spoken word" />
+        {x.hl && <Swatches value={x.hl} set={(v, now) => set({ hl: v }, now)} done={done} label="Spoken word color" />}
         <Switch on={!!x.hbg} set={(v) => set({ hbg: v ? '#7c3aed' : '' }, true)} label="Box behind the spoken word" />
-        {x.hbg && <Swatches value={x.hbg} set={(v, now) => set({ hbg: v }, now)} done={done} label="Box colour" />}
-        <Switch on={!!x.said} set={(v) => set({ said: v ? '#ffffff' : '' }, true)} label="New colour once said" />
-        {x.said && <Swatches value={x.said} set={(v, now) => set({ said: v }, now)} done={done} label="Said colour" />}
+        {x.hbg && <Swatches value={x.hbg} set={(v, now) => set({ hbg: v }, now)} done={done} label="Box color" />}
+        <Switch on={!!x.said} set={(v) => set({ said: v ? '#ffffff' : '' }, true)} label="New color once said" />
+        {x.said && <Swatches value={x.said} set={(v, now) => set({ said: v }, now)} done={done} label="Said color" />}
         {x.arc && x.hbg ? <div className="text-[11px] text-[var(--nle-t3)]">The box behind a word is not drawn on curved text.</div> : null}</>}
       </div>}
     </Section>
@@ -4931,7 +4857,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       {keyOn && <>
         <div className="flex gap-1">{([['Green', '#00ff00'], ['Blue', '#0000ff']] as [string, string][]).map(([l, k]) => (
           <button key={l} className="nle-chip flex-1" aria-pressed={tf.key.toLowerCase() === k} onClick={() => setTf({ key: k }, true)}>{l}</button>))}
-          <input type="color" title="Pick the background colour" className="w-9 h-8 rounded bg-transparent" value={tf.key} onChange={(e) => setTf({ key: e.target.value }, true)} />
+          <input type="color" title="Pick the background color" className="w-9 h-8 rounded bg-transparent" value={tf.key} onChange={(e) => setTf({ key: e.target.value }, true)} />
         </div>
         <div className="flex gap-1">{([['Soft', 0.08], ['Normal', 0.15], ['Strong', 0.3]] as [string, number][]).map(([l, v]) => (
           <button key={l} className="nle-chip flex-1" aria-pressed={Math.abs(tf.keyStrength - v) < 0.01} onClick={() => setTf({ keyStrength: v }, true)}>{l}</button>))}</div>
@@ -4970,21 +4896,21 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
         <button key={k} className="nle-chip !h-8" aria-pressed={p.w === w && p.h === h} onClick={() => commit({ ...p, w, h })}>{k}</button>))}</div>
       <div className="grid grid-cols-[66px_1fr] items-center gap-2"><span className="text-[12px] text-[var(--nle-t2)]">Background</span>
         <div className="flex items-center gap-2">
-          <input type="color" aria-label="Background colour" className="w-8 h-8 rounded bg-transparent shrink-0" value={p.bg} onChange={(e) => live({ ...p, bg: e.target.value })} onBlur={done} />
+          <input type="color" aria-label="Background color" className="w-8 h-8 rounded bg-transparent shrink-0" value={p.bg} onChange={(e) => live({ ...p, bg: e.target.value })} onBlur={done} />
           <input className="field !h-8 tc uppercase" aria-label="Background hex" defaultValue={p.bg} key={p.bg}
             onBlur={(e) => { const v = e.target.value.trim(); if (/^#?[0-9a-f]{6}$/i.test(v)) commit({ ...p, bg: v.startsWith('#') ? v : '#' + v }); else e.target.value = p.bg }} />
         </div>
       </div>
     </>)
     const enhance = sec('Enhancements', <>
-      <Switch on={tf.auto} set={(v) => onAuto(c, v)} label="Auto color" note="Balances brightness, contrast and colour from the picture." />
+      <Switch on={tf.auto} set={(v) => onAuto(c, v)} label="Auto color" note="Balances brightness, contrast and color from the picture." />
       <Switch on={isStab(cm)} disabled={(!!busy && !isStab(cm)) || (cm?.kind !== 'video' && !isStab(cm))} set={(v) => onStab(c, v)} label="Stabilize"
         note={cm?.kind === 'video' || c.orig ? 'Smooths shaky footage. Makes a steady copy; your file is not changed.' : 'For video clips only.'} />
       {c.fit === 'contain' && <Switch on={!!c.bgblur} set={(v) => upd('clips', c.id, { bgblur: v }, true)} label="Blurred background" note="Fills the empty space with a blurred copy." />}
       {cm?.has_audio && <Switch on={!!c.denoise} set={(v) => upd('clips', c.id, { denoise: v }, true)} label="Clean voice" note="Removes background noise from the sound." />}
       {cm?.kind !== 'audio' && <div className="pt-1">
         <div className="text-[11px] text-[var(--nle-t3)] mb-1.5">More fixes (open in AI Tools)</div>
-        <div className="grid grid-cols-2 gap-1.5">{([['match', 'Colour match'], ['flicker', 'Remove flicker'], ['mblur', 'Motion blur'], ['retouch', 'Face & body']] as const).filter(([k]) => !phoneOnly() || !PC_AI.includes(k)).map(([k, l]) => (
+        <div className="grid grid-cols-2 gap-1.5">{([['match', 'Color match'], ['flicker', 'Remove flicker'], ['mblur', 'Motion blur'], ['retouch', 'Face & body']] as const).filter(([k]) => !phoneOnly() || !PC_AI.includes(k)).map(([k, l]) => (
           <button key={k} className="hud-btn justify-center !h-8 !text-xs" onClick={() => openAiTool(k)}>{l}</button>))}</div>
       </div>}
     </>)
@@ -5055,7 +4981,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       <H>Remove background (green screen)</H>
       <div className="flex gap-1">{([['Off', ''], ['Green', '#00ff00'], ['Blue', '#0000ff']] as [string, string][]).map(([l, k]) => (
         <button key={l} className="nle-chip flex-1" aria-pressed={o.key.toLowerCase() === k} onClick={() => upd('overlays', o.id, { key: k }, true)}>{l}</button>))}
-        <input type="color" title="Pick any colour" className="w-9 h-7 rounded bg-transparent" value={o.key || '#00ff00'} onChange={(e) => upd('overlays', o.id, { key: e.target.value })} onBlur={done} />
+        <input type="color" title="Pick any color" className="w-9 h-7 rounded bg-transparent" value={o.key || '#00ff00'} onChange={(e) => upd('overlays', o.id, { key: e.target.value })} onBlur={done} />
       </div>
       {o.key && slider('Strength', o.keyStrength, `${Math.round(o.keyStrength * 100)}`, 0.02, 0.6, 0.01, (v) => upd('overlays', o.id, { keyStrength: v }))}
       <div className="grid grid-cols-2 gap-2">
@@ -5092,10 +5018,10 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
           <span className="nle-ratio-pic"><i style={{ aspectRatio: `${w} / ${h}`, [w >= h ? 'width' : 'height']: w === h ? 20 : 26 }} /></span><b>{k}</b><small>{USE[k]}</small></button>))}</div>
       <H>Background</H>
       <div>
-        <div className="flex items-center gap-1.5 mb-2" role="group" aria-label="Background colours">{['#000000', '#ffffff', '#1f2937', '#4f46e5', '#0f766e', '#be123c', '#f59e0b'].map((c2) => (
+        <div className="flex items-center gap-1.5 mb-2" role="group" aria-label="Background colors">{['#000000', '#ffffff', '#1f2937', '#4f46e5', '#0f766e', '#be123c', '#f59e0b'].map((c2) => (
           <button key={c2} className="nle-sw !w-6 !h-6 !rounded-full" role="radio" aria-checked={p.bg.toLowerCase() === c2} aria-label={`Background ${c2}`} style={{ background: c2 }} onClick={() => commit({ ...p, bg: c2 })} />))}</div>
-        <div className="nle-colour">
-          <input type="color" aria-label="Background colour" value={p.bg} onChange={(e) => live({ ...p, bg: e.target.value })} onBlur={done} />
+        <div className="nle-color">
+          <input type="color" aria-label="Background color" value={p.bg} onChange={(e) => live({ ...p, bg: e.target.value })} onBlur={done} />
           <input className="tc uppercase" aria-label="Background hex" defaultValue={p.bg} key={p.bg}
             onBlur={(e) => { const v = e.target.value.trim(); if (/^#?[0-9a-f]{6}$/i.test(v)) commit({ ...p, bg: v.startsWith('#') ? v : '#' + v }); else e.target.value = p.bg }} />
         </div>
@@ -5133,7 +5059,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
 // ── timeline ─────────────────────────────────────────────────────────────────
 /** Extra timeline height goes to the video and audio lanes. */
 const laneH = (k: Lane, base: number, height: number) => base + Math.max(0, height - 262) * (k === 'V' ? 0.6 : k === 'A' ? 0.4 : 0)
-/** Every marker: go there, rename, recolour, add a note, delete; copy them as YouTube chapters. */
+/** Every marker: go there, rename, recolor, add a note, delete; copy them as YouTube chapters. */
 /** Motion tracking buttons for a text or overlay. */
 function TrackBox({ on, busy, onTrack, onClear }: { on: boolean; busy: boolean; onTrack: (face: boolean) => void; onClear: () => void }) {
   return <div className="space-y-1.5">
@@ -5204,7 +5130,8 @@ function Playhead({ live, zoom }: { live: Live; zoom: number }) {
     <span className="nle-ph tc" style={{ transform: `translateX(${-Math.min(50, (8 + t * zoom) / 0.72)}%)` }}>{tc(t)}</span>
   </div>
 }
-function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = [], tool, flags, setFlags, snap, onRazor, zoomBy, onDrop, height = 262, onMenu, onMark, playing = false }: {
+function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = [], tool, flags, setFlags, snap, onRazor, zoomBy, onDrop, height = 262, onMenu, onMark, playing = false, ids, onPick, onBox, vw = VW0 }: {
+  ids: Set<string>; onPick: (s: NonNullable<Sel>, range: boolean) => void; onBox: (l: string[]) => void; vw?: Vw
   playing?: boolean; height?: number; marks?: number[]; p: Project; media: Record<string, Media>; t: number; zoom: number; sel: Sel; setSel: (s: Sel) => void
   seek: (t: number) => void; setP: (p: Project) => void; commit: (p: Project, before?: Project) => void
   tool: ToolKind; flags: Flags; setFlags: (f: Flags) => void; snap: boolean; onRazor: (s: Sel, at: number) => void; zoomBy: (k: number) => void
@@ -5257,16 +5184,24 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
   /** Generic drag: f gets the moved seconds (and the pointer) and returns the new project. */
   const dragging = (e: React.PointerEvent, s: Sel, f: (before: Project, dt: number, x: number, y: number) => Project, rows = false) => {
     e.stopPropagation(); e.preventDefault()
-    if (e.button === 2) { setSel(s); return }  // right button: select, the menu opens on contextmenu
+    if (e.button === 2) { setSel(s && ids.has(s.id) && sel ? (ids.size > 1 ? sel : s) : s); return }  // right button: select, the menu opens on contextmenu
     if (tool === 'razor' && s && s.kind !== 'trans') { if (!lockedSel(s)) onRazor(s, toTime(e.clientX)); return }
+    if (s && s.kind !== 'trans' && (e.ctrlKey || e.metaKey || e.shiftKey)) return onPick(s, e.shiftKey)
     setSel(s)
     if (lockedSel(s)) return
     const before = p, ox = e.clientX
     let last = p
-    const move = (ev: PointerEvent) => { last = f(before, (ev.clientX - ox) / zoom, ev.clientX, ev.clientY); setP(last) }
+    // several chosen: the free items move together, and stay together at the start of the film
+    const crew = rows && s && ids.has(s.id) && ids.size > 1 ? freeAll(p).filter(([k, x]) => ids.has(x.id) && !rowFlags(flags, laneOf[k], rowOf(x)).lock).map(([, x]) => x) : []
+    const gang = (n: Project): Project => {
+      if (crew.length < 2) return n
+      const me = freeAll(n).find(([, x]) => x.id === s!.id)![1], was = crew.find((x) => x.id === s!.id)!, d = Math.max(-Math.min(...crew.map((x) => x.start)), me.start - was.start), at = new Map(crew.map((x) => [x.id, +(x.start + d).toFixed(4)]))
+      const go = <X extends { id: string; start: number }>(l?: X[]) => (l || []).map((x) => (at.has(x.id) ? { ...x, start: at.get(x.id)! } : x)); return { ...n, texts: go(n.texts), overlays: go(n.overlays), adjust: go(n.adjust), audio: go(n.audio) }
+    }
+    const move = (ev: PointerEvent) => { if (last === p && Math.abs(ev.clientX - ox) < 3 && !rows) return; last = gang(f(before, (ev.clientX - ox) / zoom, ev.clientX, ev.clientY)); setP(last) }
     const up = () => {
       removeEventListener('pointermove', move); removeEventListener('pointerup', up)
-      if (last !== before) commit(rows ? { ...last, texts: byRow(last.texts), overlays: byRow(last.overlays || []), adjust: byRow(last.adjust || []), audio: byRow(last.audio) } : last, before)
+      if (last === before) { if (ids.size > 1) onBox(s ? [s.id] : []) } else commit(rows ? { ...last, texts: byRow(last.texts), overlays: byRow(last.overlays || []), adjust: byRow(last.adjust || []), audio: byRow(last.audio) } : last, before)
     }
     addEventListener('pointermove', move); addEventListener('pointerup', up)
   }
@@ -5294,12 +5229,15 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
     const len = clipLen(c), end = side === 'r' ? snapTo(st[i] + len + dt, [st[i] + len]) - st[i] : len - dt
     return mapC(b, c.id, (y) => atSpeed({ ...y, speed: c.speed, kf: c.kf }, +Math.max(0.25, Math.min(4, (c.out - c.in) / Math.max(0.05, end))).toFixed(3)))
   }
+  const upper = (e: React.PointerEvent) => { const b = (e.currentTarget as HTMLElement).getBoundingClientRect(); return e.clientY < b.top + b.height / 2 }
   const canStretch = (c: Clip) => tool === 'stretch' && media[c.media]?.kind === 'video'
   const Handle = ({ side, on }: { side: 'l' | 'r'; on: (e: React.PointerEvent) => void }) => (
     <span onPointerDown={on} className={`absolute top-0 bottom-0 w-2 cursor-ew-resize z-10 ${side === 'l' ? 'left-0 rounded-l' : 'right-0 rounded-r'} bg-white/0 hover:bg-white/40`} />
   )
-  const ring = (id: string) => (sel?.id === id ? 'nle-clip-sel' : '')
-  const cursor = tool === 'razor' ? 'cursor-[crosshair]' : tool === 'hand' ? 'cursor-grab' : tool === 'track' ? 'cursor-e-resize' : tool === 'zoom' ? 'cursor-zoom-in' : ''
+  const ring = (id: string) => (ids.has(id) ? 'nle-clip-sel' : '')
+  /** Clip color and flag, from the menus. */
+  const mark = (x: { col?: string; flag?: string }) => <>{x.col && <i className="nle-ctint" style={{ background: x.col }} />}{x.flag && <Flag size={11} className="nle-cflag" style={{ color: x.flag, fill: x.flag }} aria-label="Flag" />}</>
+  const cursor = tool === 'trim' ? 'is-trim' : tool === 'razor' ? 'cursor-[crosshair]' : tool === 'hand' ? 'cursor-grab' : tool === 'track' ? 'cursor-e-resize' : tool === 'zoom' ? 'cursor-zoom-in' : ''
   const laneProps = (lane: Lane) => ({
     'data-lane': '1',
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(MEDIA_DND) && !flags[lane].lock) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } },
@@ -5358,6 +5296,20 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
     addEventListener('pointermove', mv); addEventListener('pointerup', up)
   }
 
+  /** A box drawn over the tracks chooses everything it touches; a plain click moves the playhead there. */
+  const [band, setBand] = useState<number[] | null>(null)
+  const marquee = (e: React.PointerEvent) => {
+    const el = tracks.current!, o = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY; let on = false
+    const mv = (v: PointerEvent) => { if (!on && Math.hypot(v.clientX - x0, v.clientY - y0) < 5) return; on = true; const q = el.getBoundingClientRect(), X = x0 - o.left, Y = y0 - o.top, x1 = v.clientX - q.left, y1 = v.clientY - q.top; setBand([Math.min(X, x1), Math.min(Y, y1), Math.abs(x1 - X), Math.abs(y1 - Y)]) }
+    const up = (v: PointerEvent) => {
+      removeEventListener('pointermove', mv); removeEventListener('pointerup', up); setBand(null)
+      if (!on) { setSel(null); seek(toTime(v.clientX)); return }
+      const q = el.getBoundingClientRect(), X = x0 - o.left + q.left, Y = y0 - o.top + q.top, a = Math.min(X, v.clientX), b = Math.max(X, v.clientX), c = Math.min(Y, v.clientY), d = Math.max(Y, v.clientY)
+      onBox([...el.querySelectorAll<HTMLElement>('[data-id]')].filter((n) => { const z = n.getBoundingClientRect(); return z.right > a && z.left < b && z.bottom > c && z.top < d }).map((n) => n.dataset.id!))
+    }
+    addEventListener('pointermove', mv); addEventListener('pointerup', up)
+  }
+  const io = p.io && (p.io[0] !== null || p.io[1] !== null) ? [p.io[0] ?? 0, p.io[1] ?? dur] : null
   const view = useMemo(() => (
     <div ref={scroller} data-tl-scroll className="nle-tl scroll-thin" style={{ height }}><div className="nle-tl-in">
       {/* track headers */}
@@ -5376,7 +5328,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
                     onBlur={(e) => { setNaming(''); if (e.target.value.trim() !== f.name) setFlags(setRowFlags(flags, k, r, { name: e.target.value.trim() })) }}
                     onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setNaming('') }} />
                 : <button className="nle-tname" title={`${label}: double-click to rename`} onDoubleClick={() => setNaming(id)}>{label}</button>}
-              <button className="nle-tcol" aria-label={`Colour of ${label}`} title="Track colour (click for the next one)" data-set={!!f.color || undefined}
+              <button className="nle-tcol" aria-label={`Color of ${label}`} title="Track color (click for the next one)" data-set={!!f.color || undefined}
                 onClick={() => { const cs = ['', ...MARK_COLORS.map((c) => c[0])]; setFlags(setRowFlags(flags, k, r, { color: cs[(cs.indexOf(f.color) + 1) % cs.length] })) }} />
               {!f.collapse && <>
                 <button className="nle-icon !w-5 !h-5 shrink-0" aria-pressed={f.lock} title={f.lock ? `Unlock ${label}` : `Lock ${label} (no edits)`} onClick={() => flip(k, r, 'lock')}>{f.lock ? <Lock size={12} /> : <Unlock size={12} />}</button>
@@ -5389,8 +5341,8 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
       </div>
       <div ref={tracks} className={`nle-tracks ${cursor}`} style={{ width: Math.max(width + 16, roomW) }} onPointerDownCapture={capture}
         onContextMenu={(e) => { e.preventDefault(); if (!(e.target === e.currentTarget || (e.target as HTMLElement).dataset.lane)) onMenu?.(e.clientX, e.clientY) }}
-        onPointerDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.lane) { setSel(null); seek(toTime(e.clientX)) } }}>
-        <div data-lane="1" className="relative min-h-full">
+        onPointerDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.lane) { if (e.pointerType === 'mouse' && e.button === 0) return marquee(e); setSel(null); seek(toTime(e.clientX)) } }}>
+        <div data-lane="1" className="relative min-h-full">{band && <div className="nle-band" style={{ left: band[0], top: band[1], width: band[2], height: band[3] }} />}
           {/* ruler */}
           <div className="nle-ruler cursor-pointer" data-lane="1" style={{ backgroundSize: `${(step * zoom) / 5}px 5px` }}
             onPointerDown={(e) => {
@@ -5403,6 +5355,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
               <span key={s} className="absolute bottom-0 h-3 border-l border-[color:rgba(255,255,255,0.2)] text-[10px] tc text-[var(--nle-t3)] pointer-events-none" style={{ left: 8 + s * zoom }}>
                 <span className="absolute -top-3.5 left-1 whitespace-nowrap" style={{ opacity: Math.abs(s - t) * zoom < 62 ? 0 : 1 }}>{tc(s).slice(0, 8)}</span></span>
             ))}
+            {io && <span className="nle-io" aria-hidden data-in={p.io![0] !== null || undefined} data-out={p.io![1] !== null || undefined} style={{ left: 8 + io[0] * zoom, width: Math.max(2, (io[1] - io[0]) * zoom) }} />}
             {(p.marks || []).map((m) => !!m.dur && <span key={'d' + m.id} className="absolute top-0 h-1.5 rounded-sm opacity-70 pointer-events-none z-10" style={{ left: 8 + m.t * zoom, width: m.dur * zoom, background: m.color }} />)}
             {(p.marks || []).map((m) => (  // markers: click to go there, drag to move, double-click to edit
               <button key={m.id} type="button" aria-label={`Marker ${m.name} at ${tc(m.t).slice(0, 8)}`} title={`${m.name}${m.note ? ' - ' + m.note : ''} (${tc(m.t).slice(0, 8)}). Drag to move, double-click to edit`}
@@ -5430,13 +5383,13 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
           {rowsList.filter(([k]) => k === 'T').map(([, r]) => (
           <div key={r} data-row={`T:${r}`} className={`nle-lane ${dim('T', r)} ${spare('T', r) ? 'is-spare' : ''}`} style={{ height: rowH('T', r) }} {...laneProps('T')}>
             {p.texts.filter((x) => rowOf(x) === r).map((x) => (
-              <div key={x.id} className={`absolute top-0.5 bottom-0.5 nle-item is-text ${ring(x.id)}`}
+              <div key={x.id} data-id={x.id} className={`absolute top-0.5 bottom-0.5 nle-item is-text ${ring(x.id)} ${x.off ? 'is-off' : ''}`}
                 style={{ left: 8 + x.start * zoom, width: Math.max(6, x.dur * zoom), ...tint('T', r) }}
                 onPointerDown={(e) => dragging(e, { kind: 'text', id: x.id }, (b, dt, _x, py) => mapT(b, x.id, (y) => ({ ...y, start: moved(x.start, x.dur, dt), row: rowTo('T', py, r) })), true)}>
                 <Handle side="l" on={(e) => dragging(e, { kind: 'text', id: x.id }, (b, dt) => mapT(b, x.id, (y) => {
                   const s = Math.max(0, Math.min(x.start + x.dur - 0.2, snapTo(x.start + dt, [x.start]))); return { ...y, start: s, dur: x.start + x.dur - s }
                 }))} />
-                {x.cap ? <Captions size={12} className="nle-item-ic" /> : <Type size={12} className="nle-item-ic" />}<span className="truncate">{x.text}</span>
+                {x.cap ? <Captions size={12} className="nle-item-ic" /> : <Type size={12} className="nle-item-ic" />}<span className="truncate">{x.text}</span>{mark(x)}
                 <Handle side="r" on={(e) => dragging(e, { kind: 'text', id: x.id }, (b, dt) => mapT(b, x.id, (y) => ({ ...y, dur: Math.max(0.2, snapTo(x.start + x.dur + dt, [x.start + x.dur]) - x.start) })))} />
               </div>
             ))}
@@ -5448,26 +5401,26 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
             {ovs.filter((o) => rowOf(o) === r).map((o) => {
               const m = media[o.media], top = m?.kind === 'video' ? m.duration : 36000
               return (
-                <div key={o.id} className={`absolute top-0.5 bottom-0.5 nle-item is-over ${ring(o.id)}`}
+                <div key={o.id} data-id={o.id} className={`absolute top-0.5 bottom-0.5 nle-item is-over ${ring(o.id)} ${o.off ? 'is-off' : ''}`}
                   style={{ left: 8 + o.start * zoom, width: Math.max(6, o.dur * zoom), ...tint('O', r) }}
                   onPointerDown={(e) => dragging(e, { kind: 'overlay', id: o.id }, (b, dt, _x, py) => mapO(b, o.id, (y) => ({ ...y, start: moved(o.start, o.dur, dt), row: rowTo('O', py, r) })), true)}>
                   <Handle side="l" on={(e) => dragging(e, { kind: 'overlay', id: o.id }, (b, dt) => mapO(b, o.id, (y) => {
                     const d = Math.max(Math.max(-o.start, m?.kind === 'video' ? -o.in : -o.start), Math.min(o.dur - 0.2, dt))
                     return { ...y, start: o.start + d, dur: o.dur - d, in: m?.kind === 'video' ? o.in + d : o.in }
                   }))} />
-                  {o.key ? <Scissors size={12} className="nle-item-ic" /> : <Layers size={12} className="nle-item-ic" />}<span className="truncate">{m?.name}</span>
+                  {o.key ? <Scissors size={12} className="nle-item-ic" /> : <Layers size={12} className="nle-item-ic" />}<span className="truncate">{m?.name}</span>{mark(o)}
                   <Handle side="r" on={(e) => dragging(e, { kind: 'overlay', id: o.id }, (b, dt) => mapO(b, o.id, (y) => ({ ...y, dur: Math.max(0.2, Math.min(top - o.in, o.dur + dt)) })))} />
                 </div>
               )
             })}
             {(p.adjust || []).filter((j) => rowOf(j) === r).map((j) => (
-              <div key={j.id} className={`absolute top-0.5 bottom-0.5 nle-item is-adj ${ring(j.id)}`}
+              <div key={j.id} data-id={j.id} className={`absolute top-0.5 bottom-0.5 nle-item is-adj ${ring(j.id)} ${j.off ? 'is-off' : ''}`}
                 style={{ left: 8 + j.start * zoom, width: Math.max(6, j.dur * zoom) }} title="Adjustment layer"
                 onPointerDown={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt, _x, py) => mapJ(b, j.id, (y) => ({ ...y, start: moved(j.start, j.dur, dt), row: rowTo('O', py, r) })), true)}>
                 <Handle side="l" on={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt) => mapJ(b, j.id, (y) => {
                   const d = Math.max(-j.start, Math.min(j.dur - 0.2, dt)); return { ...y, start: j.start + d, dur: j.dur - d }
                 }))} />
-                <SlidersHorizontal size={12} className="nle-item-ic" /><span className="truncate">Adjustment</span>
+                <SlidersHorizontal size={12} className="nle-item-ic" /><span className="truncate">Adjustment</span>{mark(j)}
                 <Handle side="r" on={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt) => mapJ(b, j.id, (y) => ({ ...y, dur: Math.max(0.2, j.dur + dt) })))} />
               </div>))}
           </div>))}
@@ -5477,12 +5430,12 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
               const m = media[c.media]
               const fx = !!(c.look?.preset || (c.motion && c.motion !== 'none') || Object.values(c.look?.adjust || {}).some(Boolean) || Object.values(c.look?.effects || {}).some(Boolean))
               return (
-                <div key={c.id} title={c.off ? 'Deactivated: not shown or heard' : undefined} className={`absolute top-0 bottom-0 nle-vclip ${ring(c.id)} ${c.off ? 'opacity-40 grayscale' : ''}`}
-                  style={{ left: 8 + st[i] * zoom, width: Math.max(6, clipLen(c) * zoom), zIndex: i, backgroundImage: m && m.kind !== 'audio' ? `url(${thumb(c.media)})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x', backgroundPosition: '0 16px' }}
-                  onPointerDown={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'r')) : tool === 'slip' ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => {
+                <div key={c.id} data-id={c.id} title={c.off ? 'Deactivated: not shown or heard' : undefined} className={`absolute top-0 bottom-0 nle-vclip ${ring(c.id)} ${c.off ? 'opacity-40 grayscale' : ''}`}
+                  style={{ left: 8 + st[i] * zoom, width: Math.max(6, clipLen(c) * zoom), zIndex: i, backgroundImage: vw.thumbs !== 'none' && m && m.kind !== 'audio' ? `url(${thumb(c.media)})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: vw.thumbs === 'ends' ? 'no-repeat' : 'repeat-x', backgroundPosition: '0 16px' }}
+                  onPointerDown={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'r')) : tool === 'slip' || (tool === 'trim' && upper(e)) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => {
                     const d = Math.max(-c.in, Math.min(maxOut(c) - c.out, dt * c.speed))  // the same length, another part of the source
                     return { ...y, in: c.in + d, out: c.out + d }
-                  })) : tool === 'slide' ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => {
+                  })) : tool === 'slide' || tool === 'trim' ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => {
                     const pv = b.clips[i - 1], nx = b.clips[i + 1]
                     if (!pv) return b  // the first clip has nothing before it to give or take time
                     let d = Math.max((pv.in + 0.1 - pv.out) / pv.speed, Math.min((maxOut(pv) - pv.out) / pv.speed, dt))
@@ -5496,7 +5449,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
                     const clips = [...rest]; clips.splice(k, 0, c)
                     return clips.map((y) => y.id).join() === b.clips.map((y) => y.id).join() ? b : { ...b, clips }
                   })}>
-                  <div className="nle-vclip-h">{fx ? 'fx · ' : ''}{c.speed !== 1 ? `${c.speed}× · ` : ''}{m?.name}</div>
+                  <div className="nle-vclip-h">{fx ? 'fx · ' : ''}{c.speed !== 1 ? `${c.speed}× · ` : ''}{m?.name}</div>{mark(c)}
                   <Handle side="l" on={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'l')) : tool === 'roll' && i > 0 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i - 1, dt))
                     : dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => ({ ...y, in: Math.max(0, Math.min(c.out - 0.1, c.in + dt * c.speed)) })))} />
                   <Handle side="r" on={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'r')) : tool === 'roll' && i < p.clips.length - 1 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i, dt))
@@ -5504,6 +5457,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
                 </div>
               )
             })}
+            {tool === 'trim' && p.clips.map((c, i) => i > 0 && <span key={'ro' + c.id} className="nle-rollgrip" title="Drag to roll this cut" style={{ left: 8 + st[i] * zoom }} onPointerDown={(e) => dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i - 1, dt))} />)}
             {/* transition markers between clips */}
             {p.clips.map((c, i) => {
               if (i === 0) return null
@@ -5527,11 +5481,11 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
             {p.audio.filter((a) => rowOf(a) === r).map((a) => {
               const w = Math.max(6, (a.out - a.in) * zoom)
               return (
-                <div key={a.id} className={`absolute top-0.5 bottom-0.5 nle-item is-sound ${ring(a.id)}`}
+                <div key={a.id} data-id={a.id} className={`absolute top-0.5 bottom-0.5 nle-item is-sound ${ring(a.id)} ${a.off ? 'is-off' : ''}`}
                   style={{ left: 8 + a.start * zoom, width: w, ...tint('A', r) }}
                   onPointerDown={(e) => dragging(e, { kind: 'audio', id: a.id }, (b, dt, _x, py) => mapA(b, a.id, (y) => ({ ...y, start: moved(a.start, a.out - a.in, dt), row: rowTo('A', py, r) })), true)}>
-                  {media[a.media]?.kind === 'audio' && <Waveform mid={a.media} from={a.in} to={a.out} width={w} />}
-                  <span className="nle-sound-h"><Music size={11} className="inline mr-1 -mt-px" />{media[a.media]?.name}</span>
+                  {vw.wave && media[a.media]?.kind === 'audio' && <Waveform mid={a.media} from={a.in} to={a.out} width={w} />}
+                  <span className="nle-sound-h"><Music size={11} className="inline mr-1 -mt-px" />{media[a.media]?.name}</span>{mark(a)}
                   <Handle side="l" on={(e) => dragging(e, { kind: 'audio', id: a.id }, (b, dt) => mapA(b, a.id, (y) => {
                     const d = Math.max(-a.in, Math.min(a.out - a.in - 0.2, dt)); return { ...y, in: a.in + d, start: Math.max(0, a.start + d) }
                   }))} />
@@ -5547,6 +5501,6 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
         </div>
       </div>
     </div></div>
-  ), [p, media, zoom, sel, flags, snap, tool, height, roomW, marks.join(','), naming, playing ? -1 : t])  // eslint-disable-line react-hooks/exhaustive-deps
+  ), [p, media, zoom, sel, flags, snap, tool, height, roomW, marks.join(','), naming, playing ? -1 : t, ids, vw, band])  // eslint-disable-line react-hooks/exhaustive-deps
   return view
 }

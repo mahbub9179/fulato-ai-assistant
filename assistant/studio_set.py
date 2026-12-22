@@ -101,7 +101,7 @@ def save_prefs(uid: str, admin: bool, v: dict) -> dict:
     for k in ("cachedir",):
         if new.get(k):
             folder(new[k])
-    extra = {k: str(v[k])[:4000] for k in ("keys", "keyset", "layouts") if isinstance(v.get(k), str)}
+    extra = {k: str(v[k])[:20000] for k in ("keys", "keyset", "layouts") if isinstance(v.get(k), str)}
     with _lock:
         PREFS.mkdir(parents=True, exist_ok=True)
         studio._write(PREFS / f"{re.sub(r'[^A-Za-z0-9_-]', '', uid) or 'owner'}.json", new | extra)

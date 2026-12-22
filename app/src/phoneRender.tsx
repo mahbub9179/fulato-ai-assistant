@@ -253,7 +253,7 @@ export class Painter {
   }
 
   /** A picture that has a node graph: the same engine as the preview, at the video's own size. */
-  private async nodes(key: string, c: any, p: Pic, w: number, h: number, cover: boolean, fx: number, fy: number): Promise<HTMLCanvasElement | null> {
+  private async nodes(key: string, c: any, p: Pic, w: number, h: number, fit0: 'cover' | 'contain' | 'stretch', fx: number, fy: number): Promise<HTMLCanvasElement | null> {
     const pr = this.p as any, clip = key.startsWith('clip:'), a = this.at.get(key)!, len = clip ? (c.out - c.in) / c.speed : c.dur, total = duration(this.p)
     if (clip ? !touched(pr, c, a, len) : !gfxAlive(c.gfx)) return null
     const { engine } = await import('./gfx/engine'), e = engine(); if (!e) return null
@@ -266,11 +266,11 @@ export class Painter {
       this.keep.add(k)
     }
     if (steps.some((s) => JSON.stringify(s.g).includes('"scene"')) && !this.scene) this.scene = (await import('./gfx/scene3d')).drawScene
-    let src: any = p.src, fit: 'cover' | 'contain' | 'stretch' = clip ? (cover ? 'cover' : 'contain') : 'stretch'
+    let src: any = p.src, fit: 'cover' | 'contain' | 'stretch' = clip ? fit0 : 'stretch'
     const look = forExport.gradeOf(c.look), kc: string = clip ? c.tf?.key || '' : c.key || ''
     if (look || kc || (clip && c.lut?.id)) {
       this.grader ??= new Grader(canvas(2, 2)); const g = this.grader.canvas; if (g.width !== W || g.height !== H) { g.width = W; g.height = H }
-      this.grader.draw(src, look || {}, { fit: cover ? 'cover' : 'contain', fx, fy, seed: Math.floor(this.t * 24) % 997, key: kc, keyStrength: (clip ? c.tf?.keyStrength : c.keyStrength) ?? 0.15, lut: clip && c.lut?.id ? c.lut : undefined }); src = g; fit = 'stretch'
+      this.grader.draw(src, look || {}, { fit: fit0, fx, fy, seed: Math.floor(this.t * 24) % 997, key: kc, keyStrength: (clip ? c.tf?.keyStrength : c.keyStrength) ?? 0.15, lut: clip && c.lut?.id ? c.lut : undefined }); src = g; fit = 'stretch'
     }
     this.gfxCv ??= canvas(W, H); const cv = this.gfxCv; if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
     const ok = e.draw(cv, src, steps, { t: this.t, dur: len, fps: 30, share: pr.gshare, scene: this.scene, lut: (id) => LUT_TABLES.get(id), media: (_, n) => got.get(n.id) || null, audio: (x) => this.loud(x) }, { fit, fx, fy })
@@ -296,25 +296,26 @@ export class Painter {
     if (!p || w < 1 || h < 1) return
     if (el.dataset.blur) {  // the soft copy behind a picture that does not fill the frame
       const k = 1 / 12, a = canvas(w * k, h * k), b = canvas(w * k, h * k), y = b.getContext('2d')!
-      this.fit(a.getContext('2d')!, p, a.width, a.height, true, 0.5, 0.5)
+      this.fit(a.getContext('2d')!, p, a.width, a.height, 'cover', 0.5, 0.5)
       y.filter = `blur(${+el.dataset.blur * k}px) brightness(.8)`; y.drawImage(a, 0, 0); g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, w, h); return
     }
     const clip = key.startsWith('clip:'), look = clip ? forExport.gradeOf(c.look) : null, kc: string = clip ? c.tf?.key || '' : c.key || '', [fx, fy] = s.objectPosition.split(' ').map((v) => px(v) / 100)
-    const r = px(s.borderTopLeftRadius), cover = s.objectFit !== 'contain'
+    const r = px(s.borderTopLeftRadius), fit0 = s.objectFit === 'contain' ? 'contain' as const : s.objectFit === 'fill' && c.fit === 'fill' ? 'stretch' as const : 'cover' as const
     if (r) { g.save(); g.beginPath(); g.roundRect(0, 0, w, h, r); g.clip() }
-    const nd = await this.nodes(key, c, p, w, h, cover, fx, fy)
+    const nd = await this.nodes(key, c, p, w, h, fit0, fx, fy)
     if (nd) g.drawImage(nd, 0, 0, w, h)
     else if (look || kc || (clip && c.lut?.id)) {
       this.grader ??= new Grader(canvas(2, 2))
       const cv = this.grader.canvas, W = Math.round(w), H = Math.round(h)
       if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
-      this.grader.draw(p.src as HTMLCanvasElement, look || {}, { fit: cover ? 'cover' : 'contain', fx, fy, seed: Math.floor(this.t * 24) % 997, key: kc, keyStrength: (clip ? c.tf?.keyStrength : c.keyStrength) ?? 0.15, lut: clip && c.lut?.id ? c.lut : undefined })
+      this.grader.draw(p.src as HTMLCanvasElement, look || {}, { fit: fit0, fx, fy, seed: Math.floor(this.t * 24) % 997, key: kc, keyStrength: (clip ? c.tf?.keyStrength : c.keyStrength) ?? 0.15, lut: clip && c.lut?.id ? c.lut : undefined })
       g.drawImage(cv, 0, 0, w, h)
-    } else this.fit(g, p, w, h, cover, fx, fy)
+    } else this.fit(g, p, w, h, fit0, fx, fy)
     if (r) g.restore()
   }
-  private fit(g: Ctx, p: Pic, w: number, h: number, cover: boolean, fx: number, fy: number) {
-    const k = (cover ? Math.max : Math.min)(w / p.w, h / p.h)
+  private fit(g: Ctx, p: Pic, w: number, h: number, fit0: 'cover' | 'contain' | 'stretch', fx: number, fy: number) {
+    if (fit0 === 'stretch') { g.drawImage(p.src, 0, 0, w, h); return }
+    const cover = fit0 === 'cover', k = (cover ? Math.max : Math.min)(w / p.w, h / p.h)
     if (cover) { const sw = Math.min(p.w, w / k), sh = Math.min(p.h, h / k); g.drawImage(p.src, (p.w - sw) * fx, (p.h - sh) * fy, sw, sh, 0, 0, w, h) }
     else g.drawImage(p.src, (w - p.w * k) * fx, (h - p.h * k) * fy, p.w * k, p.h * k)
   }
