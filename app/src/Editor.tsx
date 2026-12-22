@@ -37,7 +37,9 @@ import KeysWin from './studio/menu/KeysWin'
 import { keyLabel, loadKeys, saveKeys, type KeyMap } from './studio/menu/keys'
 import { VW0, type Vw } from './studio/menu/menus'
 import { all as allItems, bare, copy as copyItems, dress, duplicate as dupItems, find as findItem, ioOf, kept, paste as pasteItems, without } from './studio/menu/ops'
-import { pref, setOf } from './studio/menu/prefs'
+import { micOf, pref, prefs, setOf, usePrefs } from './studio/menu/prefs'
+import { subStyle } from './studio/menu/Host'
+import { RAWS } from './gfx/steps'
 
 // ── types ────────────────────────────────────────────────────────────────────
 export type Look = Grade
@@ -462,6 +464,13 @@ let actx: AudioContext | null = null
 let meterL: AnalyserNode | null = null, meterR: AnalyserNode | null = null, bus: GainNode | null = null
 let loudL: AnalyserNode | null = null, loudR: AnalyserNode | null = null  // K-weighted, for momentary loudness (EBU R128, 400 ms)
 const routed = new WeakSet<HTMLMediaElement>()
+/** Preferences > Speakers: everything plays through the graph, so one switch moves it all. */
+let sinkNow = ''
+function toSpeaker() {
+  const to = String(pref('spk') || ''), c = actx as any
+  if (!c?.setSinkId || to === sinkNow) return
+  sinkNow = to; c.setSinkId(to).catch(() => { sinkNow = ''; toast('The chosen speakers are not connected. The sound plays through the system speakers.', false) })
+}
 /** Call from a click or key press (browsers only start audio after a user gesture). */
 function startMeter() {
   try {
@@ -482,6 +491,7 @@ function startMeter() {
       bus.connect(shelf); shelf.connect(hp); hp.connect(ks); ks.connect(loudL, 0); ks.connect(loudR, 1)
       loudL.connect(sink); loudR.connect(sink)
     }
+    toSpeaker()
     if (actx.state === 'suspended') actx.resume().catch(() => {})
   } catch { /* no Web Audio: the meter stays empty */ }
 }
@@ -723,7 +733,8 @@ async function sendFile(f: Blob, name: string): Promise<{ media: Media & { id: s
   if (!res.ok) throw new Error(r.error || 'Upload failed')
   return r
 }
-const aspectOf = (p: Project) => ASPECTS.find(([, w, h]) => w === p.w && h === p.h)?.[0] || '9:16'
+/** The shape by name; a size of one's own gives its ratio, like 1:2 or 2.35:1. */
+const aspectOf = (p: Project) => { const at = ASPECTS.find(([, w, h]) => w === p.w && h === p.h)?.[0]; if (at) return at; let a = p.w, b = p.h; while (b) [a, b] = [b, a % b]; return p.w / a <= 32 && p.h / a <= 32 ? `${p.w / a}:${p.h / a}` : p.w > p.h ? `${(p.w / p.h).toFixed(2)}:1` : `1:${(p.h / p.w).toFixed(2)}` }
 const file = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/file`)
 /** proxies: the small editing copy of a big video is shown while editing (export always uses the original) */
 const PROXY = { on: localStorage.getItem('nle.proxy') !== '0', ready: new Set<string>() }
@@ -1004,10 +1015,12 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   PROXY.ready = useMemo(() => new Set(Object.entries(media).filter(([, m]) => m.proxy === 'ready').map(([k]) => k)), [media])
   const proxyMaking = Object.values(media).some((m) => m.proxy === 'making')
   const hasBig = Object.values(media).some((m) => !!m.proxy)
-  const noProxy = proxyOn ? Object.entries(media).filter(([, m]) => m.proxy === 'none').map(([k]) => k).join(',') : ''
+  const pf = usePrefs(); useEffect(() => { if (actx) toSpeaker() }, [pf.spk])
+  useEffect(() => { RAWS.clear(); for (const [k, m] of Object.entries(media)) if ((m as any).raw) RAWS.add(k) }, [media])
+  const auto = pf.autoproxy !== false, noProxy = proxyOn && auto ? Object.entries(media).filter(([, m]) => m.proxy === 'none').map(([k]) => k).join(',') : ''
   useEffect(() => {  // big videos added before proxies existed: make theirs now
     if (!noProxy) return
-    noProxy.split(',').forEach((k) => post(`/api/video/studio/media/${k}/proxy`, {}).then((r) => setMedia((x) => ({ ...x, [k]: { ...x[k], proxy: r.proxy } }))).catch(() => {}))
+    noProxy.split(',').forEach((k) => post(`/api/video/studio/media/${k}/proxy?fmt=${pRef.current ? setOf(pRef.current).opt : '720'}`, {}).then((r) => setMedia((x) => ({ ...x, [k]: { ...x[k], proxy: r.proxy } }))).catch(() => {}))
   }, [noProxy])
   useEffect(() => {  // proxies being made: ask every few seconds until they are ready
     if (!proxyMaking) return
@@ -1134,6 +1147,10 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     future.current = []
     setP(next); persist(next)
   }, [persist])
+  const before0 = useRef<Project | null>(null)
+  // Project Settings > Transcription: the words of new clips are found in the background, so subtitles come at once
+  const heard = useRef(new Set<string>()), talk = p && setOf(p).trauto && !phoneOnly() ? [...new Set(p.clips.map((c) => c.media))].filter((k) => media[k]?.kind === 'video' && media[k].has_audio).join(',') : ''
+  useEffect(() => { for (const k of talk ? talk.split(',') : []) if (!heard.current.has(k)) { heard.current.add(k); const s = setOf(pRef.current!); post(`/api/video/studio/media/${k}/words`, { lang: s.trlang, engine: s.treng }).catch(() => {}) } }, [talk])
   const undo = () => { const x = past.current.pop(); if (x && p) { future.current.push(p); setP(x); persist(x) } }
   const redo = () => { const x = future.current.pop(); if (x && p) { past.current.push(p); setP(x); persist(x) } }
 
@@ -1530,7 +1547,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     const cur = pRef.current
     if (!cur) return
     if (tool === 'captions') {
-      const st = capStyle(args.style || 'words')
+      const st = args.limits ? subStyle(setOf(cur)) as any : capStyle(args.style || 'words')
       const caps: Txt[] = r.captions.map((c: any) => ({ id: uid(), text: c.text, start: c.start, dur: c.dur, x: 0.5, y: args.pos ?? 0.78, size: 64, color: '#ffffff',
         bg: '', font: 'bold', anim: 'pop', stroke: true, ...st, cap: true }))
       commit({ ...cur, texts: [...cur.texts.filter((x) => !x.cap), ...caps] })
@@ -1549,6 +1566,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     try {
       clearTimeout(saveTimer.current)
       if (pRef.current) await post(`/api/video/studio/projects/${pid}`, whole(pRef.current))
+      if (tool === 'captions' && pRef.current) { const s = setOf(pRef.current); args = { engine: s.treng, ...args, lang: args.lang || s.trlang, ...(args.limits ? { chars: s.subchars, lines: s.sublines, least: s.submin, gap: s.subgap / (pRef.current.fps || FPS) } : {}) } }
       const r = await post(`/api/video/studio/projects/${pid}/ai`, { tool, ...args }); setAi(r.ai)
       const poll = async () => {
         try {
@@ -1909,7 +1927,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const voice = async () => {
     if (recRef.current) { recRef.current.r.stop(); return }
     let stream: MediaStream
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }) }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: micOf({ echoCancellation: true, noiseSuppression: true }) }) }
     catch { return toast('The microphone is not available. Allow it and try again.', false) }
     const r = new MediaRecorder(stream), o = { r, chunks: [] as Blob[], at: tRef.current }
     recRef.current = o
@@ -1943,7 +1961,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     <motion.div className="nle fixed inset-0 z-[60] flex flex-col pt-safe pb-safe select-none" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
       <MenuHost c={{ p, pid, mode, ids, sel, media, t, tRef, pRef, past, future, pickClip, setSel, setMulti, commit, setP, persist, whole, saveNow, onOpen: onOpen || (() => {}), onClose, onHome, setMedia, setBusy, busy, vw, setVw, flags, setFlags, compound, breakApart, openCompound, insideOn, ATTR_GROUPS, stageView, pickMode, hides, hide: hides[mode] || {}, setHides,
         scopes, setScopes: (v: boolean) => { localStorage.setItem('nle.scopes', v ? '1' : '0'); setScopes(v) }, big, setBig, tlH, setTlH: setTlHs, pageH, setPageH: (v: Record<string, number>) => { setPageH(v); localStorage.setItem('fulato.pageH', JSON.stringify(v)) }, pz, setPz, keyMap, setKeyMap, keysOpen, setKeysOpen, seek: (v: number) => { setPlaying(false); seek(v) }, runAi, tool, setTool, dyn, toggleDyn, snap, setSnap, posLock, togglePosLock: () => { posFrom.current = null; setPosLock(!posLock) }, loop, setLoop, playing, setPlaying, playToggle, shuttleGo,
-        stopAt: () => { until.current = null; setShuttle(1) }, playSpan, grid, setGrid, bypass, setBypass, compare, setCompare, undo, redo, openCut, openSource: (id: string) => { setPlaying(false); setSource(id) }, reverse, freeze, setLtab, setSheet, setItab, openMarks, jumpMark, proxyOn, setProxy: (v: boolean) => { localStorage.setItem('nle.proxy', v ? '1' : '0'); setProxyOn(v) }, hfPreview, phone: phoneOnly(), remove, trimTo, more, split, swapSel, addText, stageBox, box, setBox, zoomBy, zoomFit, switchAngle, mcAt, mob, slot: burger, dur, exporting, doExport }} />
+        stopAt: () => { until.current = null; setShuttle(1) }, playSpan, grid, setGrid, bypass, setBypass, compare, setCompare, undo, redo, openCut, openSource: (id: string) => { setPlaying(false); setSource(id) }, reverse, freeze, setLtab, setSheet, setItab, openMarks, jumpMark, proxyOn, setProxy: (v: boolean) => { localStorage.setItem('nle.proxy', v ? '1' : '0'); setProxyOn(v) }, hfPreview, phone: phoneOnly(), remove, trimTo, more, split, swapSel, addText, stageBox, box, setBox, setZoom, live0: before0, zoomBy, zoomFit, switchAngle, mcAt, mob, slot: burger, dur, exporting, doExport }} />
       {/* top bar */}
       {!cinema && <header className="nle-head relative z-[700] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-2 h-12 bg-[var(--nle-panel)] border-b border-[var(--nle-line)] shrink-0">
         <div className="flex items-center gap-3 min-w-0">
@@ -3653,10 +3671,10 @@ function Recorder({ onFile, onText }: { onFile: (f: File) => void; onText?: () =
   const start = async (kind: 'Camera' | 'Screen') => {
     const streams: MediaStream[] = []
     try {
-      if (kind === 'Camera') streams.push(await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: true }))
+      if (kind === 'Camera') streams.push(await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: micOf() }))
       else {
         const scr = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true }); streams.push(scr)
-        if (!scr.getAudioTracks().length) { try { streams.push(await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } })) } catch { /* the screen without sound */ } }
+        if (!scr.getAudioTracks().length) { try { streams.push(await navigator.mediaDevices.getUserMedia({ audio: micOf({ echoCancellation: true }) })) } catch { /* the screen without sound */ } }
       }
     } catch { streams.forEach((x) => x.getTracks().forEach((y) => y.stop())); return toast(kind === 'Camera' ? 'The camera is not available. Allow it and try again.' : 'Screen recording did not start.', false) }
     const mix = new MediaStream([...streams[0].getVideoTracks(), ...streams.flatMap((x) => x.getAudioTracks()).slice(0, 1)])
@@ -3853,7 +3871,7 @@ const vignette = (l?: Look) => {
 export const clipOpts = (proj: Project, media: Record<string, Media>, c: Clip, start: number, t: number, playing: boolean): LiveOpts => {
   const ph = phoneOnly()
   return { look: c.look, steps: stepsAt(proj, c, start, clipLen(c), t, total(proj)), share: proj.gshare, t, dur: clipLen(c), fps: proj.fps || FPS, fit: c.fit === 'fill' ? 'stretch' : c.fit, fx: c.fx ?? 0.5, fy: c.fy ?? 0.5, playing,
-    key: ph ? tfOf(c).key : '', keyStrength: tfOf(c).keyStrength, lut: ph && c.lut?.id ? c.lut : undefined, audio: (x) => loudAt(proj, media, x), kind: (id) => media[id]?.kind || 'image', url: pic }
+    key: ph ? tfOf(c).key : '', keyStrength: tfOf(c).keyStrength, lut: ph && c.lut?.id ? c.lut : undefined, audio: (x) => loudAt(proj, media, x), kind: (id) => media[id]?.kind || 'image', url: pic, id: c.id, keep: !!(c as any).rc }
 }
 export const ovlOpts = (proj: Project, media: Record<string, Media>, o: Ovl, t: number, playing: boolean): LiveOpts => ({
   look: o.look, steps: gfxAlive(o.gfx) ? [{ g: o.gfx!, t: t - o.start, dur: o.dur }] : [], share: proj.gshare, t, dur: o.dur, fps: proj.fps || FPS, fit: 'stretch', fx: 0.5, fy: 0.5, playing,

@@ -1,10 +1,10 @@
 /** Edits of the Cut page: each takes a project and gives back the changed one (or a sentence that says why not). */
-import { clipLen, cutAt, kfCut, starts, total, uid } from '../Editor'
+import { clipLen, cutAt, kfCut, newFit, starts, total, uid } from '../Editor'
 import type { Clip, Media, Ovl, Project } from './host'
 
 const isP = (x: Project | string): x is Project => typeof x !== 'string'
 export const done = isP
-export const newClip = (mid: string, a: number, b: number): Clip => ({ id: uid(), media: mid, in: a, out: b, speed: 1, volume: 1, fit: 'cover' })
+export const newClip = (mid: string, a: number, b: number, p?: Project, m?: Media): Clip => ({ id: uid(), media: mid, in: a, out: b, speed: 1, volume: 1, ...(p ? newFit(p, m) : { fit: 'cover' as const }) })
 export const at = (p: Project, t: number) => { const st = starts(p), i = p.clips.findIndex((c, k) => t >= st[k] - 0.001 && t < st[k] + clipLen(c) - 0.001); return { i, st: st[i] ?? 0, c: p.clips[i] as Clip | undefined } }
 /** The cut nearest to a moment: its place in the row and its time. */
 export function nearest(p: Project, t: number): { i: number; t: number } {

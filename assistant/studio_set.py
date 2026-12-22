@@ -201,7 +201,7 @@ def system(uid: str, admin: bool) -> dict:
             "encoders": allowed(uid, enc), "all": enc, "admin": admin, "out": str(studio.OUT_DIR) if admin else "Edited"}
 
 
-def folders(path: str = "") -> dict:
+def folders(path: str = "", files: bool = False) -> dict:
     """Folders inside a folder, for the folder picker. Without a path: the drives and the usual places."""
     if not path:
         home = Path.home()
@@ -210,15 +210,19 @@ def folders(path: str = "") -> dict:
         drives = [{"name": f"{c}:", "path": f"{c}:\\"} for c in string.ascii_uppercase if os.path.exists(f"{c}:\\")] if os.name == "nt" else [{"name": "/", "path": "/"}]
         return {"path": "", "up": None, "dirs": places + drives}
     p = folder(path)
-    out = []
+    out, media = [], []
+    from . import studio_media
+    kinds = {**{e: "video" for e in studio.VIDEO_EXT}, **{e: "audio" for e in studio.AUDIO_EXT}, **{e: "image" for e in studio.IMAGE_EXT | studio_media.PHOTO_EXT}}
     try:
         for x in sorted(p.iterdir(), key=lambda q: q.name.lower()):
-            if x.is_dir() and not x.name.startswith((".", "$")) and x.name not in ("System Volume Information", "Recovery"):
+            if files and len(media) < 1000 and x.suffix.lower() in kinds and x.is_file():
+                media.append({"name": x.name, "path": str(x), "size": x.stat().st_size, "kind": kinds[x.suffix.lower()]})
+            elif x.is_dir() and not x.name.startswith((".", "$")) and x.name not in ("System Volume Information", "Recovery"):
                 out.append({"name": x.name, "path": str(x)})
     except OSError:
         raise studio.Problem("This folder can't be opened.") from None
     free = shutil.disk_usage(p).free
-    return {"path": str(p), "up": "" if p.parent == p else str(p.parent), "dirs": out[:500], "free": free}
+    return {"path": str(p), "up": "" if p.parent == p else str(p.parent), "dirs": out[:500], "free": free, **({"files": media} if files else {})}
 
 
 def new_folder(path: str, name: str) -> dict:

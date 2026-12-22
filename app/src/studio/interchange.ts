@@ -1,5 +1,5 @@
 /** The cut as a file other editors read, and back: EDL (CMX 3600), FCPXML 1.9 and OTIO. Runs in the browser, so also on a phone. */
-import { clipLen, starts, total, uid } from '../Editor'
+import { clipLen, newFit, starts, total, uid } from '../Editor'
 import type { Clip, Media, Project } from './host'
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!)
@@ -81,7 +81,7 @@ export function readCut(text: string, name: string, fps: number, media: Record<s
 /** The project with the cut that was read; the files that were not found are left out. */
 export function applyCut(p: Project, r: ReturnType<typeof readCut>, media: Record<string, Media>): Project {
   const own = r.evs.filter((e) => r.found.has(e.name)).map((e) => ({ ...e, m: r.found.get(e.name)! })), fit = (e: typeof own[0]) => { const top = media[e.m].kind === 'image' ? 3600 : media[e.m].duration || 3600, a = Math.max(0, Math.min(e.a, top - 0.1)); return [+a.toFixed(3), +Math.min(top, Math.max(a + 0.1, e.b)).toFixed(3)] }
-  const clips: Clip[] = own.filter((e) => e.kind === 'v' && media[e.m].kind !== 'audio').sort((x, y) => x.at - y.at).map((e) => { const [a, b] = fit(e); return { id: uid(), media: e.m, in: a, out: b, speed: Math.max(0.1, Math.min(10, e.speed)), volume: 1, fit: 'cover' } })
+  const clips: Clip[] = own.filter((e) => e.kind === 'v' && media[e.m].kind !== 'audio').sort((x, y) => x.at - y.at).map((e) => { const [a, b] = fit(e); return { id: uid(), media: e.m, in: a, out: b, speed: Math.max(0.1, Math.min(10, e.speed)), volume: 1, ...newFit(p, media[e.m]) } })
   const overlays: any[] = own.filter((e) => e.kind === 'o' && media[e.m].kind !== 'audio').map((e) => { const [a, b] = fit(e); return { id: uid(), media: e.m, start: +e.at.toFixed(3), dur: +(b - a).toFixed(3), in: a, x: 0.5, y: 0.5, w: 1, opacity: 1, round: false, anim: 'none', volume: 1, key: '', keyStrength: 0.15, ...(e.row ? { row: e.row } : {}) } })
   const audio: any[] = own.filter((e) => e.kind === 'a' && (media[e.m].kind === 'audio' || media[e.m].has_audio)).map((e) => { const [a, b] = fit(e); return { id: uid(), media: e.m, start: +e.at.toFixed(3), in: a, out: b, volume: 1, ...(e.row ? { row: e.row } : {}) } })
   return { ...p, clips, overlays, audio }

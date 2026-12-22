@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, getSession, isStandaloneConn, mediaUrl, post, toast, useStore, videoUrl, type VideoJob } from './api'
 import Editor, { TemplateArt, type StudioTemplate } from './Editor'
 import { Scan, Wave, Working } from './Working'
+import { loadPrefs, pref } from './studio/menu/prefs'
 
 type Proj = { id: string; name: string; duration: number; updated: number; created?: number; thumb?: string; clips?: number; w?: number; h?: number; folder?: string; trashed?: number }
 const err = (e: any) => toast(String(e?.message || e), false)
@@ -66,12 +67,17 @@ export default function Studio({ onClose }: { onClose: () => void }) {
   const [tpls, setTpls] = useState<StudioTemplate[]>([])
   const pick = useRef<HTMLInputElement>(null)
   const pickFor = useRef<'media' | 'smart'>('media')
-  const loadProjects = () => api('/api/video/studio/projects').then((r) => setProjects(r.projects)).catch(() => {})
+  const loadProjects = () => api('/api/video/studio/projects').then((r) => { setProjects(r.projects); return r.projects as Proj[] }).catch(() => [] as Proj[])
+  useEffect(() => { if (editing) try { localStorage.setItem('nle.last', editing) } catch { /* not remembered */ } }, [editing])
   const newProject = (body: Record<string, any>, tab: 'media' | 'smart' = 'media') =>
     post('/api/video/studio/projects', body).then((r) => { setStartTab(tab); setEditing(r.project.id); loadProjects() }).catch(err)
 
   useEffect(() => {
-    api('/api/video/jobs').then((r) => setJobs(r.jobs)).catch(err); loadProjects(); loadTrash()
+    api('/api/video/jobs').then((r) => setJobs(r.jobs)).catch(err); loadTrash()
+    void Promise.all([loadProjects(), loadPrefs()]).then(([l]) => {  // Preferences > Open the last project when the studio opens
+      if (!pref('last') || !l.length) return
+      const id = localStorage.getItem('nle.last'); setEditing((x) => x || (l.find((p) => p.id === id) || [...l].sort((a, b) => b.updated - a.updated)[0]).id)
+    })
     api('/api/video/studio/templates').then((r) => setTpls(r.templates)).catch(() => {})
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[data-editor]')) setOpen((o) => { if (!o) onClose(); return '' }) }
     window.addEventListener('keydown', k)

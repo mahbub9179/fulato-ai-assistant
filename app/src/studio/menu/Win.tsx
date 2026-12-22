@@ -10,7 +10,10 @@ export function Win({ title, sub, head, close, children, foot, size = '', side, 
     const was = document.activeElement as HTMLElement | null
     const f = box.current!.querySelector<HTMLElement>('[data-first]') || box.current!.querySelector<HTMLElement>('.fm-win-b input:not([type=checkbox]):not([type=radio]):not([type=color]), .fm-win-b select, .fm-win-b textarea') || box.current!
     f.focus({ preventScroll: true }); if (f instanceof HTMLInputElement && f.type === 'text') f.select()
-    return () => { if (was && document.contains(was)) was.focus({ preventScroll: true }) }
+    // Escape also when the focus was lost, because the button that had it is gone
+    const lost = (e: KeyboardEvent) => { if (e.key === 'Escape' && (!document.activeElement || document.activeElement === document.body)) { e.preventDefault(); e.stopPropagation(); last.current.close() } }
+    window.addEventListener('keydown', lost, true)
+    return () => { window.removeEventListener('keydown', lost, true); if (was && document.contains(was)) was.focus({ preventScroll: true }) }
   }, [])
   const key = (e: React.KeyboardEvent) => {
     e.stopPropagation()

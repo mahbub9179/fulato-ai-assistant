@@ -10,7 +10,8 @@ import { LightBox, Luts, Shot, Stills, Versions, freshCopy, keepVers } from './G
 import { emit, useBus } from './menu/bus'
 import { NodeGraph } from './NodeGraph'
 import { KeyBox, MixBox, NodeInspector } from './NodeInspector'
-import { BlurPal, Curves, Hdr, KindPal, Mixer, Primaries, Qualifier, Slices, ViewModes, Warper } from './Palettes'
+import { usePrefs } from './menu/prefs'
+import { BlurPal, Curves, Hdr, KindPal, Mixer, Primaries, Qualifier, Slices, ViewModes, Warper, knob } from './Palettes'
 import { Parts } from './Pages'
 import { ScopeWall } from './Scopes'
 import { Tracker, WindowList } from './Windows'
@@ -22,16 +23,17 @@ type W = ReturnType<typeof useWork>
 const A: [string, string, React.ReactNode][] = [['wheels', 'Primaries', <CircleDot size={16} />], ['hdr', 'HDR zones', <Sun size={16} />], ['mix', 'RGB mixer', <SlidersVertical size={16} />], ['slice', 'Color slices', <PieChart size={16} />], ['nr', 'Noise reduction', <Sparkles size={16} />], ['cst', 'Camera and color space', <Camera size={16} />], ['film', 'Film look', <Film size={16} />]]
 const B: [string, string, React.ReactNode][] = [['curves', 'Curves', <Spline size={16} />], ['warp', 'Color warper', <Hexagon size={16} />], ['qual', 'Qualifier', <Pipette size={16} />], ['win', 'Windows', <Circle size={16} />], ['track', 'Tracker', <Crosshair size={16} />], ['blur', 'Blur and sharpen', <Droplet size={16} />], ['key', 'Key', <KeyRound size={16} />], ['size', 'Sizing', <Move size={16} />], ['depth', 'Focus', <Aperture size={16} />], ['node', 'Node settings', <Blend size={16} />]]
 const stay = (k: string, d: string) => { try { return localStorage.getItem('studio.' + k) || d } catch { return d } }
-/** A color tool works on the chosen color node, and makes one when there is none. */
-export function colorWork(w: Work): Work {
-  if (w.node?.k === 'corr') return w
+/** A color tool works on the chosen color node, and makes one when there is none. With `own` every tool gets a node of its name (Preferences > Color). */
+export function colorWork(w: Work, own = ''): Work {
+  const mine = !own || !w.node || w.node.name === own || (!w.node.name && !Object.keys(w.node.p).length && !w.node.win?.length && !w.node.q)
+  if (w.node?.k === 'corr' && mine) return own && !w.node.name ? { ...w, live: (c) => w.live({ ...c, name: own }), now: (c) => w.now({ ...c, name: own }) } : w
   let id = ''; const n: GNode = { ...fresh('corr'), id: 'new' }
-  const go = (c: Partial<GNode>, now: boolean) => { if (!w.pic && w.target.s !== 'tl') return; let p = w.ed.p(); if (!id) { const [g, i] = addNode(w.g, 'corr', w.sel.at(-1)); id = i; p = setG(p, w.target, g); w.setSel([i]) } p = patchNode(p, w.target, id, c); (now ? w.ed.now : w.ed.live)(p) }
+  const go = (c: Partial<GNode>, now: boolean) => { if (!w.pic && w.target.s !== 'tl') return; let p = w.ed.p(); if (!id) { const [g, i] = addNode(w.g, 'corr', w.sel.at(-1)); id = i; p = setG(p, w.target, own ? { ...g, n: g.n.map((x) => (x.id === i ? { ...x, name: own } : x)) } : g); w.setSel([i]) } p = patchNode(p, w.target, id, c); (now ? w.ed.now : w.ed.live)(p) }
   return { ...w, node: n, live: (c) => go(c, false), now: (c) => go(c, true) }
 }
 export default function ColorPage({ h, w }: { h: Host; w: W }) {
   const [a, setA] = useState(() => stay('palA', 'wheels')), [b, setB] = useState(() => stay('palB', 'curves')), [side, setSide] = useState('stills'), [light, setLight] = useState(false), [mobPal, setMobPal] = useState('wheels')
-  const c = colorWork(w), st = starts(h.p), menu = useRef<HTMLDivElement>(null)
+  const c = colorWork(w), own = usePrefs().newnode === 'new', cw = (k: string) => (own ? colorWork(w, [...A, ...B].find((x) => x[0] === k)![1]) : c), knobs = useRef<any>(0), st = starts(h.p), menu = useRef<HTMLDivElement>(null)
   const open = (k: string) => { if (A.some((x) => x[0] === k)) { setA(k); localStorage.setItem('studio.palA', k) } else { setB(k); localStorage.setItem('studio.palB', k) } setMobPal(k) }
   const newNode = (k: string, p: any = {}, name?: string) => { const [g, id] = addNode(w.g, k, w.sel.at(-1) || w.g.n.at(-1)?.id, p); w.ed.now(setG(w.ed.p(), w.target, name ? { ...g, n: g.n.map((n) => (n.id === id ? { ...n, name } : n)) } : g)); w.setSel([id]) }
   const named = (n: string) => w.g.n.find((x) => x.name === n)
@@ -58,6 +60,7 @@ export default function ColorPage({ h, w }: { h: Host; w: W }) {
     if (m.do === 'lutkeep' || m.do === 'lutfile') { setSide('luts'); emit('lutbox', m.do === 'lutkeep'); return }
     if (!clip && w.target.s !== 'tl') return toast('Add a clip to the timeline first.', false)
     if (m.do === 'auto') return void auto()
+    if (m.do === 'knob') { knob(own ? cw('wheels') : c, m.k[0], m.k[1]); clearTimeout(knobs.current); knobs.current = setTimeout(() => w.ed.done(), 350); return }
     if (m.do === 'match') return i < 1 ? toast('There is no clip before this one.', false) : void match(cs[i - 1].id)
     if (m.do === 'tidy') { w.ed.now(setG(w.ed.p(), w.target, tidy(w.g))); emit('graph', 'fit'); return }
     if (m.do === 'node') {
@@ -85,7 +88,7 @@ export default function ColorPage({ h, w }: { h: Host; w: W }) {
     }
   } })
   const pal = (k: string) => ({
-    wheels: <Primaries w={c} auto={auto} />, hdr: <Hdr w={c} />, mix: <Mixer w={c} />, slice: <Slices w={c} />, curves: <Curves w={c} />, warp: <Warper w={c} />, qual: <Qualifier w={c} />,
+    wheels: <Primaries w={cw('wheels')} auto={auto} />, hdr: <Hdr w={cw('hdr')} />, mix: <Mixer w={cw('mix')} />, slice: <Slices w={cw('slice')} />, curves: <Curves w={cw('curves')} />, warp: <Warper w={cw('warp')} />, qual: <Qualifier w={c} />,
     win: <div className="st-pal st-one"><WindowList w={c} /><ViewModes /></div>, track: <div className="st-pal st-one"><Tracker w={c} /></div>, blur: <BlurPal w={c} />, key: <div className="st-pal st-one"><KeyBox w={c} /><MixBox w={c} /><ViewModes /></div>,
     nr: <KindPal w={w} k="dnoise" add={newNode} note="Smooths grain and color noise, and keeps edges sharp." />, cst: <KindPal w={w} k="cst" add={newNode} note="Turns log or wide-gamut camera pictures into normal video, or the other way round." />, film: <KindPal w={w} k="film" add={newNode} note="Print curve, halation, bloom, grain, gate weave and flicker in one node." />,
     size: <KindPal w={w} k="xform" add={newNode} note="Pan, tilt, zoom, turn, pitch and yaw inside the grade." />, depth: <KindPal w={w} k="focus" add={newNode} note="Blurs around the place you keep sharp, like a wide-open lens." />, node: <div className="st-pal st-one"><NodeInspector w={w} /></div>,

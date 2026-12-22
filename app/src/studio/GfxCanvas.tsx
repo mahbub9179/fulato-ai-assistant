@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { LiveOpts } from '../gfx/live'
+import { filmCss } from '../gfx/steps'
+import { DRAW, getFrame, idOf, keepFrame } from './menu/frames'
 
 let mod: typeof import('../gfx/live') | null = null
 const load = () => import('../gfx/live').then((m) => (mod = m))
@@ -23,10 +25,14 @@ export function GfxCanvas({ src, opts, on, style }: { src: () => HTMLVideoElemen
         if (++seen > 24) { seen = 0; if (slow > 30 && scale > 0.4) scale *= 0.8; else if (slow < 18.5 && scale < 1) scale = Math.min(1, scale * 1.12) }
       } else { scale = 1; slow = 16; seen = 0 }
       last = now
-      const d = Math.min(2, devicePixelRatio || 1), k = scale * Math.min(1, (o.playing ? 1280 : 2560) / Math.max(1, c.clientWidth * d, c.clientHeight * d))
+      const d = Math.min(2, devicePixelRatio || 1), top = DRAW.long || (o.playing ? 1280 : 2560), k = scale * DRAW.k * Math.min(1, top / Math.max(1, c.clientWidth * d, c.clientHeight * d))
       const w = Math.max(2, Math.round(c.clientWidth * d * k)), h = Math.max(2, Math.round(c.clientHeight * d * k))
       if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
-      try { mod.drawLive(c, el, o) } catch (e) { console.warn('Effects:', e); live = false }
+      // the frame cache: a part that was drawn before is shown from memory
+      const at = el instanceof HTMLVideoElement ? Math.round(el.currentTime * o.fps) : 0, may = !!o.id && !o.view && !o.split && !!o.steps.length && (DRAW.cache === 'smart' || (DRAW.cache === 'user' && !!o.keep))
+      const key = may ? [o.id, at, Math.round(o.t * o.fps), w, h, o.fit, o.fx, o.fy, idOf(o.look), idOf(o.share), ...o.steps.map((x) => idOf(x.g))].join('|') : '', had = key ? getFrame(key) : null
+      if (had) { const g = c.getContext('2d')!; g.clearRect(0, 0, w, h); g.drawImage(had, 0, 0); const css = filmCss(o.look); if (c.style.filter !== css) c.style.filter = css; return }
+      try { if (mod.drawLive(c, el, o) && key && mod.whole && !(el instanceof HTMLVideoElement && el.seeking) && o.playing) keepFrame(key, o.id!, c) } catch (e) { console.warn('Effects:', e); live = false }
     }
     if (mod) raf = requestAnimationFrame(loop); else load().then(() => { if (live) raf = requestAnimationFrame(loop) }).catch(() => {})
     return () => { live = false; cancelAnimationFrame(raf); for (const k of ['seeked', 'loadeddata', 'load']) from?.removeEventListener(k, again) }

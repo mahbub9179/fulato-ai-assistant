@@ -26,6 +26,8 @@ export async function loadPrefs() {
   got = true
   try { const r = await api<any>('/api/video/studio/prefs'); if (r?.prefs && (Object.keys(r.prefs).length || !Object.keys(v).length)) put(r.prefs); else if (Object.keys(v).length) await post('/api/video/studio/prefs', { prefs: v }) } catch { /* the copy is used */ }
 }
+/** The microphone of Preferences > Video and Audio I/O, with the wanted extras. */
+export const micOf = (x: MediaTrackConstraints = {}): MediaTrackConstraints => (pref('mic') ? { ...x, deviceId: { ideal: pref('mic') } } : x)
 /** Saved window layouts: one text in the preferences. */
 export type Layout = { name: string; v: any }
 export const layouts = (): Layout[] => { try { const l = JSON.parse(pref('layouts') || '[]'); return Array.isArray(l) ? l : [] } catch { return [] } }

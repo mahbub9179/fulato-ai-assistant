@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useBus } from './menu/bus'
+import { micOf } from './menu/prefs'
 import { createPortal } from 'react-dom'
 import { AudioLines, Blend, Crosshair, FastForward, Gauge, ListMusic, Loader2, Mic, Pencil, Plus, Rewind, Ruler, Sparkles, SlidersVertical, Square, Trash2, Waves } from 'lucide-react'
 import { post, toast } from '../api'
@@ -151,7 +152,7 @@ function Adr({ h, put }: { h: Host; put: (b: Blob, n: string) => Promise<{ id: s
   const stop = () => { if (rec.current) { clearTimeout(rec.current.t); if (rec.current.r.state === 'recording') rec.current.r.stop(); else { rec.current.r.stream.getTracks().forEach((x) => x.stop()); rec.current = null; setSt('') } } if (h.playing) h.play() }
   useEffect(() => () => { rec.current?.r.stream.getTracks().forEach((x) => x.stop()) }, [])
   const go = async () => {
-    let s: MediaStream; try { s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }) } catch { return toast('The microphone is not available. Allow it and try again.', false) }
+    let s: MediaStream; try { s = await navigator.mediaDevices.getUserMedia({ audio: micOf({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }) }) } catch { return toast('The microphone is not available. Allow it and try again.', false) }
     const r = new MediaRecorder(s), chunks: Blob[] = [], at = c.start, dur = c.dur; r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
     r.onstop = async () => { s.getTracks().forEach((x) => x.stop()); rec.current = null; setSt(''); if (!chunks.length) return; h.setBusy('Saving the take…'); try { const { id, m } = await put(await toWav(new Blob(chunks, { type: r.mimeType })), `Take ${tc(at).replace(/:/g, '-')} ${Date.now() % 10000}.wav`), q = h.pRef.current!, a: Aud = { id: uid(), media: id, start: at, in: 0, out: m.duration, volume: 1, row }, tr = { ...FLAGS0, ...q.tracks } as any; h.commit({ ...q, tracks: setRowFlags(tr, 'A', row, { name: 'Re-recorded' }), audio: [...q.audio.map((y) => ((y.row || 0) === row && y.start < at + dur && y.start + y.out - y.in > at ? { ...y, volume: 0 } : y)), a] }); toast('Take kept') } catch (e) { toast((e as Error).message, false) } finally { h.setBusy('') } }
     const from = Math.max(0, at - lead); h.seek(from); setSt('wait'); setTimeout(() => h.play(), 60); rec.current = { r, t: window.setTimeout(() => { r.start(); setSt('rec'); if (rec.current) rec.current.t = window.setTimeout(() => stopRef.current(), (dur + 0.4) * 1000) }, (at - from) * 1000 + 90) }

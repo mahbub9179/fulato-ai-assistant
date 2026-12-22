@@ -75,6 +75,32 @@ def words_of(mid: str, lang: str = "auto", engine: str = "auto") -> list[dict]:
     return json.loads(out.read_text(encoding="utf-8"))["words"]
 
 
+_hear = threading.Semaphore(1)  # one file at a time, so editing stays smooth
+_hearing: set = set()
+
+
+def listen(mid: str, lang: str = "auto", engine: str = "auto") -> dict:
+    """words_of in the background."""
+    it = studio.media().get(mid) or {}
+    if it.get("kind") == "image" or not (it.get("has_audio") or it.get("kind") == "audio"):
+        return {"state": "none"}
+    key = (mid, lang, engine)
+    if key in _hearing:
+        return {"state": "running"}
+    _hearing.add(key)
+
+    def go():
+        try:
+            with _hear:
+                words_of(mid, lang, engine)
+        except Exception:  # said again, with the reason, when subtitles are asked for
+            pass
+        finally:
+            _hearing.discard(key)
+    threading.Thread(target=go, daemon=True, name="studio-listen").start()
+    return {"state": "running"}
+
+
 def group(words: list[tuple[float, float, str]], n: int = 3) -> list[dict]:
     """Short captions: up to n words, and a new one after a pause."""
     groups: list[list] = []

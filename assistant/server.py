@@ -1041,7 +1041,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         if not _who(request)[1]:
             raise HTTPException(403, "Only the owner of this PC can choose folders.")
         path = str(body.get("path") or "")
-        return _sp(lambda: studio_set.new_folder(path, body["make"]) if body.get("make") else studio_set.folders(path))
+        return _sp(lambda: studio_set.new_folder(path, body["make"]) if body.get("make") else studio_set.folders(path, bool(body.get("files"))))
 
     @app.post("/api/video/studio/vst")
     async def studio_vst(body: dict, request: Request):
@@ -1100,6 +1100,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 return {"media": studio.add_media(j["output"] if body.get("which") != "source" else j["input"], uid)}
             if not admin:  # a path names a file on the owner's PC: only admins may pick those; customers upload
                 raise studio.Problem("Upload the file to add it.")
+            if body.get("file"):  # chosen in Media storage: the file stays where it is
+                f = Path(str(body["file"]))
+                if not f.is_absolute():
+                    raise studio.Problem("Media not found.")
+                return {"media": studio.add_media(f, uid)}
             return {"media": studio.add_media(video.find_video(str(body.get("path", ""))), uid)}
         return await asyncio.to_thread(_sp, add)
 
@@ -1382,6 +1387,13 @@ def create_app(hub: Hub, asst) -> FastAPI:
         """Make the small editing copy of a video now."""
         q = request.query_params
         return _sp(lambda: {"proxy": studio.make_proxy(own_media(request, mid), q.get("fmt", "720"), q.get("again") == "1")})
+
+    @app.post("/api/video/studio/media/{mid}/words")
+    def studio_media_words(mid: str, body: dict, request: Request):
+        """Finds the spoken words of a clip in the background, so its subtitles come at once later."""
+        own_media(request, mid)
+        from . import studio_ai
+        return _sp(lambda: studio_ai.listen(mid, str(body.get("lang") or "auto"), str(body.get("engine") or "auto")))
 
     @app.get("/api/video/studio/media/{mid}/keyed")
     async def studio_keyed(mid: str, request: Request, color: str = "#00ff00", strength: float = 0.15):

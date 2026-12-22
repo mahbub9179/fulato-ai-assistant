@@ -3,14 +3,15 @@ import './menu.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, desktop, isNative, post, toast } from '../../api'
-import { aspectOf, clipLen, cutAt, rowFlags, sendFile, setRowFlags, starts, tc, total, uid } from '../../Editor'
+import { TF0, aspectOf, clipLen, cutAt, newFit, rowFlags, sendFile, setRowFlags, starts, tc, total, uid } from '../../Editor'
 import type { Clip, Media, Mode, Project, Sel } from '../host'
 import { applyCut, readCut, save, toEdl, toFcpxml, toOtio } from '../interchange'
 import { newBin, getLib, setLib, loadLib } from '../lib'
 import { getView, setView } from '../view'
-import { emit, on } from './bus'
+import { emit, on, useBus } from './bus'
 import Dialogs, { transitionNames, type Ask } from './Dialogs'
-import { cacheInfo, clearFrames } from './frames'
+import { DRAW, cacheInfo, clearFrames } from './frames'
+import { startMidi } from './midi'
 import { tr, useLang } from './i18n'
 import { actionsFor, comboOf, KEY_ACTIONS, keyLabel, loadKeys, presetKeys, saveKeys } from './keys'
 import { flat, MenuBar, MenuSheet, subOf, type Item, type Menu } from './MenuBar'
@@ -58,7 +59,9 @@ export default function MenuHost({ c }: { c: any }) {
   const put = (n: Project, l?: string[]) => { c.commit(n); if (l) { c.pRef.current = n; choose(l) } }
   const go = (m: Mode, arg: any = {}) => { if (mode !== m) c.pickMode(m); if (arg.do) emit(m, arg) }
   const step = (d: number) => { const n = nudge(p, chosen(), d / fps); if (!n) return none('Select a text, overlay or sound to move it. Clips on the main track stay together.'); c.commit(n) }
-  const setPs = (v: Record<string, any>, label = '') => { const s = { ...((cur() as any).set || {}), ...v }, n: any = { ...cur(), set: s }; if (v.res) { const [w, h] = String(v.res).split('x').map(Number), k = 1080 / Math.min(w, h); n.w = Math.round(w * k / 2) * 2; n.h = Math.round(h * k / 2) * 2 } if (v.fps) n.fps = v.fps; c.commit(n); if (label) toast(`${label}`) }
+  const setPs = (v: Record<string, any>, label = '') => { const s = { ...((cur() as any).set || {}), ...v }, n: any = { ...cur(), set: s }; if (v.res) { const [w, h] = String(v.res).split('x').map(Number), k = 1080 / Math.min(w, h); n.w = Math.round(w * k / 2) * 2; n.h = Math.round(h * k / 2) * 2 } if (v.fps) n.fps = v.fps
+    if (v.fit || v.res) n.clips = n.clips.map((x: Clip) => { const m = c.media[x.media], a = newFit(cur(), m), b = newFit(n, m), z = x.tf?.s ?? 1; return x.fit === a.fit && Math.abs(z - (a.tf?.s ?? 1)) < 0.002 ? { ...x, fit: b.fit, tf: b.tf || z !== 1 ? { ...TF0, ...x.tf, s: b.tf?.s ?? 1 } : x.tf } : x })  // clips that still follow the setting
+    c.commit(n); if (label) toast(`${label}`) }
   const setVw = (v: any) => c.setVw({ ...c.vw, ...v })
 
   // ── projects and timelines ──
@@ -210,7 +213,7 @@ export default function MenuHost({ c }: { c: any }) {
     openSource: c.openSource, pickCut: () => { const i = cutNear(p, now(), null); if (i < 1) return none('There is no cut between two clips yet.'); c.setSel({ kind: 'trans', id: p.clips[i].id }); c.seek(starts(p)[i]) },
     dupTimeline: () => make({ kind: 'timeline', name: `${p.name} copy`.slice(0, 40), empty: false }).then(() => toast('Timeline copied: this is the copy')).catch(err), make, open, clone: async (id: string) => { const r = await api<any>(`${P}/${id}`); await copyTo(r.project, { fam: undefined }, `${r.project.name} copy`.slice(0, 40)); toast('Project duplicated'); void loadList() }, nextTimeline: () => `Timeline ${mates.length + 1}`,
     timelines: (): Item[] => { const l: Item[] = mates.map((x) => ({ l: x.id === pid ? p.name : x.name, raw: true, on: x.id === pid, run: () => { if (x.id !== pid) void open(x.id) } })); return [...(l.length ? l : [{ l: p.name, raw: true, on: true }] as Item[]), '-', { l: 'Create New Timeline...', id: 'newTl', run: () => run.newTl() }] },
-    sceneCuts, align, cleanTracks, script: () => { setView({ want: 'script' }); c.pickMode('cut') }, newCompound, compound: c.compound, newFusion: (x: Clip) => { c.setSel({ kind: 'clip', id: x.id }); go('effects') }, breakApart: c.breakApart, openCompound: c.openCompound, attributes: (x: Clip) => { go('media', { do: 'attr', id: x.media }) },
+    sceneCuts, align, cleanTracks, script: () => { setView({ want: 'script' }); c.pickMode('cut') }, newCompound, compound: c.compound, newFusion: (x?: Clip) => { if (x) { c.setSel({ kind: 'clip', id: x.id }); return go('effects') } const j = { id: uid(), start: +now().toFixed(3), dur: st.fudur, b: 1, c: 1, s: 1, h: 0, w: 0, g: 0, bl: 0, gfx: { n: [], l: [{ a: 'in', b: 'out', i: 0 }] } } as any; c.commit({ ...cur(), adjust: [...(cur().adjust || []), j] }); c.setSel({ kind: 'adjust', id: j.id }); go('effects'); toast(`A composition of ${st.fudur} seconds was added at the playhead`) }, breakApart: c.breakApart, openCompound: c.openCompound, attributes: (x: Clip) => { go('media', { do: 'attr', id: x.media }) },
     addAdjust: () => { const j = { id: uid(), start: +now().toFixed(3), dur: Math.max(0.5, pref('still')), b: 1, c: 1, s: 1, h: 0, w: 0, g: 0, bl: 0 } as any; c.commit({ ...cur(), adjust: [...(cur().adjust || []), j] }); c.setSel({ kind: 'adjust', id: j.id }); toast('Adjustment clip added: its settings change everything below it') },
     mark, reverse: c.reverse, heard, normalize, fades, soundTracks, bounce, clearCache: (id?: string) => { clearFrames(id); toast('Cache cleared'); bump((x) => x + 1) }, dropCache: async () => { clearFrames(); try { await post('/api/video/studio/storage/clear', { project: pid, proxies: true }); toast('Render cache deleted') } catch (e) { err(e) } },
     reveal: (mid: string) => { if (mode !== 'edit' && mode !== 'cut') c.pickMode('edit'); c.setLtab('media'); c.setSheet('left'); c.setHides({ ...c.hides, edit: { ...(c.hides.edit || {}), L: false } }); setTimeout(() => { const el = document.querySelector<HTMLElement>(`[data-mid="${mid}"]`); if (!el) return toast('This file is not in the Media Pool list.', false); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('fm-flash'); setTimeout(() => el.classList.remove('fm-flash'), 1800) }, 260) },
@@ -283,7 +286,18 @@ export default function MenuHost({ c }: { c: any }) {
   const under = useMemo(() => { const s = starts(p); return p.clips.find((x, i) => c.t >= s[i] && c.t < s[i] + clipLen(x))?.id }, [p.clips, c.t])
   useEffect(() => { if (c.vw.follow && under && sel?.id !== under) c.setSel({ kind: 'clip', id: under }) }, [under, c.vw.follow])
   // ── a proxy setting or preference that the drawing code reads ──
-  useEffect(() => { clearFrames() }, [st.proxy, st.fures])
+  useEffect(() => { DRAW.k = { half: 0.5, quarter: 0.25 }[st.proxy as 'half'] || 1; DRAW.long = +st.fures ? Math.round((+st.fures * 16) / 9) : 0; DRAW.cache = st.fucache; clearFrames() }, [st.proxy, st.fures, st.fucache])
+  useBus({ open: (a: [any, any]) => E.ask(a[0], a[1]) })
+  // ── a connected control panel ──
+  const knobs = useRef<(a: string, v: number, knob: boolean) => void>(() => {}), later = useRef<any>(0), pf = usePrefs()
+  knobs.current = (a, v, knob) => {
+    if (ask) return
+    if (!knob) { run[a]?.(); return }
+    if (a === 'scrub') return c.seek(v * total(cur())); if (a === 'tlzoom') return c.setZoom(6 * Math.pow(50, v))
+    if (a === 'main') { const q = cur() as any, mix = q.mix || {}, n = { ...q, mix: { ...mix, m: { ...(mix.m || {}), g: +(v < 0.75 ? -60 + 80 * v : (v - 0.75) * 48).toFixed(1) } } }; c.live0.current ||= q; c.pRef.current = n; c.setP(n); clearTimeout(later.current); later.current = setTimeout(() => { c.commit(c.pRef.current, c.live0.current); c.live0.current = null }, 350); return }
+    if (mode !== 'color') return; emit('color', { do: 'knob', k: [a, v] })
+  }
+  useEffect(() => (pf.midi ? startMidi(() => pref('midimap') || {}, (a, v, k) => knobs.current(a, v, k)) : undefined), [pf.midi])
   const others = mates.length > 1 || (p as any).fam
   return <>
     {c.mob ? c.slot && createPortal(<button className="nle-icon" aria-label={tr('Menu')} title={tr('Menu')} onClick={() => setSheet(true)}><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden><path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg></button>, c.slot)

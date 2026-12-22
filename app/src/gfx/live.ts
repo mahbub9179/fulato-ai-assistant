@@ -48,9 +48,11 @@ const sceneHook: NonNullable<Env['scene']> = (...a) => {
 export type LiveOpts = {
   look?: Grade; steps: Step[]; share?: Record<string, Partial<GNode>>; t: number; fps: number; dur: number; fit: 'cover' | 'contain' | 'stretch'; fx: number; fy: number
   playing: boolean; key?: string; keyStrength?: number; lut?: { id: string; amt: number }; split?: number
-  view?: Env['view']; audio?: (t: number) => number; kind: (mid: string) => Kind; url: (mid: string) => string
+  view?: Env['view']; /** the clip, and whether it was marked for the frame cache */ id?: string; keep?: boolean; audio?: (t: number) => number; kind: (mid: string) => Kind; url: (mid: string) => string
 }
 let grader: Grader | null = null
+/** False when a picture or video that a node uses was not there yet in the last drawing. */
+export let whole = true
 /** Draws one picture with its look and its graphs; false when it could not (not loaded yet). */
 export function drawLive(cv: HTMLCanvasElement, src: Src, o: LiveOpts): boolean {
   const e = engine(); if (!e) return false
@@ -65,9 +67,9 @@ export function drawLive(cv: HTMLCanvasElement, src: Src, o: LiveOpts): boolean 
   let steps = [...lookStep(o.look, o.t, o.dur), ...o.steps]
   // looking at one node: what works after its graph is left out
   if (o.view) { const i = steps.findIndex((x) => x.g.n.some((n) => n.id === o.view!.id)); if (i >= 0) steps = steps.slice(0, i + 1) }
-  const at = new Map<string, HTMLVideoElement | HTMLImageElement>()
+  const at = new Map<string, HTMLVideoElement | HTMLImageElement>(); whole = true
   for (const u of usedMedia(steps, o.share)) {
-    const el = mediaEl(u.id, u.m, o.kind(u.m), o.url(u.m)); at.set(u.id, el)
+    const el = mediaEl(u.id, u.m, o.kind(u.m), o.url(u.m)); at.set(u.id, el); if (el instanceof HTMLVideoElement ? el.readyState < 2 || el.seeking : !el.complete) whole = false
     if (el instanceof HTMLVideoElement && el.readyState >= 1) {
       const want = Math.min(Math.max(0, el.duration - 0.04), u.at)
       if (Math.abs(el.currentTime - want) > (o.playing ? 0.25 : 0.03)) el.currentTime = want

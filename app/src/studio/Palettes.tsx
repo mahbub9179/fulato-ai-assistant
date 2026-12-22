@@ -5,6 +5,7 @@ import { KIND, defaults } from '../gfx/nodes'
 import type { Qual } from '../gfx/graph'
 import { setList, setVal, valueOf } from './edit'
 import { hsvOf } from './frame'
+import { pref } from './menu/prefs'
 import { ParamRow, fmtOf } from './NodeInspector'
 import { Disc, FlatCurve, Jog, Kf, PickBtn, RangeStrip, ResetBtn, Scrub, clamp, dragging, fromWheel, toWheel } from './parts'
 import { getView, setView, useView } from './view'
@@ -18,6 +19,11 @@ const list = (w: Work, k: string) => [0, 1, 2, 3].map((i) => get(w, `${k}.${i}`)
 const set = (w: Work, k: string, v: number) => w.live(setVal(w.node!, k, v, w.local, w.fps))
 const Num = ({ w, k, label, wide, mul = 1, dp = 2 }: { w: Work; k: string; label?: string; wide?: boolean; mul?: number; dp?: number }) => <Scrub label={label || Q[k].l} value={get(w, k)} min={Q[k].min} max={Q[k].max} step={Q[k].step} mul={mul} dp={dp} wide={wide} onLive={(v) => set(w, k, v)} onDone={w.ed.done} />
 const Sl = ({ w, k, label }: { w: Work; k: string; label?: string }) => <Slider label={label || Q[k].l} value={get(w, k)} min={Q[k].min ?? 0} max={Q[k].max ?? 1} step={Q[k].step || 0.01} def={D[k]} center={(Q[k].min ?? 0) < 0 && D[k] === 0} mul={1} fmt={fmtOf(Q[k])} onChange={(v) => set(w, k, v)} onCommit={w.ed.done} kf={<Kf w={w} keys={[k]} />} />
+/** A knob of a control panel, 0 to 1: the middle is the value a new node has. */
+export function knob(w: Work, k: string, v: number) {
+  const key = { lift: 'lift.3', gam: 'gamma.3', gain: 'gain.3', off: 'off.3' }[k] || k, q = Q[key.split('.')[0]], lo = q.min ?? -1, hi = q.max ?? 1, d = key.includes('.') ? 0 : (q.d as number)
+  w.live(setVal(w.node!, key, +(v < 0.5 ? lo + (d - lo) * v * 2 : d + (hi - d) * (v * 2 - 1)).toFixed(4), w.local, w.fps))
+}
 const COL = ['#e5746c', '#62bf7b', '#6d8cf0', '#cfcfcf']
 
 /** One color wheel with its brightness dial and numbers. */
@@ -38,7 +44,7 @@ function BarBox({ w, k, name, n = 4, min = -1, max = 1, base = 0 }: { w: Work; k
     <div className="st-nums">{order.map((i) => <Scrub key={i} label={'RGBY'[i]} col={COL[i]} value={v[i]} min={min} max={max} step={0.005} onLive={(q) => set(w, `${k}.${i}`, q)} onDone={w.ed.done} />)}</div></div>
 }
 export function Primaries({ w, auto }: { w: Work; auto: () => void }) {
-  const [m, setM] = useState<'w' | 'b' | 'l'>('w'), l = m === 'l' ? [['ls', 'Shadow'], ['lm', 'Midtone'], ['lh', 'Highlight'], ['off', 'Offset']] : [['lift', 'Lift'], ['gamma', 'Gamma'], ['gain', 'Gain'], ['off', 'Offset']]
+  const [m, setM] = useState<'w' | 'b' | 'l'>(() => ({ bars: 'b', log: 'l' } as const)[pref<string>('wheels') as 'bars'] || 'w'), l = m === 'l' ? [['ls', 'Shadow'], ['lm', 'Midtone'], ['lh', 'Highlight'], ['off', 'Offset']] : [['lift', 'Lift'], ['gamma', 'Gamma'], ['gain', 'Gain'], ['off', 'Offset']]
   return <div className="st-pal"><div className="st-line"><Seg label="Kind of controls" value={m} set={setM} items={[['w', 'Wheels'], ['b', 'Bars'], ['l', 'Log']]} />
     <Num w={w} k="temp" wide /><Num w={w} k="tint" wide /><Num w={w} k="con" wide /><Num w={w} k="piv" wide dp={3} /><Num w={w} k="md" wide />{m === 'l' && <><Num w={w} k="llo" wide dp={3} /><Num w={w} k="lhi" wide dp={3} /></>}
     <button className="hud-btn" title="Set black, white and balance from the picture" onClick={auto}>Auto color</button><button className="nle-icon" title="White balance: click something white or grey in the picture" aria-label="White balance picker" onClick={() => setView({ tool: 'pick', picked: (c) => { const L = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; w.now({ p: { ...w.node!.p, gain: c.map((x) => +clamp(((L / Math.max(0.02, x)) - 1) * 0.8, -1, 1).toFixed(4)).concat(get(w, 'gain.3')) } }); setView({ tool: '' }) } })}><Eye size={14} /></button></div>

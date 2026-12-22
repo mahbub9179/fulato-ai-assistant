@@ -5,6 +5,7 @@ import { NumIn } from '../ui'
 import { bake } from '../gfx/curve'
 import type { Pt } from '../grade'
 import { kfState, toggleKf } from './edit'
+import { pref } from './menu/prefs'
 import type { Work } from './work'
 
 export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
@@ -33,7 +34,7 @@ export function Jog({ value, onLive, onDone, min, max, label, rate = 0.0022, def
   return <div className="st-jog" role="slider" tabIndex={0} aria-label={label} aria-valuenow={+value.toFixed(3)} aria-valuemin={min} aria-valuemax={max} title={`${label}: drag, double-click to reset`}
     style={{ backgroundPositionX: `${(value / rate) % 7}px` }} onDoubleClick={() => { onLive(def); setTimeout(() => cb.current.onDone()) }}
     onKeyDown={(e) => { const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0; if (d) { e.preventDefault(); onLive(clamp(value + d * rate * (e.shiftKey ? 1 : 5), min, max)) } }} onKeyUp={() => cb.current.onDone()}
-    onPointerDown={(e) => { e.preventDefault(); const x0 = e.clientX, v0 = value; let mv = false; dragging((m) => { if (m.clientX !== x0) mv = true; if (mv) cb.current.onLive(clamp(v0 + (m.clientX - x0) * rate * (m.shiftKey ? 0.15 : 1), min, max)) }, () => mv && cb.current.onDone()) }} />
+    onPointerDown={(e) => { e.preventDefault(); const x0 = e.clientX, v0 = value, feel = (pref<number>('ring') || 100) / 100; let mv = false; dragging((m) => { if (m.clientX !== x0) mv = true; if (mv) cb.current.onLive(clamp(v0 + (m.clientX - x0) * rate * feel * (m.shiftKey ? 0.15 : 1), min, max)) }, () => mv && cb.current.onDone()) }} />
 }
 const TH = [0, 120, 240].map((d) => (d * Math.PI) / 180)
 /** [r,g,b] offsets as a place on the wheel, and back. Hue 0 is at the right and turns clockwise, as the ring shows. */
@@ -48,9 +49,9 @@ export function Disc({ x, y, onLive, onDone, label, size }: { x: number; y: numb
     onKeyDown={(e) => { const s = e.shiftKey ? 0.005 : 0.02, d = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (d) { e.preventDefault(); lim(x + d[0], y + d[1]) } }} onKeyUp={() => cb.current.onDone()}
     onPointerDown={(e) => {
       e.preventDefault(); const r = ref.current!.getBoundingClientRect(), R = r.width / 2 - 8, x0 = e.clientX, y0 = e.clientY; let mv = false
-      const jump = (m: { clientX: number; clientY: number }) => lim((m.clientX - r.left - r.width / 2) / R, (m.clientY - r.top - r.height / 2) / R)
+      const feel = (pref<number>('wheel') || 100) / 100, jump = (m: { clientX: number; clientY: number }) => lim((m.clientX - r.left - r.width / 2) / R, (m.clientY - r.top - r.height / 2) / R)
       if (e.ctrlKey) { mv = true; jump(e) }
-      dragging((m) => { if (Math.hypot(m.clientX - x0, m.clientY - y0) > 1) mv = true; if (!mv) return; if (m.ctrlKey) return jump(m); const k = (m.shiftKey ? 0.12 : 0.45) / R; lim(x + (m.clientX - x0) * k, y + (m.clientY - y0) * k) }, () => mv && cb.current.onDone())
+      dragging((m) => { if (Math.hypot(m.clientX - x0, m.clientY - y0) > 1) mv = true; if (!mv) return; if (m.ctrlKey) return jump(m); const k = ((m.shiftKey ? 0.12 : 0.45) * feel) / R; lim(x + (m.clientX - x0) * k, y + (m.clientY - y0) * k) }, () => mv && cb.current.onDone())
     }}>
     <i className="st-disc-x" /><i className="st-disc-y" /><b style={{ left: `calc(50% + ${x} * (50% - 8px))`, top: `calc(50% + ${y} * (50% - 8px))` }} />
   </div>

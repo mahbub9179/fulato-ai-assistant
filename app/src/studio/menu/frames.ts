@@ -1,5 +1,7 @@
 /** Drawn frames kept in memory, so the second play of a part with effects is smooth. The oldest ones go first when the limit is reached. */
 import { pref } from './prefs'
+/** How sharp effects are drawn while editing (Project Settings > Proxy resolution, Composition resolution, Frame cache). The menu host keeps it up to date. */
+export const DRAW = { k: 1, long: 0, cache: 'smart' as 'none' | 'smart' | 'user' }
 type F = { b: ImageBitmap; id: string; n: number }
 const all = new Map<string, F>(); let size = 0
 const drop = (k: string) => { const f = all.get(k); if (f) { size -= f.n; f.b.close(); all.delete(k) } }
