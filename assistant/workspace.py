@@ -190,20 +190,14 @@ def check_model(asst, model: str) -> dict:
         return {"ok": False, "error": msg}
 
 
-def best_auto_model(main: str, online: bool = True, images: bool = False) -> str:
-    """Pick the strongest healthy free API model when online, falling back to the local main model."""
+def best_auto_model(main: str, online: bool = True, images: bool = False, text: str = "") -> str:
+    """The best model for this work from the account's own connections when online, else the main model on this PC."""
     if online:
         try:
-            from . import providers
-            for m in providers.all_models():
-                if not m.get("free"):
-                    continue
-                if images and not m.get("vision"):
-                    continue
-                h = _health.get(m["value"])
-                if h and not h.get("ok"):
-                    continue
-                return m["value"]
+            from . import router
+            best = router.online_models(text or "analyze", images, _health)
+            if best:
+                return best[0]
         except Exception:
             pass
     return main

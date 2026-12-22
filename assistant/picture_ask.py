@@ -7,6 +7,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 import re
 import threading
 import unicodedata
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from .config import ROOT
 
+log = logging.getLogger("assistant.picture")
 _R = json.loads((Path(__file__).parent / "picture_ask.json").read_text(encoding="utf-8"))
 _BG, _CUT, _ALONE, _PUT, _NOT = (re.compile(_R[k], re.I) for k in ("background", "remove", "alone", "change", "not"))
 _COLORS = [(h, re.compile(w, re.I)) for h, w in _R["colors"].items()]
@@ -24,6 +26,7 @@ SMALL_URL = ("https://huggingface.co/BritishWerewolf/U-2-Netp/resolve/"
 SMALL_SHA, SMALL_SIZE = "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8", 4574861
 MAX_SIDE = 4096
 _lock = threading.Lock()
+BIG_WAIT = 3.0  # seconds the large model may take before the small one answers instead
 _sess = None
 
 
@@ -82,28 +85,52 @@ def _small_alpha(im):
     return Image.fromarray((a * 255).astype("uint8")).resize(im.size, Image.BICUBIC)
 
 
-def cut(picture_b64: str, color: str = "") -> str:
-    """The picture (base64) without its background, as a PNG data address."""
-    import tempfile
+def _big(im):
+    """The picture cut out by the large model, or None when it is not there or not ready in time. The first use of that
+    model takes long (it has to be loaded): the small one answers then, and the large one is ready for the next picture."""
+    from . import cutout
+    if not (cutout.installed() and cutout._libs_ok()):
+        return None
+    got: list = []
 
-    from PIL import Image, ImageOps
+    def run():
+        try:
+            got.append(cutout.cut_pil(im))
+        except Exception as e:  # e.g. the graphics card is full
+            log.warning("large background model: %s", type(e).__name__)
+    t = threading.Thread(target=run, daemon=True, name="cutout")
+    t.start()
+    t.join(BIG_WAIT)
+    return got[0] if got else None
+
+
+def warm() -> None:
+    """Load the models once after the start, so the first picture is as quick as the next."""
+    from PIL import Image
 
     from . import cutout
+    try:
+        if SMALL.is_file():
+            _small_model()
+        if cutout.installed() and cutout._libs_ok():
+            cutout.cut_pil(Image.new("RGB", (512, 512), "gray"))
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        log.info("background removal ready")
+    except Exception as e:
+        log.warning("background removal could not be prepared: %s", type(e).__name__)
+
+
+def cut(picture_b64: str, color: str = "") -> str:
+    """The picture (base64) without its background, as a PNG data address."""
+    from PIL import Image, ImageOps
     try:
         im = ImageOps.exif_transpose(Image.open(io.BytesIO(base64.b64decode(picture_b64)))).convert("RGB")
     except Exception as e:
         raise ValueError("That picture can't be opened.") from e
     im.thumbnail((MAX_SIDE, MAX_SIDE))
-    out = None
-    if cutout.installed() and cutout.status()["libs"]:
-        try:
-            with tempfile.TemporaryDirectory() as d:
-                src, dst = Path(d) / "in.png", Path(d) / "out.png"
-                im.save(src)
-                with Image.open(cutout.cut_image(src, dst)) as r:
-                    out = r.convert("RGBA")
-        except Exception:  # e.g. the graphics card is busy with the chat model: the small model still does it
-            out = None
+    out = _big(im)
     if out is None:
         with _lock:
             alpha = _small_alpha(im)
@@ -115,7 +142,7 @@ def cut(picture_b64: str, color: str = "") -> str:
         bg = Image.new("RGBA", out.size, color)
         out = Image.alpha_composite(bg, out)
     b = io.BytesIO()
-    out.save(b, "PNG")
+    out.save(b, "PNG", compress_level=1)  # level 6 takes seconds for a phone photo
     return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
 
 

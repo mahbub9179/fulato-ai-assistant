@@ -243,7 +243,14 @@ def install_exe(new: Path, target: Path, sha256: str) -> bool:
         if target.exists():
             os.replace(target, old)
             moved = True
-        os.replace(staged, target)
+        for wait in (0.1, 0.3, 0.6, None):  # a virus scanner can hold a program it has just seen for a moment
+            try:
+                os.replace(staged, target)
+                break
+            except PermissionError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
     except OSError as e:
         if moved and not target.exists():
             os.replace(old, target)  # never leave the person without a program

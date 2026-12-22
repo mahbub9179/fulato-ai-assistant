@@ -67,13 +67,13 @@ def _slug(n: str) -> str:
 
 def _items(pid: str) -> list[dict]:
     if pid == SFX_PACK:
-        return [{"name": n, "file": f"{_slug(n)}.m4a"} for n in SFX]
+        return [{"name": n, "file": f"{_slug(n)}.m4a", "dur": v[0]} for n, v in SFX.items()]
     if pid.startswith(SFX_PREFIX):
         from .sfx_gen import CATS
         cat = CATS.get(pid[len(SFX_PREFIX):])
         if not cat:
             raise Problem("Pack not found.")
-        return [{"name": n, "file": f"{_slug(n)}.m4a", "sfx": v} for n, v in cat[1].items()]
+        return [{"name": n, "file": f"{_slug(n)}.m4a", "sfx": v, "dur": v[0]} for n, v in cat[1].items()]
     if pid.startswith(MUSIC_PREFIX):
         from .music_gen import MOODS
         mood = MOODS.get(pid[len(MUSIC_PREFIX):])
@@ -98,11 +98,15 @@ def catalog() -> list[dict]:
     packs += [(k, v) for k, v in CATALOG.items() if not k.startswith("_")]
     for pid, p in packs:
         items = _items(pid)
-        have = [it for it in items if (PACKS / pid / it["file"]).exists()]
+        try:  # one look at the folder instead of one per file: the list has over 700 items
+            there = set(os.listdir(PACKS / pid))
+        except OSError:
+            there = set()
+        have = [it for it in items if it["file"] in there]
         out.append({"id": pid, "name": p["name"], "kind": p["kind"], "licence": p["licence"], "credit": p["credit"],
                     "count": len(items), "installed": len(have) == len(items),
                     "size": sum(it["src"]["bytes"] for it in items if "src" in it),
-                    "items": [{"name": it["name"], "file": it["file"]} for it in have]})
+                    "items": [{k: it[k] for k in ("name", "file", "dur") if k in it} for it in have]})
     return out
 
 

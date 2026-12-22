@@ -196,7 +196,7 @@ class Changes(unittest.TestCase):
     def test_reading_is_not_a_change(self):
         names = {f.__name__ for f in tools.CHANGES}
         self.assertTrue({"set_reminder", "run_command", "create_document"} <= names)
-        self.assertFalse({"web_search", "get_weather", "run_python"} & names)
+        self.assertFalse({"web_answer", "get_weather", "run_python"} & names)
 
 
 if __name__ == "__main__":

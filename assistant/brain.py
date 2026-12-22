@@ -16,7 +16,66 @@ from . import audit, safety
 log = logging.getLogger("assistant.brain")
 OLLAMA = "http://127.0.0.1:11434"
 CHAT_CTX = 8192
+KEEP = "3h"  # the model stays on the graphics card this long after an answer, so the next one starts at once
+# Looking the same thing up twice in a row only costs time: the answer is already there.
+_LOOKUPS = {"web_answer", "use_skill", "find_skill", "get_weather", "search_my_documents"}
 _SEARCHY = re.compile(r"(?i)news|headline|search|look up|google|latest|breaking|খবর|সংবাদ|শিরোনাম|খোঁজ|সার্চ")
+
+
+# web_search opens a page on the PC: offered only when the person asks for one, never as the model's own idea.
+_OPEN_SEARCH = re.compile(r"(?i)\b(search|google|browser|look up)\b|খোঁজ|খুঁজ|সার্চ|গুগল|ব্রাউজার|खोज|सर्च|गूगल|busca|recherche|suche|"
+                          r"ابحث|بحث|поиск|найди|搜索|検索|검색")
+# With a picture the model looks and talks; it once answered a photo by starting a video edit.
+_WITH_PICTURE = {tools.web_answer, tools.search_my_documents, tools.create_document, tools.add_note, tools.set_reminder,
+                 tools.remember}
+ANSWER_ROOM = 900  # tokens kept free for the answer itself
+
+
+def _tokens(m) -> int:
+    """About how many tokens a message takes (other scripts take far more per letter than English)."""
+    d = m if isinstance(m, dict) else {"content": m.content, "tool_calls": m.tool_calls, "images": m.images}
+    t = str(d.get("content") or "") + (str(d["tool_calls"]) if d.get("tool_calls") else "")
+    plain = sum(c.isascii() for c in t)
+    return int(plain / 3.4 + (len(t) - plain) * 0.9) + 8 + 1500 * len(d.get("images") or [])
+
+
+def fit_context(msgs: list, tools_tokens: int, ctx: int = CHAT_CTX) -> None:
+    """Keep a long job inside what the local model can read. Without this the model server drops the start of the talk,
+    the user's own question with it, and fails ("no user query found"). Old tool output goes first, then old talk."""
+    room = ctx - tools_tokens - ANSWER_ROOM
+    over = sum(map(_tokens, msgs)) - room
+    outs = [m for m in msgs if isinstance(m, dict) and m.get("role") == "tool"]
+    for i, m in enumerate(outs):
+        if over <= 0:
+            return
+        was, text = _tokens(m), m["content"]
+        keep = 300 if i < len(outs) - 1 else max(600, int(len(text) * max(0.0, 1 - over / max(1, was))))
+        if len(text) > keep:
+            m["content"] = text[:keep] + "\n[cut: too long]"
+            over -= was - _tokens(m)
+    while over > 0:
+        ask = max((i for i, m in enumerate(msgs) if isinstance(m, dict) and m.get("role") == "user"), default=0)
+        old = next((i for i in range(1, ask) if isinstance(msgs[i], dict) and msgs[i].get("role") in ("user", "assistant")), None)
+        if old is None:
+            return
+        over -= _tokens(msgs.pop(old))
+
+
+_ENGLISH = set("the is are was what how why when where who which write that this please about with from for and of my your you "
+               "can could would should do does make give show tell explain latest function code news it have want need me".split())
+
+
+def in_english(text: str) -> bool:
+    """Surely English, not another language in Latin letters: after a talk in Bengali the model kept answering in Bengali."""
+    return text.isascii() and len(_ENGLISH & set(re.findall(r"[a-z]+", text.lower()))) >= 2
+
+
+def plain(text: str) -> str:
+    """An answer without Markdown signs, because it is also spoken. Code between ``` stays exactly as written."""
+    parts = re.split(r"(```.*?(?:```|$))", text, flags=re.S)
+    for i in range(0, len(parts), 2):
+        parts[i] = re.sub(r"[*#`>]+|(?<!\w)_+|_+(?!\w)", "", parts[i])
+    return "".join(parts).strip()
 
 
 def streamed_ok(used: bool, fresh: bool) -> bool:
@@ -99,15 +158,21 @@ class Brain:
     def _tools(self, online: bool) -> list:
         return tools.tools_for(online, self.cfg.get("pc_access", True), self.cfg.get("allow_commands", False))
 
-    def _loop(self, msgs: list, model: str, online: bool, rounds: int = 14, on_text=None, stop=None, ground: bool = True) -> str:
+    def _loop(self, msgs: list, model: str, online: bool, rounds: int = 14, on_text=None, stop=None, ground: bool = True,
+              limit: float = 180) -> str:
         """Talk to the model, running the tools it asks for, until it gives a final answer.
         on_text(piece) gets the answer while it is being written, so it can be spoken at once."""
         api = providers.is_api_model(model)
         sandbox.new_answer()
         self.acted = []
         used = nudged = False
+        before = None  # the last look-up, to stop a model that asks for the same thing again and again
         asked = next((str(m.get("content", "")) for m in reversed(msgs) if isinstance(m, dict) and m.get("role") == "user"), "")
-        fresh = online and bool(_FRESH.search(asked)) and tools.web_answer in self._tools(online)
+        has_picture = any(isinstance(m, dict) and m.get("images") for m in msgs)
+        mine = [t for t in self._tools(online) if (t is not tools.web_search or _OPEN_SEARCH.search(asked))
+                and (not has_picture or t in _WITH_PICTURE)]
+        weight = 0 if api else sum(len(str(providers._tool_schema(t))) for t in mine) // 4
+        fresh = online and bool(_FRESH.search(asked)) and tools.web_answer in mine
         grounded = not ground  # ground=False: no automatic live search (the caller already has the facts)
         if ground and fresh and _SEARCHY.search(asked):
             msgs.append(self._grounding(asked))
@@ -115,14 +180,16 @@ class Brain:
         for _ in range(rounds):
             if stop:
                 stop()  # a task's cancel / time limit: raises to end the loop between rounds
+            if not api:
+                fit_context(msgs, weight)
             if api:
-                m = providers.chat(model, msgs, self._tools(online)).message
+                m = providers.chat(model, msgs, mine, timeout=limit).message
                 msgs.append(m.raw)
             elif on_text:
                 import ollama
                 content, calls = "", []
-                for part in self.client.chat(model=model, messages=msgs, tools=self._tools(online), think=False,
-                                             keep_alive="30m", stream=True,
+                for part in self.client.chat(model=model, messages=msgs, tools=mine, think=False,
+                                             keep_alive=KEEP, stream=True,
                                              options={"temperature": 0.4, "num_ctx": CHAT_CTX}):
                     pm = part.message
                     if pm.tool_calls:
@@ -134,13 +201,13 @@ class Brain:
                 m = ollama.Message(role="assistant", content=content, tool_calls=calls or None)
                 msgs.append(m)
             else:
-                r = self.client.chat(model=model, messages=msgs, tools=self._tools(online), think=False,
-                                     keep_alive="30m", options={"temperature": 0.4, "num_ctx": CHAT_CTX})
+                r = self.client.chat(model=model, messages=msgs, tools=mine, think=False,
+                                     keep_alive=KEEP, options={"temperature": 0.4, "num_ctx": CHAT_CTX})
                 m = r.message
                 msgs.append(m)
             if not m.tool_calls:
                 if not used and online and not nudged and _FRESH.search(asked) and any(
-                        t in self._tools(online) for t in (tools.web_answer, tools.get_weather)):
+                        t in mine for t in (tools.web_answer, tools.get_weather)):
                     nudged = True  # it promised to look something up but did not: make it actually do it
                     msgs.append({"role": "system", "content": "You did not call a tool. Call web_answer (or "
                                  "get_weather, or ask for the city) now; do not answer from memory."})
@@ -160,7 +227,9 @@ class Brain:
                     out = "Video editing is not available yet."
                 elif fn and safety.halted() and fn not in tools.CUSTOMER:
                     out = "Emergency stop is on: PC actions are blocked until the owner turns it off."
-                elif fn and fn not in self._tools(online):
+                elif name in _LOOKUPS and before == (name, args):
+                    out = "You already did exactly this; its result is above. Do not call it again: answer the user now."
+                elif fn and fn not in mine:
                     out = (f"{name} is not available for this account: only the owner can control the PC."
                            if tools.is_member() else
                            f"{name} is turned off in Settings (Computer access / Let skills run programs).")
@@ -175,6 +244,7 @@ class Brain:
                     except Exception as e:
                         log.exception("tool %s failed", name)
                         out = f"Error: {e}"
+                before = (name, args)
                 log.info("tool %s(%s) -> %s", name, str(args)[:300], str(out)[:200])
                 audit.tool(name, args, str(out))
                 msgs.append({"role": "tool", "content": str(out)[:9000],
@@ -193,9 +263,14 @@ class Brain:
         return self._loop(msgs, self._agent_model(a), online=True, rounds=12)
 
     def warm_up(self, online: bool = False) -> None:
+        from . import router
+        fit = router.fitted(self.model)
+        if fit != self.model:
+            self.model = fit
+            tools.setup(self.client, fit)
         msgs = [{"role": "system", "content": self.system_prompt(online)}, {"role": "user", "content": "hi"}]
         self.client.chat(model=self.model, messages=msgs, tools=self._tools(online), think=False,
-                         keep_alive="30m", options={"num_ctx": CHAT_CTX, "num_predict": 1})
+                         keep_alive=KEEP, options={"num_ctx": CHAT_CTX, "num_predict": 1})
 
     def system_prompt(self, online: bool = False) -> str:
         member = tools.is_member()  # a customer: same powers, but never the owner's name or memories
@@ -244,7 +319,8 @@ class Brain:
             )
             + "- Your words are spoken aloud: answer first, in 1-3 short, clear sentences, the way a real person talks "
             "(natural rhythm, a touch of feeling: excitement, warmth, sympathy or humour as fits). "
-            "No markdown, lists, emojis or symbols. Give more detail only when asked.\n"
+            "No markdown, lists, emojis or symbols. Give more detail only when asked. Only program code goes between "
+            "``` lines, complete and ready to copy.\n"
             "- Use the tools to act on the PC. Pass app names, song names and search words in English or the "
             "original title. After a tool works, confirm in a few words.\n"
             + ("- You have full computer access: open apps (Store apps like WhatsApp too), switch windows, press keys, "
@@ -259,7 +335,10 @@ class Brain:
                "(ask the city if unknown). Use ONLY what the tool returned; name the source of each fact and never "
                "invent headlines, sources, links, dates or numbers. If it failed or found nothing, say so.\n" if online else
                "- You are offline: answer from your own knowledge; say so if fresh information is needed.\n")
-            + "- If something needs the internet and fails, say so simply.\n"
+            + "- When the user sends a picture you can look at it and talk about it, but you cannot change it yourself. "
+            "Removing or recolouring the background is done by the app when the user writes \"remove background\"; for any "
+            "other change to a picture say plainly that you cannot do it here. Never look up how to do it.\n"
+            "- If something needs the internet and fails, say so simply.\n"
             "- For long jobs (editing a video, building something) work step by step with the tools and give a short "
             "summary at the end.\n"
             + self._skill_text()
@@ -283,7 +362,7 @@ class Brain:
                  f"{self._user_lang_hint()} Keep it natural and short for speaking aloud (story: max 4 sentences)."},
                 {"role": "user", "content": "(say it now)"}]
         try:
-            r = self.client.chat(model=self.model, messages=msgs, think=False, keep_alive="30m",
+            r = self.client.chat(model=self.model, messages=msgs, think=False, keep_alive=KEEP,
                                  options={"temperature": 0.9, "num_ctx": CHAT_CTX, "num_predict": 220})
         except Exception:
             log.exception("spontaneous line failed")
@@ -302,7 +381,7 @@ class Brain:
                   "spoken sentence: what to fix and why. Otherwise reply exactly: NOTHING. "
                   + self._user_lang_hint())
         try:
-            r = self.client.chat(model=self.model, think=False, keep_alive="30m",
+            r = self.client.chat(model=self.model, think=False, keep_alive=KEEP,
                                  options={"num_ctx": CHAT_CTX, "num_predict": 120},
                                  messages=[{"role": "user", "content": prompt, "images": [jpeg]}])
         except Exception:
@@ -311,27 +390,33 @@ class Brain:
         t = re.sub(r"[*#`_>]+", "", r.message.content or "").strip()
         return "" if not t or "NOTHING" in t.upper()[:20] else t
 
+    _OPEN = re.compile(r"(?i)\s*(?:please\s+)?(?:open|launch|start)\s+(?:the\s+|my\s+)?([a-z0-9 .+&'-]{2,40}?)(?:\s+app)?[.!]?\s*")
+
+    def quick(self, text: str) -> bool:
+        """A command fast_path can do without any model."""
+        return bool(self.cfg.get("pc_access", True) and self._OPEN.fullmatch(text))
+
     def fast_path(self, text: str) -> str | None:
         """Instant answers for simple commands ("open whatsapp") without waiting for the AI."""
         if not self.cfg.get("pc_access", True):
             return None
-        m = re.fullmatch(r"(?i)\s*(?:please\s+)?(?:open|launch|start)\s+(?:the\s+|my\s+)?([a-z0-9 .+&'-]{2,40}?)(?:\s+app)?[.!]?\s*", text)
+        m = self._OPEN.fullmatch(text)
         if not m:
             return None
         out = tools.open_app(m.group(1))
         return None if out.startswith("Could not") else out
 
     def ask(self, text: str, online: bool = False, images: list[str] | None = None, lang: str = "",
-            on_text=None, model: str = "") -> str:
+            on_text=None, model: str = "", limit: float = 180) -> str:
         """images: base64 pictures sent from the app; the local model looks at them (it has vision).
         A member (customer) account gets its own conversation, never the owner's history or memories."""
         uid = tools.who()["uid"]
         if not uid or (not tools.is_member() and uid == self._owner_uid()):
-            return self._ask(text, online, images, lang, on_text, model)  # the PC owner (voice and own account)
+            return self._ask(text, online, images, lang, on_text, model, limit)  # the PC owner (voice and own account)
         owner = self.history  # every other account, admins included, has its own conversation
         self.history = self._members.setdefault(uid, [])
         try:
-            return self._ask(text, online, images, lang, on_text, model)
+            return self._ask(text, online, images, lang, on_text, model, limit)
         finally:
             self._members[uid] = self.history[-24:]
             self.history = owner
@@ -349,7 +434,8 @@ class Brain:
         from . import accounts
         return next((u["id"] for u in accounts.users() if u.get("role") == "admin"), "")
 
-    def _ask(self, text: str, online: bool, images: list[str] | None, lang: str, on_text, pick: str = "") -> str:
+    def _ask(self, text: str, online: bool, images: list[str] | None, lang: str, on_text, pick: str = "",
+             limit: float = 180) -> str:
         """pick: a model the user chose by hand. It is used exactly (never swapped for another); "" = Auto."""
         self._query = text  # lets the prompt list only the skills that fit this request
         self.last_model = "instant answer"
@@ -369,7 +455,10 @@ class Brain:
                 {"role": "system", "content": f"{now} " + (f"The user is speaking {LANG_NAMES.get(lang, lang)}. Reply ONLY in "
                  f"{LANG_NAMES.get(lang, lang)}, in its own script." if lang and lang != "en" or (lang == "en" and text.isascii())
                  else "Reply in exactly the same language as the user's next message, in its own script "
-                 "(English stays English, Bangla in Bangla script, Hindi in Devanagari, Urdu/Arabic in Arabic script).")},
+                 "(English stays English, Bangla in Bangla script, Hindi in Devanagari, Urdu/Arabic in Arabic script), "
+                 "whatever language the messages before it used."
+                 + (" That message is in English: answer in English unless it asks for another language."
+                    if in_english(text) else ""))},
                 {"role": "user", "content": text, **({"images": images} if images else {})}]
         a = self.skills.active_agent() if self.skills else None
         if a and a.get("model") and not images:
@@ -377,9 +466,9 @@ class Brain:
         if pick:
             model = pick
         self.last_model = model
-        reply = self._loop(msgs, model, online, on_text=on_text)
+        reply = self._loop(msgs, model, online, on_text=on_text, limit=limit)
         reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.S)
-        reply = re.sub(r"[*#`_>]+", "", reply).strip() or "..."
+        reply = plain(reply) or "..."
         said = f"[sent {len(images)} picture(s)] {text}" if images else text
         self.history += [{"role": "user", "content": said}, {"role": "assistant", "content": reply}]
         return reply

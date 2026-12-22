@@ -428,7 +428,7 @@ def _anthropic_tools(tools: list) -> list[dict]:
     return out
 
 
-def _chat_anthropic(p: dict, name: str, msgs: list, tools: list, temperature: float) -> SimpleNamespace:
+def _chat_anthropic(p: dict, name: str, msgs: list, tools: list, temperature: float, timeout: float = 180) -> SimpleNamespace:
     system_prompt, anth_msgs = _to_anthropic(msgs)
     body: dict = {"model": name, "messages": anth_msgs or [{"role": "user", "content": "Hello"}],
                   "max_tokens": 2048, "temperature": temperature}
@@ -437,7 +437,7 @@ def _chat_anthropic(p: dict, name: str, msgs: list, tools: list, temperature: fl
     if tools:
         body["tools"] = _anthropic_tools(tools)
     headers = {"Content-Type": "application/json", "x-api-key": p.get("api_key", ""), "anthropic-version": "2023-06-01"}
-    r = requests.post(p["base_url"] + "/messages", headers=headers, json=body, timeout=180)
+    r = requests.post(p["base_url"] + "/messages", headers=headers, json=body, timeout=timeout)
     if not r.ok:
         raise RuntimeError(f"{p['name']} error {r.status_code}: {r.text[:300]}")
     data = r.json()
@@ -459,16 +459,16 @@ def _chat_anthropic(p: dict, name: str, msgs: list, tools: list, temperature: fl
     return SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=calls, raw=raw))
 
 
-def chat(model: str, msgs: list, tools: list, temperature: float = 0.4) -> SimpleNamespace:
+def chat(model: str, msgs: list, tools: list, temperature: float = 0.4, timeout: float = 180) -> SimpleNamespace:
     """One step of a tool-using chat with an API model. Returns an object shaped like Ollama's reply."""
     pid, _, name = model[4:].partition("/")
     p = _get(pid)
     if p.get("kind") == "anthropic":
-        return _chat_anthropic(p, name, msgs, tools, temperature)
+        return _chat_anthropic(p, name, msgs, tools, temperature, timeout)
     body = {"model": name, "messages": _to_openai(msgs), "temperature": temperature, "max_tokens": 2000}
     if tools:
         body["tools"] = [_tool_schema(t) for t in tools]
-    r = requests.post(p["base_url"] + "/chat/completions", headers=_headers(p), json=body, timeout=180)
+    r = requests.post(p["base_url"] + "/chat/completions", headers=_headers(p), json=body, timeout=timeout)
     if not r.ok:
         raise RuntimeError(f"{p['name']} error {r.status_code}: {r.text[:300]}")
     msg = r.json()["choices"][0]["message"]

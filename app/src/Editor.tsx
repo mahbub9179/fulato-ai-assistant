@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  ChevronsRight, Gauge, LayoutGrid, SeparatorVertical, ListX, FoldHorizontal, ClipboardPaste, CopyPlus, Power, Paintbrush, PaintBucket, ArrowUpToLine,
   Eraser, Brush, Expand, Flag, ListOrdered, MousePointer2, Slice, ChevronsLeftRight, ArrowLeftRight, Columns2, Hand,
   ArrowLeft, Copy, Download, ExternalLink, FolderOpen, Share2, Loader2, Minus, Music, Pause, Play, Plus, Redo2,
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
@@ -350,11 +351,13 @@ const tc = (t: number) => {
   const f = Math.max(0, Math.round(t * FPS)), s = Math.floor(f / FPS), p2 = (n: number) => String(n).padStart(2, '0')
   return `${p2(Math.floor(s / 3600))}:${p2(Math.floor(s / 60) % 60)}:${p2(s % 60)}:${p2(f % FPS)}`
 }
-type ToolKind = 'select' | 'razor' | 'roll' | 'slip' | 'slide' | 'hand' | 'zoom'
+type ToolKind = 'select' | 'track' | 'razor' | 'stretch' | 'roll' | 'slip' | 'slide' | 'hand' | 'zoom'
 /** Timeline tools: [kind, name, key, what it does]. Select trims with ripple on the main track (later clips move up). */
 const TOOLS: [ToolKind, string, string, string][] = [
   ['select', 'Select', 'V', 'Move, and trim the ends (ripple: later clips on the main track move to close the gap)'],
+  ['track', 'Track forward', 'A', 'Drag anywhere: every text, overlay and sound from that point on moves together'],
   ['razor', 'Razor', 'C', 'Click a clip to cut it there'],
+  ['stretch', 'Rate stretch', 'R', 'Drag the end of a video clip: it plays slower or faster to fill the new length, and nothing is cut'],
   ['roll', 'Roll', 'N', 'Drag the cut between two clips: one gets longer, the other shorter, the total stays the same'],
   ['slip', 'Slip', 'Y', 'Drag a clip to show an earlier or later part of it, keeping its place and length'],
   ['slide', 'Slide', 'U', 'Drag a clip along the main track: the clips before and after it get longer or shorter'],
@@ -985,6 +988,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   const [beats, setBeats] = useState<{ media: string; bpm: number; beats: number[] } | null>(null)
   const [exCard, setExCard] = useState(true)
   const [tool, setTool] = useState<ToolKind>('select')
+  const [box, setBox] = useState(false)  // the window with every tool
   const [loop, setLoop] = useState(false)
   const loopRef = useRef(false); loopRef.current = loop
   /** J/K/L shuttle: playback speed and direction (1 = normal play; other speeds show frames without sound) */
@@ -1474,12 +1478,77 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     } catch (e) { err(e) }
   }
 
+  // edits of the free items (texts, overlays, adjustment layers, sounds) and moves of the playhead
+  const freeSel = () => {
+    const cur = pRef.current; if (!cur || !sel || sel.kind === 'clip' || sel.kind === 'trans') return null
+    const key = FREE_KEY[sel.kind], x = ((cur as any)[key] || []).find((y: any) => y.id === sel.id)
+    return x ? { cur, key, x, start: x.start as number, end: x.start + freeLen(x) } : null
+  }
+  const more = {
+    /** Pull the end (or the start) of the selected item to the playhead, as far as its file goes. */
+    extend: () => {
+      const cur = pRef.current, now = tRef.current; if (!cur) return
+      if (sel?.kind === 'clip') {
+        const i = cur.clips.findIndex((c) => c.id === sel.id), c = cur.clips[i], end = c ? starts(cur)[i] + clipLen(c) : 0
+        if (!c || now <= end + 0.02) return toast('Put the playhead after the end of the clip first.', false)
+        const top = media[c.media]?.kind === 'video' ? media[c.media].duration : 3600, out = Math.min(top, c.out + (now - end) * c.speed)
+        if (out - c.out < 0.02) return toast('This clip has no more footage after its end.', false)
+        return mapClip(c, (y) => ({ ...y, out: +out.toFixed(3) }))
+      }
+      const s = freeSel(); if (!s) return toast('Select an item first.', false)
+      const { x, key } = s, m = x.media ? media[x.media] : undefined, timed = !!m && m.kind !== 'image'
+      if (now >= s.start - 0.02 && now <= s.end + 0.02) return toast('Put the playhead before or after the item first.', false)
+      let y: any
+      if (now > s.end) { const d = Math.min(now - s.end, timed ? m!.duration - (key === 'audio' ? x.out : x.in + x.dur) : 1e9); if (d < 0.02) return toast('There is no more of this file after its end.', false)
+        y = key === 'audio' ? { ...x, out: x.out + d } : { ...x, dur: x.dur + d } }
+      else { const d = Math.min(s.start - now, timed ? x.in : 1e9); if (d < 0.02) return toast('There is no more of this file before its start.', false)
+        y = key === 'audio' ? { ...x, in: x.in - d, start: x.start - d } : { ...x, dur: x.dur + d, start: x.start - d, ...(timed ? { in: x.in - d } : {}) } }
+      commit({ ...cur, [key]: (cur as any)[key].map((o: any) => (o.id === x.id ? y : o)) })
+    },
+    /** Delete, and move what comes later on the same track up to close the gap. */
+    ripple: () => {
+      const s = freeSel(); if (!s) return remove()  // the main track always closes its gaps
+      const len = s.end - s.start, row = rowOf(s.x), next: any = { ...s.cur }
+      for (const k of sameTrack(s.key)) next[k] = ((s.cur as any)[k] || []).filter((o: any) => o.id !== s.x.id).map((o: any) => (rowOf(o) === row && o.start >= s.end - 0.02 ? { ...o, start: Math.max(0, o.start - len) } : o))
+      commit(next); setSel(null)
+    },
+    gaps: () => {
+      const s = freeSel(); if (!s) return toast('Select a text, overlay or sound first. The main track never has gaps.', false)
+      const row = rowOf(s.x), l = sameTrack(s.key).flatMap((k) => ((s.cur as any)[k] || []).filter((o: any) => rowOf(o) === row)).sort((a: any, z: any) => a.start - z.start)
+      const at: Record<string, number> = {}; let end = -1
+      for (const o of l) { at[o.id] = end >= 0 && o.start > end ? end : o.start; end = Math.max(end, at[o.id] + freeLen(o)) }
+      if (l.every((o: any) => at[o.id] === o.start)) return toast('No gaps on this track.')
+      const next: any = { ...s.cur }; for (const k of sameTrack(s.key)) next[k] = ((s.cur as any)[k] || []).map((o: any) => (at[o.id] === undefined ? o : { ...o, start: at[o.id] }))
+      commit(next); toast('Gaps closed')
+    },
+    nudge: (dir: 1 | -1) => {
+      const s = freeSel(); if (!s) return toast('Select a text, overlay or sound to move it by one frame.', false)
+      commit({ ...s.cur, [s.key]: (s.cur as any)[s.key].map((o: any) => (o.id === s.x.id ? { ...o, start: Math.max(0, +(o.start + dir / FPS).toFixed(4)) } : o)) })
+    },
+    cut: (dir: 1 | -1) => {
+      const cur = pRef.current; if (!cur) return
+      const st = starts(cur), pts = [0, total(cur), ...cur.clips.flatMap((c, i) => [st[i], st[i] + clipLen(c)]), ...freeAll(cur).flatMap(([, o]) => [o.start, o.start + freeLen(o)])], now = tRef.current
+      const to = dir > 0 ? Math.min(...pts.filter((v) => v > now + 0.01)) : Math.max(...pts.filter((v) => v < now - 0.01))
+      if (Number.isFinite(to)) { setPlaying(false); seek(to) }
+    },
+    /** What the playhead is on: the clip first, then overlays, texts and sounds, one after another. */
+    pick: () => {
+      const cur = pRef.current, now = tRef.current; if (!cur) return
+      const st = starts(cur), i = cur.clips.findIndex((c, k) => now >= st[k] - 0.001 && now < st[k] + clipLen(c)), l: NonNullable<Sel>[] = i >= 0 ? [{ kind: 'clip', id: cur.clips[i].id }] : []
+      for (const [kind, o] of freeAll(cur)) if (now >= o.start - 0.001 && now < o.start + freeLen(o)) l.push({ kind, id: o.id } as NonNullable<Sel>)
+      if (!l.length) return toast('Nothing at the playhead.', false)
+      setSel(l[(l.findIndex((x) => x.id === sel?.id) + 1) % l.length])
+    },
+    splitAll: () => { const cur = pRef.current; if (!cur) return; const n = splitAll(cur, tRef.current, media); if (n === cur) toast('Move the playhead inside an item first.', false); else commit(n) },
+  }
   // keyboard shortcuts: every action has a key the user can change (KEY_ACTIONS, saved on this PC)
   const keyRun: Record<string, () => void> = {
     play: () => { startMeter(); setShuttle(1); setPlaying((v) => !v) }, back: () => shuttleGo(-1), stop: () => { setPlaying(false); setShuttle(1) }, fwd: () => shuttleGo(1),
     frameL: () => seek(tRef.current - 1 / FPS), frameR: () => seek(tRef.current + 1 / FPS), secL: () => seek(tRef.current - 1), secR: () => seek(tRef.current + 1),
     home: () => seek(0), end: () => seek(pRef.current ? total(pRef.current) : 0),
     split, select: () => setTool('select'), razor: () => setTool('razor'), hand: () => setTool('hand'), zoom: () => setTool('zoom'),
+    track: () => setTool('track'), stretch: () => setTool('stretch'), toolbox: () => setBox((x) => !x), splitAll: more.splitAll, extend: more.extend, ripple: more.ripple, gaps: more.gaps,
+    nudgeL: () => more.nudge(-1), nudgeR: () => more.nudge(1), cutP: () => more.cut(-1), cutN: () => more.cut(1), pick: more.pick,
     roll: () => setTool('roll'), slip: () => setTool('slip'), slide: () => setTool('slide'), trimL: () => acts.current.trim?.('l'), trimR: () => acts.current.trim?.('r'),
     text: () => addText(), mark: () => addMark(), markN: () => jumpMark(1), markP: () => jumpMark(-1),
     del: () => remove(), copy: () => copySel(), cut: () => cutSel(), paste: () => paste(), dup: () => duplicate(),
@@ -1923,10 +1992,11 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           <span className="nle-sep" />
           <div className="flex items-center gap-0.5" role="radiogroup" aria-label="Edit tool">
             {TOOLS.filter(([k]) => !mob || (k !== 'hand' && k !== 'zoom')).map(([k, name, key, what]) => {
-              const Ic = { select: MousePointer2, razor: Slice, roll: Columns2, slip: ArrowLeftRight, slide: ChevronsLeftRight, hand: Hand, zoom: ZoomIn }[k]
+              const Ic = { select: MousePointer2, track: ChevronsRight, stretch: Gauge, razor: Slice, roll: Columns2, slip: ArrowLeftRight, slide: ChevronsLeftRight, hand: Hand, zoom: ZoomIn }[k]
               return <button key={k} role="radio" aria-checked={tool === k} aria-label={name} className={`nle-icon ${tool === k ? '!bg-[var(--nle-acc)]/25 !text-[var(--nle-acc-hi)]' : ''}`} title={`${name} (${key}): ${what}`} onClick={() => setTool(k)}><Ic size={16} /></button>
             })}
           </div>
+          <button className="hud-btn !h-8 whitespace-nowrap ml-1" data-toolbox aria-expanded={box} aria-haspopup="dialog" title="Every tool, with its name and key (F2)" onClick={() => setBox(!box)}><LayoutGrid size={15} />All tools</button>
           <span className="nle-sep" />
           <button className="nle-icon" title="Delete left: trim the start up to the playhead (Q)" onClick={() => trimTo('l')}><ArrowLeftToLine size={16} /></button>
           <button className="nle-icon" title="Delete right: trim the end from the playhead (W)" onClick={() => trimTo('r')}><ArrowRightToLine size={16} /></button>
@@ -1934,7 +2004,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           <span className="nle-sep" />
           <button className="nle-icon" title="Freeze frame: hold this frame for 2 seconds" onClick={freeze} disabled={!!busy}><Snowflake size={16} /></button>
           <button className="nle-icon" title="Reverse: play the clip backwards" onClick={reverse} disabled={!!busy}><Rewind size={16} /></button>
-          <button className="nle-icon" title="Mirror: flip the clip left to right" onClick={mirror}><FlipHorizontal2 size={16} /></button>
+          <button className="nle-icon" title="Mirror: flip the clip left to right" onClick={mirror}><FlipVertical2 size={16} /></button>
           <button className="nle-icon" title="Crop and mask" onClick={crop}><Crop size={16} /></button>
           <button className="nle-icon" title="Add text at the playhead (T)" onClick={addText}><Type size={16} /></button>
           <button className={`nle-icon ${recOn ? '!text-rose-400' : ''}`} aria-pressed={recOn} title={recOn ? 'Stop recording' : 'Record a voice-over from the playhead (the video plays while you talk)'} onClick={voice} disabled={!!busy && !recOn}><Mic size={16} /></button>
@@ -1952,6 +2022,32 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
         </div>
         <Timeline marks={beatMarks(p, beats)} p={p} media={media} t={t} playing={playing} zoom={zoom} sel={sel} setSel={setSel} seek={(v) => { setPlaying(false); seek(v) }} setP={setP} commit={commit}
           tool={tool} flags={flags} setFlags={setFlags} snap={snap} onRazor={razor} zoomBy={zoomBy} onDrop={dropMedia} height={mob ? 200 : tlH} onMenu={(x, y) => setMenu({ x, y })} onMark={openMarks} />
+        {box && <ToolBox close={() => setBox(false)} groups={(() => {
+          const k = (id: string) => (keyMap[id] || []).slice(0, 1).map(keyLabel).join(''), z = 17, c = pickClip(), vid = !!c && media[c.media]?.kind === 'video', free = !!sel && sel.kind !== 'clip' && sel.kind !== 'trans'
+          const on = (f: (c: Clip) => void) => () => { const x = pickClip(); if (x) f(x); else noClip() }
+          return [
+            ['Pointer', TOOLS.map(([id, n]) => [{ select: <MousePointer2 size={z} />, track: <ChevronsRight size={z} />, razor: <Slice size={z} />, stretch: <Gauge size={z} />, roll: <Columns2 size={z} />, slip: <ArrowLeftRight size={z} />, slide: <ChevronsLeftRight size={z} />, hand: <Hand size={z} />, zoom: <ZoomIn size={z} /> }[id], n, k(id), () => setTool(id), false, tool === id] as BoxItem)],
+            ['Cut', [
+              [<Scissors size={z} />, 'Split', k('split'), () => split()], [<SeparatorVertical size={z} />, 'Split all tracks', k('splitAll'), more.splitAll],
+              [<ArrowLeftToLine size={z} />, 'Trim start', k('trimL'), () => trimTo('l')], [<ArrowRightToLine size={z} />, 'Trim end', k('trimR'), () => trimTo('r')],
+              [<MoveHorizontal size={z} />, 'Extend to playhead', k('extend'), more.extend, !sel], [<Trash2 size={z} />, 'Delete', k('del'), remove, !sel],
+              [<ListX size={z} />, 'Ripple delete', k('ripple'), more.ripple, !sel], [<FoldHorizontal size={z} />, 'Close gaps', k('gaps'), more.gaps, !free]]],
+            ['Clip', [
+              [<Copy size={z} />, 'Copy', k('copy'), copySel, !sel], [<ClipboardPaste size={z} />, 'Paste', k('paste'), paste, !board.current], [<CopyPlus size={z} />, 'Duplicate', k('dup'), duplicate, !sel || sel.kind === 'trans'],
+              [<Gauge size={z} />, 'Speed', '', on((x) => { setSel({ kind: 'clip', id: x.id }); setItab('speed'); setSheet('insp') }), !c], [<Rewind size={z} />, 'Reverse', '', reverse, !vid || !!busy], [<Snowflake size={z} />, 'Freeze frame', '', freeze, !vid || !!busy],
+              [<AudioLines size={z} />, 'Separate audio', '', on(detachAudio), !vid || !media[c!.media]?.has_audio || c!.volume === 0 || c!.speed !== 1 || !!c!.ramp], [<Power size={z} />, c?.off ? 'Turn clip on' : 'Turn clip off', '', on((x) => mapClip(x, (y) => ({ ...y, off: !y.off }))), !c]]],
+            ['Picture', [
+              [<Crop size={z} />, 'Crop and mask', '', () => { crop(); setSheet('insp') }, !c], [<FlipVertical2 size={z} />, 'Mirror', '', mirror, !c], [<FlipHorizontal2 size={z} />, 'Flip', '', on((x) => mapClip(x, (y) => ({ ...y, tf: { ...tfOf(y), fv: !tfOf(y).fv } }))), !c],
+              [<RotateCw size={z} />, 'Rotate 90°', '', on((x) => mapClip(x, (y) => ({ ...y, tf: { ...tfOf(y), r: (tfOf(y).r + 90) % 360 } }))), !c],
+              [<ScanIcon size={z} />, c?.fit === 'contain' ? 'Fill the frame' : 'Fit in frame', '', on((x) => mapClip(x, (y) => ({ ...y, fit: y.fit === 'contain' ? 'cover' : 'contain' }))), !c],
+              [<Paintbrush size={z} />, 'Copy look', k('attrC'), on(copyAttrs), !c], [<PaintBucket size={z} />, 'Paste look', k('attrV'), on((x) => pasteAttrs(x)), !c || !attrs.current],
+              [<Undo2 size={z} />, 'Reset picture', '', on((x) => mapClip(x, (y) => ({ ...y, tf: { ...TF0, key: tfOf(y).key, keyStrength: tfOf(y).keyStrength }, kf: undefined }))), !c]]],
+            ['Timeline', [
+              [<ArrowUpToLine size={z} className="-rotate-90" />, 'Previous cut', k('cutP'), () => more.cut(-1)], [<ArrowUpToLine size={z} className="rotate-90" />, 'Next cut', k('cutN'), () => more.cut(1)], [<Crosshair size={z} />, 'Select at playhead', k('pick'), more.pick],
+              [<ChevronLeft size={z} />, 'One frame earlier', k('nudgeL'), () => more.nudge(-1), !free], [<ChevronRight size={z} />, 'One frame later', k('nudgeR'), () => more.nudge(1), !free],
+              [<Flag size={z} />, 'Marker', k('mark'), addMark], [<Type size={z} />, 'Text', k('text'), addText], [<Mic size={z} />, 'Record voice', '', voice, !!busy && !recOn]]],
+          ] as [string, BoxItem[]][]
+        })()} />}
         {menu && sel && <CtxMenu x={menu.x} y={menu.y} close={() => setMenu(null)} items={menuItems()} />}
         {markList && <MarkerList at={markList} p={p} t={t} commit={commit} seek={(v) => { setPlaying(false); seek(v) }} close={() => setMarkList(null)} onAdd={addMark} />}
       </div>
@@ -1964,6 +2060,32 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   )
 }
 
+const FREE_KEY = { text: 'texts', overlay: 'overlays', adjust: 'adjust', audio: 'audio' } as const
+/** Overlays and adjustment layers share their tracks. */
+const sameTrack = (key: string) => (key === 'overlays' || key === 'adjust' ? ['overlays', 'adjust'] : [key])
+const freeLen = (x: any): number => (x.dur === undefined ? x.out - x.in : x.dur)
+const freeAll = (p: Project): [keyof typeof FREE_KEY, any][] => (Object.keys(FREE_KEY) as (keyof typeof FREE_KEY)[]).flatMap((k) => (((p as any)[FREE_KEY[k]] || []) as any[]).map((o) => [k, o] as [keyof typeof FREE_KEY, any]))
+/** A clip at another speed; its keyframes keep their place in the picture. */
+function atSpeed(c: Clip, speed: number): Clip {
+  const k = c.speed / speed
+  return { ...c, speed, kf: c.kf && Object.fromEntries(Object.entries(c.kf).map(([n, l]) => [n, l!.map((x: any) => [+(x[0] * k).toFixed(3), ...x.slice(1)])])) as KF }
+}
+type BoxItem = [icon: React.ReactNode, name: string, key: string, run: () => void, off?: boolean, on?: boolean]
+/** Every tool with its picture, name and key, in groups. */
+function ToolBox({ groups, close }: { groups: [string, BoxItem[]][]; close: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    ref.current?.focus()
+    const out = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('[data-toolbox]')) close() }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }
+    addEventListener('pointerdown', out); addEventListener('keydown', esc, true)
+    return () => { removeEventListener('pointerdown', out); removeEventListener('keydown', esc, true) }
+  }, [])
+  return <div ref={ref} role="dialog" aria-label="All tools" tabIndex={-1} className="nle-box">
+    {groups.map(([g, l]) => <section key={g}><h4>{g}</h4><div>{l.map(([ic, n, k, run, off, on]) => (
+      <button key={n} disabled={off} aria-pressed={on} title={k ? `${n} (${k})` : n} onClick={() => { close(); run() }}>{ic}<span>{n}</span>{!TOUCH && k && <kbd>{k}</kbd>}</button>))}</div></section>)}
+  </div>
+}
 /** Split every track at `now` (track linkage). */
 function splitAll(p: Project, now: number, media: Record<string, Media>): Project {
   const st = starts(p)
@@ -2025,8 +2147,12 @@ const KEY_ACTIONS: [string, string, string, string[]][] = [
   ['copy', 'Copy', 'Edit', ['ctrl+c']], ['cut', 'Cut', 'Edit', ['ctrl+x']], ['paste', 'Paste', 'Edit', ['ctrl+v']],
   ['attrC', 'Copy clip look (effects, colour, motion)', 'Edit', ['ctrl+alt+c']], ['attrV', 'Paste clip look', 'Edit', ['ctrl+alt+v']],
   ['trimL', 'Trim the start to the playhead', 'Edit', ['q']], ['trimR', 'Trim the end to the playhead', 'Edit', ['w']], ['text', 'Add text', 'Edit', ['t']],
+  ['splitAll', 'Split every track at the playhead', 'Edit', ['shift+s']], ['extend', 'Extend to the playhead', 'Edit', ['e']], ['ripple', 'Ripple delete (close the gap)', 'Edit', ['shift+delete']],
+  ['gaps', 'Close the gaps on this track', 'Edit', ['shift+g']], ['nudgeL', 'Move one frame earlier', 'Edit', ['alt+arrowleft']], ['nudgeR', 'Move one frame later', 'Edit', ['alt+arrowright']],
+  ['cutP', 'Previous cut', 'Playback', ['arrowup']], ['cutN', 'Next cut', 'Playback', ['arrowdown']], ['pick', 'Select what is at the playhead (again: the next one)', 'Edit', ['d']],
+  ['toolbox', 'All tools', 'Tools', ['f2']],
   ['select', 'Select tool', 'Tools', ['v']], ['razor', 'Blade tool', 'Tools', ['c']], ['hand', 'Hand tool', 'Tools', ['h']], ['zoom', 'Zoom tool', 'Tools', ['z']],
-  ['roll', 'Roll edit tool', 'Tools', ['n']], ['slip', 'Slip tool', 'Tools', ['y']], ['slide', 'Slide tool', 'Tools', ['u']],
+  ['track', 'Track forward tool', 'Tools', ['a']], ['stretch', 'Rate stretch tool', 'Tools', ['r']], ['roll', 'Roll edit tool', 'Tools', ['n']], ['slip', 'Slip tool', 'Tools', ['y']], ['slide', 'Slide tool', 'Tools', ['u']],
   ['mark', 'Add a marker', 'Markers and view', ['m']], ['markN', 'Next marker', 'Markers and view', ['shift+m']], ['markP', 'Previous marker', 'Markers and view', ['ctrl+shift+m']],
   ['compare', 'Before / after', 'Markers and view', ['\\']], ['desel', 'Clear the selection', 'Markers and view', ['escape']], ['keys', 'Show this list', 'Markers and view', ['?']],
 ]
@@ -2578,8 +2704,8 @@ function CatPanel({ cats, cat, setCat, children, label, onDrop }: {
       onDrop={onDrop && ((e) => { setDrop(false); if (e.dataTransfer.files.length) { e.preventDefault(); onDrop(e.dataTransfer.files) } })}>{children}</div>
   </>
 }
-function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty }: {
-  store: string; cats: [string, string][]; items: LibItem[]; cols?: 2 | 3 | 4 | 6; top?: React.ReactNode; foot?: React.ReactNode; setPeek?: (p: Peek) => void; empty?: string
+function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty, demo }: {
+  demo?: boolean; store: string; cats: [string, string][]; items: LibItem[]; cols?: 2 | 3 | 4 | 6; top?: React.ReactNode; foot?: React.ReactNode; setPeek?: (p: Peek) => void; empty?: string
 }) {
   const [cat, setCat] = useState('all')
   const [q, setQ] = useState('')
@@ -2593,7 +2719,7 @@ function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty }: {
   const all: [string, string][] = [['fav', 'Favorites'], ['all', 'All'], ...cats]
   // columns follow the panel width (no fixed count), so tiles never squash or overflow when the window is resized
   const grid = cols === 2 ? 'grid-cols-[repeat(auto-fill,minmax(82px,1fr))]' : cols === 4 ? 'grid-cols-[repeat(auto-fill,minmax(64px,1fr))]' : cols === 6 ? 'grid-cols-[repeat(auto-fill,minmax(44px,1fr))]' : 'grid-cols-[repeat(auto-fill,minmax(72px,1fr))]'
-  return <PicMode.Provider value={scene}>
+  return <PicMode.Provider value={scene || !!demo}>
     <nav className="nle-cats" aria-label="Categories">{all.map(([k, l]) => (
       <button key={k} aria-current={cat === k ? 'true' : undefined} onClick={() => setCat(k)}>{k === 'fav' && <Star size={11} />}{l}</button>))}</nav>
     <div className="flex-1 min-w-0 flex flex-col min-h-0">
@@ -2603,7 +2729,7 @@ function Library({ store, cats, items, cols = 3, top, foot, setPeek, empty }: {
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-2 pb-3" onMouseLeave={() => setPeek?.(null)}>
         <div className="flex items-center gap-2 py-1"><span className="flex-1 text-[11px] text-[var(--nle-t3)]">{all.find(([k]) => k === cat)?.[1]} · {shown.length}</span>
-          {store !== 'stickers' && store !== 'text' && <div className="nle-seg2" role="group" aria-label="Tile pictures">
+          {store !== 'stickers' && store !== 'text' && !demo && <div className="nle-seg2" role="group" aria-label="Tile pictures">
             <button aria-pressed={scene} onClick={() => flip(true)} title="Show every item on the sample picture">Sample</button>
             <button aria-pressed={!scene} onClick={() => flip(false)} title="Show every item on a frame of your clip">My clip</button></div>}
         </div>
@@ -2671,6 +2797,7 @@ const FILTER_CAT: Record<string, string[]> = {
   'night-lift': ['night'], 'muted-editorial': ['editorial'], 'vintage-wash': ['film'], 'mono-clean': ['mono'], 'mono-fade': ['mono', 'film'], 'soft-boost': ['life', 'portrait'],
   'bright-pop': ['life'], 'deep-contrast': ['editorial', 'night'], 'creator-camcorder': ['film'], 'vhs-playback': ['film'], 'home-movie-8mm': ['film'], 'editorial-halftone': ['editorial'], 'two-ink-print': ['editorial', 'mono'],
 }
+const TRANS_CATS: [string, string][] = [['basic', 'Basic'], ['light', 'Light'], ['slide', 'Slide'], ['wipe', 'Wipe'], ['shape', 'Shape'], ['camera', 'Camera'], ['glitch', 'Glitch'], ['blur', 'Blur']]
 const TRANS_CAT: Record<string, string[]> = {
   ...Object.fromEntries(Object.entries(TRANSX).map(([k, d]) => [k, d.cats])),
   none: ['basic'], fade: ['basic'], black: ['basic', 'light'], white: ['light'], blur: ['light', 'camera', 'blur'], 'slide-left': ['slide'], 'slide-up': ['slide'], 'slide-right': ['slide'], 'slide-down': ['slide'],
@@ -2847,27 +2974,38 @@ const STICKERS: [string, string][] = [
 const EMOJI = STICKERS.flatMap(([, l]) => l.split(' '))
 const EMOJI_CAT: Record<string, string> = Object.fromEntries(STICKERS.flatMap(([c, l]) => l.split(' ').map((e) => [e, c])))
 // ── free asset packs: downloaded (checked by SHA-256) or made on this PC only when asked; see assistant/asset_packs.py ──
-type Pack = { id: string; name: string; kind: 'stickers' | 'sounds' | 'music'; licence: string; credit: string; count: number; installed: boolean; size: number; items: { name: string; file: string }[] }
+type Pack = { id: string; name: string; kind: 'stickers' | 'sounds' | 'music'; licence: string; credit: string; count: number; installed: boolean; size: number; items: { name: string; file: string; dur?: number; kept?: boolean }[] }
 const packFile = (pid: string, f: string) => mediaUrl(`/api/video/studio/packs/${pid}/file/${encodeURIComponent(f)}`)
+/** One list for every panel that shows packs: it opens at once from what is already known, and downloads go on while another panel is open. */
+const packs = { list: null as Pack[] | null, busy: '', done: 0, all: 0, bad: '', wait: null as Promise<void> | null, subs: new Set<() => void>() }
+const tellPacks = () => packs.subs.forEach((f) => f())
+const loadPacks = () => (packs.wait ??= api('/api/video/studio/packs').then((r: any) => { packs.list = r.packs; packs.bad = '' }, (e: any) => { packs.bad = String(e?.message || e) }).finally(() => { packs.wait = null; tellPacks() }))
+const putPack = (k: Pack) => { packs.list = (packs.list || []).map((y) => (y.id === k.id ? k : y)) }
+async function getPacks(ids: string[]) {
+  if (packs.busy) return
+  let n = 0, last = ''
+  try {
+    for (const id of ids) {
+      packs.busy = id; packs.done = packs.all = 0; tellPacks()
+      const k: Pack = phoneOnly() ? await (await import('./phonePacks')).install(id, (d, a) => { packs.done = d; packs.all = a; tellPacks() }) as any : (await post(`/api/video/studio/packs/${id}`, {})).pack
+      putPack(k); n += k.count; last = k.name
+    }
+    toast(`${ids.length > 1 ? 'All packs' : last}: ${n} items ready`)
+  } catch (e) { err(e); void loadPacks() } finally { packs.busy = ''; tellPacks() }
+}
 function usePacks(kind: Pack['kind']) {
-  const [packs, setPacks] = useState<Pack[]>([])
-  const [busy, setBusy] = useState('')
-  useEffect(() => { api('/api/video/studio/packs').then((r: any) => setPacks((r.packs as Pack[]).filter((k) => k.kind === kind))).catch(() => {}) }, [kind])
-  const get = async (id: string) => {
-    setBusy(id)
-    try { const r = await post(`/api/video/studio/packs/${id}`, {}); setPacks((x) => x.map((y) => (y.id === id ? r.pack : y))); toast(`${r.pack.name}: ${r.pack.count} items ready`) }
-    catch (e) { err(e) } finally { setBusy('') }
-  }
-  return { packs, busy, get }
+  const [, up] = useState(0)
+  useEffect(() => { const f = () => up((x) => x + 1); packs.subs.add(f); void loadPacks(); return () => { packs.subs.delete(f) } }, [])
+  return { packs: (packs.list || []).filter((k) => k.kind === kind), busy: packs.busy, get: (id: string) => getPacks([id]), bad: packs.bad, loading: !packs.list && !packs.bad }
 }
 async function takePack(pid: string, file: string, setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void) {
   const r = await post(`/api/video/studio/packs/${pid}/use`, { file }); const { id, ...m } = r.media
   setMedia((x) => ({ ...x, [id]: m })); return [id, m as Media] as [string, Media]
 }
-function PackOffers({ packs, busy, get }: { packs: Pack[]; busy: string; get: (id: string) => void | Promise<void> }) {
-  const left = packs.filter((k) => !k.installed)
+function PackOffers({ packs: list, busy, get }: { packs: Pack[]; busy: string; get: (id: string) => void | Promise<void> }) {
+  const left = list.filter((k) => !k.installed)
   if (!left.length) return null
-  const all = async () => { for (const k of left) await get(k.id) }
+  const all = () => getPacks(left.map((k) => k.id))
   return <div className="space-y-1.5">{left.length > 1 && left[0].kind !== 'stickers' && (
     <button className="btn btn-primary w-full justify-center !h-9 text-[13px]" disabled={!!busy} onClick={all}>
       {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}{busy ? `Making ${left.find((k) => k.id === busy)?.name || ''}…` : `Make all ${left.reduce((n, k) => n + k.count, 0)} on ${here()}`}</button>)}
@@ -2881,35 +3019,68 @@ function PackOffers({ packs, busy, get }: { packs: Pack[]; busy: string; get: (i
         {busy === k.id ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}{busy === k.id ? (k.kind !== 'stickers' ? 'Making…' : 'Downloading…') : k.kind !== 'stickers' ? 'Make' : 'Download'}</button>
     </div>))}</div>
 }
-/** Sound effects, or one music mood: listen, star, insert at the playhead. Both are made on this PC when asked. */
+const mb = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`)
+/** On a phone: keep a whole group of sounds on it, with progress, and let it go again. */
+function PhoneKeep({ list, pid }: { list: Pack[]; pid?: string }) {
+  const left = list.filter((k) => !k.installed), on = list.find((k) => k.id === packs.busy), n = left.reduce((x, k) => x + k.items.filter((i) => !i.kept).length, 0)
+  if (on) return <div className="fx-progress" role="status">
+    <div className="flex items-center gap-2"><Loader2 size={14} className="animate-spin shrink-0" /><span className="flex-1 truncate">Downloading {on.name}</span><span className="tc text-[11px] text-[var(--nle-t2)]">{packs.done}/{packs.all || on.count}</span></div>
+    <div className="fx-progress-bar"><i style={{ width: `${100 * packs.done / Math.max(1, packs.all)}%` }} /></div></div>
+  if (!left.length) return <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--nle-t2)]"><CircleCheck size={14} className="text-emerald-400 shrink-0" /><span className="flex-1">On this phone. Works without internet.</span>
+    {pid && <button className="underline underline-offset-2" onClick={async () => { try { putPack(await (await import('./phonePacks')).remove(pid) as any); tellPacks() } catch (e) { err(e) } }}>Remove</button>}</div>
+  if (!pid && list[0]?.kind === 'music') return <div className="text-[11.5px] text-[var(--nle-t3)] leading-snug">Tap a track to listen. Open a mood to download all of it, or tap the arrow on one track.</div>
+  return <button className="btn btn-primary w-full justify-center !h-9 text-[13px]" disabled={!!packs.busy} onClick={() => getPacks(left.map((k) => k.id))}>
+    <Download size={15} />Download {n === 1 ? 'the last one' : `all ${n}`} · about {mb(left.reduce((x, k) => x + k.size * k.items.filter((i) => !i.kept).length / Math.max(1, k.count), 0))}</button>
+}
+/** Sound effects, or one music mood: listen, star, insert at the playhead. Made on this PC or phone when asked. */
 function SoundPack({ setMedia, onAdd, q, setQ, kind = 'sounds', pid }: { setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd: (mid: string, m: Media) => void; q: string; setQ: (v: string) => void; kind?: 'sounds' | 'music'; pid?: string }) {
-  const pk = usePacks(kind), shown = pid ? pk.packs.filter((x) => x.id === pid) : pk.packs
-  const [playing, setPlaying] = useState('')
+  const pk = usePacks(kind), shown = pid ? pk.packs.filter((x) => x.id === pid) : pk.packs, phone = phoneOnly()
+  const [playing, setPlaying] = useState(''), [wait, setWait] = useState('')
   const [fav, star] = useFav(kind === 'music' ? 'music' : 'sfx')
+  const [room, setRoom] = useState(40), more = useRef<HTMLDivElement>(null)  // rows are drawn as you scroll, so hundreds of sounds open at once
   const au = useRef<HTMLAudioElement | null>(null)
   useEffect(() => () => { au.current?.pause(); au.current = null }, [])
-  if (!shown.length) return <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Loading…</div>
+  useEffect(() => setRoom(40), [q])
+  useEffect(() => {
+    if (!more.current) return
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) setRoom((n) => n + 40) }, { rootMargin: '300px' })
+    io.observe(more.current); return () => io.disconnect()
+  })
+  if (!shown.length) return pk.bad ? <div className="fx-empty"><div className="fx-empty-t">The sounds did not load</div><div className="fx-empty-n">{pk.bad}</div><button className="hud-btn" onClick={() => void loadPacks()}><RefreshCw size={13} />Try again</button></div>
+    : <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Loading…</div>
   const fk = (it: { pid: string; file: string }) => (it.pid === 'made-sounds' || it.pid.startsWith('music-') ? it.file : `${it.pid}/${it.file}`)
-  const hear = (it: { pid: string; file: string }) => { const id = it.pid + '/' + it.file; au.current?.pause(); if (playing === id) { setPlaying(''); au.current = null; return } const a = new Audio(); au.current = a; setPlaying(id); a.onended = () => setPlaying('')
-    const go = (src: string) => { if (au.current !== a) return; a.src = src; a.play().catch(() => setPlaying('')) }
-    if (phoneOnly()) import('./phonePacks').then((P) => P.soundUrl(it.pid, it.file)).then(go, (e) => { setPlaying(''); err(e) }); else go(packFile(it.pid, it.file)) }
+  const hear = (it: { pid: string; file: string }) => {
+    const id = it.pid + '/' + it.file; au.current?.pause(); setWait('')
+    if (playing === id) { setPlaying(''); au.current = null; return }
+    const a = new Audio(); au.current = a; setPlaying(id); a.onended = () => setPlaying('')
+    const go = (src: string) => { if (au.current !== a) return; setWait(''); a.src = src; a.play().catch(() => setPlaying('')) }
+    if (phone) { setWait(id); import('./phonePacks').then((P) => P.soundUrl(it.pid, it.file)).then(go, (e) => { setWait(''); setPlaying(''); err(e) }) } else go(packFile(it.pid, it.file))
+  }
+  const keepOne = async (it: { pid: string; file: string }) => {
+    const id = it.pid + '/' + it.file; setWait(id)
+    try { await (await import('./phonePacks')).keep(it.pid, it.file); await loadPacks() } catch (e) { err(e) } finally { setWait((x) => (x === id ? '' : x)) }
+  }
   const words = q.trim().toLowerCase()
   const all = shown.flatMap((k) => k.items.map((it) => ({ ...it, pid: k.id, pack: k.name })))
   const items = all.filter((it) => !words || it.name.toLowerCase().includes(words) || it.pack.toLowerCase().includes(words)).sort((a, b) => +fav.includes(fk(b)) - +fav.includes(fk(a)))
   const title = pid ? shown[0].name + (kind === 'music' ? ' music' : '') : kind === 'music' ? 'All music' : 'All sounds'
   return <div className="space-y-2.5">
-    {shown.some((k) => !k.installed) && <><PackOffers {...pk} packs={shown} />{kind === 'music' && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Original music composed on {here()} by Fulato. Free to use in any video, no credit needed.</div>}</>}{all.length > 0 && <>
+    {phone ? <PhoneKeep list={shown} pid={pid} /> : shown.some((k) => !k.installed) && <><PackOffers {...pk} packs={shown} />{kind === 'music' && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Original music composed on {here()} by Fulato. Free to use in any video, no credit needed.</div>}</>}{all.length > 0 && <>
       <label className="nle-search"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={kind === 'music' ? 'Search music' : 'Search sounds'} aria-label={kind === 'music' ? 'Search music' : 'Search sounds'} /></label>
       <div className="text-[11px] text-[var(--nle-t3)]">{title} · {items.length} · {say('click', 'tap')} to listen</div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-x-1.5 gap-y-2">{items.map((it) => (
-        <div key={it.pid + it.file} className="nle-lib group">
-          <button className="nle-lib-art nle-snd" aria-pressed={playing === it.pid + '/' + it.file} title={`Listen to ${it.name}`} onClick={() => hear(it)}>
-            {playing === it.pid + '/' + it.file ? <AudioLines size={20} /> : <Play size={18} />}</button>
-          <button className="nle-lib-star" aria-pressed={fav.includes(fk(it))} title={fav.includes(fk(it)) ? 'Remove from favourites' : 'Add to favourites'} onClick={() => star(fk(it))}><Star size={11} fill={fav.includes(fk(it)) ? 'currentColor' : 'none'} /></button>
-          <button className="nle-snd-add" title="Insert at the playhead" aria-label={`Insert ${it.name}`}
-            onClick={async () => { try { const [id, m] = await takePack(it.pid, it.file, setMedia); onAdd(id, m) } catch (e) { err(e) } }}><Plus size={13} /></button>
-          <div className="nle-lib-name">{it.name}</div>
-        </div>))}</div>
+      <div className="nle-sndlist">{items.slice(0, room).map((it) => {
+        const id = it.pid + '/' + it.file, on = playing === id
+        return <div key={id} className="nle-sndrow" data-on={on || undefined}>
+          <button className="nle-sndplay" aria-pressed={on} aria-label={`Listen to ${it.name}`} title={`Listen to ${it.name}`} onClick={() => hear(it)}>
+            <span className="nle-sndic">{wait === id ? <Loader2 size={14} className="animate-spin" /> : on ? <span className="nle-eq" aria-hidden="true"><i /><i /><i /></span> : <Play size={13} fill="currentColor" />}</span>
+            <span className="min-w-0"><b>{it.name}</b><small>{pid ? '' : it.pack}{!pid && it.dur ? ' · ' : ''}{it.dur ? `${it.dur < 10 ? it.dur.toFixed(1) : Math.round(it.dur)} s` : ''}</small></span></button>
+          <button className="nle-sndbtn is-star" aria-pressed={fav.includes(fk(it))} title={fav.includes(fk(it)) ? 'Remove from favourites' : 'Add to favourites'} aria-label={`Favourite ${it.name}`} onClick={() => star(fk(it))}><Star size={13} fill={fav.includes(fk(it)) ? 'currentColor' : 'none'} /></button>
+          {phone && (it.kept ? <span className="nle-sndbtn is-kept" title="On this phone"><Check size={14} /></span>
+            : <button className="nle-sndbtn" title="Download to this phone" aria-label={`Download ${it.name}`} disabled={!!packs.busy || !!wait} onClick={() => keepOne(it)}><Download size={14} /></button>)}
+          <button className="nle-sndbtn is-add" title="Insert at the playhead" aria-label={`Insert ${it.name}`}
+            onClick={async () => { try { const [mid, m] = await takePack(it.pid, it.file, setMedia); onAdd(mid, m) } catch (e) { err(e) } }}><Plus size={14} /></button>
+        </div> })}</div>
+      {room < items.length && <div ref={more} className="h-6" />}
       {!items.length && <div className="text-[12px] text-[var(--nle-t3)] py-4 text-center">Nothing matches your search.</div>}
     </>}
   </div>
@@ -2965,14 +3136,14 @@ const FX_ART: Record<string, string> = { vignette: 'fx-vig', blur: '', bloom: 'f
 function FxPane({ p, sel, commit, setPeek, at, setSel, media, onCut }: { p: Project; sel: Sel; commit: (p: Project) => void; setPeek: (p: Peek) => void; at: number; setSel: (s: Sel) => void; media: Record<string, Media>; onCut: (c: Clip, on: boolean) => void | Promise<void> }) {
   const addAdj = () => { const j: Adj = { id: uid(), start: +at.toFixed(3), dur: 3, ...ADJ0, w: 0.25, s: 1.1 }; commit({ ...p, adjust: [...(p.adjust || []), j] }); setSel({ kind: 'adjust', id: j.id }) }
   const one = sel?.kind === 'clip' ? p.clips.find((c) => c.id === sel.id) : undefined
-  const first = one || p.clips[0]
+  const none = !p.clips.length, first = one || p.clips[0] || DEMO
   const mine = (c: Clip) => !one || c.id === one.id
-  const each = (f: (c: Clip) => Clip) => commit({ ...p, clips: p.clips.map((c) => (mine(c) ? f(c) : c)) })
+  const each = (f: (c: Clip) => Clip) => (none ? needClip() : commit({ ...p, clips: p.clips.map((c) => (mine(c) ? f(c) : c)) }))
   const amount = (c: Clip | undefined, g: string, k: string) => ((c?.look as any)?.[g]?.[k] as number) || 0
   const [draft, setDraft] = useState<Record<string, number>>({})
   const setFx = (c: Clip, g: string, k: string, v: number): Clip => ({ ...c, look: { ...(c.look || {}), [g]: { ...(((c.look as any) || {})[g] || {}), [k]: v } } })
   const mid = first?.media
-  const items: LibItem[] = !first ? [] : [
+  const items: LibItem[] = [
     ...FX.map(([g, k, l, max]) => {
       const on = amount(first, g, k) > 0
       return { id: k, name: l, cats: [FX_CAT[k]], on, title: on ? `Turn ${l} off` : `Add ${l}`,
@@ -3014,9 +3185,9 @@ function FxPane({ p, sel, commit, setPeek, at, setSel, media, onCut }: { p: Proj
   const liveX = first?.efx || []
   const live = first ? FX.filter(([g, k]) => amount(first, g, k) > 0) : []
   return <Library store="effects" setPeek={setPeek} cats={[['lens', 'Lens'], ['texture', 'Texture'], ['film', 'Film'], ['motion', 'Motion'], ...EFX_CATS]} items={items}
-    empty="Add a video first."
+    demo={none}
     top={<><button className="hud-btn w-full justify-center" onClick={addAdj} title="A layer on the timeline that changes the colour of everything below it while it runs"><Layers size={14} />Add adjustment layer</button>
-      <div className="text-[11px] text-[var(--nle-t3)]">{one ? 'Applies to the selected clip.' : 'Applies to every clip. Select a clip to change only that one.'} Point at an effect to preview it.</div></>}
+      <div className="text-[11px] text-[var(--nle-t3)]">{none ? 'Every effect is already here. Add a video, then pick one.' : <>{one ? 'Applies to the selected clip.' : 'Applies to every clip. Select a clip to change only that one.'} {say('Point at an effect to preview it.', '')}</>}</div></>}
     foot={(live.length > 0 || liveX.length > 0) && <div className="pt-3 mt-2 border-t border-[var(--nle-line)]">{liveX.map((x) => (
       <Slider key={x.id} label={EFX[x.id]?.name || x.id} value={draft['x-' + x.id] ?? x.amt} min={0.05} max={1} step={0.01} mul={100} unit="%"
         onChange={(v) => setDraft({ ...draft, ['x-' + x.id]: v })} onCommit={() => { const v = draft['x-' + x.id]; if (v != null) each((c) => ({ ...c, efx: (c.efx || []).map((y) => (y.id === x.id ? { ...y, amt: v } : y)) })); setDraft({}) }} />))}{live.map(([g, k, l, max]) => (
@@ -3393,23 +3564,26 @@ function Switch({ on, set, label, note, disabled }: { on: boolean; set: (v: bool
   )
 }
 
+/** Effects, filters and transitions are all built in: they are shown on the sample picture even before a video is added. */
+const DEMO: Clip = { id: 'demo', media: '', in: 0, out: 5, speed: 1, volume: 1, fit: 'cover' }
+const needClip = (n = 1) => toast(n > 1 ? 'A transition goes between two clips. Split the video or add another clip first.' : 'Add a video or picture first, then pick this again.', false)
 /** One-click looks: on the selected clip, or on every clip when nothing is selected. */
 function EffectsPane({ p, sel, commit, openTemplates, setPeek }: { p: Project; sel: Sel; commit: (p: Project) => void; openTemplates: () => void; setPeek: (p: Peek) => void }) {
   const one = sel?.kind === 'clip' ? p.clips.find((c) => c.id === sel.id) : undefined
-  const first = one || p.clips[0]
+  const none = !p.clips.length, first = one || p.clips[0] || DEMO
   const mine = (c: Clip) => !one || c.id === one.id
   const put = (c: Clip, preset: string): Clip => ({ ...c, look: { ...(c.look || {}), preset: preset || undefined, filter: undefined, famt: undefined, intensity: c.look?.intensity ?? 1 } })
   const putF = (c: Clip, id: string, amt = 1): Clip => ({ ...c, look: { ...(c.look || {}), preset: undefined, filter: id, famt: amt } })
-  const each = (f: (c: Clip) => Clip) => commit({ ...p, clips: p.clips.map((c) => (mine(c) ? f(c) : c)) })
+  const each = (f: (c: Clip) => Clip) => (none ? needClip() : commit({ ...p, clips: p.clips.map((c) => (mine(c) ? f(c) : c)) }))
   const [amt, setAmt] = useState<number | null>(null)
   const cur = first?.look?.filter
-  return <Library store="filters" setPeek={setPeek} cats={FILTER_CATS} empty="Add a video first."
-    top={<div className="flex items-center gap-2"><span className="flex-1 text-[11px] text-[var(--nle-t3)] leading-snug">{one ? 'Selected clip.' : 'Every clip.'} Point to preview.</span>
+  return <Library store="filters" setPeek={setPeek} cats={FILTER_CATS} demo={none}
+    top={<div className="flex items-center gap-2"><span className="flex-1 text-[11px] text-[var(--nle-t3)] leading-snug">{none ? 'Add a video, then pick a look.' : <>{one ? 'Selected clip.' : 'Every clip.'} {say('Point to preview.', '')}</>}</span>
       <button className="hud-btn !h-7" onClick={openTemplates}><Palette size={13} />Templates</button></div>}
     foot={cur && <div className="pt-3 mt-2 border-t border-[var(--nle-line)]">
       <Slider label={`${FILTERS.find(([k]) => k === cur)?.[1].name || 'Filter'} strength`} value={amt ?? first?.look?.famt ?? 1} def={1} min={0} max={1} step={0.01} unit="%"
         onChange={setAmt} onCommit={() => { if (amt != null) each((c) => (c.look?.filter === cur ? { ...c, look: { ...c.look, famt: amt } } : c)); setAmt(null) }} /></div>}
-    items={!first ? [] : [
+    items={[
       ...PRESETS.map(([k, n]) => ({
         id: k || 'none', name: n, cats: FILTER_CAT[k] || [], on: !cur && (first.look?.preset || '') === k,
         art: <Pic mid={first.media} filter={PRESET_CSS[k]} />, peek: (c: Clip) => (mine(c) ? put(c, k) : c), apply: () => each((c) => put(c, k)),
@@ -3425,7 +3599,7 @@ function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p:
   const id = sel?.kind === 'clip' || sel?.kind === 'trans' ? sel.id : ''
   const i = p.clips.findIndex((c) => c.id === id)
   const target = i > 0 ? p.clips[i] : undefined
-  const apply = (kind: string) => commit({
+  const apply = (kind: string) => p.clips.length < 2 ? needClip(2) : commit({
     ...p, clips: p.clips.map((c, k) => {
       if (k === 0 || (target && c.id !== target.id)) return c
       const room = Math.max(0.1, Math.min(clipLen(p.clips[k - 1]), clipLen(c)) - 0.05)
@@ -3434,10 +3608,10 @@ function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p:
   })
   const cur = target?.trans?.kind || 'none'
   const a = p.clips[Math.max(0, i - 1)]?.media || p.clips[0]?.media, b = target?.media || p.clips[1]?.media || a
-  return <Library store="trans" cats={[['basic', 'Basic'], ['light', 'Light'], ['slide', 'Slide'], ['wipe', 'Wipe'], ['shape', 'Shape'], ['camera', 'Camera'], ['glitch', 'Glitch'], ['blur', 'Blur']]}
+  return <Library store="trans" cats={TRANS_CATS} demo={p.clips.length < 2}
     top={<div className="text-[11px] text-[var(--nle-t3)] leading-snug">{target ? 'Sets the transition into the selected clip.' : p.clips.length > 1 ? 'Sets the transition on every cut. Point at one to see it move.' : 'Split the video or add another clip to use transitions.'}</div>}
     items={TRANS.map(([k, n]) => ({
-      id: k, name: n, cats: TRANS_CAT[k] || [], on: !!target && cur === k, disabled: p.clips.length < 2, apply: () => apply(k),
+      id: k, name: n, cats: TRANS_CAT[k] || [], on: !!target && cur === k, apply: () => apply(k),
       art: <TrPic a={a} b={b} k={k} />,
     }))} />
 }
@@ -3532,7 +3706,7 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest
   const [busy, setBusy] = useState('')
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<'new' | 'name' | 'long'>('new')
-  const [cat, setCat] = useState(only ? 'mine' : 'all')
+  const [cat, setCat] = useState(only ? (Object.values(media).some((m) => m.kind === 'audio') ? 'mine' : 'sfx') : 'all')
   const [fav, star] = useFav(only ? 'audio' : 'media')
   const music = usePacks('music').packs, sounds = usePacks('sounds').packs
   const sum = (ps: Pack[]) => ps.reduce((n, k) => n + k.count, 0)
@@ -3551,8 +3725,8 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest
   const count = (k: string) => all.filter(([mid, m]) => fits(k, mid, m)).length
   const cats: [string, React.ReactNode, number?][] = only
     ? [['mine', 'My audio', count('mine')], ['fav', 'Favorites', count('fav')],
-      ['-sfx', 'Sound effects'], ['sfx', 'All sounds', sum(sounds)], ...sounds.map((k) => ['s:' + k.id, k.name, k.count] as [string, string, number]),
-      ['-music', 'Music'], ['m:', 'All music', sum(music)], ...music.map((k) => ['m:' + k.id, k.name, k.count] as [string, string, number])]
+      ['-sfx', 'Sound effects'], ['sfx', 'All sounds', sum(sounds)], ...sounds.map((k) => ['s:' + k.id, k.name] as [string, string]),
+      ['-music', 'Music'], ['m:', 'All music', sum(music)], ...music.map((k) => ['m:' + k.id, k.name] as [string, string])]
     : [['all', 'All', count('all')], ['fav', 'Favorites', count('fav')], ['video', 'Videos', count('video')], ['image', 'Pictures', count('image')], ['audio', 'Audio', count('audio')]]
   const list = all.sort((a: any, b: any) => sort === 'name' ? a[1].name.localeCompare(b[1].name) : sort === 'long' ? b[1].duration - a[1].duration : (b[1].added || 0) - (a[1].added || 0))
     .filter(([mid, m]) => fits(cat, mid, m) && (!q.trim() || m.name.toLowerCase().includes(q.trim().toLowerCase())))
@@ -4247,15 +4421,18 @@ function CtxMenu({ x, y, items, close }: { x: number; y: number; items: MenuItem
 const CTABS = new Map<string, CTab>()
 
 function TransEditor({ p, c, onNow, onLive, done }: { p: Project; c: Clip; onNow: (tr: Trans) => void; onLive: (tr: Trans) => void; done: () => void }) {
-  const i = p.clips.findIndex((x) => x.id === c.id)
+  const i = p.clips.findIndex((x) => x.id === c.id), [cat, setCat] = useState('all')
   if (i <= 0) return <div className="text-[11px] text-slate-500">The first clip has nothing before it to blend from.</div>
   const tr = c.trans || { kind: 'none', dur: 0.5 }
   const room = Math.max(0.1, Math.min(clipLen(p.clips[i - 1]), clipLen(c)) - 0.05)
   return <>
-    <div className="grid grid-cols-2 gap-1">{TRANS.map(([k, n]) => (
-      <button key={k} onClick={() => onNow({ kind: k, dur: Math.min(tr.dur, room) })} className={chip(tr.kind === k)}>{n}</button>))}</div>
     {tr.kind !== 'none' && <Slider label="Length" value={Math.min(tr.dur, room)} def={Math.min(0.5, room)} min={0.1} max={Math.min(2, room)} step={0.05}
       fmt={(v) => `${v.toFixed(2)} s`} onChange={(v) => onLive({ ...tr, dur: v })} onCommit={done} />}
+    <div className="flex flex-wrap gap-1" role="group" aria-label="Kinds of transition">{([['all', 'All'], ...TRANS_CATS] as [string, string][]).map(([k, n]) => (
+      <button key={k} className="nle-chip" aria-pressed={cat === k} onClick={() => setCat(k)}>{n}</button>))}</div>
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(76px,1fr))] gap-x-1.5 gap-y-2">{TRANS.filter(([k]) => k === 'none' || cat === 'all' || TRANS_CAT[k]?.includes(cat)).map(([k, n]) => (
+      <div key={k} className="nle-lib"><button className="nle-lib-art" aria-pressed={tr.kind === k} aria-label={n} title={n} onClick={() => onNow({ kind: k, dur: Math.min(tr.dur, room) })}><TrPic k={k} /></button>
+        <div className="nle-lib-name">{n}</div></div>))}</div>
   </>
 }
 
@@ -4611,8 +4788,8 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       {prop('Rotate', 'r', -180, 180, 1, '°', 1, 0)}
       <div className="grid grid-cols-[66px_1fr] items-center gap-2"><span className="text-[12px] text-[var(--nle-t2)]">Flip &amp; turn</span>
         <div className="flex gap-1.5">
-          <button className="nle-chip !px-2" aria-pressed={tf.fh} title="Flip horizontally (mirror)" onClick={() => setTf({ fh: !tf.fh }, true)}><FlipHorizontal2 size={14} /></button>
-          <button className="nle-chip !px-2" aria-pressed={tf.fv} title="Flip vertically" onClick={() => setTf({ fv: !tf.fv }, true)}><FlipVertical2 size={14} /></button>
+          <button className="nle-chip !px-2" aria-pressed={tf.fh} title="Flip horizontally (mirror)" onClick={() => setTf({ fh: !tf.fh }, true)}><FlipVertical2 size={14} /></button>
+          <button className="nle-chip !px-2" aria-pressed={tf.fv} title="Flip vertically" onClick={() => setTf({ fv: !tf.fv }, true)}><FlipHorizontal2 size={14} /></button>
           <button className="nle-chip !px-2" title="Rotate 90°" onClick={() => setV('r', ((val('r') + 270) % 360) - 180, true)}><RotateCw size={14} /></button>
           <button className="nle-chip ml-auto" title="Reset size, position, rotation and flips"
             onClick={() => upd('clips', c.id, { tf: { ...tf, s: 1, x: 0, y: 0, r: 0, fh: false, fv: false }, kf: kf.op ? { op: kf.op } : {} }, true)}>Reset</button>
@@ -4992,11 +5169,17 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
     const d = Math.max(Math.max((a.in + 0.1 - a.out) / a.speed, -z.in / z.speed), Math.min(Math.min((maxOut(a) - a.out) / a.speed, (z.out - 0.1 - z.in) / z.speed), d0))
     return { ...b, clips: b.clips.map((y, j) => (j === k ? { ...y, out: a.out + d * a.speed } : j === k + 1 ? { ...y, in: z.in + d * z.speed } : y)) }
   }
+  /** Rate stretch: the same footage over a longer or shorter time, by changing the speed (0.25x to 4x, as in the Speed tab). */
+  const stretch = (b: Project, c: Clip, i: number, dt: number, side: 'l' | 'r') => {
+    const len = clipLen(c), end = side === 'r' ? snapTo(st[i] + len + dt, [st[i] + len]) - st[i] : len - dt
+    return mapC(b, c.id, (y) => atSpeed({ ...y, speed: c.speed, kf: c.kf }, +Math.max(0.25, Math.min(4, (c.out - c.in) / Math.max(0.05, end))).toFixed(3)))
+  }
+  const canStretch = (c: Clip) => tool === 'stretch' && media[c.media]?.kind === 'video'
   const Handle = ({ side, on }: { side: 'l' | 'r'; on: (e: React.PointerEvent) => void }) => (
     <span onPointerDown={on} className={`absolute top-0 bottom-0 w-2 cursor-ew-resize z-10 ${side === 'l' ? 'left-0 rounded-l' : 'right-0 rounded-r'} bg-white/0 hover:bg-white/40`} />
   )
   const ring = (id: string) => (sel?.id === id ? 'nle-clip-sel' : '')
-  const cursor = tool === 'razor' ? 'cursor-[crosshair]' : tool === 'hand' ? 'cursor-grab' : tool === 'zoom' ? 'cursor-zoom-in' : ''
+  const cursor = tool === 'razor' ? 'cursor-[crosshair]' : tool === 'hand' ? 'cursor-grab' : tool === 'track' ? 'cursor-e-resize' : tool === 'zoom' ? 'cursor-zoom-in' : ''
   const laneProps = (lane: Lane) => ({
     'data-lane': '1',
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(MEDIA_DND) && !flags[lane].lock) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } },
@@ -5021,6 +5204,20 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
   // hand tool pans, zoom tool zooms; both win over clicks on clips
   const capture = (e: React.PointerEvent) => {
     if (tool === 'zoom') { e.stopPropagation(); e.preventDefault(); zoomBy(e.altKey ? 1 / 1.4 : 1.4); return }
+    if (tool === 'track' && e.button === 0 && (e.target as HTMLElement).closest('[data-row]')) {  // everything from here on, on every free track that is not locked
+      e.stopPropagation(); e.preventDefault()
+      const at = toTime(e.clientX), ids = new Set<string>(), before = p, ox = e.clientX; let first = Infinity, last = p
+      for (const [kind, x] of freeAll(p)) if (x.start + freeLen(x) > at && !rowFlags(flags, laneOf[kind], rowOf(x)).lock) { ids.add(x.id); first = Math.min(first, x.start) }
+      if (!ids.size) return toast('No text, overlay or sound from here on.', false)
+      setSel(null)
+      const mv = (ev: PointerEvent) => {
+        const d = Math.max(-first, snapTo(first + (ev.clientX - ox) / zoom, freeAll(before).filter(([, x]) => ids.has(x.id)).flatMap(([, x]) => [x.start, x.start + freeLen(x)])) - first)
+        const go = <X extends { id: string; start: number }>(l?: X[]) => (l || []).map((x) => (ids.has(x.id) ? { ...x, start: +(x.start + d).toFixed(4) } : x))
+        last = { ...before, texts: go(before.texts), overlays: go(before.overlays), adjust: go(before.adjust), audio: go(before.audio) }; setP(last)
+      }
+      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); if (last !== before) commit(last, before) }
+      addEventListener('pointermove', mv); addEventListener('pointerup', up); return
+    }
     if (tool !== 'hand') return
     e.stopPropagation(); e.preventDefault()
     const el = scroller.current!, ox = e.clientX, sx = el.scrollLeft
@@ -5148,7 +5345,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
               return (
                 <div key={c.id} title={c.off ? 'Deactivated: not shown or heard' : undefined} className={`absolute top-0 bottom-0 rounded-[3px] overflow-hidden bg-[color:#2a2f45] border border-[color:#4b5170] cursor-grab ${ring(c.id)} ${c.off ? 'opacity-40 grayscale' : ''}`}
                   style={{ left: 8 + st[i] * zoom, width: Math.max(6, clipLen(c) * zoom), zIndex: i, backgroundImage: m && m.kind !== 'audio' ? `url(${thumb(c.media)})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x', backgroundPosition: '0 14px' }}
-                  onPointerDown={(e) => tool === 'slip' ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => {
+                  onPointerDown={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'r')) : tool === 'slip' ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => {
                     const d = Math.max(-c.in, Math.min(maxOut(c) - c.out, dt * c.speed))  // the same length, another part of the source
                     return { ...y, in: c.in + d, out: c.out + d }
                   })) : tool === 'slide' ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => {
@@ -5166,9 +5363,9 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
                     return clips.map((y) => y.id).join() === b.clips.map((y) => y.id).join() ? b : { ...b, clips }
                   })}>
                   <div className="absolute inset-x-0 top-0 h-[14px] bg-black/55 text-[10px] text-[#d8d8d8] px-1.5 truncate leading-[14px]">{fx ? 'fx · ' : ''}{c.speed !== 1 ? `${c.speed}× · ` : ''}{m?.name}</div>
-                  <Handle side="l" on={(e) => tool === 'roll' && i > 0 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i - 1, dt))
+                  <Handle side="l" on={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'l')) : tool === 'roll' && i > 0 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i - 1, dt))
                     : dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => ({ ...y, in: Math.max(0, Math.min(c.out - 0.1, c.in + dt * c.speed)) })))} />
-                  <Handle side="r" on={(e) => tool === 'roll' && i < p.clips.length - 1 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i, dt))
+                  <Handle side="r" on={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'r')) : tool === 'roll' && i < p.clips.length - 1 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i, dt))
                     : dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => ({ ...y, out: Math.min(maxOut(c), Math.max(c.in + 0.1, c.out + dt * c.speed)) })))} />
                 </div>
               )
@@ -5180,7 +5377,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
               const ov = overlapOf(p.clips, i)
               return (
                 <button key={'tr' + c.id} title={on ? `Transition: ${TRANS.find(([k]) => k === c.trans!.kind)?.[1]}` : 'Add a transition'}
-                  onPointerDown={(e) => { e.stopPropagation(); setSel({ kind: 'trans', id: c.id }) }}
+                  onPointerDown={(e) => { e.stopPropagation(); setSel({ kind: 'trans', id: c.id }) }} onClick={() => setSel({ kind: 'trans', id: c.id })}
                   className={`nle-tdot absolute top-1/2 -translate-x-1/2 -translate-y-1/2 grid place-items-center ${sel?.kind === 'trans' && sel.id === c.id ? 'is-sel' : ''} ${on ? 'is-on' : ''}`}
                   style={{ left: 8 + (st[i] + ov / 2) * zoom, zIndex: 500 }}>
                   {on ? <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 3h6l-2 10H2zM10 3h4v10H8z" fill="currentColor" /></svg> : <Plus size={12} strokeWidth={2.6} />}

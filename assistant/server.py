@@ -155,46 +155,10 @@ def server_cert(force: bool = False) -> tls.CertInfo:
     return tls.ensure_cert(ips=remote + lan_ips(), force=force, required=remote or None)
 
 
-_stats_lock = threading.Lock()
-_stats = {"t": 0.0, "v": {}, "gpu_t": 0.0, "gpu": {}}
-
-
 def stats() -> dict:
-    """Return cached system CPU/RAM/disk and throttled GPU metrics."""
-    now = time.time()
-    if now - _stats["t"] < 6.0 and _stats["v"]:
-        return _stats["v"]
-    with _stats_lock:
-        now = time.time()
-        if now - _stats["t"] < 6.0 and _stats["v"]:
-            return _stats["v"]
-        v = {
-            "cpu": psutil.cpu_percent(None),
-            "ram": psutil.virtual_memory().percent,
-            "disk": psutil.disk_usage("C:/").percent,
-        }
-        if now - _stats["gpu_t"] >= 15.0:
-            gpu_data: dict = {}
-            try:
-                g = subprocess.run(
-                    ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
-                     "--format=csv,noheader,nounits"],
-                    capture_output=True, text=True, timeout=3, creationflags=0x08000000,
-                ).stdout.strip().split(", ")
-                gpu_data = {
-                    "gpu": float(g[0]),
-                    "vram": round(float(g[1]) / float(g[2]) * 100, 1),
-                    "gpu_temp": float(g[3]),
-                }
-            except Exception:
-                pass
-            _stats["gpu"] = gpu_data
-            _stats["gpu_t"] = now
-        if _stats["gpu"]:
-            v.update(_stats["gpu"])
-        _stats["t"] = now
-        _stats["v"] = v
-        return v
+    """CPU, RAM, disk and graphics card, the same numbers as Task Manager."""
+    from . import sysstats
+    return sysstats.stats()
 
 
 class Text(BaseModel):
@@ -777,9 +741,6 @@ def create_app(hub: Hub, asst) -> FastAPI:
         images = [i.split(",", 1)[-1] for i in c.images[:4]] or None
         model = ""
         online = asst.online() and not (u.get("role") != "admin" and c.mode == "offline")
-        if u.get("role") != "admin" and c.mode == "online" and online and c.model in ("", "auto"):
-            best = wsp.best_auto_model(asst.brain.model if asst.brain else "", online=True, images=bool(images))
-            model = best if providers.is_api_model(best) else ""  # one of this account's own online models, if it has any
         if c.model and c.model != "auto":
             try:  # checked against the same model list the selector shows; never swapped for another
                 model, _ = wsp.pick_model(c.model, asst.brain.model if asst.brain else "", bool(images), online)

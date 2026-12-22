@@ -143,6 +143,25 @@ def _alpha(frames):
     return (y[:, 0] * 255).clamp(0, 255).to(torch.uint8)
 
 
+def cut_pil(im):
+    """An RGB picture -> the same picture, see-through (RGBA)."""
+    import numpy as np
+    import torch
+    from PIL import Image
+    small = im.copy()
+    small.thumbnail((1600, 1600))  # the model looks at 1024 px; sending more to the graphics card only takes time
+    with _run_lock:
+        dev = next(_load().parameters()).device
+        a = _alpha(torch.from_numpy(np.asarray(small).copy()).unsqueeze(0).to(dev))[0].cpu().numpy()
+    out = im.convert("RGBA")
+    out.putalpha(Image.fromarray(a).resize(im.size, Image.BICUBIC))
+    return out
+
+
+def loaded() -> bool:
+    return _model is not None
+
+
 def cut_image(src: Path, out: Path) -> Path:
     import numpy as np
     import torch

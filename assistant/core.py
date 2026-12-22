@@ -77,6 +77,8 @@ class Assistant:
             self.ready.set()
             self.hub.emit("state", state="listening" if self.mic_live() else "idle")
             self.status("Ready")
+            from . import picture_ask
+            threading.Thread(target=picture_ask.warm, daemon=True, name="picture-warm").start()
             threading.Thread(target=self._pc_worker, daemon=True, name="pc-worker").start()
             tools._ctx["say_later"] = lambda t: self.pc_queue.put((t, "__say__", None))
             from .companion import Companion
@@ -160,9 +162,12 @@ class Assistant:
         online = self.online() if online is None else online and self.online()
         try:
             lang = getattr(self.speaker, "lang_hint", "") if self.speaker else ""
+            if on_text is None and source in ("phone", "app"):  # an app: show the words while they are written
+                on_text = lambda piece: self.hub.emit("partial", text=piece, source=source)
             with self._lock:
-                reply = self.brain.ask(text, online=online, images=images, lang=lang, on_text=on_text,
-                                       model=model)
+                reply = None if model else self._auto(text, online, images, lang, on_text)
+                if reply is None:
+                    reply = self.brain.ask(text, online=online, images=images, lang=lang, on_text=on_text, model=model)
             if model:
                 from . import workspace
                 workspace.record(model, True)
@@ -182,6 +187,27 @@ class Assistant:
         if settle:
             self.hub.emit("state", state="listening" if self.mic_live() else "idle")
         return reply
+
+    def _auto(self, text: str, online: bool, images: list[str] | None, lang: str, on_text) -> str | None:
+        """Auto with an AI account connected: its best model for this message. None: the model on this PC answers."""
+        from . import router, workspace
+        if not online or (not images and self.brain.quick(text)):
+            return None
+        if self.cfg.get("mode") == "online" and self.cfg.get("online", {}).get("llm") and providers.account() == "":
+            return None  # the owner chose one online model in Settings: the brain uses exactly that
+        for model in router.online_models(text, bool(images), workspace._health)[:2]:
+            self.brain.acted = []
+            try:
+                reply = self.brain.ask(text, online=True, images=images, lang=lang, on_text=on_text, model=model,
+                                       limit=router.TIMEOUT)
+                if reply != "...":
+                    return reply
+                raise RuntimeError("it returned an empty answer")
+            except Exception as e:
+                router.failed(model, e)
+                if self.brain.acted:  # it already did something on the PC: never do that twice
+                    raise
+        return None
 
     def _picture_edit(self, text: str, source: str, images: list[str]) -> str:
         """"Remove the background" with a picture: done here with a free model, not talked about by the chat model."""

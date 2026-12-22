@@ -1644,7 +1644,7 @@ html body .nle input[type=range][aria-label="Timeline zoom"] { accent-color: #9a
 .nle-ctx .sub > .nle-ctx { max-height: min(70vh, 520px); overflow-y: auto; }
 /* Program toolbar: buttons drop their words (icons stay) when the monitor is narrow, so nothing is cut off */
 .nle .nle-progbar { container-type: inline-size; }
-@container (max-width: 600px) { .nle .nle-progbar .nle-tbl { display: none; } }
+@container (max-width: 780px) { .nle .nle-progbar .nle-tbl { display: none; } }
 @container (max-width: 400px) { .nle .nle-progbar .nle-tbw { display: none; } }
 
 /* ── editor: workspace switch and phone layout ─────────────────────────────── */
@@ -1669,8 +1669,9 @@ html body .nle .nle-rail button span { display: block; width: 100%; overflow: hi
 .nle-sheet .nle-cats button[aria-current=true] .nle-cat-n { color: #555; }
 .nle-sheet .nle-cats .nle-cat-h { display: none; }
 html body .nle .nle-rail button { margin: 0 5px; padding: 8px 0 6px; font-size: 10.5px; }
-.nle .nle-cats:not(.nle-sheet *) { width: 108px; }
-.nle .nle-cats button { justify-content: flex-start; }
+.nle .nle-cats:not(.nle-sheet *) { width: 126px; }
+.nle .nle-cats button { justify-content: flex-start; flex-shrink: 0; min-height: 28px; }
+.nle .nle-cats .nle-cat-h { flex-shrink: 0; }
 .nle .nle-cats button .nle-cat-n { margin-left: auto; }
 html body .nle .nle-lib-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; min-height: 2.5em; text-align: center; word-break: normal; overflow-wrap: anywhere; }
 
@@ -1783,3 +1784,57 @@ html body .nle .nle-lib-name.flex { display: flex; min-height: 0; -webkit-line-c
   .nle-ctx .sub:not(.open) > .nle-ctx { display: none; }
   .nle .nle-hist { position: fixed; left: 8px; right: 8px; top: calc(54px + env(safe-area-inset-top)); width: auto; }
 }
+
+/* Sound list: one row per sound (play, name, favourite, download on a phone, insert) */
+.nle .nle-sndlist { display: flex; flex-direction: column; gap: 4px; }
+.nle .nle-sndrow { display: flex; align-items: center; gap: 1px; padding: 4px; border-radius: 6px; background: var(--nle-card); border: 1px solid transparent; }
+.nle .nle-sndrow:hover { border-color: #3a3a3a; }
+.nle .nle-sndrow[data-on] { border-color: var(--nle-acc-hi); }
+.nle .nle-sndplay { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; border-radius: 4px; }
+.nle .nle-sndplay b { display: block; font-size: 12px; font-weight: 500; color: var(--nle-t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nle .nle-sndplay small { display: block; font-size: 10.5px; color: var(--nle-t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nle .nle-sndic { flex: none; width: 30px; height: 30px; border-radius: 5px; display: grid; place-items: center; color: #7dd3c0; background: #1d3533; }
+.nle .nle-sndrow[data-on] .nle-sndic { color: #fff; background: var(--nle-acc); }
+.nle .nle-sndbtn { flex: none; width: 26px; height: 28px; border-radius: 4px; display: grid; place-items: center; color: var(--nle-t3); }
+.nle button.nle-sndbtn:hover:not(:disabled) { color: #fff; background: #333; }
+.nle .nle-sndbtn:disabled { opacity: .4; }
+.nle .nle-sndbtn.is-star[aria-pressed=true] { color: #f5c542; }
+.nle .nle-sndbtn.is-kept { color: #34d399; }
+.nle .nle-sndbtn.is-add { color: var(--nle-t1); }
+.nle .nle-sndplay:focus-visible, .nle .nle-sndbtn:focus-visible { outline: 2px solid var(--nle-acc-hi); outline-offset: 1px; }
+.nle-sheet .nle-sndbtn { width: 40px; height: 40px; }
+.nle-sheet .nle-sndic { width: 38px; height: 38px; }
+.nle-sheet .nle-sndplay b { font-size: 14px; }
+.nle-sheet .nle-sndplay small { font-size: 12px; }
+.nle .nle-eq { display: flex; align-items: flex-end; gap: 2px; height: 12px; }
+.nle .nle-eq i { width: 3px; height: 100%; border-radius: 1px; background: currentColor; transform-origin: bottom; animation: nle-eq .7s ease-in-out infinite alternate; }
+.nle .nle-eq i:nth-child(2) { animation-delay: -.35s; } .nle .nle-eq i:nth-child(3) { animation-delay: -.55s; }
+@keyframes nle-eq { from { transform: scaleY(.25) } to { transform: scaleY(1) } }
+@media (prefers-reduced-motion: reduce) { .nle .nle-eq i { animation: none; } }
+
+/* All tools: every tool with its picture, name and key */
+.nle .nle-box { position: absolute; left: 8px; bottom: calc(100% - 40px); z-index: 700; width: min(960px, calc(100vw - 16px)); max-height: min(600px, 72vh); overflow-y: auto; padding: 12px; outline: none;
+  background: #1f1f1f; border: 1px solid #3a3a3a; border-radius: 10px; box-shadow: 0 20px 50px rgba(0,0,0,.6); display: grid; gap: 12px; }
+.nle .nle-box h4 { font-size: 11px; font-weight: 600; color: var(--nle-t3); margin-bottom: 6px; }
+.nle .nle-box section > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px; }
+.nle .nle-box button { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 0 9px; border-radius: 6px; text-align: left; font-size: 12px; color: var(--nle-t1); background: #282828; }
+.nle .nle-box button svg { flex: none; color: var(--nle-acc-hi); }
+.nle .nle-box button span { flex: 1; min-width: 0; }
+.nle .nle-box button kbd { font-family: inherit; font-size: 10.5px; color: var(--nle-t3); white-space: nowrap; }
+.nle .nle-box button:hover:not(:disabled) { background: #343434; }
+.nle .nle-box button:disabled { opacity: .4; }
+.nle .nle-box button[aria-pressed=true] { background: #30335c; }
+.nle .nle-box button:focus-visible { outline: 2px solid var(--nle-acc-hi); outline-offset: 1px; }
+@media (max-width: 767px) {
+  .nle .nle-box { position: fixed; left: 0; right: 0; bottom: 0; z-index: 910; width: auto; max-height: 72vh; border-radius: 16px 16px 0 0; padding: 16px 12px calc(16px + env(safe-area-inset-bottom)); }
+  .nle .nle-box section > div { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .nle .nle-box button { flex-direction: column; justify-content: center; gap: 5px; min-height: 66px; padding: 6px 3px; font-size: 11px; line-height: 1.2; text-align: center; }
+  .nle .nle-box button span { flex: none; }
+}
+
+/* program code inside a chat answer */
+.chat-code { display: block; margin: 8px 0; border-radius: 10px; overflow: hidden; background: #0d1420; border: 1px solid rgba(255,255,255,.1); }
+.chat-code-top { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 12px; font-size: 11.5px; color: #9fb0c8; background: #151e2d; }
+.chat-code-top button { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 8px; border-radius: 6px; color: #d5e0f0; }
+.chat-code-top button:hover { background: rgba(255,255,255,.08); }
+.chat-code code { display: block; padding: 10px 12px; overflow-x: auto; white-space: pre; font: 12.5px/1.55 ui-monospace, Consolas, monospace; color: #e6edf7; }

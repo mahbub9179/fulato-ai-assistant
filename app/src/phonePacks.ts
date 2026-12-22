@@ -1,5 +1,6 @@
 /** The Studio's sound, music and sticker library on a phone. Sounds and music are made here from recipes the moment they are
- *  played or added; sticker packs are downloaded when asked, each file checked by SHA-256 (assistant/asset_packs.json). */
+ *  played or added, and stay on the phone when the person downloads them; sticker packs come from the internet when asked, each
+ *  file checked by SHA-256 (assistant/asset_packs.json). */
 import * as M from 'mediabunny'
 import SOUNDS from '../../assistant/studio_sounds.json'
 import PACKS from '../../assistant/asset_packs.json'
@@ -18,23 +19,55 @@ async function store<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBR
   return new Promise((ok, no) => { tx.oncomplete = () => ok(r.result as T); tx.onerror = tx.onabort = () => no(new Error('The phone is out of storage. Free some space and try again.')) })
 }
 const pics = new Map<string, Blob>(), urls = new Map<string, string>()
+/** Every file kept on this phone ("pack/file"). Sticker pictures are also held ready in `pics`; sounds are read when needed. */
+const kept = new Set<string>()
+const isSound = (id: string) => sounds.some((s) => s.id === id)
 let read: Promise<void> | null = null
 const ready = () => (read ??= (async () => {
-  const [k, v] = await Promise.all([store<string[]>('readonly', (s) => s.getAllKeys()), store<Blob[]>('readonly', (s) => s.getAll())])
-  k.forEach((x, i) => pics.set(x, v[i]))
+  const keys = await store<string[]>('readonly', (s) => s.getAllKeys())
+  for (const k of keys) { if (!isSound(k.split('/')[0])) pics.set(k, await store<Blob>('readonly', (s) => s.get(k))); kept.add(k) }
 })().catch((e) => { read = null; throw e }))
 setPackUrl((pid, file) => { const k = `${pid}/${file}`; if (!pics.has(k)) return ''; if (!urls.has(k)) urls.set(k, URL.createObjectURL(pics.get(k)!)); return urls.get(k)! })
 
+/** How long a sound or a track is, and about how much room it takes here (short sounds are 48 kHz mono WAV, tracks 160 kb/s). */
+const secs = (it: any[]): number => (typeof it[1] === 'number' ? it[1] : 0)
+const bytes = (it: any[]) => (typeof it[1] === 'number' ? it[1] * 96_000 : 900_000)
 const one = (id: string) => {
   const s = sounds.find((p) => p.id === id)
-  if (s) return { id, name: s.name, kind: s.kind, licence: 'Free to use', credit: `Original ${s.kind} made by Fulato`, count: s.items.length, installed: true, size: 0, items: s.items.map(([n]) => ({ name: n, file: `${slug(n)}.m4a` })) }
+  if (s) {
+    const items = s.items.map((it) => { const file = `${slug(it[0])}.m4a`; return { name: it[0] as string, file, dur: secs(it), kept: kept.has(`${id}/${file}`) } })
+    return { id, name: s.name, kind: s.kind, licence: 'Free to use', credit: `Original ${s.kind} made by Fulato`, count: items.length, installed: items.every((x) => x.kept), items,
+      size: Math.round(s.items.reduce((n, it) => n + bytes(it), 0)) }
+  }
   const [, p] = stickers.find(([k]) => k === id) || [], have = p?.files.filter((f) => pics.has(`${id}/${slug(f.name)}.png`)) || []
   if (!p) throw new Error('Pack not found.')
   return { id, name: p.name, kind: p.kind, licence: p.licence, credit: p.credit, count: p.files.length, installed: have.length === p.files.length, size: p.files.reduce((n, f) => n + f.bytes, 0), items: have.map((f) => ({ name: f.name, file: `${slug(f.name)}.png` })) }
 }
-export async function catalog() { await ready(); return [...sounds.map((s) => one(s.id)), ...stickers.map(([k]) => one(k))] }
-export async function install(id: string) {
+// the sounds are listed even when the phone's storage cannot be opened: they can still be made and played
+export async function catalog() { await ready().catch(() => {}); return [...sounds.map((s) => one(s.id)), ...stickers.map(([k]) => one(k))] }
+/** Keep one sound or track on this phone: from then on it opens at once, without being made again. */
+export async function keep(id: string, file: string) {
   await ready()
+  const key = `${id}/${file}`
+  if (kept.has(key)) return
+  const b = await soundFile(id, file)
+  await store('readwrite', (s) => s.put(b, key)); kept.add(key)
+}
+/** Let a downloaded sound pack go again (projects keep their own copies). */
+export async function remove(id: string) {
+  await ready()
+  if (!isSound(id)) throw new Error('Pack not found.')
+  for (const k of [...kept].filter((x) => x.startsWith(id + '/'))) { await store('readwrite', (s) => s.delete(k)); kept.delete(k) }
+  return one(id)
+}
+export async function install(id: string, step?: (done: number, all: number) => void) {
+  await ready()
+  void navigator.storage?.persist?.().catch(() => false)  // ask the phone not to clear downloads when space runs low
+  if (isSound(id)) {
+    const l = one(id).items as { file: string }[]
+    for (let i = 0; i < l.length; i++) { step?.(i, l.length); await keep(id, l[i].file) }
+    return one(id)
+  }
   const p = stickers.find(([k]) => k === id)?.[1]
   for (const f of p?.files || []) {
     const key = `${id}/${slug(f.name)}.png`
@@ -45,7 +78,7 @@ export async function install(id: string) {
     const d = await r.arrayBuffer(), sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', d))].map((b) => b.toString(16).padStart(2, '0')).join('')
     if (sum !== f.sha256) throw new Error(`“${f.name}” did not match its checksum, so it was not kept.`)
     const b = new Blob([d], { type: 'image/png' })
-    await store('readwrite', (s) => s.put(b, key)); pics.set(key, b)
+    await store('readwrite', (s) => s.put(b, key)); pics.set(key, b); kept.add(key)
   }
   return one(id)
 }
@@ -73,6 +106,8 @@ export function soundFile(id: string, file: string): Promise<Blob> {
   let j = done.get(key)
   if (!j) {
     j = (async () => {
+      const own = kept.has(key) && await store<Blob>('readonly', (s) => s.get(key)).catch(() => null)
+      if (own) return own
       const { rate, ch } = await make(typeof it[1] === 'number' ? { dur: it[1], src: it[2] } : { spec: it[1] })
       const b = new AudioBuffer({ length: ch[0].length, numberOfChannels: ch.length, sampleRate: rate }); ch.forEach((c, i) => b.copyToChannel(c, i))
       const codec = short(it) ? null : await M.getFirstEncodableAudioCodec(['aac', 'opus'], { numberOfChannels: ch.length, sampleRate: rate, bitrate: 160_000 }), mem = new M.BufferTarget()

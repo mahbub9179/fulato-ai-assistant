@@ -12,7 +12,7 @@ https://github.com/mahbub9179/fulato-ai-assistant (MIT).
 
 - **Engine:** Python, FastAPI, `assistant/` (about 32 modules). It serves the API and the web UI on port **8765**.
   Main files: `server.py` (routes, auth middleware, WebSocket `Hub`), `accounts.py` (users, sessions, roles,
-  sign-up), `tools.py` (assistant tools, per-account tool lists), `providers.py` (AI providers and keys, sealed with
+  sign-up), `router.py` (which model answers in Auto), `sysstats.py` (CPU/GPU load), `tools.py` (assistant tools, per-account tool lists), `providers.py` (AI providers and keys, sealed with
   DPAPI), `workspace.py` (six workspaces and exporters), `knowledge.py` (RAG), `tasks.py` (Autopilot agent),
   `planner.py` (reminders and schedules), `mcp_client.py`, `studio.py` and `video.py` (Video Studio),
   `voice_in.py` and `voice_out.py` (speech, all languages and voices), `devices.py` (phone pairing).
@@ -200,6 +200,7 @@ npm audit
 | 2026-12-22 | Claude | Desktop overlay: Ctrl+Alt+J opens a small window over other programs; the hotkey, lost in v1.2.15, is registered again | cargo test (4), isolated debug build driven with real key presses, page answered in Chrome at 460 px |
 | 2026-12-22 | Claude | Voice translation in the Studio, 12 more templates, the name FULATO with the old wake words kept; fixed: using Translate before a graphics-card tool could end the whole program when voice was off, and the Bengali voice lost the last word without an end mark | tests/test_dub.py (7), clicked through at 1440 px, LUT export measured, voices heard back with Whisper |
 | 2026-12-22 | Claude | Everything checked together after the remaining tasks | 241 unit tests, live security 81/81, parts list clean, every screen at 360, 430, 1280, 1366 and 1920 px, desktop tests 4 |
+| 2026-12-22 | Claude | Auto picks the best model for each message (`assistant/router.py`: the account's own API first, then the largest local model that fits the card); background removal in under a second; members can no longer open pages on the PC; answers keep their code; better news lookups; System status measured like Task Manager (`assistant/sysstats.py`); editor: sounds kept on the phone, moving transition pictures, track forward, rate stretch and an All tools window | 256 unit tests, live security 81/81, real messages timed on a test engine, status compared with Windows' counters second by second, editor tools used with mouse and keys at 1440 px, phone page at 390 px, every screen at 360, 768, 1024 and 1440 px. Not tested: a real API account in Auto, a real phone |
 
 ## 6. Verified state (2026-12-14)
 

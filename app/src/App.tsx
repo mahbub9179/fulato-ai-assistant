@@ -569,6 +569,20 @@ function AlertModal() {
 
 /** Message text with web addresses turned into short, clickable links (the source's site name). */
 function Linked({ text }: { text: string }) {
+  const bits = text.split(/(```[\w+#-]*\n[\s\S]*?(?:```|$))/g)
+  if (bits.length > 1) return <>{bits.map((b, i) => {
+    if (i % 2 === 0) return b.trim() ? <LinkedText key={i} text={b.trim()} /> : null
+    const code = b.replace(/^```[^\n]*\n/, '').replace(/\n?```$/, '')
+    return (
+      <span key={i} dir="ltr" className="chat-code">
+        <span className="chat-code-top"><span>{b.match(/^```([\w+#-]*)/)?.[1] || 'code'}</span>
+          <button type="button" onClick={() => { navigator.clipboard?.writeText(code); toast('Copied') }}><Copy size={13} />Copy code</button></span>
+        <code>{code}</code>
+      </span>)
+  })}</>
+  return <LinkedText text={text} />
+}
+function LinkedText({ text }: { text: string }) {
   const parts = text.split(/(https?:\/\/[^\s<>()"']+)/g)
   return <>{parts.map((p, i) => {
     if (i % 2 === 0) return p
@@ -1331,7 +1345,7 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
         ))}
         <VideoNotice />
         {rows}
-        {!wide && state === 'thinking' && !partial && (
+        {state === 'thinking' && !partial && (msgs[msgs.length - 1]?.type === 'user' || !wide) && (
           <div className="flex items-center gap-2 text-[13px] text-slate-400">
             <Loader2 size={14} className="animate-spin text-[#5b9dff]" />
             <span>Thinking…</span>
@@ -1341,7 +1355,7 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
           <div className="flex gap-2.5">
             {wide && <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>}
             <div dir="auto" className={`bn whitespace-pre-wrap break-words ${wide ? 'max-w-[82%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[15px] leading-relaxed bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white' : 'text-[15px] leading-[1.62] text-slate-100'}`}>
-              {partial}<span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
+              <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
             </div>
           </div>
         )}
@@ -1616,7 +1630,7 @@ function useStatsPolling() {
       }).catch(() => {})
     }
     tick()
-    const t = setInterval(tick, 6000)
+    const t = setInterval(() => { if (!document.hidden) tick() }, 2000)
     return () => clearInterval(t)
   }, [connected, set])
 }
@@ -1627,7 +1641,8 @@ function SystemStatus() {
     ['CPU', stats.cpu, '#3b93ff', Cpu], ['RAM', stats.ram, '#22c55e', MemoryStick],
     ['GPU', stats.gpu, '#a855f7', MonitorSmartphone], ['VRAM', stats.vram, '#f59e0b', Layers],
   ]
-  const peak = Math.max(...items.map(([, v]) => v ?? 0))
+  const peak = Math.max(...items.map(([k, v]) => (k === 'VRAM' ? 0 : v ?? 0)))  // a loaded AI model fills VRAM: that is ready, not load
+  const gb = (k: string) => { const u = stats[k.toLowerCase() + '_used_gb'], t = stats[k.toLowerCase() + '_total_gb']; return u != null && t ? `${k}: ${u} of ${t} GB in use` : undefined }
   const [tag, tone] = stats.cpu == null ? ['Checking', 'text-slate-300 bg-white/5 ring-white/10']
     : peak >= 92 ? ['Under load', 'text-rose-200 bg-rose-500/10 ring-rose-400/30']
     : peak >= 80 ? ['Busy', 'text-amber-200 bg-amber-400/10 ring-amber-300/30'] : ['Healthy', 'text-emerald-200 bg-emerald-400/10 ring-emerald-400/30']
@@ -1640,8 +1655,8 @@ function SystemStatus() {
       </div>
       <div className="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
         {items.map(([k, v, c, Icon]) => (
-          <div key={k} className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[12px]"><Icon size={13} className="text-slate-500" /><span className="text-slate-400 flex-1">{k}</span>
+          <div key={k} className="min-w-0" title={gb(k)}>
+            <div className="flex items-center gap-1.5 text-[12px]"><Icon size={13} className="text-slate-500 shrink-0 sm:max-[1700px]:hidden" /><span className="text-slate-400 flex-1">{k}</span>
               <span className="text-white font-semibold tabular-nums">{v == null ? '—' : Math.round(v) + '%'}</span></div>
             <div className="h-1.5 mt-2 rounded-full bg-white/[0.07] overflow-hidden"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, v ?? 0)}%`, background: c }} /></div>
           </div>
