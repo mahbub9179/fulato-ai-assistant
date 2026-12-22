@@ -327,8 +327,8 @@ function ScreenSwitch() {
   const tip = on ? 'Screen helper on: it looks at your screen now and then to warn about mistakes. Click to turn off.' : 'Screen helper off. Click to let it look at your screen and help.'
   return (
     <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`no-drag hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        on ? 'border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
+      className={`topbar-screen-btn no-drag hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        on ? 'is-on border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
       {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
     </motion.button>
   )
@@ -372,6 +372,151 @@ function MicSwitch() {
       {micOn ? <Mic size={15} className={hearing ? 'animate-pulse' : ''} /> : <MicOff size={15} />}
       <span className="hidden sm:inline min-w-[64px] text-left">{label}</span>
     </motion.button>
+  )
+}
+
+// ── Member's OWN device screen share (browser getDisplayMedia, isolated from Admin PC) ──
+let _memberScreenStream: MediaStream | null = null
+const _memberScreenListeners = new Set<(on: boolean) => void>()
+function setMemberScreenStream(s: MediaStream | null) {
+  if (_memberScreenStream && _memberScreenStream !== s) {
+    _memberScreenStream.getTracks().forEach((t) => { try { t.stop() } catch {} })
+  }
+  _memberScreenStream = s
+  const active = !!s && s.getVideoTracks().some((t) => t.readyState === 'live')
+  _memberScreenListeners.forEach((fn) => fn(active))
+}
+async function captureMemberScreenFrame(): Promise<string | null> {
+  if (!_memberScreenStream) return null
+  const track = _memberScreenStream.getVideoTracks().find((t) => t.readyState === 'live')
+  if (!track) { setMemberScreenStream(null); return null }
+  try {
+    const vid = document.createElement('video')
+    vid.muted = true
+    vid.playsInline = true
+    vid.srcObject = _memberScreenStream
+    await vid.play()
+    const vw = vid.videoWidth || 1280
+    const vh = vid.videoHeight || 720
+    const scale = Math.min(1, 1280 / vw)
+    const c = document.createElement('canvas')
+    c.width = Math.round(vw * scale)
+    c.height = Math.round(vh * scale)
+    const ctx = c.getContext('2d')
+    if (!ctx) return null
+    ctx.drawImage(vid, 0, 0, c.width, c.height)
+    vid.pause()
+    vid.srcObject = null
+    return c.toDataURL('image/jpeg', 0.84)
+  } catch {
+    return null
+  }
+}
+
+function MemberScreenSwitch() {
+  const [on, setOn] = useState(!!_memberScreenStream)
+  useEffect(() => {
+    _memberScreenListeners.add(setOn)
+    return () => { _memberScreenListeners.delete(setOn) }
+  }, [])
+  const flip = async () => {
+    if (on) {
+      setMemberScreenStream(null)
+      toast('Your screen share is off', false)
+      return
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      toast('Screen sharing is not supported in this browser.', false)
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+      const track = stream.getVideoTracks()[0]
+      if (track) track.addEventListener('ended', () => setMemberScreenStream(null))
+      setMemberScreenStream(stream)
+      toast('Sharing your own screen: ask anything and FULATO sees a frame from your screen.', true)
+    } catch (e: any) {
+      if (e?.name !== 'NotAllowedError') toast(String(e?.message || 'Could not start screen share'), false)
+    }
+  }
+  const tip = on ? 'Sharing your own screen (private to your session). Click to stop.' : 'Share your own screen with FULATO (never accesses the host PC).'
+  return (
+    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
+      className={`topbar-screen-btn no-drag hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        on ? 'is-on border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
+      {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
+    </motion.button>
+  )
+}
+
+function MemberMicSwitch() {
+  const [on, setOn] = useState(false)
+  const recRef = useRef<any>(null)
+  useEffect(() => () => { try { recRef.current?.stop() } catch {} }, [])
+  const flip = () => {
+    if (on) {
+      try { recRef.current?.stop() } catch {}
+      recRef.current = null
+      setOn(false)
+      toast('Your browser microphone is off', false)
+      return
+    }
+    const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SR) {
+      toast('Voice input is not supported in this browser.', false)
+      return
+    }
+    try {
+      const sr = new SR()
+      sr.continuous = true
+      sr.interimResults = false
+      sr.lang = navigator.language || 'en-US'
+      sr.onresult = (ev: any) => {
+        const res = ev.results?.[ev.results.length - 1]
+        const said = String(res?.[0]?.transcript || '').trim()
+        if (said) window.dispatchEvent(new CustomEvent('fulato:member-voice', { detail: said }))
+      }
+      sr.onerror = () => { setOn(false); recRef.current = null }
+      sr.onend = () => { setOn(false); recRef.current = null }
+      sr.start()
+      recRef.current = sr
+      setOn(true)
+      toast('Listening on your device microphone… speak now', true)
+    } catch {
+      toast('Allow microphone permission in your browser to use voice.', false)
+    }
+  }
+  const tip = on ? 'Your device microphone is listening. Click to turn off.' : 'Turn on your own device microphone for voice input.'
+  return (
+    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
+      className={`topbar-mic-btn no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        on ? 'is-hearing border-emerald-400/70 bg-emerald-400/15 text-emerald-100' : 'is-on border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
+      {on ? <Mic size={15} className="animate-pulse" /> : <MicOff size={15} />}
+      <span className="hidden sm:inline">{on ? 'Mic on' : 'Mic off'}</span>
+    </motion.button>
+  )
+}
+
+function MemberModeSwitch() {
+  const uid = useStore((s) => s.user?.id || 'member')
+  const key = `fulato.member_mode.${uid}`
+  const [mMode, setMMode] = useState<string>(() => {
+    try { return localStorage.getItem(key) || 'auto' } catch { return 'auto' }
+  })
+  const pick = (m: string) => {
+    setMMode(m)
+    try { localStorage.setItem(key, m) } catch {}
+    toast(`Your chat mode: ${m[0].toUpperCase() + m.slice(1)}`, true)
+  }
+  return (
+    <div className="topbar-mode-seg no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]" title="Your personal chat mode">
+      {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
+        <button key={m} onClick={() => pick(m)}
+          className={`topbar-mode-btn px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mMode === m ? 'is-active bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
+          {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -493,6 +638,7 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
       <ScreenSwitch />
       <MicSwitch />
       <EmergencyStop /></>}
+      {!isAdmin && <><MemberModeSwitch /><MemberScreenSwitch /><MemberMicSwitch /></>}
       {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="no-drag hidden lg:inline">
         {online ? <Wifi size={18} className="text-[#4aa8ff]" /> : <WifiOff size={18} className="text-slate-500" />}
       </span>}
@@ -1274,10 +1420,23 @@ function Composer({ big = false }: { big?: boolean }) {
     catch (e: any) { toast(String(e.message || e), false) }
   }
 
+  useEffect(() => {
+    const onVoice = (ev: Event) => {
+      const said = String((ev as CustomEvent).detail || '').trim()
+      if (said) setText((prev) => (prev ? `${prev} ${said}` : said))
+    }
+    window.addEventListener('fulato:member-voice', onVoice)
+    return () => window.removeEventListener('fulato:member-voice', onVoice)
+  }, [])
+
   const send = async () => {
     const t = text.trim()
     if (!t && !pics.length) return
-    const images = pics
+    const images = [...pics]
+    if (!images.length && _memberScreenStream) {
+      const frame = await captureMemberScreenFrame()
+      if (frame) images.push(frame)
+    }
     setText(''); setPics([])
     setBusy(true)
     if (images.length) set({ thumbs: images })
