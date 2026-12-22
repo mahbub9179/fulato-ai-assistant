@@ -113,7 +113,7 @@ const duckAt = (regs: number[][], t: number) => {
 export type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean; eq?: [number, number, number]; comp?: number; rev?: number; echo?: number; lim?: boolean; vclean?: boolean }
 /** A .cube color table the user imported, baked into a copy of the clip on this PC (studio_ai.voice) for the preview and the export. */
 export type Lut = { id: string; amt: number }
-export type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready' }
+export type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready'; cv?: 0 | unknown[] }
 export type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string; batch?: { i: number; of: number; files: string[]; aspect?: string } }
 export type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null; marks?: Mark[]; master?: { lufs?: number }; fps?: number
   /** nodes shared by several clips, clip groups, and the graph that works on the whole timeline */
@@ -744,8 +744,9 @@ async function sendFile(f: Blob, name: string): Promise<{ media: Media & { id: s
 const aspectOf = (p: Project) => { const at = ASPECTS.find(([, w, h]) => w === p.w && h === p.h)?.[0]; if (at) return at; let a = p.w, b = p.h; while (b) [a, b] = [b, a % b]; return p.w / a <= 32 && p.h / a <= 32 ? `${p.w / a}:${p.h / a}` : p.w > p.h ? `${(p.w / p.h).toFixed(2)}:1` : `1:${(p.h / p.w).toFixed(2)}` }
 const file = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/file`)
 /** proxies: the small editing copy of a big video is shown while editing (export always uses the original) */
-const PROXY = { on: localStorage.getItem('nle.proxy') !== '0', ready: new Set<string>() }
-const pic = (mid: string) => (PROXY.on && PROXY.ready.has(mid) ? mediaUrl(`/api/video/studio/media/${mid}/proxy`) : file(mid))
+const isBig = (m: Media) => Math.max(m.w || 0, m.h || 0) > 1920
+const PROXY = { on: localStorage.getItem('nle.proxy') !== '0', ready: new Set<string>(), fix: new Set<string>() }
+const pic = (mid: string) => ((PROXY.on || PROXY.fix.has(mid)) && PROXY.ready.has(mid) ? mediaUrl(`/api/video/studio/media/${mid}/proxy`) : file(mid))
 const thumb = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/thumb`)
 const cleanUrl = (mid: string) => mediaUrl(`/api/video/studio/media/${mid}/clean`)
 const hasVoice = (v?: Voice) => !!(v && (v.fx || v.ch || v.loud || v.eq?.some((g) => g) || v.comp || v.rev || v.echo || v.lim || v.vclean))
@@ -1020,11 +1021,12 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const [proxyOn, setProxyOn] = useState(PROXY.on)
   PROXY.on = proxyOn
   PROXY.ready = useMemo(() => new Set(Object.entries(media).filter(([, m]) => m.proxy === 'ready').map(([k]) => k)), [media])
+  PROXY.fix = useMemo(() => new Set(Object.entries(media).filter(([, m]) => m.cv && !isBig(m)).map(([k]) => k)), [media])  // the same video with its missing color tags: always shown, else the browser guesses the colors
   const proxyMaking = Object.values(media).some((m) => m.proxy === 'making')
-  const hasBig = Object.values(media).some((m) => !!m.proxy)
+  const hasBig = Object.values(media).some((m) => !!m.proxy && isBig(m))
   const pf = usePrefs(); useLang(); useEffect(() => { if (actx) toSpeaker() }, [pf.spk])
   useEffect(() => { RAWS.clear(); for (const [k, m] of Object.entries(media)) if ((m as any).raw) RAWS.add(k) }, [media])
-  const auto = pf.autoproxy !== false, noProxy = proxyOn && auto ? Object.entries(media).filter(([, m]) => m.proxy === 'none').map(([k]) => k).join(',') : ''
+  const auto = pf.autoproxy !== false, noProxy = Object.entries(media).filter(([, m]) => m.proxy === 'none' && (proxyOn && auto || PROXY.fix.size && m.cv && !isBig(m))).map(([k]) => k).join(',')
   useEffect(() => {  // big videos added before proxies existed: make theirs now
     if (!noProxy) return
     noProxy.split(',').forEach((k) => post(`/api/video/studio/media/${k}/proxy?fmt=${pRef.current ? setOf(pRef.current).opt : '720'}`, {}).then((r) => setMedia((x) => ({ ...x, [k]: { ...x[k], proxy: r.proxy } }))).catch(() => {}))
@@ -1655,7 +1657,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     },
     splitAll: () => { const cur = pRef.current; if (!cur) return; const n = splitAll(cur, tRef.current, media); if (n === cur) toast('Move the playhead inside an item first.', false); else commit(n) },
   }
-  const swapSel = (dir: 1 | -1) => { const cur = pRef.current; if (!cur || sel?.kind !== 'clip') return toast('Select a clip on the main track first.', false); const n = swap(cur, sel.id, dir); if (typeof n === 'string') toast(n, false); else commit(n) }
+  const swapSel = (dir: 1 | -1) => { if (posLock) return toast(tr('Position Lock is on, so nothing moves. Switch it off in the Timeline menu.'), false); const cur = pRef.current; if (!cur || sel?.kind !== 'clip') return toast('Select a clip on the main track first.', false); const n = swap(cur, sel.id, dir); if (typeof n === 'string') toast(n, false); else commit(n) }
   useEffect(() => {
     const cur = pRef.current; if (!dyn || !cur) return
     if (playing) { const st = starts(cur), l = st.map((x, i) => ({ i, t: x })).slice(1), b = l.length ? l.reduce((x, y) => (Math.abs(y.t - tRef.current) < Math.abs(x.t - tRef.current) ? y : x)) : null; dynAt.current = b && Math.abs(b.t - tRef.current) < 3 ? b.i : null; if (dynAt.current === null) toast('There is no cut near the playhead to trim.', false); return }

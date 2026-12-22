@@ -255,14 +255,29 @@ def _emit(pr: dict, **kw) -> None:
 
 # ── media ────────────────────────────────────────────────────────────────────
 def probe(path: Path) -> dict:
-    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height",
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                          "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,color_range,color_space,color_transfer,color_primaries",
                           "-of", "json", str(path)], capture_output=True, text=True, timeout=30,
                          creationflags=NO_WINDOW).stdout
     j = json.loads(out or "{}")
     st = j.get("streams", [])
     v = next((s for s in st if s.get("codec_type") == "video"), {})
     return {"duration": round(float(j.get("format", {}).get("duration") or 0), 3), "w": v.get("width", 0),
-            "h": v.get("height", 0), "has_audio": any(s.get("codec_type") == "audio" for s in st)}
+            "h": v.get("height", 0), "has_audio": any(s.get("codec_type") == "audio" for s in st), "cv": color_gap(v)}
+
+
+def color_gap(v: dict) -> list | int:
+    """Browsers only trust the color tags of a video when all three are there. Without them they guess from the height and
+    take "full range" for "limited", so the preview has more contrast than the export. Returns [codec, matrix, full range]
+    for such a video, else 0."""
+    space, known = v.get("color_space", "unknown"), lambda k: v.get(k, "unknown") not in ("unknown", "unspecified", "reserved")
+    if not v or all(known(k) for k in ("color_space", "color_transfer", "color_primaries")) or space not in ("bt709", "bt470bg", "smpte170m", "unknown", "unspecified"):
+        return 0
+    full = v.get("color_range") == "pc" or str(v.get("pix_fmt", "")).startswith("yuvj")
+    hd, old = int(v.get("height") or 0) >= 720, space in ("bt470bg", "smpte170m")
+    if not full and not (old and hd) and not (space == "bt709" and not hd):
+        return 0
+    return [v.get("codec_name", ""), 1 if space == "bt709" or (hd and not old) else 5, int(full)]
 
 
 def media() -> dict:
@@ -298,8 +313,8 @@ def add_media(path: str | Path, uid: str = "") -> dict:
         m[mid] = {"path": str(p), "name": p.name, "kind": kind, **info, "added": time.time(), "owner": uid, **({"raw": True} if is_raw else {})}
         _write(MEDIA, m)
     from . import studio_set
-    if _big(m[mid]) and studio_set.full(uid)["autoproxy"]:
-        make_proxy(mid)  # big video: a small copy for editing starts at once, in the background
+    if m[mid].get("cv") or (_big(m[mid]) and studio_set.full(uid)["autoproxy"]):
+        make_proxy(mid)  # big, or shown in wrong colors by browsers: a copy for editing starts at once, in the background
     return {"id": mid, **m[mid]}
 
 
@@ -326,8 +341,10 @@ def _image_size(p: Path) -> dict:
 def media_for(uid: str, admin: bool, pr: dict | None = None) -> dict:
     """The files a person may see: the ones they added, plus the ones the open project uses. Paths stay on the PC."""
     used = {c["media"] for c in (pr or {}).get("clips", []) + (pr or {}).get("audio", []) + (pr or {}).get("overlays", [])}
-    return {k: {**{x: v for x, v in it.items() if x != "path"}, **({"proxy": st} if (st := proxy_state(k, it)) else {})}
-            for k, it in media().items() if admin or it.get("owner") == uid or k in used}
+    own = {k: it for k, it in media().items() if admin or it.get("owner") == uid or k in used}
+    if new := [k for k, it in own.items() if it.get("kind") == "video" and "cv" not in it]:
+        _learn(new)
+    return {k: {**{x: v for x, v in it.items() if x != "path"}, **({"proxy": st} if (st := proxy_state(k, it)) else {})} for k, it in own.items()}
 
 
 # ── proxies: a 720p copy of a big video, made in the background, used only while editing ──
@@ -339,6 +356,33 @@ def _big(it: dict) -> bool:
     return it.get("kind") == "video" and max(int(it.get("w") or 0), int(it.get("h") or 0)) > 1920
 
 
+_learning = threading.Lock()
+
+
+def _learn(mids: list) -> None:
+    """Videos added before `color_gap` existed are looked at once, in the background."""
+    if not _learning.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            for mid in mids:
+                try:
+                    gap = probe(media_path(mid)).get("cv", 0)
+                except Exception:
+                    gap = 0
+                with _lock:
+                    m = media()
+                    if mid in m:
+                        m[mid]["cv"] = gap
+                        _write(MEDIA, m)
+                if gap:
+                    make_proxy(mid)
+        finally:
+            _learning.release()
+    threading.Thread(target=run, daemon=True).start()
+
+
 def proxy_file(mid: str) -> Path:
     return PROXIES / f"{mid}.mp4"
 
@@ -347,12 +391,12 @@ PROXY = {"540": (540, 26, 15), "720": (720, 24, 15), "1080": (1080, 22, 15), "72
 
 
 def proxy_state(mid: str, it: dict) -> str:
-    """"ready", "making", "none" (big, no proxy yet) or "" (small: none needed)."""
+    """"ready", "making", "none" (needed, not made yet) or "" (none needed)."""
     if proxy_file(mid).is_file():
         return "ready"
     if mid in _proxy_busy:
         return "making"
-    return "none" if _big(it) else ""
+    return "none" if _big(it) or it.get("cv") else ""
 
 
 def make_proxy(mid: str, fmt: str = "720", again: bool = False) -> str:
@@ -370,6 +414,21 @@ def make_proxy(mid: str, fmt: str = "720", again: bool = False) -> str:
     return "making"
 
 
+def _tag_copy(src: Path, out: Path, gap: list) -> bool:
+    """The same pictures with the missing color tags written in: nothing is encoded again, so nothing is lost."""
+    codec, mat, full = gap
+    f = {"h264": "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients={}:video_full_range_flag={}",
+         "hevc": "hevc_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients={}:video_full_range_flag={}",
+         "av1": "av1_metadata=color_primaries=1:transfer_characteristics=1:matrix_coefficients={}:color_range={}"}.get(codec)
+    if not f:
+        return False
+    if codec == "av1":
+        full = "pc" if full else "tv"
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-bsf:v", f.format(mat, full),
+                        *(["-tag:v", "hvc1"] if codec == "hevc" else []), "-movflags", "+faststart", str(out)], capture_output=True, creationflags=NO_WINDOW, timeout=3600)
+    return r.returncode == 0 and out.is_file()
+
+
 def _proxy_run(mid: str, fmt: str = "720") -> None:
     try:
         with _proxy_gate:
@@ -379,8 +438,16 @@ def _proxy_run(mid: str, fmt: str = "720") -> None:
             from . import studio_set
             hw = ["-hwaccel", "auto"] if studio_set.full((media().get(mid) or {}).get("owner", ""))["hwdec"] else []
             z, crf, gop = PROXY.get(fmt, PROXY["720"])
+            it = media().get(mid) or {}
+            gap, tags = it.get("cv"), ""
+            if gap and not _big(it) and _tag_copy(src, tmp, gap):
+                tmp.replace(proxy_file(mid))
+                return
+            if gap:
+                tags = f":in_range={'pc' if gap[2] else 'tv'}:in_color_matrix={'bt709' if gap[1] == 1 else 'bt601'}:out_range=tv:out_color_matrix=bt709,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+                z = z if _big(it) else min(1080, int(it.get("h") or z), int(it.get("w") or z)) // 2 * 2
             r = subprocess.run(["ffmpeg", "-v", "error", "-y", *hw, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
-                                "-vf", f"scale='if(gt(iw,ih),-2,{z})':'if(gt(iw,ih),{z},-2)'", "-c:v", "libx264", "-preset", "veryfast",
+                                "-vf", f"scale='if(gt(iw,ih),-2,{z})':'if(gt(iw,ih),{z},-2)'{tags}", "-c:v", "libx264", "-preset", "veryfast",
                                 "-crf", str(crf), "-g", str(gop), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
                                 str(tmp)], capture_output=True, creationflags=NO_WINDOW, timeout=4 * 3600)
             if r.returncode == 0 and tmp.is_file():

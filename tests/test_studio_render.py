@@ -81,6 +81,13 @@ class Hdr(unittest.TestCase):
             self.assertNotIn("master-display", " ".join(a))
 
 
+class OneFrame(unittest.TestCase):
+    def test_one_frame_only_as_a_picture(self):
+        self.assertEqual(R.spec({"fmt": "seq", "codec": "png", "part": [1, 1.0333]})["part"], [1, 1.033])
+        with self.assertRaises(studio.Problem):
+            R.spec({"fmt": "mp4", "part": [1, 1.0333]})
+
+
 class Brief(unittest.TestCase):
     def test_only_short_troubles_are_tried_again(self):
         for x in ("page.goto failed error=net::ERR_NO_BUFFER_SPACE at http://localhost:1/", "read ECONNRESET", "Protocol error: Target closed"):
@@ -192,6 +199,24 @@ class Settings(unittest.TestCase):
                 f.write_bytes(b"x")
                 studio.add_media(f, "u")
                 self.assertEqual(made.called, on)
+
+
+class ColorTags(unittest.TestCase):
+    """A video whose color tags are incomplete looks wrong in a browser, so the editor shows a copy with full tags."""
+    def gap(self, **k):
+        return studio.color_gap({"codec_name": "h264", "height": 720, "pix_fmt": "yuv420p", **k})
+
+    def test_only_videos_browsers_misread(self):
+        full = {"color_space": "bt709", "color_transfer": "bt709", "color_primaries": "bt709"}
+        self.assertEqual(self.gap(**full, color_range="pc"), 0)
+        self.assertEqual(self.gap(), 0)
+        self.assertEqual(self.gap(color_space="bt709", color_range="tv"), 0)
+        self.assertEqual(self.gap(color_space="bt2020nc", color_range="pc"), 0)
+        self.assertEqual(studio.color_gap({}), 0)
+        self.assertEqual(self.gap(color_space="bt709", color_range="pc"), ["h264", 1, 1])
+        self.assertEqual(self.gap(color_space="bt470bg", pix_fmt="yuvj420p"), ["h264", 5, 1])
+        self.assertEqual(self.gap(color_space="smpte170m", color_range="tv"), ["h264", 5, 0])
+        self.assertEqual(self.gap(height=480), 0)
 
 
 if __name__ == "__main__":

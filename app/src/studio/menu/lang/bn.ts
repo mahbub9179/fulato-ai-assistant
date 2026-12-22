@@ -1222,5 +1222,6 @@ const D: Record<string, string> = {
   "Use H.265": "H.265 নিন",
   "FULATO was updated. Close it and open it again before you edit, or new tools and settings are not saved.": "FULATO আপডেট হয়েছে। কাজ শুরুর আগে বন্ধ করে আবার খুলুন, নইলে নতুন টুল ও সেটিং সেভ হবে না।",
   "OK": "ঠিক আছে",
+  "Position Lock is on, so nothing moves. Switch it off in the Timeline menu.": "পজিশন লক চালু, তাই কিছু সরবে না। টাইমলাইন মেনু থেকে বন্ধ করুন।",
 }
 export default D

@@ -58,7 +58,7 @@ export default function MenuHost({ c }: { c: any }) {
   const none = (s = 'Select a clip or another item on the timeline first.') => toast(tr(s), false)
   const put = (n: Project, l?: string[]) => { c.commit(n); if (l) { c.pRef.current = n; choose(l) } }
   const go = (m: Mode, arg: any = {}) => { if (mode !== m) c.pickMode(m); if (arg.do) emit(m, arg) }
-  const step = (d: number) => { const n = nudge(p, chosen(), d / fps); if (!n) return none('Select a text, overlay or sound to move it. Clips on the main track stay together.'); c.commit(n) }
+  const step = (d: number) => { if (c.posLock) return none('Position Lock is on, so nothing moves. Switch it off in the Timeline menu.'); const n = nudge(p, chosen(), d / fps); if (!n) return none('Select a text, overlay or sound to move it. Clips on the main track stay together.'); c.commit(n) }
   const setPs = (v: Record<string, any>, label = '') => { const s = { ...((cur() as any).set || {}), ...v }, n: any = { ...cur(), set: s }; if (v.res) { const [w, h] = String(v.res).split('x').map(Number), k = 1080 / Math.min(w, h); n.w = Math.round(w * k / 2) * 2; n.h = Math.round(h * k / 2) * 2 } if (v.fps) n.fps = v.fps
     if (v.fit || v.res) n.clips = n.clips.map((x: Clip) => { const m = c.media[x.media], a = newFit(cur(), m), b = newFit(n, m), z = x.tf?.s ?? 1; return x.fit === a.fit && Math.abs(z - (a.tf?.s ?? 1)) < 0.002 ? { ...x, fit: b.fit, tf: b.tf || z !== 1 ? { ...TF0, ...x.tf, s: b.tf?.s ?? 1 } : x.tf } : x })  // clips that still follow the setting
     c.commit(n); if (label) toast(`${label}`) }

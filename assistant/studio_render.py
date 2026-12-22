@@ -69,7 +69,7 @@ def spec(v) -> dict:
     p = v.get("part")
     if isinstance(p, (list, tuple)) and len(p) == 2:
         a, b = round(_num(p[0], 0, 36000, 0), 3), round(_num(p[1], 0, 36000, 0), 3)
-        if b - a < 0.1:
+        if b - a < (0.008 if s["fmt"] == "seq" else 0.1):  # one frame is fine as a picture
             raise studio.Problem("The part to export is too short.")
         s["part"] = [a, b]
     m = v.get("meta") if isinstance(v.get("meta"), dict) else {}
@@ -499,7 +499,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
     total = max(studio.duration(pr), 0.5)
     a, b = s["part"] or [0, total]
     a, b = max(0, a - s["hnd"] / fps), min(total, b + s["hnd"] / fps)
-    if b - a < 0.1:
+    if b - a < (0.008 if s["fmt"] == "seq" and s["on"] else 0.1):
         raise studio.Problem("This part is outside the film.")
     secs = b - a
     folder = studio_set.work(pr, uid, admin)
@@ -622,9 +622,17 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
     amap = [["-map", f"{i + (1 if s['on'] else 0)}:a"] for i in range(len(wavs))]
     part = tmp / ("final" + ext)
     if seq:
+        for q in master.glob("audio.*"):  # the renderer adds its own sound; the chosen one is written below
+            q.unlink()
         studio_deliver.post(master, out, {"fmt": s["codec"], "alpha": s["alpha"]}, w, h, min(w, h) if vf else 0)
         for i, (_, f) in enumerate(wavs):
             shutil.copy2(f, out / f"audio{i + 1}.wav")
+        one = list(out.iterdir())
+        if len(one) == 1 and secs < 1.5 / fps:  # a single frame is a picture, not a folder
+            pic = _unique(d, base, one[0].suffix)
+            shutil.move(str(one[0]), pic)
+            out.rmdir()
+            out = pic
     elif gif:
         g = f"fps={min(fps, 15)},scale={'640:-2' if w >= h else '-2:640'}:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"
         _run(pid, ["-i", str(master), "-an", "-filter_complex", ",".join([*vf, g]), "-loop", "0", str(part)], secs, lambda x: tell(92 + x * 7, "Encoding"))
