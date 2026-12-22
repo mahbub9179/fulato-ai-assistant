@@ -402,6 +402,73 @@ def create_app(hub: Hub, asst) -> FastAPI:
         hub.drop(session=request.headers.get("x-session"))  # its live connection stops receiving at once
         return {"ok": True}
 
+    # ── privacy centre: my devices, my data, the owner's backups ───────────
+    from . import privacy
+
+    @app.get("/api/privacy")
+    def privacy_page(request: Request):
+        u = request.state.user
+        own = u.get("role") == "admin" and request.state.local
+        return {"sessions": privacy.sessions(u["id"], request.headers.get("x-session")), "backups": privacy.backups() if own else None}
+
+    @app.delete("/api/privacy/sessions/{sid}")
+    def privacy_sign_out(sid: str, request: Request):
+        u, tok = request.state.user, request.headers.get("x-session")
+        try:
+            if sid == "others":
+                accounts._drop_sessions(u["id"], but=tok)
+                gone = None
+            else:
+                gone = privacy.end_session(u["id"], sid, tok)
+        except Problem as e:
+            return fail(e)
+        for t in {t for ws, t in list(hub.sessions.items()) if hub.online.get(ws) == u["id"] and t != tok
+                  and gone in (None, accounts._token_key(t))}:
+            hub.drop(session=t)  # its live connection stops receiving at once
+        return {"sessions": privacy.sessions(u["id"], tok)}
+
+    @app.post("/api/privacy/export")
+    def privacy_export(request: Request):
+        from starlette.background import BackgroundTask
+        u, out = request.state.user, privacy.temp_zip()
+        try:
+            chat = [{k: e.get(k) for k in ("type", "text", "t")} for e in hub.recent_for(u) if e.get("type") in ("user", "reply")]
+            privacy.export(u, chat, out)
+        except Exception as e:
+            out.unlink(missing_ok=True)
+            return fail(e)
+        return FileResponse(out, media_type="application/zip", filename="fulato-my-data.zip",
+                            background=BackgroundTask(lambda: out.unlink(missing_ok=True)))
+
+    def owner_here(request: Request) -> JSONResponse | None:
+        if request.state.user.get("role") == "admin" and request.state.local:
+            return None
+        return JSONResponse({"error": "Backups can only be made and restored by the owner, on the PC itself."}, status_code=403)
+
+    def _backup(request: Request, fn):
+        if (r := owner_here(request)):
+            return r
+        try:
+            return {"result": fn(), "backups": privacy.backups()}
+        except Exception as e:
+            return fail(e)
+
+    @app.post("/api/privacy/backups")
+    def backup_make(body: dict, request: Request):
+        return _backup(request, lambda: privacy.make_backup(str(body.get("lock") or ""), bool(body.get("studio"))))
+
+    @app.delete("/api/privacy/backups/{name}")
+    def backup_delete(name: str, request: Request):
+        return _backup(request, lambda: privacy.delete_backup(name))
+
+    @app.post("/api/privacy/backups/{name}/restore")
+    def backup_restore(name: str, body: dict, request: Request):
+        return _backup(request, lambda: privacy.prepare_restore(name, str(body.get("lock") or "")))
+
+    @app.delete("/api/privacy/restore")
+    def backup_restore_cancel(request: Request):
+        return _backup(request, privacy.cancel_restore)
+
     @app.post("/api/auth/profile")
     def profile(body: dict, request: Request):
         try:

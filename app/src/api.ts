@@ -451,3 +451,14 @@ export function videoUrl(id: string, which: 'file' | 'source', v = 0) {
 export function toast(text: string, ok = true) {
   useStore.getState().set({ toast: { text, ok, t: Date.now() } })
 }
+
+/** Downloads a file the assistant makes (a POST), in a browser or the desktop app. */
+export async function downloadPost(path: string, name: string) {
+  const c = useStore.getState().conn
+  if (!c || isStandaloneConn(c)) throw new Error('Connect to your PC first.')
+  const r = await fetch(c.base + path, { method: 'POST', headers: { 'X-Token': await deviceToken(c), 'X-Session': getSession() } })
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The download did not work.')
+  const u = URL.createObjectURL(await r.blob()), a = document.createElement('a')
+  a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(u), 30_000)
+}

@@ -195,6 +195,7 @@ npm audit
 | 2026-12-22 | Claude | FULATO.exe can be updated while it runs, only with a matching checksum, with a way back; the live security test runs on a throw-away engine; list of parts and licences (SBOM) with a CI check; keychain sealing on Mac and Linux | tests/test_updater.py (a really running program is replaced), tests/live_security.py 81 of 81, setup/sbom.py --check, tests/test_keychain.py |
 | 2026-12-22 | Claude | Reminders and alarms ring again (the released app crashed at that moment), timed tasks set on the screen really run; run history with retries and failure alerts; Autopilot tries again and goes on where it stopped; layout and message faults in the workspaces and Admin fixed | tests/test_automation.py (12) and live on a throw-away engine: a reminder and a task rang at the set time, an Autopilot task finished with qwen3.5:4b; screens measured at 6 widths |
 | 2026-12-22 | Claude | Python packages with known weaknesses replaced for new installs; chatterbox-tts package dropped (only its parts are needed) | 217 unit tests and the GPU tools in a separate environment, old and new results compared; pip-audit: 1 advisory left without a fix |
+| 2026-12-22 | Claude | Privacy centre (devices, my data, backup, restore); HTML from answers and documents is cleaned before it is shown | tests/test_privacy.py (7), clicked through at 1440 and 390 px on a throw-away engine, script probe before and after |
 
 ## 6. Verified state (2026-12-14)
 

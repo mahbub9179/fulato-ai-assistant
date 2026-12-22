@@ -34,6 +34,9 @@ def main() -> None:
     cfg = config.load()
     name = cfg["name"]
 
+    from . import privacy
+    privacy.apply_restore()  # a backup the owner chose to restore, before anything reads the data
+
     if a.selftest:
         from .selftest import run
         sys.exit(run(cfg))

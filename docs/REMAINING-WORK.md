@@ -123,7 +123,8 @@ The updater does not replace `FULATO.exe` while it runs. Finish the update at th
 New installs get torch 2.14.1, transformers 5.27.1, diffusers 0.43.0 without chatterbox-tts; pip-audit goes from dozens of advisories to one (pillow, no fix yet, not used). Tested in a separate environment on the RTX 3090 Ti: Bengali and English voice, listening, background removal, voice/music apart give the same results, all 217 unit tests pass. The owner's own .venv was not changed; steps in AGENTS.md section 7
 `torch 2.6.0`, `transformers 4.46.3` and `diffusers 0.29.0` are held back by `chatterbox-tts 0.1.2`. Move to a newer or other voice-copy package, then test voices on the graphics card. Rebuild `.venv` on the latest Python 3.11 for `soupsieve`. Details: `AGENTS.md`, section 7.
 
-### 18. GitHub security alerts
+### 18. GitHub security alerts: partly 2026-12-22
+Real fault found and closed: HTML in an AI answer or saved document could run a script in the Writing and Research workspaces (shown live before, blocked after, with DOMPurify). The alert list itself needs the owner's GitHub login
 Go through the open Dependabot and CodeQL alerts (in particular `Workspace.tsx`). Fix real ones and dismiss others only with a written reason.
 
 ### 19. Capacitor 9
@@ -153,7 +154,8 @@ Add retry, a time limit per step, and a clear message when a step fails.
 Settings, Tasks, History, Runs: every run with its result, at most 3 tries, an alert when it fails, Run again. Fixed two faults of the released app: reminders and alarms never rang on the PC, and timed tasks set on the screen never ran
 Reminders and schedules work, but there is no run history, retry limit or failure alert.
 
-### 25. Privacy centre
+### 25. Privacy centre: done 2026-12-22
+Settings, Privacy: signed-in devices with Sign out, a ZIP of the account's own data, and for the owner on the PC a checked backup (optional password) and restore. A restore is applied at the next start, copies what it replaces, and puts everything back if one file fails. Restores were tried only on throw-away data
 One page with sessions, data export, backup and restore. Test a restore on a copy, never on real data.
 
 ### 26. Compare models side by side

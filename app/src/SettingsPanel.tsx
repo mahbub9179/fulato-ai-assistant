@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, Bot, Check, ChevronLeft, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { ShieldCheck, AlarmClock, Bot, Check, ChevronLeft, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { PrivacyTab } from './Privacy'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
 import { askSignOut } from './ConfirmDialog'
 import { openTranslate } from './overlays'
@@ -94,6 +95,7 @@ const TABS = [
   { id: 'tasks', label: 'Tasks', icon: AlarmClock },
   { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'agents', label: 'Agents', icon: Bot },
+  { id: 'privacy', label: 'Privacy', icon: ShieldCheck },
 ] as const
 
 /** Offline voice ids like "bm_george" as a readable name: "George · British male". */
@@ -183,6 +185,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
       {tab === 'apis' && <Apis say={say} />}
       {tab === 'local' && <LocalModelsPanel say={say} />}
       {tab === 'tasks' && <TasksTab say={say} />}
+      {tab === 'privacy' && <PrivacyTab say={say} />}
     </>
   )
 

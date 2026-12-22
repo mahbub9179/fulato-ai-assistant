@@ -1,3 +1,4 @@
+import { safeDoc } from './clean'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle, AppWindow, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
@@ -474,7 +475,7 @@ function Rich({ text }: { text: string }) {
   return <>{text.split(/(\*\*[^*\n]+?\*\*)/g).map((s, i) =>
     s.startsWith('**') && s.endsWith('**') ? <strong key={i} className="font-semibold text-[var(--text-1)]">{s.slice(2, -2)}</strong> : s)}</>
 }
-const cleanHtml = (t: string) => /<(h\d|p|ul|ol|li|table|blockquote|strong|em)\b/i.test(t) ? t
+const cleanHtml = (t: string) => /<(h\d|p|ul|ol|li|table|blockquote|strong|em)\b/i.test(t) ? safeDoc(t)
   : t.split(/\n{2,}/).map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`).join('')
 
 function Side({
@@ -613,7 +614,7 @@ function WritingStudio({ setCtx, setApply, send }: EnvProps) {
   const sel = useRef<Range | null>(null)
   const timer = useRef<number>(0)
   const list = () => api('/api/ws/docs?kind=write').then((r) => setDocs(r.docs)).catch(() => {})
-  useEffect(() => { list(); if (ed.current) ed.current.innerHTML = wsDraft.html; recount() }, [])
+  useEffect(() => { list(); if (ed.current) ed.current.innerHTML = safeDoc(wsDraft.html); recount() }, [])
   const recount = () => { const t = ed.current?.innerText || ''; setCount({ w: (t.match(/\S+/g) || []).length, c: t.replace(/\s/g, '').length }) }
   const save = async (now = false) => {
     clearTimeout(timer.current)
@@ -631,7 +632,7 @@ function WritingStudio({ setCtx, setApply, send }: EnvProps) {
     if (state === 'unsaved') await save(true)
     const full = await api(`/api/ws/docs/${d.id}`)
     Object.assign(wsDraft, { id: full.id, title: full.title, html: full.html })
-    setId(full.id); setTitle(full.title); if (ed.current) ed.current.innerHTML = full.html; setState('saved'); recount()
+    setId(full.id); setTitle(full.title); if (ed.current) ed.current.innerHTML = safeDoc(full.html); setState('saved'); recount()
   }
   const fresh = async () => {
     if (state === 'unsaved') await save(true)
@@ -1361,7 +1362,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
   const rep = useRef<HTMLDivElement>(null)
   const model = useWs((s) => s.model)
   const list = () => api('/api/ws/docs?kind=research').then((r) => setDocs(r.docs)).catch(() => {})
-  useEffect(() => { list(); if (rep.current) rep.current.innerHTML = rs.html }, [])
+  useEffect(() => { list(); if (rep.current) rep.current.innerHTML = safeDoc(rs.html) }, [])
   useEffect(() => { if (!busy) return; const i = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(i) }, [busy])
   setCtx(() => ({ context: `Research question: ${rs.question}\n\nReport:\n${rs.html}\n\nSources:\n${rs.sources.map((s) => `[${s.n}] ${s.title} ${s.url} ${s.date}`).join('\n')}` }))
   useEffect(() => { setApply([{ label: 'Add to report', run: (t) => { if (rep.current) { rep.current.insertAdjacentHTML('beforeend', cleanHtml(t)); rs.html = rep.current.innerHTML } } }]) }, [])
@@ -1373,7 +1374,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
     try {
       const r = await post('/api/ws/research', { question: qText, depth, model })
       Object.assign(rs, { id: null, question: qText, html: r.html, sources: r.sources })
-      if (rep.current) rep.current.innerHTML = r.html
+      if (rep.current) rep.current.innerHTML = safeDoc(r.html)
       setSources(r.sources); setHasReport(true)
     } catch (e: any) { setErr(String(e.message || e)) }
     setBusy(false)
@@ -1390,7 +1391,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
   const openDoc = async (d: Doc) => {
     const f = await api(`/api/ws/docs/${d.id}`)
     Object.assign(rs, { id: f.id, question: f.title, html: f.html, sources: f.extra?.sources || [] })
-    setQuestion(f.title); setSources(rs.sources); setHasReport(true); if (rep.current) rep.current.innerHTML = f.html
+    setQuestion(f.title); setSources(rs.sources); setHasReport(true); if (rep.current) rep.current.innerHTML = safeDoc(f.html)
   }
   // titles and links come from web pages: never let them add HTML or a script link to the report
   const safeHtml = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
