@@ -15,7 +15,7 @@ export type PExport = {
 }
 export type PProject = {
   id: string; owner: string; name: string; w: number; h: number; fps: number; bg: string; clips: any[]; texts: any[]; audio: any[]; overlays: any[]
-  adjust?: any[]; marks?: any[]; tracks?: any; cover?: number | null; master?: { lufs?: number }; folder?: string; trashed?: number
+  adjust?: any[]; marks?: any[]; tracks?: any; cover?: number | null; master?: { lufs?: number }; mix?: any; folder?: string; trashed?: number
   created: number; updated: number; export: PExport
 }
 type Version = { key: string; pid: string; id: string; at: number; label: string; body: any }
@@ -50,6 +50,30 @@ async function run<T>(db: Promise<IDBDatabase>, store: string, mode: IDBTransact
 type PLut = { id: string; owner: string; name: string; size: number; px: Uint8Array }
 const lutDb = () => open('fulato-luts', (d) => { d.createObjectStore('luts', { keyPath: 'id' }).createIndex('owner', 'owner') })
 const luts = new Map<string, PLut>()
+// 3D models and stills that belong to a person, not to one project
+type PShelf = { id: string; owner: string; kind: string; name: string; ext: string; at: number; album?: string; blob: Blob }
+const shelfDb = () => open('fulato-shelf', (d) => { d.createObjectStore('items', { keyPath: 'id' }).createIndex('owner', 'owner') })
+const shelfUrls = new Map<string, string>()
+const shelfShow = ({ id, name, ext, at, album }: PShelf) => ({ id, name, ext, at, album })
+async function shelfOf(kind: string) {
+  const l = (await run<PShelf[]>(shelfDb(), 'items', 'readonly', (s) => s.index('owner').getAll(owner()))).filter((x) => x.kind === kind).sort((a, b) => b.at - a.at)
+  for (const x of l) if (!shelfUrls.has(x.id)) shelfUrls.set(x.id, URL.createObjectURL(x.blob))
+  return l
+}
+export async function toShelf(kind: string, blob: Blob, name: string) {
+  await ready()
+  if (!blob.size || blob.size > (kind === 'model' ? 80 : 3) * 1024 ** 2) throw new Error('The file is empty or too large.')
+  const x: PShelf = { id: hex(12), owner: owner(), kind, name: name.replace(/\.\w+$/, '').slice(0, 60) || kind, ext: (/\.(\w+)$/.exec(name)?.[1] || '').toLowerCase(), at: Date.now() / 1000, blob }
+  await run(shelfDb(), 'items', 'readwrite', (s) => s.put(x)); shelfUrls.set(x.id, URL.createObjectURL(blob)); return shelfShow(x)
+}
+/** Bins, albums, tags and photo edits of this account: one small file on the phone, in the shape the engine uses. */
+async function library(b?: any) {
+  const id = 'lib-' + owner(), at = await run<PShelf | undefined>(shelfDb(), 'items', 'readonly', (s) => s.get(id)), d: any = { bins: [], smart: [], albums: [], meta: {}, ...(at ? JSON.parse(await at.blob.text()) : {}) }
+  if (!b) return d
+  for (const k of ['bins', 'smart', 'albums']) if (Array.isArray(b[k])) d[k] = b[k].slice(0, 300)
+  for (const [k, v] of Object.entries(b.meta || {}) as [string, any][]) { if (!media.has(k)) continue; const q = v && Object.fromEntries(Object.entries({ ...d.meta[k], ...v }).filter(([, x]) => x !== '' && x !== undefined && x !== null && !(Array.isArray(x) && !x.length))); if (q && Object.keys(q).length) d.meta[k] = q; else delete d.meta[k] }
+  await run(shelfDb(), 'items', 'readwrite', (s) => s.put({ id, owner: owner(), kind: 'library', name: 'library', ext: 'json', at: Date.now() / 1000, blob: new Blob([JSON.stringify(d)]) })); return d
+}
 /** Keeps a .cube colour table on this phone. */
 export async function addLut(f: File): Promise<{ lut: { id: string; name: string; size: number } }> {
   await ready()
@@ -95,6 +119,7 @@ setStudioUrl((path) => {
   const k = path.match(/^\/api\/video\/studio\/packs\/([^/]+)\/file\/([^/?]+)/)
   if (k) return packUrl?.(k[1], decodeURIComponent(k[2])) || ''
   const m = path.match(/^\/api\/video\/studio\/media\/([^/?]+)\/(\w+)/)
+  const h = path.match(/^\/api\/video\/studio\/shelf\/\w+\/([^/?]+)/); if (h) return shelfUrls.get(h[1]) || ''
   if (!m) return ''
   return m[2] === 'thumb' ? media.get(m[1])?.thumb || '' : fileUrl(m[1])
 })
@@ -401,6 +426,15 @@ export async function studioApi(url: URL, method: string, b: any): Promise<any> 
   if (a === 'track') return (await import('./phoneAi')).track(b)
   if (a === 'multicam') return (await import('./phoneAi')).multicam(b.media || [])
   if (a === 'translate-lines') return translateLines(b)
+  if (a === 'shelf') {
+    const l = await shelfOf(id), it = l.find((x) => x.id === act)
+    if (!act) return { items: l.map(shelfShow) }
+    if (!it) throw new Error('Not found.')
+    if (method === 'DELETE') { await run(shelfDb(), 'items', 'readwrite', (s) => s.delete(it.id)); shelfUrls.delete(it.id); return { ok: true } }
+    if (b.name) it.name = String(b.name).slice(0, 60); if ('album' in b) it.album = String(b.album || '').slice(0, 40)
+    await run(shelfDb(), 'items', 'readwrite', (s) => s.put(it)); return { item: shelfShow(it) }
+  }
+  if (a === 'library' && !id) return library(put ? b : undefined)
   if (a === 'luts') {
     if (id && method === 'DELETE') { if (luts.get(id)?.owner !== owner()) throw new Error('LUT not found.'); await run(lutDb(), 'luts', 'readwrite', (s) => s.delete(id)); luts.delete(id); LUT_TABLES.delete(id); return { ok: true } }
     return { luts: [...luts.values()].map((l) => ({ id: l.id, name: l.name, size: l.size })) }
@@ -439,6 +473,7 @@ async function projectCall(id: string, act: string | undefined, sub: string | un
     const list = await versions(id)
     if (!sub) return { versions: list.map((v) => ({ id: v.id, at: v.at, label: v.label, name: v.body.name, clips: v.body.clips.length, texts: v.body.texts.length, audio: v.body.audio.length, dur: duration(v.body) })) }
     const v = list.find((x) => x.id === sub)
+    if (v && !last && !put) return { project: v.body }  // only to look at
     if (!v || last !== 'restore') throw new Error('That version is gone.')
     await snapshot(p, 'Before going back', true)
     const n = { ...p, ...v.body, updated: now() }

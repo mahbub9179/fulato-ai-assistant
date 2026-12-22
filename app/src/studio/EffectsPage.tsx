@@ -1,0 +1,39 @@
+import { useEffect, useState } from 'react'
+import { ChevronDown, Download, FileUp, Heart, Search, Trash2 } from 'lucide-react'
+import { toast } from '../api'
+import { CATS, KINDS, KIND } from '../gfx/nodes'
+import { freshIds } from '../gfx/graph'
+import { addNode, cutOut, pasteInto, setG } from './edit'
+import { shoot } from './frame'
+import { KeyCurves } from './KeyCurves'
+import { CAT_COL, NodeGraph, keepMine, mine, saveMine, type Mine } from './NodeGraph'
+import { NodeInspector } from './NodeInspector'
+import { Parts } from './Pages'
+import type { Host } from './host'
+import type { useWork } from './useWork'
+
+const FAV = 'studio.favfx', readFav = (): string[] => { try { return JSON.parse(localStorage.getItem(FAV) || '[]') } catch { return [] } }
+/** Tools used most, one click away above the node tree. */
+const QUICK = ['text', 'paint', 'colgen', 'noise', 'corr', 'xform', 'merge', 'ckey', 'rect', 'ell', 'gblur', 'glow', 'parts', 'scene']
+export default function EffectsPage({ h, w }: { h: Host; w: ReturnType<typeof useWork> }) {
+  const [q, setQ] = useState(''), [cat, setCat] = useState('all'), [fav, setFav] = useState(readFav), [my, setMy] = useState<Mine[]>(mine), [tab, setTab] = useState<'graph' | 'keys'>('graph')
+  useEffect(() => { const f = () => setMy(mine()); addEventListener('studio-myfx', f); return () => removeEventListener('studio-myfx', f) }, [])
+  const last = w.sel.at(-1), can = !!w.pic || w.target.s === 'tl', act = (k: string) => { if (!can) return toast('Add a clip to the timeline first.', false); const [g, id] = addNode(w.g, k, last); w.ed.now(setG(w.ed.p(), w.target, g)); w.setSel([id]) }
+  const useMine = (m: Mine) => { if (!can) return; let g = w.g; const f = freshIds(JSON.parse(JSON.stringify(m.g))), out: string[] = []; let at = last
+    if (f.l.length || f.n.length < 2) { const r = pasteInto(g, f, at); g = r[0]; out.push(...r[1]) } else for (const n of f.n) { const r = pasteInto(g, { n: [n], l: [] }, at); g = r[0]; at = r[1][0]; out.push(at) } w.ed.now(setG(w.ed.p(), w.target, g)); w.setSel(out) }
+  const thumbs = (ids: string[], put: (id: string, c: HTMLCanvasElement) => void) => { if (h.playing || !w.pic || w.target.path?.length) return; void (async () => { for (const id of ids) { const o = w.optsOf(); if (!o) return; const c = await shoot(w.pic, o, 176, w.aspect, { view: { id, m: 'out' } }).catch(() => null); if (c) put(id, c) } })() }
+  const s = q.trim().toLowerCase(), l = KINDS.filter((k) => (cat === 'fav' ? fav.includes(k.id) : cat === 'all' || k.cat === cat) && (!s || `${k.name} ${k.desc} ${k.words || ''}`.toLowerCase().includes(s)))
+  const toggle = (id: string) => { const n = fav.includes(id) ? fav.filter((x) => x !== id) : [...fav, id]; setFav(n); localStorage.setItem(FAV, JSON.stringify(n)) }
+  const scopes: [string, string][] = [['own', w.target.s === 'ovl' ? 'Overlay' : w.target.s === 'adj' ? 'Adjustment' : 'Clip'], ...(w.clip?.grp ? [['pre', 'Before'], ['post', 'After']] as [string, string][] : []), ['tl', 'Film']]
+  const left = <div className="st-panel"><div className="st-ph"><b>Effects</b><span className="flex-1" /><small>{l.length}</small></div><label className="st-search"><Search size={13} /><input placeholder="Search effects" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+    <div className="st-lib"><nav aria-label="Effect groups">{[['all', 'All'], ['fav', 'Favorites'], ...CATS, ['mine', 'My effects']].map(([k, n]) => <button key={k} aria-current={cat === k ? 'page' : undefined} onClick={() => setCat(k)}><i style={{ background: CAT_COL[k] || 'transparent' }} />{n}</button>)}</nav>
+      <div className="st-scroll">{cat === 'mine' ? <><div className="st-bar"><button className="hud-btn" disabled={!w.sel.length} title="Keep the chosen nodes as one effect" onClick={() => { saveMine(cutOut(w.g, w.sel), `My effect ${my.length + 1}`); toast('Saved to My effects') }}>Save chosen nodes</button><label className="hud-btn cursor-pointer" title="Import an effect file"><FileUp size={13} /><input type="file" className="hidden" accept=".json" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; try { const m = JSON.parse(await f.text()); if (!Array.isArray(m?.g?.n) || m.g.n.some((n: any) => !KIND[n.k])) throw 0; keepMine([...mine(), { name: String(m.name || f.name).slice(0, 40), g: m.g }]) } catch { toast('This is not an effect file.', false) } }} /></label></div>
+        {my.map((m, i) => <div key={i} className="st-item"><button className="flex-1 text-left truncate" onClick={() => useMine(m)}>{m.name}</button><small>{m.g.n.length}</small><button className="nle-icon" title="Save as a file" aria-label="Save as a file" onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: 'application/json' })); a.download = `${m.name}.json`; a.click() }}><Download size={13} /></button><button className="nle-icon" title="Delete" aria-label="Delete" onClick={() => keepMine(my.filter((_, j) => j !== i))}><Trash2 size={13} /></button></div>)}{!my.length && <p className="st-desc p-2">Build something from nodes, choose them, and keep them here as your own effect.</p>}</>
+        : l.map((k) => <div key={k.id} className="st-fx" draggable onDragStart={(e) => e.dataTransfer.setData('fulato/kind', k.id)}><button title={k.desc} onClick={() => act(k.id)}><i style={{ background: CAT_COL[k.cat] }} /><span><b>{k.name}</b><small>{k.desc}</small></span></button><button className="nle-icon" aria-pressed={fav.includes(k.id)} title="Favorite" aria-label={`Favorite ${k.name}`} onClick={() => toggle(k.id)}><Heart size={12} fill={fav.includes(k.id) ? 'currentColor' : 'none'} /></button></div>)}{cat !== 'mine' && !l.length && <p className="st-desc p-2">Nothing found.</p>}</div></div></div>
+  const right = <div className="st-panel"><div className="st-ph"><b>Inspector</b></div><div className="st-scroll p-3"><NodeInspector w={w} openColor={() => h.setMode('color')} /></div></div>
+  const bottom = <div className="st-col">{!h.mob && <div className="st-quick" role="toolbar" aria-label="Quick nodes">{QUICK.filter((k) => KIND[k]).map((k) => <button key={k} title={KIND[k].desc} draggable onDragStart={(e) => e.dataTransfer.setData('fulato/kind', k)} onClick={() => act(k)}><i style={{ background: CAT_COL[KIND[k].cat] }} />{KIND[k].name}</button>)}</div>}
+    <div className="st-ph"><div className="st-tabs" role="tablist"><button role="tab" aria-selected={tab === 'graph'} onClick={() => setTab('graph')}>Nodes</button><button role="tab" aria-selected={tab === 'keys'} onClick={() => setTab('keys')}>Keyframes</button></div><span className="flex-1" />{w.pic && <small className="truncate">{w.target.s === 'ovl' ? 'Overlay' : w.target.s === 'adj' ? 'Adjustment layer' : h.media[w.clip?.media || '']?.name}</small>}</div>
+    <div className="flex-1 min-h-0 flex">{tab === 'graph' ? <NodeGraph ed={w.ed} target={w.target} setTarget={w.setTarget} sel={w.sel} setSel={w.setSel} thumbs={thumbs} mobile={h.mob} tools={<div className="nle-segs" role="radiogroup" aria-label="What the nodes work on">{scopes.map(([k, n]) => <button key={k} role="radio" aria-checked={w.scope === k} aria-pressed={w.scope === k} className="nle-chip" onClick={() => w.setScope(k as any)}>{n}</button>)}</div>} /> : <KeyCurves w={w} />}</div></div>
+  return <Parts h={h} left={left} right={right} bottom={bottom} names={['Effects', 'Inspector', 'Nodes']} />
+}
+export { ChevronDown }

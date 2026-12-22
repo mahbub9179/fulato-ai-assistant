@@ -978,9 +978,17 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def studio_export(pid: str, body: dict, request: Request):
         return _sp(lambda: {"export": studio.export(pid, *_who(request), body.get("quality", "looks"), body.get("range"), body.get("opts"))})
 
+    @app.post("/api/video/studio/projects/{pid}/queue")
+    def studio_queue(pid: str, body: dict, request: Request):
+        return _sp(lambda: {"export": studio.export_jobs(pid, *_who(request), body.get("jobs"))})
+
     @app.get("/api/video/studio/projects/{pid}/history")
     def studio_history(pid: str, request: Request):
         return _sp(lambda: {"versions": studio.history(pid, *_who(request))})
+
+    @app.get("/api/video/studio/projects/{pid}/history/{hid}")
+    def studio_history_read(pid: str, hid: str, request: Request):
+        return _sp(lambda: {"project": studio.history_read(pid, hid, *_who(request))})
 
     @app.post("/api/video/studio/projects/{pid}/history/{hid}/restore")
     def studio_history_get(pid: str, hid: str, request: Request):
@@ -1178,7 +1186,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
     async def studio_upload(request: Request):
         from urllib.parse import unquote
         name = Path(unquote(request.headers.get("x-filename", "file"))).name
-        if Path(name).suffix.lower() not in studio.VIDEO_EXT | studio.AUDIO_EXT | studio.IMAGE_EXT:
+        from . import studio_media
+        if Path(name).suffix.lower() not in studio.VIDEO_EXT | studio.AUDIO_EXT | studio.IMAGE_EXT | studio_media.PHOTO_EXT:
             return fail(Problem("Choose a video, audio or picture file."))
         safe = re.sub(r'[^\w.\- ]', '_', name)
         dest = upload_dir(request) / f"{int(time.time())}-{safe}"
@@ -1193,6 +1202,90 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 f.write(chunk)
         uid, _ = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"media": studio.add_media(dest, uid)})
+
+    @app.post("/api/video/studio/smart/{what}")
+    async def studio_smart_do(what: str, body: dict, request: Request):
+        """A rough cut from a script, multicam cuts that follow the speaker, face points, and a 3D camera solve."""
+        from . import studio_smart as Q
+        uid, admin = _who(request)
+        num = lambda k, d=0.0: studio._num(body.get(k), -1e6, 1e6, d)  # noqa: E731
+        mid = str(body.get("media") or "")
+
+        def go():
+            if what == "script":
+                return {"job": Q.script(list(body.get("files") or []), str(body.get("text") or ""), str(body.get("lang") or "auto"), uid, admin)}
+            if what == "switch":
+                return Q.switch(list(body.get("angles") or []), num("start"), num("end"), num("least", 2), body.get("wide"), num("every"), uid, admin)
+            if what == "face":
+                return Q.face(mid, num("t0"), num("t1"), uid, admin)
+            if what == "camera":
+                return Q.camera(mid, num("t0"), num("t1"), uid, admin)
+            raise Problem("Unknown tool.")
+        return await asyncio.to_thread(_sp, go)
+
+    @app.post("/api/video/studio/frames")
+    async def studio_frames(request: Request, fps: float = 30):
+        """PNG pictures one after another (a drawn animation) saved as a see-through video in Media."""
+        from urllib.parse import unquote
+        from . import studio_smart
+        uid, _ = _who(request)
+        name, parts, size = unquote(request.headers.get("x-filename", "Animation")), [], 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > 1024 ** 3:
+                return fail(Problem("This animation is too large."))
+            parts.append(chunk)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_smart.frames(b"".join(parts), fps, name, uid)})
+
+    @app.get("/api/video/studio/library")
+    def studio_library(request: Request):
+        from . import studio_media
+        return _sp(lambda: studio_media.library(_who(request)[0]))
+
+    @app.post("/api/video/studio/library")
+    async def studio_library_change(body: dict, request: Request):
+        from . import studio_media
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: (studio_media.change(uid, body), {"ok": True})[1])
+
+    @app.get("/api/video/studio/library/said")
+    async def studio_library_said(request: Request, q: str = ""):
+        from . import studio_media
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"found": studio_media.said(uid, admin, q)})
+
+    @app.get("/api/video/studio/library/job")
+    def studio_library_job(request: Request):
+        from . import studio_media
+        return {"job": studio_media.job(_who(request)[0])}
+
+    @app.post("/api/video/studio/library/{what}")
+    async def studio_library_do(what: str, body: dict, request: Request):
+        """Long or heavy work on files: copy a card, gather a project's files, find cuts, look, details, attributes."""
+        from . import studio_media as M
+        uid, admin = _who(request)
+        mid = str(body.get("media") or "")
+
+        def go():
+            if what == "stop":
+                M.stop(uid)
+                return {"ok": True}
+            if what == "clone":
+                return {"job": M.clone(str(body.get("from") or ""), str(body.get("to") or ""), uid, admin, bool(body.get("add")))}
+            if what == "watch":
+                return M.watch(str(body.get("folder") or ""), studio._num(body.get("after"), 0, 1e11, 0), uid, admin)
+            if what == "manage":
+                return {"job": M.manage(str(body.get("project") or ""), str(body.get("how") or ""), studio._num(body.get("handle"), 0, 30, 1), uid, admin)}
+            if what == "cuts":
+                return {"cuts": M.cuts(mid, uid, admin, studio._num(body.get("level"), 0.05, 0.9, 0.3))}
+            if what == "look":
+                return {"meta": M.look_at(asst, mid, uid, admin)}
+            if what == "details":
+                return {"details": M.details(mid, uid, admin)}
+            if what == "attributes":
+                return {"media": M.attributes(mid, body, uid, admin)}
+            raise studio.Problem("Unknown action.")
+        return await asyncio.to_thread(_sp, go)
 
     @app.get("/api/video/studio/media/{mid}/file")
     def studio_media_file(mid: str, request: Request):
@@ -1259,11 +1352,68 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, _ = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"lut": studio_ai.add_lut(name, data, uid)})
 
+    @app.get("/api/video/studio/luts/{lid}/cube")
+    async def studio_lut_file(lid: str, request: Request):
+        from . import studio_ai
+        uid, admin = _who(request)
+        if not any(x["id"] == lid for x in studio_ai.luts(uid, admin)):
+            return fail(Problem("LUT not found."), 404)
+        return FileResponse(studio_ai.LUTS / f"{lid}.cube", media_type="text/plain")
+
     @app.delete("/api/video/studio/luts/{lid}")
     async def studio_lut_del(lid: str, request: Request):
         from . import studio_ai
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: (studio_ai.delete_lut(lid, uid, admin), {"ok": True})[1])
+
+    @app.get("/api/video/studio/shelf/{kind}")
+    async def studio_shelf_list(kind: str, request: Request):
+        from . import studio_shelf
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"items": studio_shelf.items(kind, uid)})
+
+    @app.post("/api/video/studio/shelf/{kind}")
+    async def studio_shelf_add(kind: str, request: Request):
+        """Keeps a 3D model or a still for this account."""
+        from urllib.parse import unquote
+        from . import studio_shelf
+        uid, _ = _who(request)
+        name = Path(unquote(request.headers.get("x-filename", ""))).name
+        if int(request.headers.get("content-length") or 0) > 80 * 1024 ** 2:
+            return fail(Problem("The file is larger than 80 MB."))
+        data = await request.body()
+        return await asyncio.to_thread(_sp, lambda: {"item": studio_shelf.add(kind, name, data, uid)})
+
+    @app.get("/api/video/studio/shelf/{kind}/{iid}")
+    async def studio_shelf_file(kind: str, iid: str, request: Request):
+        from . import studio_shelf
+        uid, _ = _who(request)
+        f = studio_shelf.path(kind, iid, uid)
+        return FileResponse(f, media_type="application/json" if kind == "still" else "application/octet-stream") if f else fail(Problem("Not found."), 404)
+
+    @app.post("/api/video/studio/shelf/{kind}/{iid}")
+    async def studio_shelf_change(kind: str, iid: str, body: dict, request: Request):
+        from . import studio_shelf
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"item": studio_shelf.change(kind, iid, uid, body)})
+
+    @app.delete("/api/video/studio/shelf/{kind}/{iid}")
+    async def studio_shelf_del(kind: str, iid: str, request: Request):
+        from . import studio_shelf
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: (studio_shelf.remove(kind, iid, uid), {"ok": True})[1])
+
+    @app.post("/api/video/studio/track_shape")
+    async def studio_track_shape(body: dict, request: Request):
+        """Follow a window through a clip: place, size and turn."""
+        from . import studio_track
+        uid, admin = _who(request)
+        try:
+            box = [float(v) for v in body.get("box") or []]
+            t0, t1 = float(body.get("t0") or 0), float(body.get("t1") or 0)
+        except (TypeError, ValueError):
+            return fail(Problem("Choose what to follow first."))
+        return await asyncio.to_thread(_sp, lambda: studio_track.shape(str(body.get("media") or ""), t0, t1, box, uid, admin))
 
     @app.get("/api/video/studio/packs")
     async def studio_packs(request: Request):

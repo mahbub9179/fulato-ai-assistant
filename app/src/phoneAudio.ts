@@ -3,18 +3,20 @@ import * as M from 'mediabunny'
 import { forExport } from './Editor'
 import { clipStarts, getMedia, type PProject } from './phoneStudioApi'
 import { VoiceDsp, hasVoice, wantLoud, type Voice } from './voiceDsp'
+import { Chain, Desk } from './sound/dsp'
+import { acts, mixActs, type Strip } from './sound/types'
 
 export const RATE = 48000
-type Item = { media: string; at: number; len: number; src: number; speed: number; vol: number; fi: number; fo: number; duck: number; talk: boolean; voice?: Voice; clean?: boolean }
+type Item = { media: string; at: number; len: number; src: number; speed: number; vol: number; fi: number; fo: number; duck: number; talk: boolean; voice?: Voice; clean?: boolean; key: string; sfx?: Strip }
 
 /** Everything on the timeline that makes a sound, with tracks and clips that are switched off left out. */
 function items(p: PProject): Item[] {
   const fl = { ...forExport.FLAGS0, ...(p.tracks || {}) }, out: Item[] = []
   const add = (media: string, i: Omit<Item, 'media'>) => { if (i.vol > 0 && i.len > 0 && getMedia(media)?.sound) out.push({ media, ...i }) }
   const st = clipStarts(p.clips)
-  if (!fl.V.mute) p.clips.forEach((c, k) => !c.off && add(c.media, { at: st[k], len: (c.out - c.in) / c.speed, src: c.in, speed: c.speed, vol: c.volume ?? 1, fi: c.fadeIn || 0, fo: c.fadeOut || 0, duck: 0, talk: true, voice: c.voice, clean: !!c.denoise }))
-  for (const a of p.audio) if (!forExport.rowFlags(fl, 'A', a.row || 0).mute) add(a.media, { at: a.start, len: a.out - a.in, src: a.in, speed: 1, vol: a.volume ?? 1, fi: a.fadeIn || 0, fo: a.fadeOut || 0, duck: a.duck || 0, talk: !a.duck, voice: a.voice, clean: !!a.denoise })
-  for (const o of p.overlays || []) if (!o.key && !forExport.rowFlags(fl, 'O', o.row || 0).mute) add(o.media, { at: o.start, len: Math.min(o.dur, (getMedia(o.media)?.dur || 0) - (o.in || 0)), src: o.in || 0, speed: 1, vol: o.volume ?? 1, fi: 0, fo: 0, duck: 0, talk: false })
+  if (!fl.V.mute) p.clips.forEach((c, k) => !c.off && add(c.media, { at: st[k], len: (c.out - c.in) / c.speed, src: c.in, speed: c.speed, vol: c.volume ?? 1, fi: c.fadeIn || 0, fo: c.fadeOut || 0, duck: 0, talk: true, voice: c.voice, clean: !!c.denoise, key: 'V', sfx: c.sfx }))
+  for (const a of p.audio) if (!forExport.rowFlags(fl, 'A', a.row || 0).mute) add(a.media, { at: a.start, len: a.out - a.in, src: a.in, speed: 1, vol: a.volume ?? 1, fi: a.fadeIn || 0, fo: a.fadeOut || 0, duck: a.duck || 0, talk: !a.duck, voice: a.voice, clean: !!a.denoise, key: 'A' + (a.row || 0), sfx: a.sfx })
+  for (const o of p.overlays || []) if (!o.key && !forExport.rowFlags(fl, 'O', o.row || 0).mute) add(o.media, { at: o.start, len: Math.min(o.dur, (getMedia(o.media)?.dur || 0) - (o.in || 0)), src: o.in || 0, speed: 1, vol: o.volume ?? 1, fi: 0, fo: 0, duck: 0, talk: false, key: 'O', sfx: o.sfx })
   return out
 }
 
@@ -107,7 +109,11 @@ export class Mixer {
   private speech: number[][] = []
   private fx = new Map<Item, { dsp: VoiceDsp; at: number }>()
   private gain = 1
-  constructor(private p: PProject) { this.list = items(p) }
+  private desk: Desk | null = null
+  private own = new Map<Item, Chain>()
+  constructor(private p: PProject) { this.list = items(p); this.plug() }
+  /** The mixer, when the project uses it. */
+  private plug() { this.own.clear(); this.desk = null; if (!mixActs(this.p.mix) && !this.list.some((i) => acts(i.sfx))) return; this.desk = new Desk(RATE); this.desk.set(this.p.mix || {}); for (const i of this.list) if (acts(i.sfx)) { const c = new Chain(RATE); c.set(i.sfx!); this.own.set(i, c) } }
   get heard() { return this.list.length > 0 }
   /** Works out ducking (where people talk) and, when asked, the loudness of the part that is exported. */
   async prepare(a: number, b: number, stop: () => void) {
@@ -118,7 +124,7 @@ export class Mixer {
     for (let t = a; t < b; t += 5) { stop(); pow.push(...(await kWeighted(await this.mix(t, Math.min(5, b - t))))) }
     const l = loudness(pow)
     if (l > -90) this.gain = Math.min(8, 10 ** ((want - l) / 20))
-    this.fx.clear()
+    this.fx.clear(); this.plug()
   }
   /** [t, t + secs) of an item, before its volume. */
   private async part(i: Item, t: number, secs: number): Promise<AudioBuffer | null> {
@@ -143,6 +149,23 @@ export class Mixer {
     if (x) st.dsp.run(x.getChannelData(0), x.getChannelData(1))
     st.at = t + secs; return x
   }
+  /** One item's sound on its way to `end`, at its place in [from, from + secs). */
+  private async place(i: Item, from: number, secs: number, oc: OfflineAudioContext, end: AudioNode) {
+    const a = Math.max(from, i.at), b = Math.min(from + secs, i.at + i.len)
+    if (b <= a) return
+    let buf: AudioBuffer | null, off = 0
+    const n = oc.createBufferSource(), g = oc.createGain()
+    if (hasVoice(i.voice, i.clean)) buf = await this.changed(i, a, b - a)
+    else if (i.speed !== 1 && i.len * i.speed <= 180) {
+      if (!this.slow.has(i)) this.slow.set(i, this.snd.read(i.media, i.src, i.src + i.len * i.speed).then((x) => x && stretch(x, i.speed)))
+      buf = await this.slow.get(i)!; off = a - i.at
+    } else { const s0 = i.src + (a - i.at) * i.speed; buf = await this.snd.read(i.media, s0, s0 + (b - a) * i.speed); n.playbackRate.value = i.speed }
+    if (!buf) return
+    const vol = (t: number) => i.vol * forExport.fadeGain(t - i.at, i.len, i.fi, i.fo) * (i.duck ? 1 - (1 - 10 ** (-i.duck / 20)) * forExport.duckAt(this.speech, t) : 1)
+    g.gain.setValueAtTime(vol(a), 0)
+    if (i.fi || i.fo || i.duck) for (let t = a; t < b; t += 0.04) g.gain.linearRampToValueAtTime(vol(Math.min(b, t + 0.04)), Math.min(b, t + 0.04) - from)
+    n.buffer = buf; n.connect(g).connect(end); n.start(a - from, off); n.stop(b - from)
+  }
   /** Sound of [from, from + secs) of the timeline. */
   async mix(from: number, secs: number): Promise<AudioBuffer> {
     const oc = new OfflineAudioContext(2, Math.max(1, Math.round(secs * RATE)), RATE)
@@ -152,22 +175,18 @@ export class Mixer {
       sh.curve = Float32Array.from({ length: 4097 }, (_, i) => { const v = ((i - 2048) / 2048) * 4, a = Math.abs(v); return Math.sign(v) * (a < 0.7 ? a : 0.7 + 0.2 * Math.tanh((a - 0.7) / 0.2)) })
       g.connect(sh).connect(oc.destination); end = g
     }
-    for (const i of this.list) {
-      const a = Math.max(from, i.at), b = Math.min(from + secs, i.at + i.len)
-      if (b <= a) continue
-      let buf: AudioBuffer | null, off = 0
-      const n = oc.createBufferSource(), g = oc.createGain()
-      if (hasVoice(i.voice, i.clean)) buf = await this.changed(i, a, b - a)
-      else if (i.speed !== 1 && i.len * i.speed <= 180) {
-        if (!this.slow.has(i)) this.slow.set(i, this.snd.read(i.media, i.src, i.src + i.len * i.speed).then((x) => x && stretch(x, i.speed)))
-        buf = await this.slow.get(i)!; off = a - i.at
-      } else { const s0 = i.src + (a - i.at) * i.speed; buf = await this.snd.read(i.media, s0, s0 + (b - a) * i.speed); n.playbackRate.value = i.speed }
-      if (!buf) continue
-      const vol = (t: number) => i.vol * forExport.fadeGain(t - i.at, i.len, i.fi, i.fo) * (i.duck ? 1 - (1 - 10 ** (-i.duck / 20)) * forExport.duckAt(this.speech, t) : 1)
-      g.gain.setValueAtTime(vol(a), 0)
-      if (i.fi || i.fo || i.duck) for (let t = a; t < b; t += 0.04) g.gain.linearRampToValueAtTime(vol(Math.min(b, t + 0.04)), Math.min(b, t + 0.04) - from)
-      n.buffer = buf; n.connect(g).connect(end); n.start(a - from, off); n.stop(b - from)
-    }
+    if (this.desk) {  // through the mixer: every track by itself, then the desk
+      const n = Math.round(secs * RATE), sum = new Map<string, [Float32Array, Float32Array]>(), N = 256
+      for (const i of this.list) {
+        const c = this.own.get(i); if (i.at >= from + secs || (i.at + i.len <= from && !c)) continue
+        const o = new OfflineAudioContext(2, n, RATE); await this.place(i, from, secs, o, o.destination); const b = await o.startRendering(), l = b.getChannelData(0), r = b.getChannelData(1)
+        if (c) for (let k = 0; k < n; k += N) c.run(l.subarray(k, k + N), r.subarray(k, k + N), Math.min(N, n - k), from + k / RATE)
+        const s = sum.get(i.key); if (!s) sum.set(i.key, [l, r]); else for (let k = 0; k < n; k++) { s[0][k] += l[k]; s[1][k] += r[k] }
+      }
+      const out = new AudioBuffer({ length: n, numberOfChannels: 2, sampleRate: RATE }), L = out.getChannelData(0), R = out.getChannelData(1)
+      for (let k = 0; k < n; k += N) this.desk.run(new Map([...sum].map(([q, [l, r]]) => [q, [l.subarray(k, k + N), r.subarray(k, k + N)]])), L.subarray(k, k + N), R.subarray(k, k + N), Math.min(N, n - k), from + k / RATE)
+      const src = oc.createBufferSource(); src.buffer = out; src.connect(end); src.start()
+    } else for (const i of this.list) await this.place(i, from, secs, oc, end)
     for (const i of this.slow.keys()) if (i.at + i.len < from) { this.slow.delete(i); this.fx.delete(i) }
     return oc.startRendering()
   }

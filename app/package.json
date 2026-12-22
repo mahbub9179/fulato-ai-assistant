@@ -7,7 +7,8 @@
   "main": "electron/main.js",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node scripts/gfx.mjs && vite build",
+    "gfx": "node scripts/gfx.mjs",
     "app": "electron .",
     "dist": "vite build && electron-builder --win portable",
     "tauri": "tauri",

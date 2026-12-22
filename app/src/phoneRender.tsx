@@ -7,7 +7,9 @@ import * as M from 'mediabunny'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { ExportStage, forExport } from './Editor'
-import { Grader } from './grade'
+import { Grader, LUT_TABLES } from './grade'
+import { alive as gfxAlive } from './gfx/graph'
+import { lookStep, stepsAt, touched, usedMedia } from './gfx/steps'
 import { Mixer, RATE } from './phoneAudio'
 import { gif } from './phoneGif'
 import { clipStarts, duration, getMedia, type PProject } from './phoneStudioApi'
@@ -115,6 +117,9 @@ export class Painter {
   private at = new Map<string, number>()
   private media: Record<string, any>
   private t = 0
+  private gfxCv: HTMLCanvasElement | null = null
+  private scene: any
+  private keep = new Set<string>()
   constructor(private p: PProject, private W: number, private H: number) {
     this.cv = canvas(W, H); this.x = this.cv.getContext('2d', { alpha: false }) as Ctx
     this.host.setAttribute('aria-hidden', 'true'); this.host.style.cssText = `position:fixed;left:-30000px;top:0;width:${W + 100}px;height:${H + 100}px;contain:strict;pointer-events:none`
@@ -128,10 +133,10 @@ export class Painter {
     this.t = t
     flushSync(() => this.root.render(<ExportStage p={this.p} media={this.media} t={t} w={this.W} h={this.H} />))
     const stage = this.host.querySelector<HTMLElement>('[data-stage]')!, used = new Set([...stage.querySelectorAll<HTMLElement>('[data-x]')].map((e) => e.dataset.x!))
-    for (const [k, r] of this.reels) if (!used.has(k)) { r.close(); this.reels.delete(k) }
+    for (const [k, r] of this.reels) if (!used.has(k) && !this.keep.has(k)) { r.close(); this.reels.delete(k) }
     const x = this.x
     x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.filter = 'none'; x.globalCompositeOperation = 'source-over'; x.fillStyle = this.p.bg || '#000'; x.fillRect(0, 0, this.W, this.H)
-    await this.kids(stage, x)
+    this.keep.clear(); await this.kids(stage, x)
     return this.cv
   }
   close() {
@@ -247,6 +252,32 @@ export class Painter {
     return im
   }
 
+  /** A picture that has a node graph: the same engine as the preview, at the video's own size. */
+  private async nodes(key: string, c: any, p: Pic, w: number, h: number, cover: boolean, fx: number, fy: number): Promise<HTMLCanvasElement | null> {
+    const pr = this.p as any, clip = key.startsWith('clip:'), a = this.at.get(key)!, len = clip ? (c.out - c.in) / c.speed : c.dur, total = duration(this.p)
+    if (clip ? !touched(pr, c, a, len) : !gfxAlive(c.gfx)) return null
+    const { engine } = await import('./gfx/engine'), e = engine(); if (!e) return null
+    const steps = [...lookStep(c.look, this.t, len), ...(clip ? stepsAt(pr, c, a, len, this.t, total) : [{ g: c.gfx, t: this.t - a, dur: len }])]
+    const got = new Map<string, any>(), W = Math.max(2, Math.round(w)), H = Math.max(2, Math.round(h))
+    for (const u of usedMedia(steps, pr.gshare)) {
+      const m = getMedia(u.m), k = `gm:${key}:${u.id}`; if (!m) continue
+      if (m.kind === 'image') { if (!this.stills.has(m.id)) this.stills.set(m.id, createImageBitmap(m.blob)); got.set(u.id, await this.stills.get(m.id)) }
+      else { if (!this.reels.has(k)) this.reels.set(k, new Reel(m.blob, Math.max(this.W, this.H))); got.set(u.id, (await this.reels.get(k)!.at(Math.min(m.dur - 0.001, u.at)))?.src) }
+      this.keep.add(k)
+    }
+    if (steps.some((s) => JSON.stringify(s.g).includes('"scene"')) && !this.scene) this.scene = (await import('./gfx/scene3d')).drawScene
+    let src: any = p.src, fit: 'cover' | 'contain' | 'stretch' = clip ? (cover ? 'cover' : 'contain') : 'stretch'
+    const look = forExport.gradeOf(c.look), kc: string = clip ? c.tf?.key || '' : c.key || ''
+    if (look || kc || (clip && c.lut?.id)) {
+      this.grader ??= new Grader(canvas(2, 2)); const g = this.grader.canvas; if (g.width !== W || g.height !== H) { g.width = W; g.height = H }
+      this.grader.draw(src, look || {}, { fit: cover ? 'cover' : 'contain', fx, fy, seed: Math.floor(this.t * 24) % 997, key: kc, keyStrength: (clip ? c.tf?.keyStrength : c.keyStrength) ?? 0.15, lut: clip && c.lut?.id ? c.lut : undefined }); src = g; fit = 'stretch'
+    }
+    this.gfxCv ??= canvas(W, H); const cv = this.gfxCv; if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
+    const ok = e.draw(cv, src, steps, { t: this.t, dur: len, fps: 30, share: pr.gshare, scene: this.scene, lut: (id) => LUT_TABLES.get(id), media: (_, n) => got.get(n.id) || null, audio: (x) => this.loud(x) }, { fit, fx, fy })
+    return ok ? cv : null
+  }
+  private loud(x: number) { return forExport.loudAt(this.p as any, this.media, x) }
+
   /** The picture of a clip or an overlay at this moment. */
   private async pic(key: string): Promise<Pic | null> {
     const c = this.items.get(key), m = c && getMedia(c.media)
@@ -271,7 +302,9 @@ export class Painter {
     const clip = key.startsWith('clip:'), look = clip ? forExport.gradeOf(c.look) : null, kc: string = clip ? c.tf?.key || '' : c.key || '', [fx, fy] = s.objectPosition.split(' ').map((v) => px(v) / 100)
     const r = px(s.borderTopLeftRadius), cover = s.objectFit !== 'contain'
     if (r) { g.save(); g.beginPath(); g.roundRect(0, 0, w, h, r); g.clip() }
-    if (look || kc || (clip && c.lut?.id)) {
+    const nd = await this.nodes(key, c, p, w, h, cover, fx, fy)
+    if (nd) g.drawImage(nd, 0, 0, w, h)
+    else if (look || kc || (clip && c.lut?.id)) {
       this.grader ??= new Grader(canvas(2, 2))
       const cv = this.grader.canvas, W = Math.round(w), H = Math.round(h)
       if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
