@@ -55,9 +55,18 @@ export const COLOR_PRESETS: [string, string, Partial<Record<AdjKey, number>>, Re
   ['bright-pop', 'Bright Pop', { exposure: 0.12, contrast: 0.12, whites: 0.08, blacks: -0.04, vibrance: 0.08, saturation: 0.14 }],
   ['deep-contrast', 'Deep Contrast', { exposure: -0.03, contrast: 0.2, highlights: -0.08, shadows: -0.08, blacks: -0.12, saturation: 0.06 }],
   ['mono-clean', 'Mono Clean', { contrast: 0.12, highlights: -0.04, shadows: 0.04, blacks: -0.08, saturation: -1 }],
+  ['vintage-wash', 'Vintage Wash', { exposure: 0.03, contrast: -0.12, highlights: -0.1, shadows: 0.16, whites: -0.04, blacks: 0.08, temperature: 0.13, vibrance: -0.08, saturation: -0.08 }, { vignette: 0.18 }],
   ['mono-fade', 'Mono Fade', { contrast: -0.04, highlights: -0.06, shadows: 0.1, blacks: 0.12, saturation: -1 }, { vignette: 0.08 }],
 ]
 
+/** The color part of the film looks; their texture (grain, tape, dots) is drawn by the picture engine: FILM in gfx/steps.ts. */
+const FILM_ADJ: Record<string, [Partial<Record<AdjKey, number>>, Record<string, number>?]> = {
+  'creator-camcorder': [{ contrast: 0.08, highlights: -0.05, shadows: 0.02, whites: 0.03, blacks: -0.04, temperature: -0.03, tint: -0.015, vibrance: -0.03, saturation: -0.06 }, { vignette: 0.06 }],
+  'vhs-playback': [{ contrast: -0.04, saturation: -0.08 }],
+  'home-movie-8mm': [{ exposure: 0.03, contrast: -0.12, highlights: -0.1, shadows: 0.16, whites: -0.04, blacks: 0.08, temperature: 0.13, vibrance: -0.08, saturation: -0.08 }, { vignette: 0.28 }],
+  'editorial-halftone': [{ contrast: 0.04, saturation: 0.04 }],
+  'two-ink-print': [{ contrast: 0.08, highlights: -0.06, shadows: 0.04 }],
+}
 /** The 8 colour-mixer channels and where they sit on the hue circle. */
 export const HSL_CH: [string, string, number][] = [
   ['red', 'Red', 0], ['orange', 'Orange', 30], ['yellow', 'Yellow', 60], ['green', 'Green', 120],
@@ -276,7 +285,7 @@ export const PRESET_CSS: Record<string, string> = {
 export function gradeOf(l?: Grade): Grade | null {
   if (!l) return null
   l = withFilter(l)
-  const pre = COLOR_PRESETS.find(([id]) => id === l.preset)
-  const g: Grade = pre ? { ...l, adjust: { ...pre[2], ...(l.adjust || {}) }, details: { ...(pre[3] || {}), ...(l.details || {}) } } : l
+  const row = COLOR_PRESETS.find(([id]) => id === l!.preset), pre = row ? [row[2], row[3]] : FILM_ADJ[l.preset || '']
+  const g: Grade = pre ? { ...l, adjust: { ...pre[0], ...(l.adjust || {}) }, details: { ...(pre[1] || {}), ...(l.details || {}) } } : l
   return isGraded(g) ? g : null
 }

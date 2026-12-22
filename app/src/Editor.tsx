@@ -27,7 +27,7 @@ import { setView } from './studio/view'
 import { swap, trim as trimCut } from './studio/cuts'
 import { deskOut, deskPlug, deskTime, setDesk } from './sound/live'
 import type { Mix, Strip } from './sound/types'
-import { filmCss, stepsAt, touched, type Group } from './gfx/steps'
+import { drawn, stepsAt, touched, type Group } from './gfx/steps'
 import { GfxCanvas } from './studio/GfxCanvas'
 import { useView } from './studio/view'
 import { Frame } from './studio/deliver/Frame'
@@ -3908,6 +3908,8 @@ export const clipOpts = (proj: Project, media: Record<string, Media>, c: Clip, s
   return { look: c.look, steps: stepsAt(proj, c, start, clipLen(c), t, total(proj)), share: proj.gshare, t, dur: clipLen(c), fps: proj.fps || FPS, fit: c.fit === 'fill' ? 'stretch' : c.fit, fx: c.fx ?? 0.5, fy: c.fy ?? 0.5, playing,
     key: ph ? tfOf(c).key : '', keyStrength: tfOf(c).keyStrength, lut: ph && c.lut?.id ? c.lut : undefined, audio: (x) => loudAt(proj, media, x), kind: (id) => media[id]?.kind || 'image', url: pic, id: c.id, keep: !!(c as any).rc }
 }
+/** Overlays with nodes or any look are drawn by the picture engine, as in the export. */
+export const ovlDrawn = (o: { gfx?: Graph; look?: Grade }) => gfxAlive(o.gfx) || drawn(o.look) || !!gradeOf(o.look)
 export const ovlOpts = (proj: Project, media: Record<string, Media>, o: Ovl, t: number, playing: boolean): LiveOpts => ({
   look: o.look, steps: gfxAlive(o.gfx) ? [{ g: o.gfx!, t: t - o.start, dur: o.dur }] : [], share: proj.gshare, t, dur: o.dur, fps: proj.fps || FPS, fit: 'stretch', fx: 0.5, fy: 0.5, playing,
   key: phoneOnly() ? o.key || '' : '', keyStrength: o.keyStrength, audio: (x) => loudAt(proj, media, x), kind: (id) => media[id]?.kind || 'image', url: pic })
@@ -4031,7 +4033,7 @@ function OutClip({ c, m, start, t, sc, style, z, aspect, proj }: { proj: Project
        <EfxLayers efx={c.efx} local={t - start} dur={clipLen(c)} sc={sc}>
        <div className="absolute inset-0" style={tfCss(c, t - start, aspect)}>
         {!!c.bgblur && c.fit === 'contain' && <Hole x={'clip:' + c.id} blur={Math.max(8, 60 * sc)} className={full} style={{ objectFit: 'cover', transform: 'scale(1.15)' }} />}
-        {m.kind !== 'audio' && <Hole x={'clip:' + c.id} className={full} style={{ objectFit: c.fit, objectPosition: op, filter: (nodes ? filmCss(c.look) : lookCss(c.look, sc, g)) || undefined }} />}
+        {m.kind !== 'audio' && <Hole x={'clip:' + c.id} className={full} style={{ objectFit: c.fit, objectPosition: op, filter: (nodes ? '' : lookCss(c.look, sc, g)) || undefined }} />}
        </div>
        </EfxLayers>
       </div>
@@ -4043,7 +4045,7 @@ function OutOverlay({ o, m, t, sc, W, H }: { o: Ovl; m: Media; t: number; sc: nu
   const [x, y] = posAt(o, t)
   return (
     <div className="absolute" style={{ left: x * W, top: y * H, width: o.w * W, transform: 'translate(-50%,-50%)', opacity: o.opacity, zIndex: 6 }}>
-      <div style={{ ...animStyle(o.anim === 'words' ? 'pop' : o.anim, t - o.start, o.dur, sc), filter: (gfxAlive(o.gfx) ? filmCss(o.look) : lookCss(o.look, sc)) || undefined }}>
+      <div style={{ ...animStyle(o.anim === 'words' ? 'pop' : o.anim, t - o.start, o.dur, sc) }}>
         <Hole x={'ovl:' + o.id} className="block w-full" style={{ aspectRatio: `${m.w || 1} / ${m.h || 1}`, borderRadius: o.round ? 24 * sc : 0, objectFit: 'cover' }} />
       </div>
     </div>)
@@ -4053,7 +4055,7 @@ export function ExportStage({ p, media, t, w, h }: { p: any; media: Record<strin
   return <Stage p={p} media={media} t={t} playing={false} sel={null} setSel={() => {}} setP={() => {}} commit={() => {}} pz="fit" flags={{ ...FLAGS0, ...(p.tracks || {}) }} out={{ w, h }} />
 }
 /** What the phone's own exporter shares with the preview: tracks that are switched off, grades, ducking and fades. */
-export const forExport = { loudAt, gradeOf, duckAt, fadeGain, rowFlags, starts, FLAGS0 }
+export const forExport = { ovlDrawn, loudAt, gradeOf, duckAt, fadeGain, rowFlags, starts, FLAGS0 }
 
 /** A sticker / logo / picture-in-picture on top of the video. */
 function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted, proj, media }: {
@@ -4061,7 +4063,7 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted, pro
   o: Ovl; m?: Media; t: number; playing: boolean; sc: number; W: number; H: number; selected: boolean; onDown: (e: React.PointerEvent) => void; muted?: boolean
 }) {
   const v = useRef<HTMLVideoElement>(null), im = useRef<HTMLImageElement>(null), view = useView()
-  const show = t >= o.start && t < o.start + o.dur, nodes = gfxAlive(o.gfx)
+  const show = t >= o.start && t < o.start + o.dur, nodes = ovlDrawn(o)
   // the see-through copy is made on the PC; ask for it only once the settings stop changing
   const [key, setKey] = useState('')
   useEffect(() => {
@@ -4085,7 +4087,7 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted, pro
   return (
     <div onPointerDown={onDown} className={`absolute cursor-move ${selected ? 'outline outline-2 outline-violet-400/80 outline-offset-2' : ''}`}
       style={{ left: posAt(o, t)[0] * W, top: posAt(o, t)[1] * H, width: o.w * W, transform: 'translate(-50%,-50%)', opacity: o.opacity, zIndex: 6, visibility: show ? 'visible' : 'hidden' }}>
-      <div style={{ ...animStyle(o.anim === 'words' ? 'pop' : o.anim, t - o.start, o.dur, sc), filter: nodes ? undefined : lookCss(o.look, sc) || undefined }}>
+      <div style={{ ...animStyle(o.anim === 'words' ? 'pop' : o.anim, t - o.start, o.dur, sc) }}>
         {m?.kind === 'video'
           ? <video ref={v} key={src} src={src} playsInline preload="auto" className="block w-full h-auto" style={{ borderRadius: r, opacity: nodes ? 0 : 1 }} />
           : <img ref={im} src={src} alt="" draggable={false} className="block w-full h-auto" style={{ borderRadius: r, opacity: nodes ? 0 : 1 }} />}

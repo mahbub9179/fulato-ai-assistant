@@ -331,11 +331,12 @@ class Studio(unittest.TestCase):
                          "u1", False)
         self.assertAlmostEqual(self.s.duration(pr), 8.5)       # the crossfade overlaps, the flash doesn't
         page = self.s.composition(pr, Path(self.tmp.name) / "r" / pr["id"]).read_text(encoding="utf-8")
-        self.assertIn("data-color-grading=", page)
+        self.assertIn("__gfxData=", page)                        # looks are drawn by the same engine as the preview
+        self.assertIn("tl.to({}, { duration: 8.5 }, 0)", page)   # its clock runs to the end of the film
         self.assertIn("warm-daylight", page)
         self.assertIn('class="clip flash"', page)
         self.assertIn('scale:1.18', page)
-        self.assertNotRegex(page, r'style="[^"]*filter')         # grades go through HyperFrames, not CSS filters
+        self.assertNotRegex(page, r'style="[^"]*filter')         # not by CSS filters
 
     def test_smart_tool_values_are_kept(self):
         pr = self.s.create("u1", "AI")

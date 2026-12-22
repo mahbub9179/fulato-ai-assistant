@@ -255,9 +255,9 @@ export class Painter {
   /** A picture that has a node graph: the same engine as the preview, at the video's own size. */
   private async nodes(key: string, c: any, p: Pic, w: number, h: number, fit0: 'cover' | 'contain' | 'stretch', fx: number, fy: number): Promise<HTMLCanvasElement | null> {
     const pr = this.p as any, clip = key.startsWith('clip:'), a = this.at.get(key)!, len = clip ? (c.out - c.in) / c.speed : c.dur, total = duration(this.p)
-    if (clip ? !touched(pr, c, a, len) : !gfxAlive(c.gfx)) return null
+    if (clip ? !touched(pr, c, a, len) : !forExport.ovlDrawn(c)) return null
     const { engine } = await import('./gfx/engine'), e = engine(); if (!e) return null
-    const steps = [...lookStep(c.look, this.t, len), ...(clip ? stepsAt(pr, c, a, len, this.t, total) : [{ g: c.gfx, t: this.t - a, dur: len }])]
+    const steps = [...lookStep(c.look, this.t, len), ...(clip ? stepsAt(pr, c, a, len, this.t, total) : gfxAlive(c.gfx) ? [{ g: c.gfx, t: this.t - a, dur: len }] : [])]
     const got = new Map<string, any>(), W = Math.max(2, Math.round(w)), H = Math.max(2, Math.round(h))
     for (const u of usedMedia(steps, pr.gshare)) {
       const m = getMedia(u.m), k = `gm:${key}:${u.id}`; if (!m) continue

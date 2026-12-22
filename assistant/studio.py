@@ -793,26 +793,6 @@ def duration(pr: dict) -> float:
     return round(max(ends), 3)
 
 
-def _with_filter(lk: dict) -> dict:
-    """Add the look's filter recipe on top of its own values (same maths as grade.ts withFilter) and drop the filter keys."""
-    lk = dict(lk)
-    r, k = FILTERS.get(lk.pop("filter", None) or ""), _num(lk.pop("famt", 1), 0, 1, 1)
-    if not r:
-        return lk
-    adj = dict(lk.get("adjust") or {})
-    for a, v in (r.get("adjust") or {}).items():
-        lo, hi = ADJUST[a]
-        adj[a] = round(max(lo, min(hi, adj.get(a, 0) + v * k)), 3)
-    wh = dict(lk.get("wheels") or {})
-    for z, (hue, amt) in (r.get("wheels") or {}).items():
-        if not (wh.get(z) or {}).get("amount"):
-            wh[z] = {"hue": hue, "amount": round(amt * k, 3), "level": (wh.get(z) or {}).get("level", 0)}
-    det = dict(lk.get("details") or {})
-    for d, v in (r.get("details") or {}).items():
-        det[d] = round(max(det.get(d, 0), v * k), 3)
-    return {**lk, **({"adjust": adj} if adj else {}), **({"wheels": wh} if wh else {}), **({"details": det} if det else {})}
-
-
 def _look(v) -> dict:
     """Keep only HyperFrames grading keys with legal values."""
     v = v if isinstance(v, dict) else {}
@@ -1817,10 +1797,6 @@ def composition(pr: dict, folder: Path) -> Path:
         _link(src, folder / "assets" / name)
         return f"assets/{name}"
 
-    def grade(look: dict) -> str:
-        lk = _with_filter(_look(look))
-        return f" data-color-grading='{html.escape(json.dumps(lk), quote=False)}'" if lk else ""
-
     els, tl = [], []
     plan = []  # every sound of the film, for the mixer
     clips = [c for c in pr["clips"] if c["media"] in m]
@@ -1839,29 +1815,28 @@ def composition(pr: dict, folder: Path) -> Path:
         pos = f'object-position:{round(c.get("fx", 0.5) * 100, 1)}% {round(c.get("fy", 0.5) * 100, 1)}%'
         timing = f'data-start="{t0}" data-duration="{d}" data-track-index="0"'
         inner = []
+        soft = "position:absolute;inset:0;filter:blur(60px) brightness(.8);transform:scale(1.15)"  # the blurred background, as in the preview
         steps = [] if c.get("off") else studio_gfx.steps(pr, c, t0, d, total, bool(it.get("raw")))  # node graphs: the engine draws this clip
-        plain = grade(c.get("look")) if not steps else ""
+        eng = bool(steps) or (not c.get("off") and bool(_look(c.get("look"))))  # a look too: the same drawing as the preview
         if it["kind"] == "image":
             if c.get("bgblur") and fit == "contain":
-                inner.append(f'<img id="v{i}b" class="clip media" src="{asset(c["media"])}" {timing} alt="" style="object-fit:cover"'
-                             f' data-color-grading=\'{{"effects":{{"blur":0.85}}}}\'>')
+                inner.append(f'<div style="{soft}"><img id="v{i}b" class="clip media" src="{asset(c["media"])}" {timing} alt="" style="object-fit:cover"></div>')
             key = (c.get("tf") or {}).get("key")
             isrc = asset(c["media"], _keyed(Path(it["path"]), c["media"], key, c["tf"].get("keyStrength", 0.15), "image")) if key else asset(c["media"], _sound(c))
-            inner.append(f'<img id="v{i}" class="clip media" src="{isrc}" {timing} alt="" style="object-fit:{fit};{pos}"{plain}>')
+            inner.append(f'<img id="v{i}" class="clip media" src="{isrc}" {timing} alt="" style="object-fit:{fit};{pos}">')
         else:
             key = (c.get("tf") or {}).get("key")
             src = (asset(c["media"], _keyed(Path(it["path"]), c["media"], key, c["tf"].get("keyStrength", 0.15), "video")) if key
                    else asset(c["media"], _sound(c)))
             media_t = f'data-media-start="{c["in"]}" data-playback-rate="{c["speed"]}"'
             if c.get("bgblur") and fit == "contain":
-                inner.append(f'<video id="v{i}b" class="clip media" src="{src}" {timing} {media_t} muted playsinline style="object-fit:cover"'
-                             f' data-color-grading=\'{{"effects":{{"blur":0.85}}}}\'></video>')
+                inner.append(f'<div style="{soft}"><video id="v{i}b" class="clip media" src="{src}" {timing} {media_t} muted playsinline style="object-fit:cover"></video></div>')
             sound = 'data-has-audio="true"' if it["has_audio"] and c["volume"] > 0 else "muted"
             if sound != "muted" and not c.get("off"):
                 plan.append(studio_mix.item(_sound(c) or it["path"], c, "V", t0, c["in"], d, c["speed"]))
             inner.append(f'<video id="v{i}" class="clip media" src="{src}" {timing} {media_t} data-volume="{c["volume"]}"{_fades(c)} {sound} '
-                         f'playsinline style="object-fit:{fit};{pos}"{plain}></video>')
-        if steps:
+                         f'playsinline style="object-fit:{fit};{pos}"></video>')
+        if eng:
             inner.append(gfx.item(f"v{i}", steps, t0, d, w, h, fit, c.get("fx", 0.5), c.get("fy", 0.5), _look(c.get("look"))))
         if c.get("off"):  # deactivated clip: keeps its place in time, shows and plays nothing
             inner = [x.replace('data-has-audio="true"', "muted").replace('style="', 'style="visibility:hidden;', 1) for x in inner]
@@ -1979,16 +1954,16 @@ def composition(pr: dict, folder: Path) -> Path:
         timing = f'data-start="{o["start"]}" data-duration="{o["dur"]}" data-track-index="{40 + i}"'
         rnd = "border-radius:24px;" if o.get("round") else ""
         og = [{"g": o["gfx"], "t0": o["start"], "dur": o["dur"]}] if studio_gfx.alive(o.get("gfx")) else []
-        oplain = grade(o.get("look")) if not og else ""
+        oeng = bool(og) or bool(_look(o.get("look")))
         if it["kind"] == "image":
-            el = f'<img id="o{i}" class="clip" src="{src}" {timing} alt="" style="{rnd}"{oplain}>'
+            el = f'<img id="o{i}" class="clip" src="{src}" {timing} alt="" style="{rnd}">'
         else:
             sound = 'data-has-audio="true"' if it["has_audio"] and o.get("volume", 0) > 0 and not o.get("key") else "muted"
             if sound != "muted":
                 plan.append(studio_mix.item(it["path"], o, "O", o["start"], o["in"], o["dur"]))
             el = (f'<video id="o{i}" class="clip" src="{src}" {timing} data-media-start="{o["in"]}" data-volume="{o.get("volume", 0)}" '
-                  f'{sound} playsinline style="{rnd}"{oplain}></video>')
-        if og:
+                  f'{sound} playsinline style="{rnd}"></video>')
+        if oeng:
             ow = round(o["w"] * w)
             oh = max(2, round(ow * (it.get("h") or 1) / (it.get("w") or 1)))
             el = f'<div style="position:relative;overflow:hidden;{rnd}">{el}{gfx.item(f"o{i}", og, o["start"], o["dur"], ow, oh, "stretch", 0.5, 0.5, _look(o.get("look")))}</div>'
@@ -2121,6 +2096,7 @@ html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg
 <script>
 {_ARC_JS if any(x.get("arc") for x in pr["texts"]) else ""}
 const tl = gsap.timeline({{ paused: true }});
+tl.to({{}}, {{ duration: {round(total, 4)} }}, 0); // the clock runs to the end of the film even when nothing on it moves
 {chr(10).join(tl)}
 window.__timelines["main"] = tl;
 tl.seek(0);

@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react'
 import type { LiveOpts } from '../gfx/live'
-import { filmCss } from '../gfx/steps'
 import { DRAW, getFrame, idOf, keepFrame } from './menu/frames'
 
 let mod: typeof import('../gfx/live') | null = null
@@ -31,7 +30,7 @@ export function GfxCanvas({ src, opts, on, style }: { src: () => HTMLVideoElemen
       // the frame cache: a part that was drawn before is shown from memory
       const at = el instanceof HTMLVideoElement ? Math.round(el.currentTime * o.fps) : 0, may = !!o.id && !o.view && !o.split && !!o.steps.length && (DRAW.cache === 'smart' || (DRAW.cache === 'user' && !!o.keep))
       const key = may ? [o.id, at, Math.round(o.t * o.fps), w, h, o.fit, o.fx, o.fy, idOf(o.look), idOf(o.share), ...o.steps.map((x) => idOf(x.g))].join('|') : '', had = key ? getFrame(key) : null
-      if (had) { const g = c.getContext('2d')!; g.clearRect(0, 0, w, h); g.drawImage(had, 0, 0); const css = filmCss(o.look); if (c.style.filter !== css) c.style.filter = css; return }
+      if (had) { const g = c.getContext('2d')!; g.clearRect(0, 0, w, h); g.drawImage(had, 0, 0); return }
       try { if (mod.drawLive(c, el, o) && key && mod.whole && !(el instanceof HTMLVideoElement && el.seeking) && o.playing) keepFrame(key, o.id!, c) } catch (e) { console.warn('Effects:', e); live = false }
     }
     if (mod) raf = requestAnimationFrame(loop); else load().then(() => { if (live) raf = requestAnimationFrame(loop) }).catch(() => {})

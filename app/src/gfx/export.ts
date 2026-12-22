@@ -6,7 +6,7 @@
 import { engine, type Env, type Src, type Step } from './engine'
 import type { GNode, Graph } from './graph'
 import { Grader, gradeOf, readCube, type Grade } from '../grade'
-import { filmCss, lookStep } from './steps'
+import { lookStep } from './steps'
 
 type Item = { el: string; cv: string; a: number; b: number; w: number; h: number; aud?: boolean; fit: 'cover' | 'contain' | 'stretch'; fx: number; fy: number; look?: Grade; steps: { g: Graph; t0: number; dur: number }[]; media: Record<string, string> }
 type Data = { fps: number; share: Record<string, Partial<GNode>>; luts: Record<string, string>; items: Item[]; aud?: number[] | null }
@@ -35,11 +35,12 @@ async function pass() {
   for (const it of d.items) {
     const cv = document.getElementById(it.cv) as HTMLCanvasElement | null
     if (!cv) continue
-    const on = t >= it.a - 1e-4 && t < it.b + 1e-4
+    // outside its time a picture is hidden: a clip with a mask must not show the last frame of the one before it
+    const on = t >= it.a - 1e-4 && t < it.b - 1e-4, vis = on ? '' : 'hidden'
+    if (cv.style.visibility !== vis) cv.style.visibility = vis
     if (!on) continue
     const k = Math.min(3, window.devicePixelRatio || 1), W = Math.round(it.w * k), H = Math.round(it.h * k)  // a 4K export of a 1080p project draws 4K pixels
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
-    const css = filmCss(it.look); if (cv.style.filter !== css) cv.style.filter = css
     const ids = [it.el, ...Object.values(it.media)]
     await Promise.all(ids.map((id) => (document.getElementById(`__render_frame_${id}__`) as HTMLImageElement | null)?.decode?.().catch(() => {})))
     let src = now(it.el), fit: Item['fit'] = it.fit

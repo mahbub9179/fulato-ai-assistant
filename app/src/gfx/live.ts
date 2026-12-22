@@ -3,7 +3,7 @@ import { isStandaloneConn, mediaUrl, useStore } from '../api'
 import { Grader, LUT_TABLES, gradeOf, readCube, type Grade } from '../grade'
 import { engine, type Env, type Src, type Step } from './engine'
 import type { GNode } from './graph'
-import { filmCss, lookStep, usedMedia } from './steps'
+import { lookStep, usedMedia } from './steps'
 
 type Kind = 'video' | 'audio' | 'image'
 type Held = { el: HTMLVideoElement | HTMLImageElement; mid: string; used: number }
@@ -87,7 +87,6 @@ export function drawLive(cv: HTMLCanvasElement, src: Src, o: LiveOpts): boolean 
     const k = (o.fit === 'contain' ? Math.min : Math.max)(w / sw, h / sh)
     g.save(); g.beginPath(); g.rect(w * o.split, 0, w, h); g.clip(); g.clearRect(0, 0, w, h); if (o.fit === 'stretch') g.drawImage(src as any, 0, 0, w, h); else g.drawImage(src as any, (w - sw * k) * o.fx, (h - sh * k) * o.fy, sw * k, sh * k); g.restore()
   }
-  const css = filmCss(o.look); if (cv.style.filter !== css) cv.style.filter = css
   return ok
 }
 /** Waits (a second at most) until the other videos a picture uses show the asked frame; true when there were any to wait for. */

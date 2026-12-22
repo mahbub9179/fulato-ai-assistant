@@ -1,10 +1,10 @@
 import { alive, chain, type GNode, type Graph } from './graph'
 import type { Step } from './engine'
-import { COLOR_PRESETS, PRESET_CSS, type Grade } from '../grade'
+import type { Grade } from '../grade'
 
 /** What the picture engine reads from a project. The PC export gets the same list from studio_gfx.steps. */
 export type Group = { id: string; name: string; col?: string; pre?: Graph; post?: Graph }
-export type GfxClip = { id: string; gfx?: Graph; grp?: string; media?: string }
+export type GfxClip = { id: string; gfx?: Graph; grp?: string; media?: string; look?: Grade }
 export type GfxProject = { groups?: Group[]; gshare?: Record<string, Partial<GNode>>; gtl?: Graph | null; adjust?: { start: number; dur: number; gfx?: Graph; row?: number; off?: boolean }[]; set?: Record<string, any> }
 /** The media that came from camera RAW files; the editor keeps this up to date. */
 export const RAWS = new Set<string>()
@@ -35,17 +35,26 @@ export function stepsAt(p: GfxProject, c: GfxClip, start: number, len: number, t
 /** Does the engine work on this clip at any time? (then it gets its own canvas) */
 export const touched = (p: GfxProject, c: GfxClip, start: number, len: number): boolean => {
   const gr = c.grp ? p.groups?.find((x) => x.id === c.grp) : undefined, own = setLook(p.set)
-  return !!own.end || (!!own.raw && !!c.media && RAWS.has(c.media)) || alive(c.gfx) || alive(gr?.pre) || alive(gr?.post) || alive(p.gtl) || (p.adjust || []).some((a) => alive(a.gfx) && !a.off && a.start < start + len && a.start + a.dur > start)
+  return drawn(c.look) || !!own.end || (!!own.raw && !!c.media && RAWS.has(c.media)) || alive(c.gfx) || alive(gr?.pre) || alive(gr?.post) || alive(p.gtl) || (p.adjust || []).some((a) => alive(a.gfx) && !a.off && a.start < start + len && a.start + a.dur > start)
 }
 
 const N = (k: string, p: Record<string, any>): GNode => ({ id: 'fx_' + k, k, x: 0, y: 0, p })
-/** Blur, pixelate and glow of a clip's look, as nodes. Clips without a graph use the simpler path; here it is all one picture. */
+/** The texture of the film looks, k = strength. */
+const FILM: Record<string, (k: number) => GNode[]> = {
+  'creator-camcorder': (k) => [N('chroma', { d: 0.0035 * k, rad: false }), N('grainp', { amt: 0.2 * k, s: 1.6, cl: 0.5 }), N('scan', { n: 540, d: 0.1 * k, bend: 0, px: 0 })],
+  'vhs-playback': (k) => [N('analog', { ln: 0.25 * k, bl: 0.6 * k, sn: 0.16 * k, rl: 0, hm: 0.2 * k, tr: 0.25 * k }), N('scan', { n: 270, d: 0.2 * k, bend: 0, px: 0 })],
+  'home-movie-8mm': (k) => [N('film', { st: 'neg', amt: 0.5 * k, hal: 0.3 * k, blm: 0.2 * k, gr: 0.45 * k, gs: 2, wv: 0.35 * k, fk: 0.3 * k, vg: 0, rich: 0.2 * k }), N('dirt', { d: 0.35 * k, sc: 0.3 * k, hr: 0.2 * k, jm: 0.1 * k, fk: 0.15 * k })],
+  'editorial-halftone': (k) => [{ ...N('dots', { s: 7, a: 20, cm: true }), mix: k }],
+  'two-ink-print': (k) => [N('duo', { a: '#16324f', b: '#d4553c', c: '#fbf3e4', amt: k }), N('paper', { st: 'paper', amt: 0.35 * k, s: 1 })],
+}
+const force = (l?: Grade) => Math.max(0, Math.min(1, l?.intensity ?? 1))
+/** Does a look need the picture engine? (blur, pixelate, glow and the film looks) The preview and the export then draw it the same way. */
+export const drawn = (l?: Grade): boolean => !!l && (!!(l.effects?.blur || l.effects?.pixelate || l.effects?.bloom) || (!!l.preset && !!FILM[l.preset] && force(l) > 0))
+/** Blur, pixelate, glow and film texture of a clip's look, as nodes. */
 export function lookStep(l: Grade | undefined, t: number, dur: number): Step[] {
-  const e = l?.effects || {}, n = [...(e.blur ? [N('gblur', { r: e.blur * 14 })] : []), ...(e.pixelate ? [N('mosaic', { s: 4 + e.pixelate * 60 })] : []), ...(e.bloom ? [N('glow', { g: e.bloom * 0.6 })] : [])]
+  const e = l?.effects || {}, n = [...(e.blur ? [N('gblur', { r: e.blur * 14 })] : []), ...(e.pixelate ? [N('mosaic', { s: 4 + e.pixelate * 60 })] : []), ...(e.bloom ? [N('glow', { g: e.bloom * 0.6 })] : []), ...(l?.preset && FILM[l.preset] && force(l) ? FILM[l.preset](force(l)) : [])]
   return n.length ? [{ g: chain(n), t, dur }] : []
 }
-/** The CSS part of a look: film presets that are not plain color values. */
-export const filmCss = (l?: Grade) => (l?.preset && (l.intensity ?? 1) > 0.25 && !COLOR_PRESETS.some(([id]) => id === l.preset) ? PRESET_CSS[l.preset] || '' : '')
 /** The media nodes with what their shared node says. */
 export const usedMedia = (steps: Step[], share: Record<string, Partial<GNode>> = {}): { id: string; m: string; at: number }[] => {
   const walk = (g: Graph, t: number): { id: string; m: string; at: number }[] => g.n.flatMap((n) => {
