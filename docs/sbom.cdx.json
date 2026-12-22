@@ -7936,19 +7936,6 @@
   },
   {
    "type": "library",
-   "name": "chatterbox-tts",
-   "version": "0.1.2",
-   "purl": "pkg:pypi/chatterbox-tts@0.1.2",
-   "licenses": [
-    {
-     "license": {
-      "name": "MIT License"
-     }
-    }
-   ]
-  },
-  {
-   "type": "library",
    "name": "click",
    "version": "8.5.1",
    "purl": "pkg:pypi/click@8.5.1",
@@ -8119,8 +8106,8 @@
   {
    "type": "library",
    "name": "diffusers",
-   "version": "0.29.0",
-   "purl": "pkg:pypi/diffusers@0.29.0",
+   "version": "0.43.0",
+   "purl": "pkg:pypi/diffusers@0.43.0",
    "licenses": [
     {
      "license": {
@@ -8236,8 +8223,8 @@
   {
    "type": "library",
    "name": "filelock",
-   "version": "4.3.2",
-   "purl": "pkg:pypi/filelock@4.3.2",
+   "version": "4.7.0",
+   "purl": "pkg:pypi/filelock@4.7.0",
    "licenses": [
     {
      "license": {
@@ -8326,6 +8313,19 @@
   },
   {
    "type": "library",
+   "name": "hf-xet",
+   "version": "1.8.2",
+   "purl": "pkg:pypi/hf-xet@1.8.2",
+   "licenses": [
+    {
+     "license": {
+      "name": "Apache-2.0"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
    "name": "httpcore2",
    "version": "2.16.2",
    "purl": "pkg:pypi/httpcore2@2.16.2",
@@ -8392,8 +8392,8 @@
   {
    "type": "library",
    "name": "huggingface-hub",
-   "version": "0.36.2",
-   "purl": "pkg:pypi/huggingface-hub@0.36.2",
+   "version": "2.8.0",
+   "purl": "pkg:pypi/huggingface-hub@2.8.0",
    "licenses": [
     {
      "license": {
@@ -8502,6 +8502,19 @@
     {
      "license": {
       "name": "MIT License"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "kernels",
+   "version": "0.19.3",
+   "purl": "pkg:pypi/kernels@0.19.3",
+   "licenses": [
+    {
+     "license": {
+      "name": "Apache-2.0"
      }
     }
    ]
@@ -9562,8 +9575,8 @@
   {
    "type": "library",
    "name": "regex",
-   "version": "2026.11.25",
-   "purl": "pkg:pypi/regex@2026.11.25",
+   "version": "2026.12.19",
+   "purl": "pkg:pypi/regex@2026.12.19",
    "licenses": [
     {
      "license": {
@@ -9640,8 +9653,8 @@
   {
    "type": "library",
    "name": "safetensors",
-   "version": "0.5.3",
-   "purl": "pkg:pypi/safetensors@0.5.3",
+   "version": "0.8.0",
+   "purl": "pkg:pypi/safetensors@0.8.0",
    "licenses": [
     {
      "license": {
@@ -9730,6 +9743,19 @@
   },
   {
    "type": "library",
+   "name": "shellingham",
+   "version": "1.5.4",
+   "purl": "pkg:pypi/shellingham@1.5.4",
+   "licenses": [
+    {
+     "license": {
+      "name": "ISC License (ISCL)"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
    "name": "silero-vad",
    "version": "6.3",
    "purl": "pkg:pypi/silero-vad@6.3",
@@ -9783,8 +9809,8 @@
   {
    "type": "library",
    "name": "soupsieve",
-   "version": "2.10",
-   "purl": "pkg:pypi/soupsieve@2.10",
+   "version": "4.1.6",
+   "purl": "pkg:pypi/soupsieve@4.1.6",
    "licenses": [
     {
      "license": {
@@ -9835,8 +9861,8 @@
   {
    "type": "library",
    "name": "sympy",
-   "version": "1.13.1",
-   "purl": "pkg:pypi/sympy@1.13.1",
+   "version": "1.14.0",
+   "purl": "pkg:pypi/sympy@1.14.0",
    "licenses": [
     {
      "license": {
@@ -9887,8 +9913,8 @@
   {
    "type": "library",
    "name": "tokenizers",
-   "version": "0.20.3",
-   "purl": "pkg:pypi/tokenizers@0.20.3",
+   "version": "0.23.3",
+   "purl": "pkg:pypi/tokenizers@0.23.3",
    "licenses": [
     {
      "license": {
@@ -9899,13 +9925,26 @@
   },
   {
    "type": "library",
-   "name": "torch",
-   "version": "2.6.0",
-   "purl": "pkg:pypi/torch@2.6.0",
+   "name": "tomlkit",
+   "version": "0.15.3",
+   "purl": "pkg:pypi/tomlkit@0.15.3",
    "licenses": [
     {
      "license": {
-      "name": "BSD License"
+      "name": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "torch",
+   "version": "2.14.1",
+   "purl": "pkg:pypi/torch@2.14.1",
+   "licenses": [
+    {
+     "license": {
+      "name": "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT"
      }
     }
    ]
@@ -9913,8 +9952,8 @@
   {
    "type": "library",
    "name": "torchaudio",
-   "version": "2.6.0",
-   "purl": "pkg:pypi/torchaudio@2.6.0",
+   "version": "2.11.0",
+   "purl": "pkg:pypi/torchaudio@2.11.0",
    "licenses": [
     {
      "license": {
@@ -9926,8 +9965,8 @@
   {
    "type": "library",
    "name": "torchvision",
-   "version": "0.21.0",
-   "purl": "pkg:pypi/torchvision@0.21.0",
+   "version": "0.29.1",
+   "purl": "pkg:pypi/torchvision@0.29.1",
    "licenses": [
     {
      "license": {
@@ -9952,12 +9991,12 @@
   {
    "type": "library",
    "name": "transformers",
-   "version": "4.46.3",
-   "purl": "pkg:pypi/transformers@4.46.3",
+   "version": "5.27.1",
+   "purl": "pkg:pypi/transformers@5.27.1",
    "licenses": [
     {
      "license": {
-      "name": "Apache Software License"
+      "name": "Apache 2.0 License"
      }
     }
    ]
@@ -9967,6 +10006,19 @@
    "name": "truststore",
    "version": "0.10.5",
    "purl": "pkg:pypi/truststore@0.10.5",
+   "licenses": [
+    {
+     "license": {
+      "name": "MIT"
+     }
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "typer",
+   "version": "0.29.5",
+   "purl": "pkg:pypi/typer@0.29.5",
    "licenses": [
     {
      "license": {

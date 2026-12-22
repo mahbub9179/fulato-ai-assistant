@@ -194,6 +194,7 @@ npm audit
 | 2026-12-22 | Claude | Safe code execution: Python runs in a locked room on Windows (no internet, no access to the owner's files, limits on time, memory, disk and output); the Development Studio can run a file and let the AI correct it, at most 5 runs; phone Studio menus, history and folder dialog fixed; Arabic, Urdu and Persian letters stay joined in moving text | tests/test_sandbox.py (11) with throwaway files; 195 unit tests; run, failure and AI correction clicked through in Chrome on a throwaway engine with the local qwen3.5:4b model |
 | 2026-12-22 | Claude | FULATO.exe can be updated while it runs, only with a matching checksum, with a way back; the live security test runs on a throw-away engine; list of parts and licences (SBOM) with a CI check; keychain sealing on Mac and Linux | tests/test_updater.py (a really running program is replaced), tests/live_security.py 81 of 81, setup/sbom.py --check, tests/test_keychain.py |
 | 2026-12-22 | Claude | Reminders and alarms ring again (the released app crashed at that moment), timed tasks set on the screen really run; run history with retries and failure alerts; Autopilot tries again and goes on where it stopped; layout and message faults in the workspaces and Admin fixed | tests/test_automation.py (12) and live on a throw-away engine: a reminder and a task rang at the set time, an Autopilot task finished with qwen3.5:4b; screens measured at 6 widths |
+| 2026-12-22 | Claude | Python packages with known weaknesses replaced for new installs; chatterbox-tts package dropped (only its parts are needed) | 217 unit tests and the GPU tools in a separate environment, old and new results compared; pip-audit: 1 advisory left without a fix |
 
 ## 6. Verified state (2026-12-14)
 
@@ -225,12 +226,12 @@ npm audit
 **Known Python vulnerabilities (found by `deps-audit.yml`).** Their exact ids are listed in the workflow's
 `ignore-vulns` so the job fails only on new advisories. This is a documented exception, not a fix: when one is
 fixed, remove its ids from the list. Never add an id without writing it up here first.
-- `torch 2.6.0`, `transformers 4.46.3`, `diffusers 0.29.0`: many advisories (mostly loading untrusted model files).
-  All three are pinned exactly by `chatterbox-tts 0.1.2` (voice cloning). Fix = a newer chatterbox (or replacement)
-  that allows torch >= 2.10 and transformers >= 5.10, then a full voice test on the GPU PC. Needs the owner.
-- `soupsieve 2.10`: fixed in 3.0.2/4.0, which need Python >= 3.11.5; `.venv` is Python 3.11.0. FULATO never uses
-  CSS selectors (bs4 is installed but not imported), so not reachable now. Fix = rebuild `.venv` on Python 3.11.latest.
-- After any package change run `.venv\Scripts\python setup\lock.py` and commit `setup/requirements-lock.txt`.
+- `pillow 13.0.0` (CVE-2026-137940): no fixed version yet. Only `ImageMath` division is affected; FULATO never uses it.
+- Solved 2026-12-22: `torch 2.14.1`, `transformers 5.27.1`, `diffusers 0.43.0`, `soupsieve` new. The package `chatterbox-tts`,
+  which pinned the old ones, is no longer installed: the voice kit in `vendor/` only needs its parts. New installs get this.
+  The owner's existing `.venv` still has the old versions: close FULATO, rename `.venv` to `.venv-old`, run
+  `Install-Assistant.bat`, check the voice, then delete `.venv-old`. Installs that work are never changed by themselves.
+- After any package change run `.venv\Scripts\python setup\lock.py` and `setup\sbom.py` (in an environment with the new versions) and commit `setup/requirements-lock.txt`.
 
 **Engineering, not started:**
 1. Merged in PR #16 (`main` = `b3b1d6b`): TLS for the Wi-Fi link between phone and PC (audit F2). Android APK compilation in CI and physical Android phone pairing test still need the owner.

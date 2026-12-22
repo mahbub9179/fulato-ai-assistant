@@ -119,7 +119,8 @@ The updater does not replace `FULATO.exe` while it runs. Finish the update at th
 ### 16. Sign the Windows program (needs the owner: costs money or an application)
 `FULATO.exe` has no code-signing certificate, so Windows shows a warning. SignPath Foundation offers free signing for open-source projects. Never tell users to switch the warning off.
 
-### 17. Known weaknesses in Python packages
+### 17. Known weaknesses in Python packages: done 2026-12-22
+New installs get torch 2.14.1, transformers 5.27.1, diffusers 0.43.0 without chatterbox-tts; pip-audit goes from dozens of advisories to one (pillow, no fix yet, not used). Tested in a separate environment on the RTX 3090 Ti: Bengali and English voice, listening, background removal, voice/music apart give the same results, all 217 unit tests pass. The owner's own .venv was not changed; steps in AGENTS.md section 7
 `torch 2.6.0`, `transformers 4.46.3` and `diffusers 0.29.0` are held back by `chatterbox-tts 0.1.2`. Move to a newer or other voice-copy package, then test voices on the graphics card. Rebuild `.venv` on the latest Python 3.11 for `soupsieve`. Details: `AGENTS.md`, section 7.
 
 ### 18. GitHub security alerts

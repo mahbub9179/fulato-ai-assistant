@@ -96,16 +96,19 @@ def log(msg: str) -> None:
 
 
 # ── What gets installed ────────────────────────────────────────────────────────
-TORCH_PROBE = "import torch; assert torch.__version__.startswith('2.6.0') and torch.version.cuda"
+# 2.6 or newer: an older install that works is left alone. To move it to the versions below, delete .venv and run the installer again.
+TORCH_PROBE = "import torch; assert tuple(map(int, torch.__version__.split('.')[:2])) >= (2, 6) and torch.version.cuda"
 
 PIP_GROUPS = {
     "pip-voice": (
         "Voice engine: speech-to-text, text-to-speech, mic", 350,
-        ["torch==2.6.0+cu124", "torchaudio==2.6.0+cu124", "chatterbox-tts==0.1.2",
+        ["torch==2.14.1+cu126", "torchaudio==2.11.0+cu126", "torchvision==0.29.1+cu126",
+         # what the voice kit in vendor/ needs (the chatterbox-tts package itself is not used: it pins old, unsafe versions)
+         "transformers", "diffusers", "conformer", "resemble-perth", "s3tokenizer", "safetensors", "einops", "timm", "kornia",
          "faster-whisper", "ctranslate2", "silero-vad", "sounddevice", "soundfile",
          "pyloudnorm", "omegaconf", "librosa==0.11.0", "kokoro-onnx", "rapidfuzz", "pypdf",
          "numpy", "edge-tts", "demucs==4.0.1", "julius==0.2.7", "openunmix==1.3.0", "onnx2torch==1.5.15", "mediapipe==1.5.0"],
-        TORCH_PROBE + "; import faster_whisper, ctranslate2, chatterbox, s3tokenizer, kokoro_onnx, julius, openunmix, "
+        TORCH_PROBE + "; import faster_whisper, ctranslate2, transformers, diffusers, conformer, perth, s3tokenizer, timm, kornia, kokoro_onnx, julius, openunmix, "
                       "sounddevice, soundfile, silero_vad, rapidfuzz, pyloudnorm, omegaconf, edge_tts",
     ),
     "pip-agent": (
@@ -202,7 +205,7 @@ def set_brain_model(model: str) -> None:
 
 
 def build_tasks() -> list[Task]:
-    cu = "https://download.pytorch.org/whl/cu124/"
+    cu = "https://download.pytorch.org/whl/cu126/"
     pick = brain_pick()
     kokoro = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
     T: list[Task] = [
@@ -224,11 +227,13 @@ def build_tasks() -> list[Task]:
              include=["*.safetensors", "tokenizer.json", "conds.pt"],
              dest=MODELS / "tts" / "chatterbox-bangla",
              local=[BN_VOICE / "models" / "chatterbox-bangla"]),
-        Task("torch", "PyTorch for the GPU (CUDA 12.4)", "http", 2500,
-             files=[(cu + "torch-2.6.0%2Bcu124-cp311-cp311-win_amd64.whl",
-                     WHEELS / "torch-2.6.0+cu124-cp311-cp311-win_amd64.whl"),
-                    (cu + "torchaudio-2.6.0%2Bcu124-cp311-cp311-win_amd64.whl",
-                     WHEELS / "torchaudio-2.6.0+cu124-cp311-cp311-win_amd64.whl")],
+        Task("torch", "PyTorch for the GPU (CUDA 12.6)", "http", 2500,
+             files=[(cu + "torch-2.14.1%2Bcu126-cp311-cp311-win_amd64.whl",
+                     WHEELS / "torch-2.14.1+cu126-cp311-cp311-win_amd64.whl"),
+                    (cu + "torchaudio-2.11.0%2Bcu126-cp311-cp311-win_amd64.whl",
+                     WHEELS / "torchaudio-2.11.0+cu126-cp311-cp311-win_amd64.whl"),
+                    (cu + "torchvision-0.29.1%2Bcu126-cp311-cp311-win_amd64.whl",
+                     WHEELS / "torchvision-0.29.1+cu126-cp311-cp311-win_amd64.whl")],
              probe=TORCH_PROBE),
     ]
     for gid, (title, est, pkgs, probe) in PIP_GROUPS.items():

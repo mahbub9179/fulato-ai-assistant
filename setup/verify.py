@@ -87,7 +87,7 @@ check("Whisper Bangla (fast)", whisper(M / "stt/whisper-turbo-bn-ct2"))
 check("Bangla voice model", files(M / "tts/chatterbox-bangla",
                                   ["t3_cfg.safetensors", "s3gen.safetensors", "ve.safetensors", "tokenizer.json", "conds.pt"]))
 check("Bangla voice kit", files(ROOT / "vendor/chatterbox-finetuning", ["src"]))
-check("Bangla voice packages", lambda: __import__("chatterbox") and __import__("s3tokenizer") and "imports")
+check("Bangla voice packages", lambda: __import__("conformer") and __import__("perth") and __import__("s3tokenizer") and "imports")
 check("English voice (Kokoro)", kokoro)
 check("Ollama models", ollama)
 check("Mic and speaker", audio)
