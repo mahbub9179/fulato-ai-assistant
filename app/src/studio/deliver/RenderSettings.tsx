@@ -6,7 +6,7 @@ import type { Host } from '../host'
 import { emit } from '../menu/bus'
 import { tr } from '../menu/i18n'
 import { FolderPick } from '../menu/Settings'
-import { pref, usePrefs } from '../menu/prefs'
+import { pref, setOf, usePrefs } from '../menu/prefs'
 import { bytes, D, fit, fpsOf, frames, fresh, guess, hasCaps, jobsOf, ownSize, partOf, sizeName, withPreset, type Job, type Preset } from './jobs'
 
 export const Mark = ({ x, size = 20 }: { x: Preset; size?: number }) => {
@@ -41,13 +41,14 @@ export function RenderSettings({ h, j, set, replace, tab, setTab, own, setOwn, e
   const sizes = D.sizes.filter(([w, k]) => !j.vert || k > w), cur = j.w ? `${j.w}x${j.h}` : '', known = !cur || sizes.some(([w, k]) => `${w}x${k}` === cur), freeSize = own2 || !known
   const vertical = (v: boolean) => { const w = j.w || ow, k = j.h || oh; if (v) set(w < k ? { vert: true } : { vert: true, w: k, h: w }); else set(w < k ? { vert: false, ...(k === ow && w === oh ? { w: 0, h: 0 } : { w: k, h: w }) } : { vert: false }) }
   const linked = (pref<any>('acc') || {})[j.site], site = D.presets.find((x) => x.id === j.site)?.name || '', meta = (m: Partial<Job['meta']>) => set({ meta: { ...j.meta, ...m } }), another = !j.w ? false : Math.abs(j.w / j.h - ow / oh) > 0.004
+  const gm = j.gm || setOf(p).gm
   const sound = j.aon && (!j.on || c.audio.length > 0), lossy = !D.bits[j.ac], rate = !['prores', 'dnxhr', 'gif'].includes(j.codec) && j.fmt !== 'seq'
   const mark = (s: 0 | 1) => { const n: [number | null, number | null] = [...(io || [null, null])] as any; n[s] = +h.tRef.current.toFixed(3); if (n[0] !== null && n[1] !== null && n[1] <= n[0]) n[s ? 0 : 1] = null; h.commit({ ...p, io: n } as any); set({ whole: false }) }
   return <div className="st-panel dv">
-    <div className="st-ph"><b>{tr('Render Settings')}</b><span className="flex-1" /><button type="button" className="nle-icon" title={tr('Save as a preset')} aria-label={tr('Save as a preset')} onClick={() => { const n = `${tr('Preset')} ${own.length + 1}`; setOwn([...own, { id: Math.random().toString(36).slice(2, 9), name: n, s: { ...j, name: '', part: undefined } }]); toast(`${tr('Saved')}: ${n}`); requestAnimationFrame(() => row.current?.scrollTo({ left: 9999, behavior: 'smooth' })) }}><Save size={14} /></button>
+    <div className="st-ph"><b>{tr('Render Settings')}</b><span className="flex-1" /><button type="button" className="nle-icon" title={tr('Save as a preset')} aria-label={tr('Save as a preset')} onClick={() => { const n = `${tr('Preset')} ${own.length + 1}`; setOwn([...own, { id: Math.random().toString(36).slice(2, 9), name: n, s: { ...j, name: '', part: undefined } }]); toast(`${tr('Saved')}: ${n}`); requestAnimationFrame(() => row.current?.scrollTo({ top: 9999, behavior: 'smooth' })) }}><Save size={14} /></button>
       <button type="button" className="nle-icon" title={tr('Back to the standard settings')} aria-label={tr('Back to the standard settings')} onClick={() => replace(fresh(p))}><RotateCcw size={14} /></button></div>
-    <div className="dv-strip" ref={row} role="radiogroup" aria-label={tr('Export presets')} onWheel={(e) => { if (row.current && !e.shiftKey) row.current.scrollLeft += e.deltaY }}>
-      {D.presets.map((x) => <button type="button" key={x.id} role="radio" aria-checked={j.pre === x.id} onClick={() => { replace(withPreset(p, x.id, j)); setTab(x.id === 'audio' ? 'audio' : 'video') }}><Mark x={x} /><span>{x.name}</span></button>)}
+    <div className="dv-strip" ref={row} role="radiogroup" aria-label={tr('Export presets')}>
+      {D.presets.map((x) => <button type="button" key={x.id} role="radio" aria-checked={j.pre === x.id} onClick={() => { replace(withPreset(p, x.id, j)); setTab(x.id === 'audio' ? 'audio' : 'video') }}><Mark x={x} /><span>{tr(x.name)}</span></button>)}
       {own.map((x) => <span key={x.id}><button type="button" role="radio" aria-checked={j.pre === x.id} onDoubleClick={() => { const n = window.prompt(tr('Name of the preset'), x.name)?.trim(); if (n) setOwn(own.map((y) => (y.id === x.id ? { ...y, name: n.slice(0, 30) } : y))) }} title={tr('Double-click to rename')} onClick={() => replace(fit({ ...fresh(p), ...x.s, pre: x.id, name: j.name }))}><Mark x={{ id: 'own', name: '', icon: 'own', job: {} }} /><span>{x.name}</span></button><button type="button" className="dv-x" aria-label={`${tr('Delete')} ${x.name}`} title={tr('Delete')} onClick={() => setOwn(own.filter((y) => y.id !== x.id))}><X size={11} /></button></span>)}</div>
     <div className="st-scroll">
       <div className="dv-form">
@@ -65,7 +66,7 @@ export function RenderSettings({ h, j, set, replace, tab, setTab, own, setOwn, e
         {j.on && <>
           <F l="Format"><Sel l="Format" v={j.fmt} o={Object.entries(D.containers).map(([k, x]) => [k, x.name])} set={(fmt) => set({ fmt })} /></F>
           <F l="Codec"><Sel l="Codec" v={j.codec} o={c.video.map((k) => [k, D.video[k]])} set={(codec) => set({ codec, prof: '' })} off={c.video.length < 2} /></F>
-          {D.encoders[j.codec] && <F l="Encoder"><Sel l="Encoder" v={j.enc} o={[['auto', enc[j.codec]?.length ? `${tr('Auto')} (${D.encoderNames[enc[j.codec][0]]})` : 'Auto'], ...(enc[j.codec] || Object.keys(D.encoders[j.codec])).map((k) => [k, D.encoderNames[k]] as [string, string])]} set={(x) => set({ enc: x })} /></F>}
+          {D.encoders[j.codec] && <F l="Encoder"><Sel l="Encoder" v={j.enc} o={[['auto', enc[j.codec]?.length ? `${tr('Auto')} (${D.encoderNames[gm === 'pq' && !j.prof && enc[j.codec].includes('cpu') && j.codec !== 'h264' ? 'cpu' : enc[j.codec][0]]})` : 'Auto'], ...(enc[j.codec] || Object.keys(D.encoders[j.codec])).map((k) => [k, D.encoderNames[k]] as [string, string])]} set={(x) => set({ enc: x })} /></F>}
           {(j.vert || j.site === 'tiktok' || j.site === 'youtube' || ow > oh) && <F><Chk l="Use vertical resolution" v={j.vert || (j.w ? j.h > j.w : oh > ow)} set={vertical} /></F>}
           <F l="Resolution"><Sel l="Resolution" v={freeSize ? '+' : cur} o={[['', `${tr('Same as project')} (${ow} x ${oh})`], ...sizes.map(([w, k]) => [`${w}x${k}`, sizeName(w, k)] as [string, string]), ['+', 'Custom']]} set={(v: string) => { if (v === '+') { setOwn2(true); if (!j.w) set({ w: ow, h: oh }); return } setOwn2(false); const [w, k] = v ? v.split('x').map(Number) : [0, 0]; set({ w, h: k }) }} />
             {freeSize && <span className="dv-num"><Num l="Width" v={j.w || ow} min={64} max={7680} step={2} w={66} set={(w) => set({ w, h: j.h || oh })} /><small>x</small><Num l="Height" v={j.h || oh} min={64} max={7680} step={2} w={66} set={(k) => set({ h: k, w: j.w || ow })} /></span>}</F>
@@ -88,7 +89,7 @@ export function RenderSettings({ h, j, set, replace, tab, setTab, own, setOwn, e
             {j.site === 'tiktok' && <><F l="Privacy"><Sel l="Privacy" v={j.meta.visibility || 'Public'} o={D.tiktok.visibility.map((x) => [x, x])} set={(visibility) => meta({ visibility })} /></F><Chk l="Allow Comments" v={j.meta.comments !== false} set={(comments) => meta({ comments })} /></>}
           </Fold>}
           <Fold l="Advanced Settings" open={!j.site}>
-            <F l="Color Space Tag"><Sel l="Color Space Tag" v={j.cs} o={Object.entries(D.space)} set={(cs) => set({ cs })} /></F><F l="Gamma Tag"><Sel l="Gamma Tag" v={j.gm} o={Object.entries(D.gamma)} set={(gm) => set({ gm })} /></F><F l="Data Levels"><Sel l="Data Levels" v={j.lv} o={Object.entries(D.levels)} set={(lv) => set({ lv })} /></F>
+            <F l="Color Space Tag"><Sel l="Color Space Tag" v={j.cs} o={Object.entries(D.space)} set={(cs) => set({ cs })} /></F><F l="Gamma Tag"><Sel l="Gamma Tag" v={j.gm} o={Object.entries(D.gamma)} set={(gm) => set({ gm })} /></F>{(gm === 'pq' || gm === 'hlg') && ['h264', 'gif', 'png'].includes(j.codec) && <p className="dv-note">{tr('HDR needs 10 bits. Choose H.265, AV1 or ProRes.')} <button type="button" onClick={() => set({ codec: 'h265', prof: '' })}>{tr('Use H.265')}</button></p>}<F l="Data Levels"><Sel l="Data Levels" v={j.lv} o={Object.entries(D.levels)} set={(lv) => set({ lv })} /></F>
             <Chk l="Network Optimization" v={j.net && (j.fmt === 'mp4' || j.fmt === 'mov')} off={j.fmt !== 'mp4' && j.fmt !== 'mov'} why="Only MP4 and QuickTime files have this." set={(net) => set({ net })} /><Chk l="Export Alpha" v={j.alpha} off={!D.alpha[j.fmt]?.includes(j.codec)} why="Choose ProRes in QuickTime, VP9 in WebM, or an image sequence." set={(alpha) => set({ alpha })} /><Chk l="Use Proxy Media" v={j.proxy} set={(proxy) => set({ proxy })} />
           </Fold></>}</div>}
       {tab === 'audio' && <div className="dv-form">

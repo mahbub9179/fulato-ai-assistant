@@ -10,11 +10,11 @@ Read `docs/studio-brief.md` first. Update this file after every finished piece.
 - Top menu bar with 14 menus, own shortcuts and presets; Project Settings and Preferences windows.
 - Quick Export and the full Deliver page: tried with real exports (sizes, frame rate, color tags, range, single clips, other shapes, YouTube text and chapters, stop, retry, order, own presets), at 1280, 1366, 1600 and 1920, on the phone page, and with an older engine that has no queue.
 - The 7 pages follow section 2 of the brief: panel buttons at the top of each page, page bar with Home and Project Settings at the bottom, amber accent, two viewers in Edit and Fusion, mixer beside the timeline in Cut and Edit, master meter, Fusion media pool, templates, particle, 3D and tracking groups, xxHash64 in the Clone Tool, Smart Reframe window. Every panel button was pressed both ways; layout checked at 1280, 1366, 1440, 1600 and 1920 on all pages.
+- Bengali for menus, windows, page bars and Deliver (1220 texts), checked at 1280 and 1600 for cut texts. The settings were measured by what they change. HDR files are 10 bit and carry the brightness of the master; loudness, names, frame handles, pixel shape and the queue by mouse were measured in real files. A render that Windows cuts off is tried once more.
 
 ## Next, in this order
-1. Check every setting, text sizes and layout at 1280, 1600, 1920 and on the phone; Bengali texts in `lang/bn.ts`.
-2. Unit tests in 4 groups, live security test, build `app/dist`, commit on this PC, row in AGENTS.md, CHANGELOG.
-3. Look again for what is missing.
+1. Unit tests in 4 groups, live security test, build `app/dist`, commit on this PC, row in AGENTS.md, CHANGELOG.
+2. Look again for what is missing.
 
 ## How to test
 Scratchpad `C:/Users/MAHBUB/AppData/Local/Temp/claude/s/436654194689/scratchpad`: `bld.sh` builds to its own `dist`, `eng.py` is the test engine (port 8775), `sx.mjs` drives it. Never build a broken `app/dist`: the owner's engine serves it live.

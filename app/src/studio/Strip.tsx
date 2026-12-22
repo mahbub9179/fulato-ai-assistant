@@ -2,7 +2,7 @@
 import { AudioLines, Blend, Copy, Crosshair, Diamond, FastForward, Gauge, GalleryHorizontalEnd, HardDrive, House, Images, Layers, LibraryBig, ListVideo, Mic, Move, Palette, Pipette, Scan, Settings, SlidersHorizontal, SlidersVertical, Smartphone, Sparkles, Spline, Tag, Type, type LucideIcon } from 'lucide-react'
 import type { LTab, Mode } from '../Editor'
 import { emit } from './menu/bus'
-import { tr } from './menu/i18n'
+import { tr, useLang } from './menu/i18n'
 import { PAGE_NAMES } from './menu/menus'
 import { putTab, useView } from './view'
 import './shell.css'
@@ -32,11 +32,12 @@ function buttons(c: StripCtx, tabs: Record<string, string>): { l: Btn[]; r: Btn[
   }
 }
 export function Strip({ side, c }: { side: 'l' | 'r'; c: StripCtx }) {
-  const l = buttons(c, useView().tabs || {})[side]
+  const l = buttons(c, useView().tabs || {})[side]; useLang()
   if (!l.length) return null
   return <div className="ps" role="toolbar" aria-label={side === 'l' ? tr('Panels on the left') : tr('Panels on the right')}>{l.map((b) => <button key={b.l} type="button" className="ps-b" aria-pressed={b.on} title={b.tip ? `${tr(b.l)}: ${tr(b.tip)}` : tr(b.l)} onClick={b.go}><b.ic size={15} strokeWidth={1.8} /><span>{tr(b.l)}</span></button>)}</div>
 }
 export function PageBar({ mode, pick, pages, busy }: { mode: Mode; pick: (m: Mode) => void; pages: [Mode, LucideIcon, string][]; busy?: boolean }) {
+  useLang()
   return <footer className="pb">
     <span className="pb-app">Fulato Editor</span>
     <nav role="tablist" aria-label={tr('Pages')} className="nle-pagebar">{pages.map(([k, Ic, d]) => <button key={k} role="tab" aria-selected={mode === k} title={tr(d)} onClick={() => pick(k)}><Ic size={17} strokeWidth={1.7} /><span>{tr(PAGE_NAMES[k])}</span></button>)}</nav>

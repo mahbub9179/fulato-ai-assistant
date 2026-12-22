@@ -13,4 +13,4 @@ export function loadLang(k = pref<string>('ui') || 'en') {
 }
 /** Redraws when a language has arrived. */
 export const useLang = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f) } }, () => n)
-export const tr = (s: string): string => { const k = pref<string>('ui') || 'en'; if (k === 'en') return s; if (!got[k]) loadLang(k); return got[k]?.[s] ?? s }
+export const tr = (s: string): string => { const k = pref<string>('ui') || 'en'; if (k === 'en') return s; if (!got[k]) loadLang(k); const d = got[k]; return d?.[s] ?? (s.endsWith('...') && d?.[s.slice(0, -3)] ? d[s.slice(0, -3)] + '...' : s) }

@@ -63,6 +63,32 @@ class Spec(unittest.TestCase):
         self.assertTrue(R._srt([{"start": 0, "dur": 1, "text": "Hi"}], 0, 5, True).startswith("WEBVTT"))
 
 
+class Hdr(unittest.TestCase):
+    def test_ten_bits_and_the_master_brightness(self):
+        s = {**R.spec({"codec": "h265", "gm": "pq", "cs": "2020"}), "nits": 2000, "white": 250}
+        a, pix = R._vcodec(s, "cpu")
+        self.assertEqual(pix, "yuv420p10le")
+        x = a[a.index("-x265-params") + 1]
+        self.assertIn("L(20000000,50):max-cll=250,250", x)
+        self.assertIn("G(8500,39850)B(6550,2300)R(35400,14600)", x)
+        self.assertEqual(a[a.index("-profile:v") + 1], "main10")
+        self.assertEqual(R._vcodec(s, "nvenc")[1], "p010le")
+
+    def test_other_files_stay_as_they_were(self):
+        for v in ({"codec": "h265"}, {"codec": "h264", "gm": "pq"}, {"codec": "h265", "gm": "pq", "prof": "main"}):
+            a, pix = R._vcodec({**R.spec(v), "nits": 1000, "white": 203}, "cpu")
+            self.assertEqual(pix, "yuv420p", v)
+            self.assertNotIn("master-display", " ".join(a))
+
+
+class Brief(unittest.TestCase):
+    def test_only_short_troubles_are_tried_again(self):
+        for x in ("page.goto failed error=net::ERR_NO_BUFFER_SPACE at http://localhost:1/", "read ECONNRESET", "Protocol error: Target closed"):
+            self.assertTrue(R._BRIEF.search(x), x)
+        for x in ("ENOSPC: no space left on device", "net::ERR_FILE_NOT_FOUND", "SyntaxError: Unexpected token"):
+            self.assertFalse(R._BRIEF.search(x), x)
+
+
 class Queue(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
@@ -140,6 +166,32 @@ class Settings(unittest.TestCase):
         two = studio_ai.lines(w, {"chars": 14, "lines": 2, "least": 1})
         self.assertTrue(all(len(l) <= 14 for x in two for l in x["text"].split("\n")) and len(two) < len(one))
         self.assertEqual(json.loads(json.dumps(one)), one)
+
+    def test_backups_follow_the_preferences(self):
+        pr = {"id": "p1", "clips": [{"id": "c"}]}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(studio, "HISTORY", Path(d)):
+            files = lambda: sorted((Path(d) / "p1").glob("*.json"))  # noqa: E731
+            clock = [1_800_000_000.0]
+            with mock.patch.object(studio.time, "time", lambda: clock[0]), \
+                    mock.patch.object(X, "full", lambda u: {"backup": True, "every": 5, "keep": 3}):
+                for minutes in (0, 2, 5, 11, 17, 23):  # the one after two minutes is too early
+                    clock[0] = 1_800_000_000.0 + minutes * 60
+                    studio._snapshot(pr, uid="u")
+                self.assertEqual([round((int(f.stem) / 1000 - 1_800_000_000) / 60) for f in files()], [11, 17, 23])
+            with mock.patch.object(X, "full", lambda u: {"backup": False, "every": 1, "keep": 9}):
+                studio._snapshot(pr, uid="u")
+            self.assertEqual(len(files()), 3)
+
+    def test_small_copies_of_big_videos_follow_the_preferences(self):
+        big = {"duration": 3, "has_audio": False, "w": 3840, "h": 2160}
+        for on in (True, False):
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(studio, "MEDIA", Path(d) / "m.json"), \
+                    mock.patch.object(studio, "probe", lambda p: big), mock.patch.object(studio, "make_proxy") as made, \
+                    mock.patch.object(X, "full", lambda u, on=on: {"autoproxy": on}):
+                f = Path(d) / "big.mp4"
+                f.write_bytes(b"x")
+                studio.add_media(f, "u")
+                self.assertEqual(made.called, on)
 
 
 if __name__ == "__main__":

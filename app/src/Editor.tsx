@@ -39,6 +39,7 @@ import ViewOver from './studio/menu/ViewOver'
 import KeysWin from './studio/menu/KeysWin'
 import { keyLabel, loadKeys, saveKeys, type KeyMap } from './studio/menu/keys'
 import { emit } from './studio/menu/bus'
+import { tr, useLang } from './studio/menu/i18n'
 import { PAGE_NAMES, VW0, type Vw } from './studio/menu/menus'
 import { all as allItems, bare, copy as copyItems, dress, duplicate as dupItems, find as findItem, ioOf, kept, paste as pasteItems, without } from './studio/menu/ops'
 import { micOf, pref, prefs, setOf, usePrefs } from './studio/menu/prefs'
@@ -1021,7 +1022,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   PROXY.ready = useMemo(() => new Set(Object.entries(media).filter(([, m]) => m.proxy === 'ready').map(([k]) => k)), [media])
   const proxyMaking = Object.values(media).some((m) => m.proxy === 'making')
   const hasBig = Object.values(media).some((m) => !!m.proxy)
-  const pf = usePrefs(); useEffect(() => { if (actx) toSpeaker() }, [pf.spk])
+  const pf = usePrefs(); useLang(); useEffect(() => { if (actx) toSpeaker() }, [pf.spk])
   useEffect(() => { RAWS.clear(); for (const [k, m] of Object.entries(media)) if ((m as any).raw) RAWS.add(k) }, [media])
   const auto = pf.autoproxy !== false, noProxy = proxyOn && auto ? Object.entries(media).filter(([, m]) => m.proxy === 'none').map(([k]) => k).join(',') : ''
   useEffect(() => {  // big videos added before proxies existed: make theirs now
@@ -2013,7 +2014,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
             <span className="hidden md:inline text-[12px] text-[var(--nle-acc-hi)]">Inside a compound clip</span>
             <button className="hud-btn" disabled={!!busy} onClick={() => closeCompound(false)} title="Leave without the changes">Discard</button>
             <button className="btn btn-primary !h-9 !px-4 text-sm" disabled={!!busy} onClick={() => closeCompound(true)}><Check size={15} />Done</button></div>
-          : !mob && !phoneOnly() ? <button className="btn btn-primary nh-quick !h-8 !px-3.5 text-[12.5px] shrink-0" title="Quick Export: one choice and go" onClick={() => (p.clips.length || p.audio.length ? emit('open', ['quick']) : toast('Add a clip to the timeline first.', false))}><Upload size={14} />Quick Export</button>
+          : !mob && !phoneOnly() ? <button className="btn btn-primary nh-quick !h-8 !px-3.5 text-[12.5px] shrink-0" title={tr('Quick Export')} onClick={() => (p.clips.length || p.audio.length ? emit('open', ['quick']) : toast('Add a clip to the timeline first.', false))}><Upload size={14} />{tr('Quick Export')}</button>
           : <ExportMenu onPick={doExport} t={t} dur={dur} span={selSpan()} cover={p.cover} setCover={(v) => commit({ ...p, cover: v })}
             lufs={p.master?.lufs} setLufs={(v) => commit({ ...p, master: v ? { lufs: v } : {} })} short={Math.min(p.w, p.h)} aspect={p.w * 16 === p.h * 9 ? '9:16' : p.w * 9 === p.h * 16 ? '16:9' : p.w === p.h ? '1:1' : p.w * 5 === p.h * 4 ? '4:5' : ''} />}
         </div>

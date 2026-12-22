@@ -379,6 +379,31 @@ def _tags(s: dict) -> list:
     return [pri, trc, "bt2020nc" if s["cs"] == "2020" else "bt709"]
 
 
+_BRIEF = re.compile(r"net::ERR_(NO_BUFFER|CONNECTION|ADDRESS|INSUFFICIENT)|ECONNRESET|EADDRINUSE|ENOBUFS|Target closed|Session closed")
+
+
+def _ten(s: dict) -> bool:
+    """HDR needs 10 bits: H.265, AV1 and VP9 get them by themselves, unless another profile was chosen."""
+    return s["prof"] in ("high10", "main10") or (s["gm"] in ("pq", "hlg") and s["codec"] in ("h265", "av1", "vp9") and not s["prof"])
+
+
+# the corners of the color space as HDR10 writes them: green, blue, red
+_CORNERS = {"2020": ((0.17, 0.797), (0.131, 0.046), (0.708, 0.292)), "p3": ((0.265, 0.69), (0.15, 0.06), (0.68, 0.32))}
+
+
+def _hdr10(s: dict) -> str:
+    """The brightness of the HDR master (Project Settings > Color Management). Only the CPU encoders can write it."""
+    if s["gm"] != "pq" or not _ten(s) or not s.get("nits"):
+        return ""
+    k = _CORNERS.get(s["cs"], ((0.3, 0.6), (0.15, 0.06), (0.64, 0.33)))
+    top, white = s["nits"], min(s["nits"], s.get("white") or 203)
+    if s["codec"] == "h265":
+        n = "".join(f"{c}({round(x * 50000)},{round(y * 50000)})" for c, (x, y) in zip("GBR", k))
+        return f"hdr10=1:repeat-headers=1:master-display={n}WP(15635,16450)L({top * 10000},50):max-cll={white},{white}"
+    n = "".join(f"{c}({x},{y})" for c, (x, y) in zip("GBR", k))
+    return f"mastering-display={n}WP(0.3127,0.329)L({top},0.005):content-light={white},{white}" if s["codec"] == "av1" else ""
+
+
 def _vcodec(s: dict, enc: str) -> tuple[list, str]:
     """Encoder arguments and the pixel format for one try."""
     c, br = s["codec"], ["-b:v", f"{s['kbps']}k", "-maxrate", f"{round(s['kbps'] * 1.5)}k", "-bufsize", f"{s['kbps'] * 2}k"] if s["kbps"] else []
@@ -389,8 +414,8 @@ def _vcodec(s: dict, enc: str) -> tuple[list, str]:
     if c == "dnxhr":
         return ["-c:v", "dnxhd", "-profile:v", f"dnxhr_{s['prof']}"], studio_deliver.DNX[s["prof"]]
     if c == "vp9":
-        return ["-c:v", "libvpx-vp9", "-row-mt", "1", "-cpu-used", "3", "-deadline", "good", *(["-b:v", f"{s['kbps']}k"] if s["kbps"] else ["-crf", "24", "-b:v", "0"]), *gop], "yuva420p" if s["alpha"] else "yuv420p"
-    ten = s["prof"] in ("high10", "main10")
+        return ["-c:v", "libvpx-vp9", "-row-mt", "1", "-cpu-used", "3", "-deadline", "good", *(["-b:v", f"{s['kbps']}k"] if s["kbps"] else ["-crf", "24", "-b:v", "0"]), *gop, *(["-profile:v", "2"] if _ten(s) and not s["alpha"] else [])], "yuva420p" if s["alpha"] else "yuv420p10le" if _ten(s) else "yuv420p"
+    ten, hdr = _ten(s), _hdr10(s)
     e = D["encoders"][c][enc]
     best = {"draft": 6, "looks": 0, "delivery": -4}[s["q"]]
     a = ["-c:v", e]
@@ -398,7 +423,9 @@ def _vcodec(s: dict, enc: str) -> tuple[list, str]:
         crf = {"h264": 18, "h265": 21, "av1": 27}[c] + best
         a += (["-preset", "7"] if c == "av1" else ["-preset", "veryfast" if s["q"] == "draft" else "medium"]) + (["-b:v", f"{s['kbps']}k"] if br and c == "av1" else br or ["-crf", str(crf)])
         if c == "h265":
-            a += ["-x265-params", "log-level=error"]
+            a += ["-x265-params", "log-level=error" + (":" + hdr if hdr else "")]
+        elif c == "av1" and hdr:
+            a += ["-svtav1-params", hdr]
     elif enc == "nvenc":
         a += ["-preset", "p5" if s["q"] != "delivery" else "p7", *(br or ["-rc", "vbr", "-cq", str({"h264": 20, "h265": 23, "av1": 27}[c] + best), "-b:v", "0"])]
     elif enc == "qsv":
@@ -407,8 +434,8 @@ def _vcodec(s: dict, enc: str) -> tuple[list, str]:
         a += br or ["-rc", "cqp", "-qp_i", str(20 + best), "-qp_p", str(22 + best)]
     else:
         a += br or ["-q:v", "65"]
-    if s["prof"]:
-        a += ["-profile:v", s["prof"]]
+    if s["prof"] or (ten and c == "h265"):
+        a += ["-profile:v", s["prof"] or "main10"]
     if c == "h265" and s["fmt"] in ("mp4", "mov"):
         a += ["-tag:v", "hvc1"]
     return a + gop, ("yuv420p10le" if enc == "cpu" else "p010le") if ten else ("nv12" if enc == "qsv" else "yuv420p")
@@ -514,7 +541,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
             m = studio.media()
             names = [[round(t, 4), round(t + (c["out"] - c["in"]) / c["speed"], 4), (m.get(c["media"]) or {}).get("name", "")] for t, c in zip(studio.clip_starts(pr["clips"]), pr["clips"])]
             studio_deliver.burn(folder / "index.html", s, view, fps, names, time.strftime("%Y-%m-%d"))
-        ten = s["codec"] in ("prores", "dnxhr") or s["prof"] in ("high10", "main10")
+        ten = s["codec"] in ("prores", "dnxhr") or _ten(s)
         kind = "png-sequence" if seq else "mov" if s["alpha"] or ten else "mp4"
         master = tmp / ("frames" if seq else "master." + kind)
         big = min(w, h) > min(view["w"], view["h"]) and studio._res_preset(view["w"], view["h"], "2160" if min(w, h) > 1440 else "1440")
@@ -525,25 +552,31 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
         if pid in _halt:
             raise _Stop
         log = folder / "render.log"
-        with log.open("w", encoding="utf-8", errors="ignore") as f:
-            p = subprocess.Popen([str(studio.HF_BIN), "render", "-o", str(master), *args], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                 encoding="utf-8", errors="ignore", env=studio._hf_env(), creationflags=NO_WINDOW)
-            studio._renders[pid] = p
-            last = 0.0
-            for line in p.stdout:
-                f.write(line)
-                if line.startswith("@hf-progress") and time.time() - last > 0.5:
-                    last = time.time()
-                    try:
-                        x = json.loads(line.split(" ", 1)[1])
-                        tell(x.get("pct", 0) * 0.9, {"capture": "Drawing frames", "encode": "Encoding"}.get(x.get("code"), "Getting ready"))
-                    except (ValueError, KeyError):
-                        pass
-            code = p.wait()
-        if pid in _halt or pid in studio._stopped:
-            raise _Stop
-        if code or not master.exists():
-            raise RuntimeError(" ".join(log.read_text(encoding="utf-8", errors="ignore").strip().splitlines()[-3:])[-280:] or "The picture could not be rendered.")
+        for again in (False, True):
+            with log.open("w", encoding="utf-8", errors="ignore") as f:
+                p = subprocess.Popen([str(studio.HF_BIN), "render", "-o", str(master), *args], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     encoding="utf-8", errors="ignore", env=studio._hf_env(), creationflags=NO_WINDOW)
+                studio._renders[pid] = p
+                last = 0.0
+                for line in p.stdout:
+                    f.write(line)
+                    if line.startswith("@hf-progress") and time.time() - last > 0.5:
+                        last = time.time()
+                        try:
+                            x = json.loads(line.split(" ", 1)[1])
+                            tell(x.get("pct", 0) * 0.9, {"capture": "Drawing frames", "encode": "Encoding"}.get(x.get("code"), "Getting ready"))
+                        except (ValueError, KeyError):
+                            pass
+                code = p.wait()
+            if pid in _halt or pid in studio._stopped:
+                raise _Stop
+            if not code and master.exists():
+                break
+            said = log.read_text(encoding="utf-8", errors="ignore").strip()
+            if not again and _BRIEF.search(said):  # Windows was out of connections for a moment, or the drawing window was closed: once more
+                time.sleep(3)
+                continue
+            raise RuntimeError(("The PC was too busy to draw the picture. Press Retry. " if _BRIEF.search(said) else "") + (" ".join(said.splitlines()[-3:])[-280:] or "The picture could not be rendered."))
     # the sound
     wavs, loud = [], {}
     if s["aon"]:
@@ -624,6 +657,8 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
             pri, trc, mat = _tags(s)
             rng = "pc" if s["lv"] == "full" else "tv"
             alt = can.get(s["codec"], [])
+            if s["enc"] == "auto" and _hdr10(s):  # the brightness of the master goes into the file
+                alt = [*(e for e in alt if e == "cpu"), *(e for e in alt if e != "cpu")]
             want = [s["enc"]] if s["enc"] != "auto" else []
             soft = s["codec"] == "h264" and s["prof"] in ("high10",)
             tries = [None] if s["codec"] not in D["encoders"] else ["cpu"] if soft else [*(x for x in want if x in alt), *(x for x in alt if x not in want)]

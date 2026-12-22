@@ -1,6 +1,6 @@
 /* The menu bar, its lists, the windows it opens, and what it draws on the viewer and the timeline.
    Charcoal surfaces, a little glass on what floats, amber only for the main action. */
-.nle { --fm-amb: #f2a93b; --fm-amb-hi: #ffbe5c; --fm-ink: #1c1304; --fm-glass: rgba(26, 27, 33, .86); --fm-hair: rgba(255, 255, 255, .09); --fm-row: rgba(255, 255, 255, .075); }
+.nle { --fm-amb: #f2a93b; --fm-amb-hi: #ffbe5c; --fm-ink: #1c1304; --fm-glass: rgba(26, 27, 33, .96); --fm-hair: rgba(255, 255, 255, .09); --fm-row: rgba(255, 255, 255, .075); }
 
 /* the bar */
 .fm-bar { display: flex; align-items: center; flex: none; height: 28px; padding: 0 8px; background: #121317; border-bottom: 1px solid #08080a; font-size: 12.5px; color: var(--nle-t2); position: relative; z-index: 710; overflow: hidden; }
@@ -71,7 +71,7 @@
 .fm-win .is-bad, .fm-row-c > small.is-bad { color: #ff9c8f; }
 .fm-win :is(input[type=text], input[type=number], input[type=search], select, textarea) { height: 30px; width: 100%; min-width: 0; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; background: #101116; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07); color: var(--nle-t1); font-size: 12.5px; outline: none; }
 .fm-win textarea { height: auto; padding: 8px 10px; line-height: 1.45; resize: vertical; }
-html body .fm-win select { appearance: none; -webkit-appearance: none; padding-right: 28px; cursor: pointer; text-overflow: ellipsis; background: #101116 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23a5aab6' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 9px center; }
+html body .fm-win.fm-win select { appearance: none; -webkit-appearance: none; padding-right: 28px; cursor: pointer; text-overflow: ellipsis; background: #101116 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23a5aab6' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 9px center; }
 .fm-win :is(input, select, textarea):hover:not(:disabled) { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
 .fm-win :is(input, select, textarea):focus { border-color: var(--fm-amb); box-shadow: none; }
 .fm-win :is(input, select, textarea, button):disabled { opacity: .45; cursor: not-allowed; }

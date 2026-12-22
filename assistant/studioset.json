@@ -20,7 +20,7 @@
         {"k": "cs", "l": "Output color space", "t": "sel", "d": "709", "o": [["709", "Rec.709"], ["2020", "Rec.2020"], ["p3", "P3-D65"], ["srgb", "sRGB"]]},
         {"k": "gm", "l": "Output gamma", "t": "sel", "d": "709a", "o": [["709a", "Rec.709-A"], ["22", "Gamma 2.2"], ["24", "Gamma 2.4"], ["pq", "PQ (HDR10)"], ["hlg", "HLG"]]}]},
       {"name": "HDR", "items": [
-        {"k": "nits", "l": "HDR mastering brightness", "t": "num", "d": 1000, "min": 400, "max": 4000, "step": 50, "u": "nits", "if": ["gm", ["pq", "hlg"]]},
+        {"k": "nits", "l": "HDR mastering brightness", "t": "num", "d": 1000, "min": 400, "max": 4000, "step": 50, "u": "nits", "if": ["gm", ["pq"]], "note": "Written into HDR10 files (H.265 and AV1). The Auto encoder then uses the CPU, because graphics cards leave it out."},
         {"k": "white", "l": "Brightness of normal white", "t": "num", "d": 203, "min": 100, "max": 400, "step": 1, "u": "nits", "if": ["gm", ["pq", "hlg"]]}]}]},
     {"id": "raw", "name": "Camera RAW", "groups": [
       {"name": "Decode settings for RAW photos", "items": [
@@ -105,7 +105,7 @@
   "user": [
     {"id": "lang", "name": "UI Language", "groups": [
       {"name": "Interface", "items": [
-        {"k": "ui", "l": "Language", "t": "lang", "d": "en"}]}]},
+        {"k": "ui", "l": "Language", "t": "lang", "d": "en", "note": "Menus, windows, page bars and the Deliver page. The tool panels stay in English."}]}]},
     {"id": "save", "name": "Project Save and Load", "groups": [
       {"name": "Save", "items": [
         {"k": "live", "l": "Live save", "t": "bool", "d": true, "note": "Every change is saved at once. When it is off, use File > Save Project."},

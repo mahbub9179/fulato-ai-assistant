@@ -2,6 +2,7 @@
 import { toast } from '../../api'
 import type { Mode, Project } from '../host'
 import { ioOf, kept, stepName } from './ops'
+import { tr } from './i18n'
 import { pref, layouts } from './prefs'
 import type { Item, Menu } from './MenuBar'
 
@@ -94,7 +95,7 @@ export function buildMenus(E: any): Menu[] {
       ]
     } },
     { l: 'View', items: () => [
-      { l: 'Zoom', sub: () => [K('zoomIn', 'Zoom In (Timeline)'), K('zoomOut', 'Zoom Out (Timeline)'), K('zoomFit', 'Fit the Whole Timeline'), '-', ...(['fit', 0.25, 0.5, 1, 2] as const).map((z) => ({ l: z === 'fit' ? 'Viewer: Fit' : `Viewer: ${z * 100}%`, on: E.pz === z, run: () => E.setPz(z) }) as Item)] }, '-',
+      { l: 'Zoom', sub: () => [K('zoomIn', 'Zoom In (Timeline)'), K('zoomOut', 'Zoom Out (Timeline)'), K('zoomFit', 'Fit the Whole Timeline'), '-', ...(['fit', 0.25, 0.5, 1, 2] as const).map((z) => ({ l: z === 'fit' ? 'Viewer: Fit' : `${tr('Viewer')}: ${z * 100}%`, on: E.pz === z, run: () => E.setPz(z) }) as Item)] }, '-',
       K('full', 'Full Screen Viewer'), K('enhanced', 'Enhanced Viewer', { on: E.big === 'enhanced' }), K('cinema', 'Cinema Viewer', { on: E.big === 'cinema' }), '-',
       { l: 'Viewer Overlay', sub: () => [K('overlay', 'Enable Viewer Overlay', { on: vw.over }), '-', ...([['transform', 'Transform'], ['crop', 'Crop'], ['zoom', 'Dynamic Zoom']] as const).map(([k, l]) => ({ l, on: vw.over && vw.mode === k, run: () => E.setVw({ over: true, mode: k }) }) as Item)] },
       { l: 'Show Safe Area', sub: () => [V('title', 'Title Safe'), V('action', 'Action Safe'), V('app', 'App Buttons and Captions')] },
@@ -109,7 +110,7 @@ export function buildMenus(E: any): Menu[] {
       { l: 'Proxy Handling', sub: () => [{ l: 'Prefer Proxies', on: E.proxyOn, run: () => E.setProxy(true) }, { l: 'Disable All Proxies', on: !E.proxyOn, run: () => E.setProxy(false) }, '-', { l: 'Make Proxies for Every Video', run: () => E.allProxies() }] },
       { l: 'Timeline Proxy Resolution', sub: () => [S('proxy', 'full', 'Full'), S('proxy', 'half', 'Half'), S('proxy', 'quarter', 'Quarter')] },
       { l: 'Render Cache', sub: () => [S('fucache', 'none', 'None'), S('fucache', 'smart', 'Smart'), S('fucache', 'user', 'User')] },
-      { l: 'Fusion Memory Cache', sub: () => { const c = E.cacheInfo(); return [{ l: `${c.n} frames kept, ${c.mb} MB of ${c.max} MB`, raw: true, off: true, why: 'This line only shows how much is kept.' }, '-', ...[512, 1024, 2048, 4096].map((m) => ({ l: `Up to ${m >= 1024 ? m / 1024 + ' GB' : m + ' MB'}`, raw: true, on: pref('fmem') === m, run: () => E.setMem(m) }) as Item), '-', { l: 'Clear Memory Cache', run: () => E.clearCache() }] } },
+      { l: 'Fusion Memory Cache', sub: () => { const c = E.cacheInfo(); return [{ l: `${c.n} ${tr('frames kept')}, ${c.mb} / ${c.max} MB`, raw: true, off: true, why: 'This line only shows how much is kept.' }, '-', ...[512, 1024, 2048, 4096].map((m) => ({ l: `${tr('Up to')} ${m >= 1024 ? m / 1024 + ' GB' : m + ' MB'}`, raw: true, on: pref('fmem') === m, run: () => E.setMem(m) }) as Item), '-', { l: 'Clear Memory Cache', run: () => E.clearCache() }] } },
       { l: 'Delete Render Cache', sub: () => [{ l: 'All...', run: () => E.ask('dropcache') }, { l: 'Selected Clips', off: !clip, why: needClip, run: () => E.clearCache(clip.id) }] }, '-',
       V('skip', 'Skip Frames to Keep Time'), V('stopDrop', 'Stop on Dropped Frames'),
     ] },
@@ -134,7 +135,7 @@ export function buildMenus(E: any): Menu[] {
         { l: 'Versions', sub: () => { const vs = ((clip as any)?.vers || []) as { id: string; name: string }[], cur = (clip as any)?.ver || vs[0]?.id; return [C('Add Version', { do: 'ver', k: 'new' }), { ...(C('Next Version', { do: 'ver', k: 1 }) as any), off: vs.length < 2, why: 'This clip has only one version.' }, { ...(C('Previous Version', { do: 'ver', k: -1 }) as any), off: vs.length < 2, why: 'This clip has only one version.' }, ...(vs.length ? ['-' as Item, ...vs.map((v) => ({ l: v.name, raw: true, on: v.id === cur, run: page('color', { do: 'ver', k: v.id }) }) as Item)] : [])] } },
         { l: 'Color Management', sub: () => [S('cm', 'yrgb', 'Standard (Rec.709)'), S('cm', 'managed', 'Managed Wide Gamut'), S('cm', 'aces', 'ACES'), '-', { l: 'Color Management Settings...', run: () => E.ask('pset', 'color') }] },
         { l: 'LUTs', sub: () => [C('Open the LUT Browser', { do: 'side', k: 'luts' }), { l: 'Import LUT (.cube)...', run: () => E.importLut() }, C('Save This Grade as a LUT', { do: 'lutkeep' }), C('Export This Grade as a File...', { do: 'lutfile' })] },
-        { l: 'Memories', sub: () => { const m = E.memories(); return [...['A', 'B', 'C', 'D'].map((k) => ({ l: `Load Memory ${k}`, off: !m[k] || !has, why: `Memory ${k} is empty. Save a grade in it first.`, run: page('color', { do: 'mem', k }) }) as Item), '-', ...['A', 'B', 'C', 'D'].map((k) => C(`Save Memory ${k}`, { do: 'memsave', k }))] } }, '-',
+        { l: 'Memories', sub: () => { const m = E.memories(); return [...['A', 'B', 'C', 'D'].map((k) => ({ l: `${tr('Load Memory')} ${k}`, off: !m[k] || !has, why: 'This memory is empty. Save a grade in it first.', run: page('color', { do: 'mem', k }) }) as Item), '-', ...['A', 'B', 'C', 'D'].map((k) => C(`${tr('Save Memory')} ${k}`, { do: 'memsave', k }))] } }, '-',
         { l: 'Split Screen', sub: () => E.splitItems() }, C('Lightbox', { do: 'light' }, 'lightbox'), C('Tracker', { do: 'open', k: 'track' }), { l: 'Magic Mask', off: !clip, why: needClip, run: E.magic },
       ]
     } },
