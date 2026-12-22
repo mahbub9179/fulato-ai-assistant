@@ -219,5 +219,14 @@ class ColorTags(unittest.TestCase):
         self.assertEqual(self.gap(height=480), 0)
 
 
+class Fonts(unittest.TestCase):
+    """The renderer replaces a system font the page does not declare, so every font of a text must be declared."""
+    def test_every_font_of_a_text_is_declared(self):
+        import re
+        have = set(re.findall(r"font-family:'([^']+)'", studio.FONT_FACES))
+        want = {f.strip(" '") for v in studio.FONTS.values() for f in v.split(",")} - {"sans-serif", "serif", "monospace"}
+        self.assertEqual(want - have, set())
+
+
 if __name__ == "__main__":
     unittest.main()

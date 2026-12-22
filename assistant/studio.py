@@ -52,6 +52,25 @@ SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "4:5":
 FONTS = {"sans": "'Segoe UI', 'Nirmala UI', Arial, sans-serif", "bold": "'Arial Black', 'Segoe UI', 'Nirmala UI', sans-serif",
          "serif": "Georgia, 'Times New Roman', 'Nirmala UI', serif", "mono": "Consolas, 'Courier New', monospace",
          "bangla": "'Nirmala UI', 'Vrinda', 'Segoe UI', sans-serif"}
+
+
+def _font_faces() -> str:
+    """The renderer swaps system fonts for look-alikes (Segoe UI becomes Roboto) unless the page declares them itself. Declared
+    here from the fonts of this PC, so an exported text has the same letters as the preview and nothing is asked from the internet."""
+    out = []
+    for fam, faces in {"Segoe UI": {300: "Light", 400: "", 600: "Semibold", 700: "Bold", 900: "Black"}, "Nirmala UI": {400: "", 700: "Bold"},
+                       "Arial": {400: "", 700: "Bold"}, "Arial Black": {400: ""}, "Georgia": {400: "", 700: "Bold"},
+                       "Times New Roman": {400: "", 700: "Bold"}, "Consolas": {400: "", 700: "Bold"}, "Courier New": {400: "", 700: "Bold"},
+                       "Vrinda": {400: "", 700: "Bold"}}.items():
+        for w, name in faces.items():
+            names = [f"{fam} {name}".strip()] + ([f"{fam} Bold"] if w == 900 else [])
+            for style in ("normal", "italic") if fam not in ("Nirmala UI", "Arial Black", "Vrinda") else ("normal",):
+                src = ",".join(f"local('{n}{' Italic' if style == 'italic' else ''}')" for n in names)
+                out.append(f"@font-face{{font-family:'{fam}';font-weight:{w};font-style:{style};src:{src}}}")
+    return "".join(out)
+
+
+FONT_FACES = _font_faces()
 # text motion shared with the preview (Editor.tsx reads the same file): in / out / loop
 MOTION = json.loads((Path(__file__).with_name("motion.json")).read_text(encoding="utf-8"))
 TRANSX = {k: v for k, v in json.loads((Path(__file__).with_name("transitions.json")).read_text(encoding="utf-8")).items() if not k.startswith("_")}
@@ -2074,6 +2093,7 @@ def composition(pr: dict, folder: Path) -> Path:
 <title>{html.escape(pr["name"])}</title>
 <script src="assets/gsap.min.js"></script>
 <style>
+{FONT_FACES}
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg"]}; }}
 #root {{ position: relative; width: 100%; height: 100%; overflow: hidden; background: {pr["bg"]}; }}
@@ -2091,6 +2111,7 @@ html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg
 .ch, .lt {{ display: inline-block; white-space: pre; }}
 {gfx.css()}
 </style>
+<script>document.fonts.forEach((f) => f.load().catch(() => 0))</script>
 </head>
 <body>
 {('<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' + EFX_SVG + '</defs></svg>') if any(c.get("efx") for c in pr["clips"]) else ""}
