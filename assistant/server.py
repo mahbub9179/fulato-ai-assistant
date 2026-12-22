@@ -1011,6 +1011,79 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def studio_media(request: Request):
         return {"media": studio.media_for(*_who(request))}
 
+    @app.get("/api/video/studio/encoders")
+    async def studio_encoders(request: Request):
+        from . import studio_render as R, studio_set
+        uid = _who(request)[0]
+        return {"encoders": await asyncio.to_thread(lambda: studio_set.allowed(uid, R.encoders()))}
+
+    @app.get("/api/video/studio/prefs")
+    def studio_prefs(request: Request):
+        from . import studio_set
+        return {"prefs": studio_set.prefs(_who(request)[0])}
+
+    @app.post("/api/video/studio/prefs")
+    def studio_prefs_save(body: dict, request: Request):
+        from . import studio_set
+        return _sp(lambda: {"prefs": studio_set.save_prefs(*_who(request), body.get("prefs") or {})})
+
+    @app.get("/api/video/studio/system")
+    async def studio_system(request: Request):
+        """Memory, graphics cards and encoders of this PC, for the Preferences window."""
+        from . import studio_set
+        who = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio_set.system(*who))
+
+    @app.post("/api/video/studio/folders")
+    def studio_folders(body: dict, request: Request):
+        """Folder names on this PC, for the owner's folder picker."""
+        from . import studio_set
+        if not _who(request)[1]:
+            raise HTTPException(403, "Only the owner of this PC can choose folders.")
+        path = str(body.get("path") or "")
+        return _sp(lambda: studio_set.new_folder(path, body["make"]) if body.get("make") else studio_set.folders(path))
+
+    @app.post("/api/video/studio/vst")
+    async def studio_vst(body: dict, request: Request):
+        from . import studio_set
+        if not _who(request)[1]:
+            raise HTTPException(403, "Only the owner of this PC can do this.")
+        return await asyncio.to_thread(_sp, lambda: {"plugins": studio_set.plugins(body.get("dirs") or [])})
+
+    @app.post("/api/video/studio/diagnostics")
+    async def studio_diagnostics(request: Request):
+        from . import studio_set
+        who = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio_set.desktop_log(*who))
+
+    @app.post("/api/video/studio/projects/{pid}/sync")
+    def studio_sync(pid: str, body: dict, request: Request):
+        from . import studio_set
+        return _sp(lambda: studio_set.sync(pid, *_who(request), bool(body.get("pull"))))
+
+    @app.get("/api/video/studio/projects/{pid}/rq")
+    def studio_rq(pid: str, request: Request):
+        from . import studio_render as R
+        return _sp(lambda: {"queue": R.queue(pid, *_who(request)), "busy": R.busy(pid)})
+
+    @app.post("/api/video/studio/projects/{pid}/rq/{what}")
+    def studio_rq_do(pid: str, what: str, body: dict, request: Request):
+        """The saved render queue: add, edit, remove, order, start, stop, reveal."""
+        from . import studio_render as R
+        who = _who(request)
+        ids = [str(x) for x in body.get("ids") or []] if isinstance(body.get("ids"), list) else []
+        job = str(body.get("id") or "")
+        do = {"add": lambda: R.add(pid, *who, body.get("jobs")), "edit": lambda: R.edit(pid, *who, job, body.get("job") or {}),
+              "remove": lambda: R.remove(pid, *who, ids), "order": lambda: R.order(pid, *who, ids),
+              "start": lambda: R.start(pid, *who, ids or None), "stop": lambda: R.stop(pid, *who), "reveal": lambda: R.reveal(pid, *who, job)}.get(what)
+
+        def go():
+            if not do:
+                raise studio.Problem("Unknown action.")
+            do()
+            return {"queue": R.queue(pid, *who), "busy": R.busy(pid)}
+        return _sp(go)
+
     @app.post("/api/video/studio/projects/{pid}/reveal")
     def studio_reveal(pid: str, request: Request):
         return _sp(lambda: studio.reveal(pid, *_who(request)) or {"ok": True})
@@ -1301,7 +1374,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.post("/api/video/studio/media/{mid}/proxy")
     def studio_media_make_proxy(mid: str, request: Request):
         """Make the small editing copy of a video now."""
-        return _sp(lambda: {"proxy": studio.make_proxy(own_media(request, mid))})
+        q = request.query_params
+        return _sp(lambda: {"proxy": studio.make_proxy(own_media(request, mid), q.get("fmt", "720"), q.get("again") == "1")})
 
     @app.get("/api/video/studio/media/{mid}/keyed")
     async def studio_keyed(mid: str, request: Request, color: str = "#00ff00", strength: float = 0.15):

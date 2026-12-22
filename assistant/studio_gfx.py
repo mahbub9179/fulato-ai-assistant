@@ -259,14 +259,18 @@ def alive(g: dict | None) -> bool:
     return bool(g) and not g.get("off") and any(not n.get("off") for n in g["n"]) and not any(e["a"] == "in" and e["b"] == "out" for e in g["l"])
 
 
-def steps(pr: dict, c: dict, t0: float, d: float, total: float) -> list[dict]:
+def steps(pr: dict, c: dict, t0: float, d: float, total: float, raw: bool = False) -> list[dict]:
     """Every graph that works on a clip, in order (the same list as app/src/gfx/steps.ts)."""
     out = []
 
     def add(g, a, n):
         if alive(g):
             out.append({"g": g, "t0": round(a, 4), "dur": round(n, 4)})
+    from . import studio_set
+    own = studio_set.look(pr)
     gr = next((x for x in pr.get("groups") or [] if x["id"] == c.get("grp")), {}) if c.get("grp") else {}
+    if raw:
+        add(own.get("raw"), t0, d)
     add(gr.get("pre"), t0, d)
     add(c.get("gfx"), t0, d)
     add(gr.get("post"), t0, d)
@@ -274,6 +278,7 @@ def steps(pr: dict, c: dict, t0: float, d: float, total: float) -> list[dict]:
         if a.get("gfx") and a["start"] < t0 + d and a["start"] + a["dur"] > t0:
             add(a["gfx"], a["start"], a["dur"])
     add(pr.get("gtl"), 0, total)
+    add(own.get("end"), 0, total)
     return out
 
 
@@ -331,7 +336,7 @@ class Page:
                 else:
                     at = min(at, max(0.0, it["duration"] - 0.05))
                     out += f'<video id="{gid}" class="clip media gs" src="{src}" {timing} data-media-start="{round(at, 3)}" data-playback-rate="{sp}" muted playsinline></video>'
-        it = {"el": el, "cv": f"g_{el}", "a": round(t0, 4), "b": round(t0 + d, 4), "w": w, "h": h, "fit": fit, "fx": fx, "fy": fy, "steps": st, "media": files,
+        it = {"el": el, "cv": f"g_{el}", "a": round(t0, 4), "b": round(t0 + d, 4), "w": w, "h": h, "fit": "stretch" if fit == "fill" else fit, "fx": fx, "fy": fy, "steps": st, "media": files,
               **({"look": look} if look else {})}
         if needs_audio(st, share):
             if self.sound is None:

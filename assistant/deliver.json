@@ -1,0 +1,39 @@
+{
+  "containers": {
+    "mp4": {"name": "MP4", "ext": ".mp4", "video": ["h264", "h265", "av1"], "audio": ["aac", "mp3", "flac", "opus"], "subs": "mov_text", "chapters": true},
+    "mov": {"name": "QuickTime / MOV", "ext": ".mov", "video": ["h264", "h265", "prores", "dnxhr"], "audio": ["pcm", "aac", "mp3"], "subs": "mov_text", "chapters": true},
+    "mkv": {"name": "MKV", "ext": ".mkv", "video": ["h264", "h265", "av1", "vp9", "prores"], "audio": ["aac", "pcm", "mp3", "flac", "opus"], "subs": "srt", "chapters": true},
+    "webm": {"name": "WebM", "ext": ".webm", "video": ["vp9", "av1"], "audio": ["opus"], "subs": "webvtt", "chapters": true},
+    "mxf": {"name": "MXF", "ext": ".mxf", "video": ["dnxhr", "h264"], "audio": ["pcm"], "subs": "", "chapters": false},
+    "gif": {"name": "GIF", "ext": ".gif", "video": ["gif"], "audio": [], "subs": "", "chapters": false},
+    "seq": {"name": "Image Sequence", "ext": "", "video": ["png", "tiff", "exr"], "audio": [], "subs": "", "chapters": false}
+  },
+  "sound": {"aac": ".m4a", "pcm": ".wav", "mp3": ".mp3", "flac": ".flac", "opus": ".opus"},
+  "video": {"h264": "H.264", "h265": "H.265 / HEVC", "prores": "Apple ProRes", "dnxhr": "DNxHR", "av1": "AV1", "vp9": "VP9", "gif": "GIF", "png": "PNG", "tiff": "TIFF", "exr": "OpenEXR"},
+  "audio": {"aac": "AAC", "pcm": "Linear PCM", "mp3": "MP3", "flac": "FLAC", "opus": "Opus"},
+  "profiles": {
+    "prores": {"proxy": "422 Proxy", "lt": "422 LT", "422": "422", "hq": "422 HQ", "4444": "4444"},
+    "dnxhr": {"lb": "LB", "sq": "SQ", "hq": "HQ", "hqx": "HQX 10-bit"},
+    "h264": {"": "Auto", "baseline": "Baseline", "main": "Main", "high": "High", "high10": "High 10"},
+    "h265": {"": "Auto", "main": "Main", "main10": "Main 10"}
+  },
+  "encoders": {
+    "h264": {"nvenc": "h264_nvenc", "amf": "h264_amf", "qsv": "h264_qsv", "vt": "h264_videotoolbox", "cpu": "libx264"},
+    "h265": {"nvenc": "hevc_nvenc", "amf": "hevc_amf", "qsv": "hevc_qsv", "vt": "hevc_videotoolbox", "cpu": "libx265"},
+    "av1": {"nvenc": "av1_nvenc", "amf": "av1_amf", "qsv": "av1_qsv", "cpu": "libsvtav1"}
+  },
+  "encoderNames": {"auto": "Auto", "nvenc": "NVIDIA NVENC", "amf": "AMD AMF", "qsv": "Intel QuickSync", "vt": "Apple VideoToolbox", "cpu": "Software / CPU"},
+  "fps": [24, 25, 30, 50, 60],
+  "kbps": [128, 192, 256, 320],
+  "rates": {"aac": [44100, 48000, 96000], "pcm": [44100, 48000, 96000], "mp3": [44100, 48000], "flac": [44100, 48000, 96000], "opus": [48000]},
+  "bits": {"pcm": [16, 24, 32], "flac": [16, 24]},
+  "alpha": {"mov": ["prores"], "webm": ["vp9"], "seq": ["png", "tiff", "exr"]},
+  "space": {"": "Same as Project", "709": "Rec.709", "2020": "Rec.2020", "p3": "P3-D65", "srgb": "sRGB"},
+  "gamma": {"": "Same as Project", "709a": "Rec.709-A", "22": "Gamma 2.2", "24": "Gamma 2.4", "pq": "PQ", "hlg": "HLG"},
+  "levels": {"": "Auto", "video": "Video", "full": "Full"},
+  "scale": {"fill": "Scale full frame with crop", "fit": "Scale entire image to fit", "center": "Center crop with no resizing", "stretch": "Stretch frame to all corners"},
+  "loudness": {
+    "youtube": {"name": "YouTube", "i": -14, "tp": -1}, "tiktok": {"name": "TikTok", "i": -14, "tp": -1}, "netflix": {"name": "Netflix", "i": -27, "tp": -2},
+    "ebu": {"name": "Broadcast EBU R128", "i": -23, "tp": -1}, "podcast": {"name": "Podcast", "i": -16, "tp": -1}, "spotify": {"name": "Spotify", "i": -14, "tp": -1}, "custom": {"name": "Custom", "i": -14, "tp": -1}
+  }
+}

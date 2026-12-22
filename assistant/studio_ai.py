@@ -8,6 +8,7 @@ models leave the GPU memory when it ends).
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -58,16 +59,16 @@ def _step(pid: str, text: str) -> None:
 
 
 # ── captions ─────────────────────────────────────────────────────────────────
-def words_of(mid: str, lang: str = "auto") -> list[dict]:
+def words_of(mid: str, lang: str = "auto", engine: str = "auto") -> list[dict]:
     """Every spoken word of a media file with its time in the file (made once, then kept)."""
     lang = lang if lang in ("auto", "bn", "en", "hi", "ar", "ur") else "auto"
-    out = WORDS / f"{mid}-{lang}.json"
+    out = WORDS / f"{mid}-{lang}{'-' + engine if engine in ('fast', 'exact') else ''}.json"
     if out.exists():
         return json.loads(out.read_text(encoding="utf-8"))["words"]
     WORDS.mkdir(parents=True, exist_ok=True)
     py = ROOT / ".venv" / "Scripts" / "python.exe"
     r = subprocess.run([str(py if py.exists() else sys.executable), "-m", "assistant.studio_ai", "transcribe",
-                        str(studio.media_path(mid)), lang, str(out)], cwd=ROOT, capture_output=True, text=True,
+                        str(studio.media_path(mid)), lang, str(out)], cwd=ROOT, env={**os.environ, "FULATO_STT": engine}, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=3600)
     if r.returncode or not out.exists():
         raise Problem("Could not make captions: " + (r.stderr.strip().splitlines() or ["speech model failed"])[-1][:200])
@@ -101,7 +102,7 @@ def _lyrics(pid: str, pr: dict, body: dict) -> dict:
     cache: dict[str, list] = {}
     for k, mid in enumerate(dict.fromkeys(a["media"] for a in songs)):
         _step(pid, f"Listening to the song {m[mid]['name']} ({k + 1})…")
-        cache[mid] = words_of(mid, lang)
+        cache[mid] = words_of(mid, lang, str(body.get("engine") or "auto"))
     words = []
     for a in songs:
         for w in cache.get(a["media"], []):
@@ -186,7 +187,7 @@ def _captions(pid: str, pr: dict, body: dict) -> dict:
     cache: dict[str, list] = {}
     for k, mid in enumerate(dict.fromkeys(talk)):
         _step(pid, f"Listening to {m[mid]['name']} ({k + 1}/{len(set(talk))})…")
-        cache[mid] = words_of(mid, lang)
+        cache[mid] = words_of(mid, lang, str(body.get("engine") or "auto"))
     _step(pid, "Placing captions…")
     words = []
     for i, c in enumerate(clips):
@@ -194,8 +195,37 @@ def _captions(pid: str, pr: dict, body: dict) -> dict:
             if c["in"] <= w["s"] < c["out"]:
                 words.append((st[i] + (w["s"] - c["in"]) / c["speed"], st[i] + (min(w["e"], c["out"]) - c["in"]) / c["speed"], w["w"]))
     words.sort()
+    if body.get("chars"):  # subtitles made by the limits of Project Settings > Subtitles
+        return {"captions": lines(words, body), "count": len(words)}
     n = max(1, min(8, int(body.get("words") or 3)))
     return {"captions": group(words, n), "count": len(words)}
+
+
+def lines(words: list[tuple[float, float, str]], o: dict) -> list[dict]:
+    """Subtitles with at most `chars` letters a line and `lines` lines, never shorter than `least` seconds, `gap` seconds apart."""
+    f = lambda k, lo, hi, d: studio._num(o.get(k), lo, hi, d)  # noqa: E731
+    most, rows, least, gap = int(f("chars", 12, 80, 42)), int(f("lines", 1, 2, 1)), f("least", 0.3, 5, 1), f("gap", 0, 1, 0)
+
+    def wrap(ws: list) -> list[str]:
+        out: list[str] = []
+        for w in ws:
+            if out and len(out[-1]) + 1 + len(w) <= most:
+                out[-1] += " " + w
+            else:
+                out.append(w)
+        return out
+    got: list[list] = []
+    for w in words:
+        new = not got or w[0] - got[-1][-1][1] > 0.7 or got[-1][-1][2].rstrip()[-1:] in ".!?।" or len(wrap([x[2] for x in got[-1]] + [w[2]])) > rows
+        if new:
+            got.append([])
+        got[-1].append(w)
+    out = []
+    for k, g in enumerate(got):
+        nxt = got[k + 1][0][0] if k + 1 < len(got) else g[-1][1] + 9
+        end = min(max(g[-1][1] + 0.15, g[0][0] + least), nxt - gap)
+        out.append({"text": "\n".join(wrap([x[2] for x in g])), "start": round(g[0][0], 3), "dur": round(max(0.2, end - g[0][0]), 3)})
+    return out
 
 
 def _transcribe_main(path: str, lang: str, out: str) -> None:

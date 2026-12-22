@@ -273,11 +273,12 @@ def add_media(path: str | Path, uid: str = "") -> dict:
     p = Path(path)
     if not p.is_file():
         raise Problem(f"File not found: {p.name}")
-    ext = p.suffix.lower()
+    ext, is_raw = p.suffix.lower(), False
     from . import studio_media
     if ext in studio_media.PHOTO_EXT:  # camera RAW, TIFF, HEIC: opened as a picture every page can show; the original stays
         folder = DERIVED / "photos"
         folder.mkdir(parents=True, exist_ok=True)
+        is_raw = ext in studio_media.RAW_EXT
         p = studio_media.photo_file(p, folder)
         ext = p.suffix.lower()
     kind = "video" if ext in VIDEO_EXT else "audio" if ext in AUDIO_EXT else "image" if ext in IMAGE_EXT else ""
@@ -294,9 +295,10 @@ def add_media(path: str | Path, uid: str = "") -> dict:
         if kind == "video" and not info["duration"]:
             raise Problem("That video could not be read.")
         mid = secrets.token_hex(5)
-        m[mid] = {"path": str(p), "name": p.name, "kind": kind, **info, "added": time.time(), "owner": uid}
+        m[mid] = {"path": str(p), "name": p.name, "kind": kind, **info, "added": time.time(), "owner": uid, **({"raw": True} if is_raw else {})}
         _write(MEDIA, m)
-    if _big(m[mid]):
+    from . import studio_set
+    if _big(m[mid]) and studio_set.full(uid)["autoproxy"]:
         make_proxy(mid)  # big video: a small copy for editing starts at once, in the background
     return {"id": mid, **m[mid]}
 
@@ -341,6 +343,9 @@ def proxy_file(mid: str) -> Path:
     return PROXIES / f"{mid}.mp4"
 
 
+PROXY = {"540": (540, 26, 15), "720": (720, 24, 15), "1080": (1080, 22, 15), "720i": (720, 24, 1)}  # Project Settings > Optimized media format: height, quality, key frames
+
+
 def proxy_state(mid: str, it: dict) -> str:
     """"ready", "making", "none" (big, no proxy yet) or "" (small: none needed)."""
     if proxy_file(mid).is_file():
@@ -350,27 +355,33 @@ def proxy_state(mid: str, it: dict) -> str:
     return "none" if _big(it) else ""
 
 
-def make_proxy(mid: str) -> str:
+def make_proxy(mid: str, fmt: str = "720", again: bool = False) -> str:
+    """`again` replaces a proxy that was made in another format."""
     it = media().get(mid)
     if not it or it.get("kind") != "video":
         raise Problem("Only videos get a proxy.")
     with _lock:
+        if again and mid not in _proxy_busy:
+            proxy_file(mid).unlink(missing_ok=True)
         if mid in _proxy_busy or proxy_file(mid).is_file():
             return proxy_state(mid, it)
         _proxy_busy.add(mid)
-    threading.Thread(target=_proxy_run, args=(mid,), daemon=True).start()
+    threading.Thread(target=_proxy_run, args=(mid, fmt), daemon=True).start()
     return "making"
 
 
-def _proxy_run(mid: str) -> None:
+def _proxy_run(mid: str, fmt: str = "720") -> None:
     try:
         with _proxy_gate:
             src = media_path(mid)
             PROXIES.mkdir(parents=True, exist_ok=True)
             tmp = PROXIES / f"{mid}.part.mp4"
-            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
-                                "-vf", "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'", "-c:v", "libx264", "-preset", "veryfast",
-                                "-crf", "24", "-g", "15", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+            from . import studio_set
+            hw = ["-hwaccel", "auto"] if studio_set.full((media().get(mid) or {}).get("owner", ""))["hwdec"] else []
+            z, crf, gop = PROXY.get(fmt, PROXY["720"])
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", *hw, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
+                                "-vf", f"scale='if(gt(iw,ih),-2,{z})':'if(gt(iw,ih),{z},-2)'", "-c:v", "libx264", "-preset", "veryfast",
+                                "-crf", str(crf), "-g", str(gop), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
                                 str(tmp)], capture_output=True, creationflags=NO_WINDOW, timeout=4 * 3600)
             if r.returncode == 0 and tmp.is_file():
                 tmp.replace(proxy_file(mid))
@@ -849,7 +860,7 @@ def _clean_clips(raw: list, m: dict) -> list:
         b = _num(c.get("out"), a + 0.05, top if it["kind"] == "video" else 3600, top)
         clips.append({"id": str(c.get("id") or secrets.token_hex(4))[:12], "media": c["media"], "in": round(a, 3),
                       "out": round(b, 3), "speed": _num(c.get("speed"), 0.25, 4, 1), "volume": _num(c.get("volume"), 0, 2, 1),
-                      "fit": "contain" if c.get("fit") == "contain" else "cover", "look": _look(c.get("look")),
+                      "fit": c.get("fit") if c.get("fit") in ("contain", "fill") else "cover", "look": _look(c.get("look")),
                       "motion": c.get("motion") if c.get("motion") in MOTIONS else "none", "bgblur": bool(c.get("bgblur")),
                       "trans": _trans(c.get("trans")), "fx": _num(c.get("fx"), 0, 1, 0.5), "fy": _num(c.get("fy"), 0, 1, 0.5),
                       "denoise": bool(c.get("denoise")) and it["kind"] == "video" and bool(it.get("has_audio")),
@@ -873,19 +884,26 @@ def _clean_clips(raw: list, m: dict) -> list:
     return clips
 
 
-def _snapshot(pr: dict, label: str = "", force: bool = False) -> None:
+def _snapshot(pr: dict, label: str = "", force: bool = False, uid: str = "") -> None:
     """Keeps the project as it was: at most one version every HISTORY_GAP seconds, the newest HISTORY_KEEP."""
     if not any(pr.get(k) for k in ("clips", "texts", "audio", "overlays", "adjust")):
         return  # an empty project (a new one, or a template before it is filled in) is nothing to go back to
     folder = HISTORY / pr["id"]
+    gap, most = HISTORY_GAP, HISTORY_KEEP
+    if uid:  # Preferences > Project Save and Load
+        from . import studio_set
+        p = studio_set.full(uid)
+        if not p["backup"] and not force:
+            return
+        gap, most = p["every"] * 60, int(p["keep"])
     folder.mkdir(parents=True, exist_ok=True)
     have = sorted(folder.glob("*.json"))
     now = int(time.time() * 1000)
-    if have and not force and now - int(have[-1].stem) < HISTORY_GAP * 1000:
+    if have and not force and now - int(have[-1].stem) < gap * 1000:
         return
     keep = {k: v for k, v in pr.items() if k != "export"}
     _write(folder / f"{now}.json", {"at": now / 1000, "label": label, "project": keep})
-    for old in have[: max(0, len(have) + 1 - HISTORY_KEEP)]:
+    for old in have[: max(0, len(have) + 1 - most)]:
         old.unlink(missing_ok=True)
 
 
@@ -930,14 +948,25 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
     with _lock:
         pr = get(pid, uid, admin)
         try:
-            _snapshot(pr)
+            _snapshot(pr, uid=uid)
         except Exception:
             pass  # history is a help, never a reason to lose the save
         used = _used(pr)
         m = {k: v for k, v in media().items() if admin or v.get("owner") == uid or k in used}  # never another account's files
         pr["name"] = str(body.get("name") or pr["name"]).strip()[:40] or pr["name"]
+        from . import studio_set
         if body.get("aspect") in SIZES:
             pr["w"], pr["h"] = SIZES[body["aspect"]]
+        if isinstance(body.get("set", pr.get("set")), dict):  # Project Settings
+            pr["set"] = studio_set.clean(body.get("set", pr.get("set")), "project")
+            if not admin:
+                pr["set"] = {k: v for k, v in pr["set"].items() if k not in ("cache", "sync", "syncdir")}
+            res = pr["set"].get("res")
+            if res and body.get("aspect") in SIZES and abs(pr["w"] / pr["h"] - int(res.split("x")[0]) / int(res.split("x")[1])) > 0.01:
+                pr["set"].pop("res")  # the shape was changed in the viewer: the size follows it
+            elif res:
+                pr["w"], pr["h"] = studio_set.canvas(res)
+            pr["fps"] = pr["set"].get("fps", 30)
         pr["bg"] = body.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(body.get("bg", ""))) else pr.get("bg", "#000000")
         clips = _clean_clips(list(body.get("clips") or []), m)
         texts = []
@@ -1002,17 +1031,17 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
         pr["marks"] = sorted(marks, key=lambda x: x["t"])
         ms = body.get("master", pr.get("master"))  # the whole film's sound: loudness target in LUFS
         lufs = (ms or {}).get("lufs") if isinstance(ms, dict) else None
-        pr["master"] = {"lufs": int(lufs)} if lufs in LUFS_TARGETS else {}
+        pr["master"] = {"lufs": round(float(lufs), 1)} if isinstance(lufs, (int, float)) and not isinstance(lufs, bool) and -40 <= lufs <= -5 else {}
         pr.update(studio_gfx.project(body, pr, m))
         pr["mix"] = studio_mix.clean(body.get("mix", pr.get("mix")))
         pr.update(clips=clips, texts=texts, audio=audio, overlays=overlays, adjust=adjust, tracks=_tracks(body.get("tracks", pr.get("tracks"))),
                   cover=None if body.get("cover", pr.get("cover")) is None else round(_num(body.get("cover", pr.get("cover")), 0, 36000, 0), 3),
                   updated=time.time())
         _write(_pp(pid), pr)
+        studio_set.push(pr, admin)
         return pr
 
 
-LUFS_TARGETS = (-14, -16, -23)
 # text anchored by its left or right edge instead of its centre (lower thirds); the editor does the same
 ANCHOR = {"l": ";transform:translate(0,-50%);text-align:left", "r": ";transform:translate(-100%,-50%);text-align:right"}  # streaming / podcasts / TV
 
@@ -1659,6 +1688,8 @@ def composition(pr: dict, folder: Path) -> Path:
     (folder / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy2(GSAP, folder / "assets" / "gsap.min.js")
     m = media()
+    if pr.get("useProxy"):  # Use Proxy Media: quicker, less sharp
+        m = {k: {**it, "path": str(proxy_file(k))} if it.get("kind") == "video" and proxy_file(k).is_file() else it for k, it in m.items()}
     w, h = pr["w"], pr["h"]
     total = max(duration(pr), 0.5)
 
@@ -1690,7 +1721,7 @@ def composition(pr: dict, folder: Path) -> Path:
         pos = f'object-position:{round(c.get("fx", 0.5) * 100, 1)}% {round(c.get("fy", 0.5) * 100, 1)}%'
         timing = f'data-start="{t0}" data-duration="{d}" data-track-index="0"'
         inner = []
-        steps = [] if c.get("off") else studio_gfx.steps(pr, c, t0, d, total)  # node graphs: the engine draws this clip
+        steps = [] if c.get("off") else studio_gfx.steps(pr, c, t0, d, total, bool(it.get("raw")))  # node graphs: the engine draws this clip
         plain = grade(c.get("look")) if not steps else ""
         if it["kind"] == "image":
             if c.get("bgblur") and fit == "contain":
@@ -2420,7 +2451,7 @@ def _sound_export(pid: str, folder: Path, out: Path, x: dict, rng: list, lufs) -
         try:
             loud = studio_mix.render(folder, plan, rng[0], rng[1], tmp, studio_deliver.SOUND["wav"])
             gain = []
-            if lufs in LUFS_TARGETS and loud.get("i", -99) > -70:
+            if isinstance(lufs, (int, float)) and loud.get("i", -99) > -70:
                 _update(pid, pct=80, step="Levelling sound")
                 gain = ["-af", f"loudnorm=I={lufs}:TP=-1.5:LRA=20:measured_I={loud['i']}:measured_TP={loud.get('tp', -1)}:measured_LRA={loud.get('lra', 5)}:measured_thresh={loud['i'] - 10}:linear=true,aresample=48000"]
             if bad := studio_deliver._ff(["-i", str(tmp), *studio_deliver.speakers(x, gain), *studio_deliver.SOUND[x["fmt"]], str(out)]):
@@ -2502,7 +2533,7 @@ def _watch(pid: str, proc: subprocess.Popen, log, out: Path, final: Path | None 
                 _next_in_queue(pid)
                 return
         lufs = (now.get("master") or {}).get("lufs")
-        if not pics and lufs in LUFS_TARGETS and (o or {}).get("fmt") != "gif":
+        if not pics and isinstance(lufs, (int, float)) and (o or {}).get("fmt") != "gif":
             try:
                 _update(pid, pct=99, step="Levelling sound")
                 level_loudness(out, lufs)
