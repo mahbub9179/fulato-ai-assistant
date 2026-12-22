@@ -54,7 +54,8 @@ Projects written in the 1.4.0 shape opened and exported in Chrome with their cli
 Test by tapping, not only by code: folders, rename, trash, restore, version history, storage clean-up, the 9:16 + 1:1 + 16:9 export queue, compound clips, a project used as a clip, LUT import, green screen, camera recording, keyframes, light theme.
 - **Done when:** no button is dead and no text cuts off at 360, 390 and 430 px.
 
-### 4. Touch wording and small layout points
+### 4. Touch wording and small layout points: done 2026-12-22
+Touch screens get their own wording in the editor. *Before:*
 - Some hints still speak of mouse and keyboard ("double-click", "Click", "Ctrl+Z", "Point to preview"). Show touch wording when there is no mouse.
 - Search `app/src/Editor.tsx` for "on this PC" and make sure none of it can appear on a phone without a PC.
 - **Done when:** a phone user never reads an instruction that a phone cannot do.
@@ -71,25 +72,32 @@ For the next release raise the version in `app/package.json`, `app/package-lock.
 
 These show "needs FULATO on a PC" now. Do them in this order. Models must be free, open source, downloaded only when the user asks, and checked by SHA-256.
 
-### 7. Music and sound library on the phone
+### 7. Music and sound library on the phone: done 2026-12-22
+All 288 sounds and 448 music tracks are made on the phone itself from their recipes, so nothing is downloaded. Listened to and added to a timeline in Chrome at 390 px. *Before:*
 The PC makes 448 music tracks and 288 sounds itself (`assistant/asset_packs.py`). Offer them on the phone as small packs to download (for example files of a GitHub release), with size and checksum shown.
 
-### 8. Sticker packs on the phone
+### 8. Sticker packs on the phone: done 2026-12-22
+Each file is checked by SHA-256 and kept on the phone. One pack downloaded in Chrome at 390 px. *Before:*
 The same for the open-licence sticker packs. The built-in stickers work already.
 
-### 9. Automatic captions on the phone
+### 9. Automatic captions on the phone: done 2026-12-22
+Whisper base (74 MB, asked for first) in WebAssembly. 14 seconds of English speech gave 12 right captions but one word ("for" instead of "four"). Bengali accuracy is **not measured**; the screen says it is weaker. *Before:*
 A small Whisper model on the device (whisper.cpp or ONNX in WebAssembly/WebGPU), with progress and cancel. It must return the same shape as `studio_ai._captions`, so the caption screens work unchanged.
 
-### 10. Remove background on the phone
+### 10. Remove background on the phone: done 2026-12-22
+U2-Netp on the phone, up to 90 seconds, with sound kept; exported as MP4 in Chrome. *Before:*
 MediaPipe selfie segmentation is small enough for people. Keep BiRefNet on the PC for the best quality.
 
-### 11. Auto reframe, face/object tracking and face retouch on the phone
+### 11. Auto reframe, face/object tracking and face retouch on the phone: done 2026-12-22
+YuNet for faces, a template tracker for objects, WebGL for retouch. Checked in Chrome at 390 px. *Before:*
 MediaPipe Tasks (face detector, face landmarks) for reframe, "Follow face" and skin smoothing. A simple template tracker for "Follow object".
 
-### 12. Text to speech in the phone Studio
+### 12. Text to speech in the phone Studio: code written, needs a real phone 2026-12-22
+Uses the phone's own voices through the new DeviceVoice plugin. The Java compiles, but it was **never run on a phone**, and it needs a new APK. *Before:*
 Put the phone's own voice, or a small on-device voice, on the timeline as a sound.
 
-### 13. Smaller phone tools
+### 13. Smaller phone tools: done 2026-12-22
+Multicam and smooth slow motion work on the phone. Voice and music apart stays on the PC with AI remove, expand, video and upscale. *Before:*
 Multicam sync by sound, smooth slow motion (in-between frames), voice and music apart. Leave AI remove, AI expand, AI video and upscale on the PC: they need a graphics card.
 
 ---

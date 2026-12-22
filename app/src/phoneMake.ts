@@ -4,10 +4,12 @@ import * as M from 'mediabunny'
 import { RATE, Sounds, stretch } from './phoneAudio'
 import { NEEDS_PC, addMedia, getMedia, type PMedia } from './phoneStudioApi'
 
-const canvas = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c }
-const need = (id: string) => { const m = getMedia(id); if (!m) throw new Error('That file is not on this phone any more.'); return m }
-const open = (m: PMedia) => new M.Input({ source: new M.BlobSource(m.blob), formats: M.ALL_FORMATS })
-const stem = (m: PMedia) => m.name.replace(/\.\w+$/, '').slice(0, 60)
+/** Tells the editor how far a long job is ("Removing the background… 40%"). */
+export const tellBusy = (s: string) => window.dispatchEvent(new CustomEvent('nle-busy', { detail: s }))
+export const canvas = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c }
+export const need = (id: string) => { const m = getMedia(id); if (!m) throw new Error('That file is not on this phone any more.'); return m }
+export const open = (m: PMedia) => new M.Input({ source: new M.BlobSource(m.blob), formats: M.ALL_FORMATS })
+export const stem = (m: PMedia) => m.name.replace(/\.\w+$/, '').slice(0, 60)
 
 export async function derive(id: string, op: string, at: number, to: number): Promise<PMedia> {
   const m = need(id)
@@ -27,28 +29,32 @@ export async function derive(id: string, op: string, at: number, to: number): Pr
   if (op === 'deflicker') return deflicker(m)
   if (op === 'stabilize') return steady(m)
   if (/^mblur-[2-8]$/.test(op)) return blur(m, +op[6])
+  if (op === 'cutout') return (await import('./phoneAi')).cutout(m, at, to)
+  if (op.startsWith('retouch-')) return (await import('./phoneAi')).retouch(m, op, at, to)
+  if (/^smooth-[248]$/.test(op)) return (await import('./phoneAi')).smoothSlow(m, +op.slice(-1), at, to)
   if (RAMPS[op.replace('ramp-', '')]) return ramp(m, op.replace('ramp-', ''), at, to)
   throw new Error(NEEDS_PC)
 }
 
-type Ctx = CanvasRenderingContext2D
-type Kit = { W: number; H: number; x: Ctx; dur: number; sink: InstanceType<typeof M.VideoSampleSink>; snd: Sounds | null; show: (t: number, len: number) => Promise<void>; hear: (b: AudioBuffer) => Promise<void> }
+export type Ctx = CanvasRenderingContext2D
+export type Kit = { W: number; H: number; x: Ctx; dur: number; sink: InstanceType<typeof M.VideoSampleSink>; snd: Sounds | null; show: (t: number, len: number) => Promise<void>; hear: (b: AudioBuffer) => Promise<void> }
 /** Makes a new video out of `m`: `work` draws each frame on `x` and shows it, and adds the sound. */
-async function remake(m: PMedia, name: string, work: (k: Kit) => Promise<void>): Promise<PMedia> {
+export async function remake(m: PMedia, name: string, work: (k: Kit) => Promise<void>, o: { clear?: boolean; max?: number } = {}): Promise<PMedia> {
   if (m.kind !== 'video') throw new Error('Pick a video clip.')
-  const input = open(m), snd = new Sounds(), k = Math.min(1, 1920 / Math.max(m.w, m.h)), W = Math.round((m.w * k) / 2) * 2, H = Math.round((m.h * k) / 2) * 2
-  const bitrate = Math.round(W * H * 30 * 0.18), codec = await M.getFirstEncodableVideoCodec(['avc', 'vp9', 'av1'], { width: W, height: H, bitrate })
-  const acodec = m.sound ? await M.getFirstEncodableAudioCodec(['aac', 'opus'], { numberOfChannels: 2, sampleRate: RATE, bitrate: 192_000 }) : null
+  const input = open(m), snd = new Sounds(), k = Math.min(1, (o.max || 1920) / Math.max(m.w, m.h)), W = Math.round((m.w * k) / 2) * 2, H = Math.round((m.h * k) / 2) * 2
+  const bitrate = Math.round(W * H * 30 * 0.18), codec = await M.getFirstEncodableVideoCodec(o.clear ? ['vp9', 'vp8'] : ['avc', 'vp9', 'av1'], { width: W, height: H, bitrate })
+  const acodec = m.sound ? await M.getFirstEncodableAudioCodec(o.clear ? ['opus'] : ['aac', 'opus'], { numberOfChannels: 2, sampleRate: RATE, bitrate: 192_000 }) : null
   if (!codec) throw new Error("This phone can't make a video of this size.")
-  const mem = new M.BufferTarget(), out = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target: mem }), cv = canvas(W, H), x = cv.getContext('2d')!
-  const vs = new M.CanvasSource(cv, { codec, bitrate, keyFrameInterval: 1 }), as = acodec ? new M.AudioBufferSource({ codec: acodec, bitrate: 192_000 }) : null
+  const mem = new M.BufferTarget(), out = new M.Output({ format: o.clear ? new M.WebMOutputFormat() : new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target: mem }), cv = canvas(W, H), x = cv.getContext('2d')!
+  const vs = new M.CanvasSource(cv, { codec, bitrate, keyFrameInterval: 1, ...(o.clear ? { alpha: 'keep' as const } : {}) }), as = acodec ? new M.AudioBufferSource({ codec: acodec, bitrate: 192_000 }) : null
   out.addVideoTrack(vs); if (as) out.addAudioTrack(as)
   try {
     await out.start()
     await work({ W, H, x, dur: m.dur, sink: new M.VideoSampleSink((await input.getPrimaryVideoTrack())!), snd: as ? snd : null, show: (t, len) => vs.add(t, len), hear: async (b) => { await as?.add(b) } })
     await out.finalize()
   } catch (e) { await out.cancel().catch(() => {}); throw e } finally { input.dispose(); snd.close() }
-  return addMedia(new Blob([mem.buffer!], { type: 'video/mp4' }), `${stem(m)} ${name}.mp4`, true)
+  const ext = o.clear ? 'webm' : 'mp4'
+  return addMedia(new Blob([mem.buffer!], { type: `video/${ext}` }), `${stem(m)} ${name}.${ext}`, true)
 }
 
 /** The video backwards, with its sound. Read in half-second pieces from the end, so it fits in a phone's memory. */
@@ -75,17 +81,19 @@ const reverse = (m: PMedia) => remake(m, 'reversed', async ({ W, H, x, sink, snd
   pool.forEach((c) => { c.width = 0 })
 })
 
-/** Every frame in order, changed by `draw`; the sound stays as it is. */
-async function eachFrame(m: PMedia, k: Kit, draw: (s: InstanceType<typeof M.VideoSample>, i: number) => void) {
+/** Every frame in order, changed by `draw`; the sound stays as it is. With `a` and `b` only that part of the file is made: the
+ *  time before it is one still picture, so the clip's in and out points stay right. */
+export async function eachFrame(m: PMedia, k: Kit, draw: (s: InstanceType<typeof M.VideoSample>, i: number) => void | Promise<void>, a = 0, b = Infinity) {
   let i = 0, last = 0, heard = 0
-  for await (const s of k.sink.samples()) {
-    const t = Math.max(last, s.timestamp), len = Math.max(0.001, s.duration || 1 / 30)
-    while (k.snd && heard < k.dur && heard <= t) {
+  k.dur = Math.min(k.dur, b)
+  for await (const s of k.sink.samples(a, b)) {
+    const t = i ? Math.max(last, s.timestamp) : a > 0.05 ? 0 : Math.max(0, s.timestamp), len = Math.max(0.001, s.timestamp + (s.duration || 1 / 30) - t)
+    while (k.snd && heard < k.dur && heard <= s.timestamp) {
       const secs = Math.min(5, k.dur - heard), b = await k.snd.read(m.id, heard, heard + secs), r = new AudioBuffer({ length: Math.max(1, Math.round(secs * (b?.sampleRate || RATE))), numberOfChannels: 2, sampleRate: b?.sampleRate || RATE })
       if (b) for (let c = 0; c < 2; c++) r.copyToChannel(b.getChannelData(Math.min(c, b.numberOfChannels - 1)).subarray(0, r.length) as Float32Array<ArrayBuffer>, c)
       await k.hear(r); heard += secs
     }
-    draw(s, i++); s.close(); await k.show(t, len); last = t + len
+    await draw(s, i++); s.close(); await k.show(t, len); last = t + len
   }
 }
 /** Looks at every frame once, very small. */

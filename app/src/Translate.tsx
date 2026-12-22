@@ -29,6 +29,7 @@ import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { Logo } from './brand'
 import { DETECT_LANG, LANGUAGES, langByCode, searchLanguages, type Language } from './languages'
 import { ModelPicker, chatModel } from './ModelPicker'
+import { micProblem } from './deviceVoice'
 import { useTranslate, openTranslate } from './overlays'
 import { speakable } from './voice'
 
@@ -483,7 +484,7 @@ export function Translate() {
       rec.onerror = (ev: any) => {
         setListeningMic(false)
         if (ev?.error && ev.error !== 'aborted') {
-          toast(`Microphone error: ${ev.error}`, false)
+          toast(ev.error === 'no-speech' ? 'Nothing was heard. Try again.' : micProblem(ev.error), false)
         }
       }
       rec.onend = () => {

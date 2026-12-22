@@ -2,7 +2,7 @@
  *  same Studio and Editor screens run on both. Projects and media stay in this phone's own storage; nothing is uploaded. */
 import { LUT_TABLES, readCube } from './grade'
 import TPL_DATA from '../../assistant/studio_templates.json'
-import { useStore } from './api'
+import { post, useStore } from './api'
 import { setStudioUrl } from './standalone'
 
 export type PMedia = {
@@ -86,7 +86,14 @@ export const fileUrl = (id: string) => {
   if (!urls.has(id)) urls.set(id, URL.createObjectURL(m.blob))
   return urls.get(id)!
 }
+let packUrl: ((pack: string, file: string) => string) | null = null
+/** Set by phonePacks: addresses of the sticker files kept on this phone. */
+export const setPackUrl = (f: (pack: string, file: string) => string) => { packUrl = f }
+/** Something the Studio made before under this name, so it is not made or kept twice. */
+export const findMade = (name: string) => [...media.values()].find((m) => m.made && m.name === name)
 setStudioUrl((path) => {
+  const k = path.match(/^\/api\/video\/studio\/packs\/([^/]+)\/file\/([^/?]+)/)
+  if (k) return packUrl?.(k[1], decodeURIComponent(k[2])) || ''
   const m = path.match(/^\/api\/video\/studio\/media\/([^/?]+)\/(\w+)/)
   if (!m) return ''
   return m[2] === 'thumb' ? media.get(m[1])?.thumb || '' : fileUrl(m[1])
@@ -362,16 +369,16 @@ export async function studioApi(url: URL, method: string, b: any): Promise<any> 
   const s = url.pathname.replace(/^\/api\/video\/?/, '').split('/').map(decodeURIComponent)
   if (s[0] === 'jobs') return { jobs: [] }
   if (s[0] !== 'studio') throw new Error('Automatic edits need FULATO on a PC.')
-  const [, a, id, act, sub, last] = s, post = method === 'POST'
+  const [, a, id, act, sub, last] = s, put = method === 'POST'
   if (a === 'templates') return { templates: templates() }
   if (a === 'projects' && !id) {
-    if (post) return { project: await create(b) }
+    if (put) return { project: await create(b) }
     const trash = url.searchParams.get('trash') === '1'
     return { projects: (await all()).filter((p) => !!p.trashed === trash).sort((x, y) => (trash ? (y.trashed || 0) - (x.trashed || 0) : y.updated - x.updated)).map(listItem) }
   }
   if (a === 'projects') return projectCall(id, act, sub, last, method, b)
   if (a === 'media') {
-    if (!id && !post) return { media: Object.fromEntries([...media.values()].map((m) => [m.id, shape(m)])) }
+    if (!id && !put) return { media: Object.fromEntries([...media.values()].map((m) => [m.id, shape(m)])) }
     if (act === 'proxy') return { proxy: '' }
     if (id && method === 'DELETE') {
       if (!(await storage()).spare.includes(id)) throw new Error('A project (or an earlier version of one) uses this file.')
@@ -384,18 +391,39 @@ export async function studioApi(url: URL, method: string, b: any): Promise<any> 
   }
   if (a === 'derive') { const M = await import('./phoneMake'); return asked(await M.derive(b.media, String(b.op), +b.at || 0, +b.to || 0)) }
   if (a === 'match') return { adjust: await (await import('./phoneMake')).match(b) }
-  if (a === 'packs') return { packs: [] }
+  if (a === 'packs') {
+    const P = await import('./phonePacks')
+    return !id ? { packs: await P.catalog() } : act === 'use' ? asked(await P.use(id, String(b.file))) : { pack: await P.install(id) }
+  }
+  if (a === 'cutout') return (await import('./phoneAi')).cutoutState(id === 'install')
+  if (a === 'tools' && !id) return { voices: await (await import('./phoneAi')).voices() }
+  if (a === 'tools' && id === 'speak') return asked(await (await import('./phoneAi')).speak(b))
+  if (a === 'track') return (await import('./phoneAi')).track(b)
+  if (a === 'multicam') return (await import('./phoneAi')).multicam(b.media || [])
+  if (a === 'translate-lines') return translateLines(b)
   if (a === 'luts') {
     if (id && method === 'DELETE') { if (luts.get(id)?.owner !== owner()) throw new Error('LUT not found.'); await run(lutDb(), 'luts', 'readwrite', (s) => s.delete(id)); luts.delete(id); LUT_TABLES.delete(id); return { ok: true } }
     return { luts: [...luts.values()].map((l) => ({ id: l.id, name: l.name, size: l.size })) }
   }
   throw new Error(NEEDS_PC)
 }
+/** Every line translated, in small groups so a model keeps them apart. */
+async function translateLines(b: any): Promise<{ lines: string[]; by: string }> {
+  const lines = (b.lines || []).map((x: any) => String(x).replace(/\s+/g, ' ').trim()) as string[], out: string[] = []
+  let by = ''
+  const ask = async (text: string) => { const r = await post('/api/translate', { text, target: b.target, target_name: b.name }); by = r.model || by; return String(r.translation || '') }
+  for (let i = 0; i < lines.length; i += 20) {
+    const part = lines.slice(i, i + 20), got = new Map<number, string>()
+    if (part.length > 1) for (const l of (await ask(part.map((x, k) => `[${k + 1}] ${x}`).join('\n'))).split('\n')) { const m = /^\s*\[(\d+)\]\s*(.*)$/.exec(l); if (m) got.set(+m[1] - 1, m[2].trim()) }
+    for (let k = 0; k < part.length; k++) out.push(part[k] ? got.get(k) || (await ask(part[k])).trim() : '')
+  }
+  return { lines: out, by }
+}
 async function projectCall(id: string, act: string | undefined, sub: string | undefined, last: string | undefined, method: string, b: any): Promise<any> {
-  const post = method === 'POST'
+  const put = method === 'POST'
   if (!act) {
     if (method === 'DELETE') { idle(id); if (!(await getProject(id)).trashed) throw new Error('Move it to the trash first.'); await forget(id); return { ok: true } }
-    if (post) return { project: await save(id, b) }
+    if (put) return { project: await save(id, b) }
     return { project: await getProject(id), media: Object.fromEntries([...media.values()].map((m) => [m.id, shape(m)])) }
   }
   if (act === 'cancel') { exporting.get(id)?.stop.abort(); return { ok: true } }
@@ -434,10 +462,17 @@ async function projectCall(id: string, act: string | undefined, sub: string | un
     return asked(await addMedia(await (await import('./phoneRender')).renderBlob(q), 'Compound clip.mp4', true))
   }
   if (act === 'ai') {
-    if (!post) return { ai: ais.get(id) || { status: '' } }
-    if (b.tool !== 'beats') throw new Error(NEEDS_PC)
-    const ai: any = { tool: 'beats', status: 'running', step: 'Finding the beat…' }; ais.set(id, ai)
-    void import('./phoneMake').then((M) => M.beats(b.media)).then((r) => Object.assign(ai, { status: 'done', result: { media: b.media, ...r } }), (e) => Object.assign(ai, { status: 'error', error: String(e?.message || e) }))
+    if (!put) return { ai: ais.get(id) || { status: '' } }
+    if (ais.get(id)?.status === 'running') throw new Error('Another AI tool is still working on this project.')
+    const ai: any = { tool: b.tool, status: 'running', step: b.tool === 'beats' ? 'Finding the beat…' : 'Getting ready…' }, step = (s: string) => { ai.step = s }
+    const jobs: Record<string, () => Promise<any>> = {
+      beats: async () => ({ media: b.media, ...(await (await import('./phoneMake')).beats(b.media)) }),
+      captions: async () => (await import('./phoneListen')).captions(p, b, step),
+      reframe: async () => (await import('./phoneAi')).reframe(p, step),
+    }
+    if (!jobs[b.tool]) throw new Error(NEEDS_PC)
+    ais.set(id, ai)
+    void jobs[b.tool]().then((result) => Object.assign(ai, { status: 'done', result }), (e) => Object.assign(ai, { status: 'error', error: String(e?.message || e) }))
     return { ai: { ...ai } }
   }
   throw new Error(NEEDS_PC)

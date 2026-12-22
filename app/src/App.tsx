@@ -13,6 +13,7 @@ import { Logo, greeting } from './brand'
 import { useMedia } from './hooks'
 import ToolsMenu from './ToolsMenu'
 import { pickActiveLocalModel } from './localModels'
+import { langOfText, micProblem } from './deviceVoice'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
 import { ModelPicker, chatModel } from './ModelPicker'
@@ -1468,13 +1469,13 @@ function Composer({ big = false }: { big?: boolean }) {
     if (standalone) {
       const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
       if (!SR) {
-        return toast('Voice input is not supported in this WebView. Use keyboard voice input.', false)
+        return toast('Voice input needs a newer FULATO app. Update the app, or use the mic on your keyboard.', false)
       }
       try {
         const sr = new SR()
         sr.continuous = false
         sr.interimResults = true
-        sr.lang = navigator.language || 'en-US'
+        sr.lang = langOfText([...useStore.getState().msgs].reverse().find((m: any) => m.role === 'user')?.text || '') || navigator.language || 'en-US'
         const baseText = text.trim()
         sr.onresult = (ev: any) => {
           let transcript = ''
@@ -1484,7 +1485,7 @@ function Composer({ big = false }: { big?: boolean }) {
         sr.onerror = (ev: any) => {
           setSpeechRec(null)
           if (ev?.error && ev.error !== 'no-speech' && ev.error !== 'aborted') {
-            toast(`Voice input error: ${ev.error}`, false)
+            toast(micProblem(ev.error), false)
           }
         }
         sr.onend = () => {
