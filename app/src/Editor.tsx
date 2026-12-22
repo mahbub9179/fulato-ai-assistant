@@ -5,8 +5,7 @@ import {
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
-  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace, History as HistoryIcon, Keyboard,
-} from 'lucide-react'
+  FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace, History as HistoryIcon, Keyboard, MoreHorizontal } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, isNative, isStandaloneConn, mediaUrl, post, toast, useStore } from './api'
 import MOTION_DATA from '../../assistant/motion.json'
@@ -931,7 +930,10 @@ function FxArt({ mid, id }: { mid?: string; id: string }) {
 
 /** Letters as people read them: a Bengali or Hindi letter keeps its vowel signs and joined letters (the export: studio._letters). */
 const segments = 'Segmenter' in Intl ? new (Intl as any).Segmenter(undefined, { granularity: 'grapheme' }) : null
-const graphemes = (s: string): string[] => (segments ? Array.from(segments.segment(s), (g: any) => g.segment) : [...s])
+/** Arabic, Urdu, Persian and other joined writing: a letter taken alone loses its shape, so such a word stays in one piece. */
+const JOINED = /^[\u0600-\u07bf\u07c0-\u07ff\u0840-\u08ff\u1800-\u18af\ufb50-\ufdff\ufe70-\ufefc]/
+const graphemes = (s: string): string[] => (segments ? Array.from(segments.segment(s), (g: any) => g.segment as string) : [...s])
+  .reduce((out: string[], g) => { if (out.length && JOINED.test(g) && JOINED.test(out[out.length - 1])) out[out.length - 1] += g; else out.push(g); return out }, [])
 let measureCv: CanvasRenderingContext2D | null = null
 /** Each letter's move and turn for text bent along an arc, at font size `size` (the export: studio._ARC_JS). */
 function arcLayout(chars: string[], font: string, size: number, bend: number): [number, number, number][] {
@@ -1808,6 +1810,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           {!TOUCH && <button className="nle-icon" title="Keyboard shortcuts (?)" onClick={() => setKeysOpen(true)}><Keyboard size={15} /></button>}
           <HistoryMenu pid={pid} onRestore={(q) => { commit(q, p); toast(`Went back to that version. ${say('Ctrl+Z', 'Undo')} brings your edit back.`) }} />
         </div>
+        {mob && <HistoryMenu pid={pid} onRestore={(q) => { commit(q, p); toast(`Went back to that version. ${say('Ctrl+Z', 'Undo')} brings your edit back.`) }} />}
         {!mob && <button className="hud-btn hidden lg:inline-flex" title="Open the exact HyperFrames preview" onClick={hfPreview}><ExternalLink size={14} />Preview</button>}
         {exporting
           ? <button className="hud-btn" onClick={() => post(`/api/video/studio/projects/${pid}/cancel`, {}).catch(err)}><XCircle size={15} />Stop export</button>
@@ -1916,6 +1919,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           <button className="nle-icon" title="Redo (Ctrl+Y)" onClick={redo} disabled={!future.current.length}><Redo2 size={16} /></button>
           <span className="nle-sep" /></>}
           <button className="hud-btn !h-8 whitespace-nowrap" title={link ? 'Split every track at the playhead (S)' : 'Split at the playhead (S)'} onClick={() => split()}><Scissors size={15} />{say('Split (S)', 'Split')}</button>
+          {mob && <button className="nle-icon shrink-0" title="More: copy, paste, compound clip, presets" aria-label="More for the selected item" disabled={!sel} onClick={() => setMenu({ x: 0, y: 9999 })}><MoreHorizontal size={18} /></button>}
           <span className="nle-sep" />
           <div className="flex items-center gap-0.5" role="radiogroup" aria-label="Edit tool">
             {TOOLS.filter(([k]) => !mob || (k !== 'hand' && k !== 'zoom')).map(([k, name, key, what]) => {
@@ -2124,7 +2128,7 @@ function HistoryMenu({ pid, onRestore }: { pid: string; onRestore: (p: Project) 
   }
   return <div className="relative">
     <button className="nle-icon" title="Version history" aria-expanded={open} onClick={() => { setOpen((o) => !o); setSure(''); if (!open) { setList(null); load() } }}><HistoryIcon size={15} /></button>
-    {open && <div className="absolute right-0 top-9 z-30 w-80 max-h-[70vh] overflow-y-auto scroll-thin rounded-xl bg-[color:#1c1f2a] ring-1 ring-[#262a38] p-1.5 shadow-2xl" onMouseLeave={() => { setOpen(false); setSure('') }}>
+    {open && <div className="nle-hist absolute right-0 top-9 z-30 w-80 max-h-[70vh] overflow-y-auto scroll-thin rounded-xl bg-[color:#1c1f2a] ring-1 ring-[#262a38] p-1.5 shadow-2xl" onMouseLeave={() => { setOpen(false); setSure('') }}>
       <div className="px-2.5 pt-1.5 pb-2 text-[12px] text-[var(--nle-t1)]">Version history<div className="text-[10.5px] text-slate-500">A version is kept every 2 minutes while you edit (the last 40).</div></div>
       {list === null ? <div className="px-3 py-4 text-[12px] text-slate-400 flex items-center gap-2"><Loader2 size={13} className="animate-spin" />Loading</div>
         : !list.length ? <div className="px-3 py-4 text-[12px] text-slate-400">No earlier versions yet. Keep editing; they appear here.</div>
@@ -3891,7 +3895,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
     const lines = x.arc ? [x.text.split('\n').join(' ')] : x.text.split('\n')
     const all = graphemes(lines.join(' ')).map((c) => (c === ' ' ? '\u00a0' : c))
     const geo = x.arc ? arcLayout(all, FONT_CSS[x.font], x.size, x.arc) : null
-    const n = graphemes(x.text.replace(/[ \n]/g, '')).length, local = t - x.start, wm = WORD_MOVES[x.wm || 'pop'] || WORD_MOVES.pop
+    const n = graphemes(x.text).filter((c) => c !== ' ' && c !== '\n').length, local = t - x.start, wm = WORD_MOVES[x.wm || 'pop'] || WORD_MOVES.pop
     const lgap = Math.min(0.1, Math.max(0.02, ((x.dur - 0.5) * 0.5) / Math.max(n, 1)))
     const nw = x.text.split(/\s+/).filter(Boolean).length, wgap = Math.min(0.35, Math.max(0.08, (x.dur - 0.3) / Math.max(nw, 1)))
     let li = 0, wi = 0, k = 0, wj = -1, lastW = -1
@@ -4203,7 +4207,7 @@ function CtxMenu({ x, y, items, close }: { x: number; y: number; items: MenuItem
     return () => { removeEventListener('pointerdown', off, true); removeEventListener('keydown', key, true); removeEventListener('blur', close); removeEventListener('resize', close) }
   }, [])
   const list = (its: MenuItem[]) => its.map((it, i) => it === '-' ? <hr key={i} />
-    : it.sub && !it.dis ? <div key={it.label} className="sub"><button aria-haspopup="menu">{it.label}<ChevronRight size={13} className="ml-auto text-[#8c8c8c]" /></button>
+    : it.sub && !it.dis ? <div key={it.label} className="sub"><button aria-haspopup="menu" onClick={(e) => e.currentTarget.parentElement!.classList.toggle('open')}>{it.label}<ChevronRight size={13} className="ml-auto text-[#8c8c8c]" /></button>
       <div role="menu" className="nle-ctx">{list(it.sub)}</div></div>
       : <button key={it.label} role="menuitem" disabled={it.dis} onClick={() => { close(); it.run?.() }}>
         <span className="w-3 text-[var(--nle-acc-hi)]">{it.on ? '✓' : ''}</span>{it.label}{it.kbd && <kbd>{it.kbd}</kbd>}</button>)

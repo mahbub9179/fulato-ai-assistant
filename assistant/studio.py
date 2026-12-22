@@ -108,13 +108,18 @@ def mask_css(mk: dict, aspect: float) -> str:
     return f"-webkit-mask-image:{u};mask-image:{u};-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;"
 
 
+# Arabic, Urdu, Persian and other joined writing: a letter taken alone loses its shape, so such a word stays in one piece
+_JOINED = re.compile("[\u0600-\u07bf\u07c0-\u07ff\u0840-\u08ff\u1800-\u18af\ufb50-\ufdff\ufe70-\ufefc]")
+
+
 def _letters(s: str) -> list[str]:
     """Letters as people read them: a Bengali or Hindi letter keeps its vowel signs and joined letters (the preview: graphemes)."""
     out: list[str] = []
     for ch in s:
         joined = bool(out) and out[-1] != " " and (
             unicodedata.category(ch)[0] == "M" or ch in "\u200c\u200d" or 0x1F3FB <= ord(ch) <= 0x1F3FF or out[-1][-1] == "\u200d"
-            or (unicodedata.combining(out[-1][-1]) == 9 and unicodedata.category(ch) == "Lo"))
+            or (unicodedata.combining(out[-1][-1]) == 9 and unicodedata.category(ch) == "Lo")
+            or (_JOINED.match(ch) and _JOINED.match(out[-1])))
         if joined:
             out[-1] += ch
         else:

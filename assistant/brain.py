@@ -10,7 +10,7 @@ import time
 
 import requests
 
-from . import providers, tools
+from . import providers, sandbox, tools
 from . import audit, safety
 
 log = logging.getLogger("assistant.brain")
@@ -102,6 +102,7 @@ class Brain:
         """Talk to the model, running the tools it asks for, until it gives a final answer.
         on_text(piece) gets the answer while it is being written, so it can be spoken at once."""
         api = providers.is_api_model(model)
+        sandbox.new_answer()
         used = nudged = False
         asked = next((str(m.get("content", "")) for m in reversed(msgs) if isinstance(m, dict) and m.get("role") == "user"), "")
         fresh = online and bool(_FRESH.search(asked)) and tools.web_answer in self._tools(online)

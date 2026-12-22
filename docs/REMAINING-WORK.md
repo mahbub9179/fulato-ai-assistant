@@ -50,7 +50,8 @@ Everything so far was tested in Chrome at phone size, not on a phone.
 ### 2. Old projects from the first phone editor: done 2026-12-21
 Projects written in the 1.4.0 shape opened and exported in Chrome with their clips, text and music, and the old copies stayed. Look at it once more on a real phone.
 
-### 3. Studio on the phone: remaining checks through the screen
+### 3. Studio on the phone: remaining checks through the screen: done 2026-12-22
+every screen tapped through at 360, 390 and 430 px in the browser phone mode (not on a real phone); the Studio is dark in both themes
 Test by tapping, not only by code: folders, rename, trash, restore, version history, storage clean-up, the 9:16 + 1:1 + 16:9 export queue, compound clips, a project used as a clip, LUT import, green screen, camera recording, keyframes, light theme.
 - **Done when:** no button is dead and no text cuts off at 360, 390 and 430 px.
 
@@ -104,7 +105,8 @@ Multicam sync by sound, smooth slow motion (in-between frames), voice and music 
 
 ## Part C. Security and reliability
 
-### 14. Safe Code Execution (high priority)
+### 14. Safe Code Execution (high priority): done 2026-12-22
+assistant/sandbox.py runs Python in a Windows AppContainer with limits; Development Studio has Run safely and Fix and run again (at most 5 runs); the chat has the run_python tool
 `run_command` in `assistant/tools.py` runs as the Windows user after approval. There is no sandbox.
 - Run code in an isolated place (Windows Sandbox, WSL or a locked-down container) with limits for time, memory, files and network.
 - Then add the loop: run, test, fix, repeat, with a clear stop.

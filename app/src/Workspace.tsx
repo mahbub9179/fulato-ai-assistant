@@ -3,7 +3,7 @@ import {
   AlertTriangle, AppWindow, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
   ExternalLink, FilePlus2, FileSpreadsheet, FileText, Folder, FolderOpen, GitCompare, Globe, Heading1, Heading2,
   Home, Image as ImageIcon, Italic, LayoutGrid, List, ListOrdered, Loader2, Lock, Maximize, Monitor, Paperclip,
-  Pencil, PenLine, Pilcrow, Plus, Presentation, Quote, Redo2, RotateCcw, Save, ScanText, Scissors, Search, Send,
+  Pencil, PenLine, Pilcrow, Play, Plus, Presentation, Quote, Redo2, RotateCcw, Save, ScanText, Scissors, Search, Send,
   Sparkles, Square, Star, Table, Trash2, Underline, Undo2, Upload, Wand2, Workflow, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { api, getSession, isStandaloneConn, mediaUrl, myPhotoUrl, photoUrl, post, toast, useStore } from './api'
@@ -1217,6 +1217,9 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
   const [cur, setCur] = useState(() => dev.cur || (standalone ? 'scratch.js' : ''))
   const [err, setErr] = useState('')
   const [cks, setCks] = useState<{ id: string; when: string; path: string }[] | null>(null)
+  const canRun = useWs((s) => s.info?.capabilities?.['code.run'] === 'available')
+  const [ran, setRan] = useState<{ path: string; ok: boolean; code: number | null; out: string; stopped: string; tries?: { ok: boolean; why: string }[]; made?: Record<string, string> } | null>(null)
+  const [running, setRunning] = useState<'' | 'run' | 'fix'>('')
   useEffect(() => { Object.assign(dev, { tree, tabs, cur }) }, [tree, tabs, cur])
   const tab = tabs.find((t) => t.path === cur)
   const openFolder = async (p = root) => {
@@ -1240,7 +1243,18 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
     try { const r = await post('/api/ws/code/file', { path: tab.path, text: tab.text, mtime: tab.mtime }); setTabs(tabs.map((t) => (t.path === cur ? { ...t, saved: t.text, mtime: r.mtime } : t))); toast('Saved. A checkpoint of the old version was kept.') }
     catch (e: any) { toast(String(e.message || e), false) }
   }
-  setCtx(() => (tab ? { context: `Project: ${root}\nFile: ${tab.path}\n\n${tab.text.slice(0, 22000)}` } : { context: tree ? `Project: ${root}\nTop-level: ${(tree.children || []).map((c) => c.name).join(', ')}` : '' }))
+  const runCode = async (fix = false) => {
+    if (!tab || running) return
+    const path = tab.path
+    setRunning(fix ? 'fix' : 'run')
+    try {
+      const r = await post('/api/ws/code/run', { path, text: tab.text, fix, model: useWs.getState().model })
+      setRan({ path, ...r })
+      if (fix && r.ok && r.changed) { setTabs((ts) => ts.map((t) => (t.path === path ? { ...t, text: r.text } : t))); toast('It works now. The corrected code is in the editor; nothing is saved until you press Save.') }
+    } catch (e: any) { toast(String(e.message || e), false) }
+    setRunning('')
+  }
+  setCtx(() => (tab ? { context: `Project: ${root}\nFile: ${tab.path}\n\n${tab.text.slice(0, 22000)}${ran?.path === tab.path ? `\n\nLast run (${ran.ok ? 'worked' : 'failed'}):\n${ran.stopped}\n${ran.out.slice(-3000)}` : ''}` } : { context: tree ? `Project: ${root}\nTop-level: ${(tree.children || []).map((c) => c.name).join(', ')}` : '' }))
   useEffect(() => {
     setApply([{ label: 'Put code in editor', run: (t) => {
       const m = t.match(/```[\w+-]*\n([\s\S]*?)```/)
@@ -1283,7 +1297,8 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
             {!standalone && <button className="ws-icon !w-6 !h-6" onClick={(e) => { e.stopPropagation(); close(t.path) }} aria-label="Close tab"><X size={12} /></button>}</div>)}
         </div>}
         {tab && <Bar>
-          {!standalone && <><button className="ws-btn" onClick={save} disabled={tab.text === tab.saved}><Save size={14} />Save</button><span className="ws-sep" /></>}
+          {!standalone && <><button className="ws-btn" onClick={save} disabled={tab.text === tab.saved}><Save size={14} />Save</button>
+            {canRun && /\.py$/i.test(tab.path) && <button className="ws-btn" disabled={!!running} title="Run this file in a locked room: no internet, no access to your files" onClick={() => runCode()}>{running === 'run' ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}Run safely</button>}<span className="ws-sep" /></>}
           {actions.map(([l, p]) => <button key={l} className="ws-chip" onClick={() => send(p)}>{l}</button>)}
           <span className="ml-auto text-[11px] text-[var(--text-3)]">{lines} lines</span>
         </Bar>}
@@ -1299,8 +1314,17 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
             </div>
           </div>
         )}
+        {tab && ran?.path === tab.path && <div className="shrink-0 border-t border-[var(--border-1)] bg-[var(--surface-1)]" role="region" aria-label="Result of the run">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12.5px]">
+            <span className={ran.ok ? 'text-emerald-500 font-medium' : 'text-rose-500 font-medium'}>{ran.ok ? 'It worked' : ran.stopped || `It failed (exit code ${ran.code})`}</span>
+            {!!ran.tries && ran.tries.length > 1 && <span className="text-[var(--text-3)]">{ran.tries.length} tries</span>}
+            {!ran.ok && <button className="ws-chip" disabled={!!running} title="The AI corrects the code and runs it again, at most 5 times" onClick={() => runCode(true)}>{running === 'fix' ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}{running === 'fix' ? 'Correcting and running…' : 'Fix and run again'}</button>}
+            <button className="ws-icon !w-7 !h-7 ml-auto" aria-label="Close the result" onClick={() => setRan(null)}><X size={13} /></button>
+          </div>
+          <pre className="m-0 px-3 pb-2.5 max-h-52 overflow-auto font-mono text-[12.5px] leading-[1.5] whitespace-pre-wrap break-words text-[var(--text-1)]">{ran.out.trim() || '(it printed nothing)'}{Object.entries(ran.made || {}).map(([n, x]) => `\n\n[${n}]\n${x.slice(0, 2000)}`).join('')}</pre>
+        </div>}
         <div className="studio-bar shrink-0 px-3 py-1.5 text-[11.5px] text-[var(--text-3)] flex items-center gap-2 !border-b-0 border-t border-[var(--border-1)]">
-          <Lock size={12} />Running code and terminal commands: <CapTag k="code.run" /><span className="hidden sm:inline">— turned off until an isolated sandbox exists, so nothing runs with full access to this PC.</span>
+          <Lock size={12} />{canRun ? 'Python runs in a locked room: no internet, no access to your files, at most 20 seconds.' : <>Running code: <CapTag k="code.run" /></>}
         </div>
       </div>
     </div>

@@ -409,7 +409,7 @@ function TrashView({ list, onRestore, onForever }: { list: Proj[]; onRestore: (p
           <div key={p.id} className="flex flex-wrap items-center gap-3 p-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)]">
             <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0 opacity-70">{p.thumb ? <img src={mediaUrl(`/api/video/studio/media/${p.thumb}/thumb`)} alt="" className="w-full h-full object-cover" loading="lazy" /> : null}</div>
             <div className="min-w-0 flex-1"><div className="text-[14px] truncate" title={p.name}>{p.name}</div>
-              <div className="text-[12px] text-[var(--nle-t3)]">{secs(p.duration)} · {p.clips || 0} clips · deleted for good in {left(p)} day{left(p) === 1 ? '' : 's'}</div></div>
+              <div className="text-[12px] text-[var(--nle-t3)]">{secs(p.duration)} · {p.clips || 0} clip{p.clips === 1 ? '' : 's'} · deleted for good in {left(p)} day{left(p) === 1 ? '' : 's'}</div></div>
             <button className="btn !h-8 text-[13px]" onClick={() => onRestore(p)}><RotateCcw size={14} />Restore</button>
             <button className="btn !h-8 text-[13px] hover:!text-rose-300" onClick={() => onForever(p)}><Trash2 size={14} />Delete forever</button>
           </div>))}</div>}
@@ -423,11 +423,11 @@ function MetaDialog({ pr, what, folders, onSave, onClose }: { pr: Proj; what: 'n
   const max = what === 'name' ? 40 : 30
   const ok = what === 'folder' || v.trim().length > 0
   const go = () => ok && onSave(what === 'name' ? { name: v.trim() } : { folder: v.trim() })
-  return <div className="fixed inset-0 z-[70] grid place-items-center bg-black/60 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+  return <div className="fixed inset-0 z-[70] grid grid-cols-[minmax(0,1fr)] place-items-center bg-black/60 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
     <form className="w-[min(420px,100%)] rounded-2xl bg-[color:#171a23] ring-1 ring-[#262a38] p-5 shadow-2xl" onSubmit={(e) => { e.preventDefault(); go() }}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }}>
       <div className="text-[16px] font-semibold mb-1">{what === 'name' ? 'Rename project' : 'Move to folder'}</div>
-      <div className="text-[12px] text-[var(--nle-t3)] mb-3 truncate" title={pr.name}>{what === 'name' ? `Up to ${max} letters.` : `“${pr.name}”: pick a folder or type a new name. Leave it empty for no folder.`}</div>
+      <div className="text-[12px] text-[var(--nle-t3)] mb-3 break-words" title={pr.name}>{what === 'name' ? `Up to ${max} letters.` : `“${pr.name}”: pick a folder or type a new name. Leave it empty for no folder.`}</div>
       <input autoFocus className="field" maxLength={max} value={v} onChange={(e) => setV(e.target.value)} list={what === 'folder' ? 'studio-folders' : undefined}
         placeholder={what === 'name' ? 'Project name' : 'Folder name'} aria-label={what === 'name' ? 'Project name' : 'Folder name'} />
       {what === 'folder' && <datalist id="studio-folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>}

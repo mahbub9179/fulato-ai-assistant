@@ -24,6 +24,7 @@ import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 
+from . import sandbox
 from .config import DATA
 
 log = logging.getLogger(__name__)
@@ -73,7 +74,7 @@ def capabilities(admin: bool, online: bool) -> dict:
         "docs.pptx_create": "available" if has("pptx") else "needs_install",
         "docs.pptx_edit": "available" if has("pptx") else "needs_install",
         "research.search": net, "research.report": net, "research.export": "available",
-        "code.browse": adm, "code.edit": adm, "code.ai": adm, "code.run": "in_development",
+        "code.browse": adm, "code.edit": adm, "code.ai": adm, "code.run": adm if sandbox.available() else "unsupported",
         "apps.launch": adm, "visual.ask": "available", "visual.ocr": "available",
     }
 
@@ -851,6 +852,53 @@ def save_code(path: str, text: str, mtime: float | None = None) -> dict:
         raise ValueError("The folder for this file does not exist.")
     p.write_text(text, encoding="utf-8", newline="")
     return {"path": str(p), "mtime": p.stat().st_mtime, "checkpoint": p.exists()}
+
+
+def _near(path: str) -> dict[str, str]:
+    """The small Python and data files beside a file, so its imports work in the locked room. Copies: the room cannot
+    reach the project itself."""
+    out: dict[str, str] = {}
+    folder = Path(path).expanduser().resolve().parent if path else None
+    if folder and folder.is_dir():
+        for f in sorted(folder.iterdir()):
+            if len(out) < 30 and sandbox._OK_NAME.match(f.name) and f.is_file() and f.stat().st_size <= 100_000:
+                out[f.name] = f.read_text(encoding="utf-8", errors="replace")
+    return out
+
+
+def run_code(path: str, text: str, seconds: float = sandbox.SECONDS) -> dict:
+    """Run one Python file (the text in the editor) in the locked room; a test_….py file runs as unittest tests."""
+    name = re.split(r"[\\/]", path)[-1] or "main.py"
+    if not name.lower().endswith(".py"):
+        raise ValueError("Only Python files can be run safely for now.")
+    if not sandbox._OK_NAME.match(name):
+        name = "main.py"
+    files = {**_near(path), name: text}
+    tests = name.startswith("test_")
+    r = sandbox.run(files, ["-m", "unittest", "-v", name[:-3]] if tests else [name], seconds)
+    return {**r, "tests": tests}
+
+
+def fix_code(asst, path: str, text: str, model: str = "auto", online: bool = True) -> dict:
+    """Run, correct, run again: at most sandbox.TRIES runs. The result goes to the editor; no file is changed."""
+    tries: list[dict] = []
+    best, r = text, None
+    for i in range(sandbox.TRIES):
+        r = run_code(path, text)
+        tries.append({"ok": r["ok"], "why": r["stopped"] or (r["out"].strip().splitlines() or [""])[-1][:200]})
+        best = text
+        if r["ok"] or i == sandbox.TRIES - 1 or (r["code"] is None and not r["out"] and "seconds" not in r["stopped"]):
+            break
+        a = assist(asst, "code", "This Python file fails when it is run (standard library only, no internet). Correct the real cause; "
+                   "do not hide the error, remove checks or change what the program is meant to do. Return the complete corrected "
+                   "file in one fenced code block.\n\nWHAT HAPPENED:\n" + (r["stopped"] + "\n" if r["stopped"] else "") + r["out"][-3500:],
+                   context=text, model=model, online=online)
+        m = re.search(r"```[\w+-]*\n([\s\S]*?)```", a["text"])
+        if not m or m.group(1).strip() == text.strip():
+            tries.append({"ok": False, "why": "The AI had no other correction."})
+            break
+        text = m.group(1)
+    return {**r, "text": best, "changed": len(tries) > 1, "tries": tries}
 
 
 def checkpoints(limit: int = 30) -> list[dict]:

@@ -954,6 +954,12 @@ TOOLS += [mcp_tools, mcp_call]  # owner only: never in CUSTOMER
 REGISTRY.update(mcp_tools=mcp_tools, mcp_call=mcp_call)
 SAFE.add(mcp_tools)  # writes only into the account's own Documents workspace, never the PC
 
+from .sandbox import run_python  # noqa: E402
+
+TOOLS += [run_python]  # it says so itself where the locked room does not exist
+REGISTRY["run_python"] = run_python
+SAFE.add(run_python)  # locked away from the PC's files and network; still never in CUSTOMER
+
 from .browser import TOOLS as _BROWSER  # noqa: E402
 
 # Owner and admins only (never CUSTOMER), and only with "Computer access" on (not SAFE): it drives a real browser.

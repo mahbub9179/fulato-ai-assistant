@@ -1913,6 +1913,20 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except Exception as e:
             return wsfail(e)
 
+    @app.post("/api/ws/code/run")
+    def ws_code_run(body: dict, request: Request):
+        """Run the Python file in the editor in the locked room (assistant/sandbox.py); fix: let the AI correct it and try again."""
+        if (r := limited(request)):
+            return r
+        try:
+            need_admin(request)
+            path, text = str(body.get("path") or ""), str(body.get("text") or "")
+            if body.get("fix"):
+                return wsp.fix_code(asst, path, text, str(body.get("model") or "auto"), asst.online())
+            return wsp.run_code(path, text)
+        except Exception as e:
+            return wsfail(e)
+
     @app.get("/api/ws/code/checkpoints")
     def ws_cks(request: Request):
         try:
