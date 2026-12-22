@@ -360,7 +360,7 @@ class Assistant:
         if not rough:
             return {"heard": "", "reply": "", "audio": None}
         if need_name and not self.listener.heard_name(rough):
-            log.info("phone audio without wake name: %r", rough[:80])
+            log.info("phone audio without wake name (%d letters)", len(rough))
             return {"wake": False, "heard": "", "reply": "", "audio": None}  # not for us: ignore quietly
         text = self.listener.transcribe(audio, lang) or rough
         if self.listener.heard_name(text):
@@ -403,6 +403,8 @@ class Assistant:
         L = self.listener
         follow = self.cfg["listen"]["follow_up_seconds"]
         for audio in L.utterances():
+            if time.time() >= self.await_command and not L.name_called(audio):
+                continue  # people talking, music, a video: nothing for FULATO
             rough, lang = L.quick_listen(audio)
             if self.speaker:
                 self.speaker.lang_hint = lang
@@ -415,12 +417,12 @@ class Assistant:
                     self.await_command = 0
                     continue
             self.await_command = 0
-            if not rough or not (in_conversation or L.heard_name(rough)):
+            if not rough and in_conversation:
                 continue
             text = L.transcribe(audio, lang)
             named = L.heard_name(text) or L.heard_name(rough)
             command = L.strip_name(text) if named else text
-            log.info("heard (%s) rough=%r full=%r command=%r", lang, rough, text, command)
+            log.info("heard a command (%s, %d letters)", lang, len(command))
             if not command:
                 self.hub.emit("state", state="listening", active=True)  # the app shows "Listening…"
                 self.say_pc("জি, বলুন?" if lang == "bn" else "Yes?")

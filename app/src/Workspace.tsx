@@ -1,9 +1,10 @@
+import { HomeButton } from './HomeButton'
 import { safeDoc } from './clean'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle, AppWindow, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
   ExternalLink, FilePlus2, FileSpreadsheet, FileText, Folder, FolderOpen, GitCompare, Globe, Heading1, Heading2,
-  Home, Image as ImageIcon, Italic, LayoutGrid, List, ListOrdered, Loader2, Lock, Maximize, Monitor, Paperclip,
+  Image as ImageIcon, Italic, LayoutGrid, List, ListOrdered, Loader2, Lock, Maximize, Monitor, Paperclip,
   Pencil, PenLine, Pilcrow, Play, Plus, Presentation, Quote, Redo2, RotateCcw, Save, ScanText, Scissors, Search, Send,
   Sparkles, Square, Star, Table, Trash2, Underline, Undo2, Upload, Wand2, Workflow, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
@@ -146,10 +147,7 @@ export function Workspace() {
   return (
     <div className="studio-shell fixed inset-0 z-[55] flex flex-col pt-safe pb-safe" role="dialog" aria-label={env.label}>
       <header className="studio-topbar shrink-0 flex items-center gap-2.5 h-14 px-3 sm:px-4">
-        <button onClick={() => set({ open: null })} className="ws-btn !h-9 !px-3 !rounded-xl font-medium" title="Back to Home (Esc)" aria-label="Back to Home">
-          <Home size={16} strokeWidth={1.75} />
-          <span className="hidden sm:inline">Home</span>
-        </button>
+        <HomeButton onClick={() => set({ open: null })} />
 
         <div className="hidden md:flex items-center gap-2 text-[14px] min-w-0">
           <span className="text-[var(--text-4)]">/</span>

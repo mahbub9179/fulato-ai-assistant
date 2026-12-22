@@ -1,7 +1,8 @@
+import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   Activity, Ban, Camera, Check, Crown, KeyRound, LayoutDashboard, Loader2, LogIn, Plus, RotateCcw, Save, Search,
-  ShieldCheck, Trash2, UserPlus, Users, Wand2, X, Package, Smartphone, OctagonX,
+  ShieldCheck, Trash2, UserPlus, Users, Wand2, Package, Smartphone, OctagonX,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api, photoUrl, post, toast, useStore, type Task } from './api'
@@ -47,6 +48,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
     <motion.div className="fixed inset-0 z-50 bg-[#050912]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <header className="flex items-center gap-3 px-4 sm:px-6 h-14 border-b border-[var(--color-line)] shrink-0">
+        <HomeButton onClick={onClose} />
         <ShieldCheck size={19} className="text-emerald-400 shrink-0" />
         <span className="font-semibold text-white">Admin</span>
         <nav className="hidden sm:flex items-center gap-1 lg:ml-4 min-w-0 overflow-x-auto no-scrollbar p-0.5">
@@ -57,8 +59,6 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
             </button>
           ))}
         </nav>
-        <div className="flex-1" />
-        <button className="p-2 rounded-lg hover:bg-white/5 text-slate-300 shrink-0" onClick={onClose} title="Close (Esc)" aria-label="Close"><X size={19} /></button>
       </header>
       <nav className="sm:hidden grid grid-cols-3 gap-1 p-2 border-b border-[var(--color-line)]">
         {TABS.map((t) => (

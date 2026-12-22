@@ -61,7 +61,9 @@ UA = {"User-Agent": "offline-assistant-setup/1.0"}
 GB, MB = 1024 ** 3, 1024 ** 2
 
 NO_WINDOW = 0x08000000          # CREATE_NO_WINDOW
-DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+# CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP. Not DETACHED_PROCESS: a program without a console makes each console
+# program it starts open a terminal window (Ollama starts many).
+BACKGROUND = NO_WINDOW | 0x00000200
 
 def _find_tool(name: str, extra_dirs: list[Path]) -> str:
     hit = shutil.which(name)
@@ -351,7 +353,7 @@ def ensure_ollama() -> None:
     exe = shutil.which("ollama") or str(LOCALAPPDATA / "Programs" / "Ollama" / "ollama.exe")
     log(f"starting Ollama server: {exe} serve")
     subprocess.Popen([exe, "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, creationflags=DETACHED, close_fds=True)
+                     stderr=subprocess.DEVNULL, creationflags=BACKGROUND, close_fds=True)
     for _ in range(90):
         if ollama_up():
             return
@@ -717,12 +719,12 @@ def launch_app(root: Path = ROOT) -> bool:
         if exe:
             subprocess.Popen([str(exe)], cwd=str(root), stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             creationflags=DETACHED, close_fds=True)
+                             creationflags=BACKGROUND, close_fds=True)
             return True
         if bat.exists():
             subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(root), stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             creationflags=DETACHED, close_fds=True)
+                             creationflags=BACKGROUND, close_fds=True)
             return True
     except Exception as e:
         log(f"could not auto-launch app: {e}")

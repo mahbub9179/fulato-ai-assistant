@@ -237,7 +237,7 @@ class Listener:
 
     # ── speech to text ──────────────────────────────────────────────────────
     def _run(self, model, audio, lang):
-        segs, info = model.transcribe(audio, language=lang, beam_size=1, condition_on_previous_text=False)
+        segs, info = model.transcribe(audio, language=lang, beam_size=1, temperature=(0.0, 0.4), condition_on_previous_text=False)
         segs = list(segs)
         self._last_lang = info.language
         self._last_prob = float(getattr(info, "language_probability", 0) or 0)
@@ -254,15 +254,15 @@ class Listener:
         auto_text, auto_lp, auto_nsp = self._run(self.main, audio, None)
         auto, sure = getattr(self, "_last_lang", "en"), getattr(self, "_last_prob", 0.0)
         if auto != "bn" and sure >= 0.75 and auto_lp > -0.7 and auto_text:
-            log.info("heard lang=%s (whisper guess %s %.2f) %r", auto, auto, sure, auto_text[:60])
+            log.info("heard lang=%s (whisper guess %s %.2f), %d letters", auto, auto, sure, len(auto_text))
             return ("" if auto_nsp > 0.7 else auto_text), auto
         if auto == "bn" and sure >= 0.75:
             if self.bangla:
                 bn_text, bn_lp, bn_nsp = self._run(self.bangla, audio, "bn")
                 if bn_text and BN_CHARS.search(bn_text) and bn_lp >= auto_lp - 0.35:
-                    log.info("heard lang=bn (whisper guess %s %.2f) %r", auto, sure, bn_text[:60])
+                    log.info("heard lang=bn (whisper guess %s %.2f), %d letters", auto, sure, len(bn_text))
                     return ("" if bn_nsp > 0.7 else bn_text), "bn"
-            log.info("heard lang=bn (whisper guess %s %.2f) %r", auto, sure, auto_text[:60])
+            log.info("heard lang=bn (whisper guess %s %.2f), %d letters", auto, sure, len(auto_text))
             return ("" if auto_nsp > 0.7 else auto_text), "bn"
 
         best = None
@@ -286,9 +286,21 @@ class Listener:
             alt = tried.get(auto) or (auto, auto_text, auto_lp, auto_nsp)
             if alt[1] and alt[2] > best[2] - 0.7:
                 best = alt
-        log.info("heard lang=%s (whisper guess %s %.2f) %r", best[0], auto, sure, best[1][:60])
+        log.info("heard lang=%s (whisper guess %s %.2f), %d letters", best[0], auto, sure, len(best[1]))
         lang, text, _, nsp = best
         return ("" if nsp > 0.7 else text), lang
+
+    def name_called(self, audio) -> bool:
+        """Is the wake name in this phrase? Runs for everything said near the microphone, so it must stay light: one
+        short try per language, and none of Whisper's repeated tries, which can take many seconds on music or noise."""
+        most = min(200, 30 + int(len(audio) / SR * 12))  # nobody says more words than this in that time
+        for lang in sorted(self.langs, key=lambda x: x == "bn" and bool(self.bangla)):
+            model = self.bangla if lang == "bn" and self.bangla else self.main
+            segs, _ = model.transcribe(audio, language=lang, beam_size=1, temperature=0.0, max_new_tokens=most,
+                                       without_timestamps=True, condition_on_previous_text=False)
+            if self.heard_name(" ".join(s.text for s in segs)):
+                return True
+        return False
 
     def transcribe(self, audio, lang: str) -> str:
         model = self.bangla if (lang == "bn" and self.bangla) else self.main

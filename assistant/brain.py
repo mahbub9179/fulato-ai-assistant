@@ -102,8 +102,9 @@ def ensure_ollama() -> None:
     exe = shutil.which("ollama")
     if not exe:
         raise RuntimeError("Ollama is not installed (https://ollama.com)")
+    # a hidden console, never DETACHED_PROCESS: without a console of its own, every helper Ollama starts opens a terminal window
     subprocess.Popen([exe, "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, creationflags=0x00000008 | 0x00000200)
+                     stderr=subprocess.DEVNULL, creationflags=0x08000000 | 0x00000200)
     for _ in range(60):
         time.sleep(1)
         try:

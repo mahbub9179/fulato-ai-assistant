@@ -1,7 +1,7 @@
+import { HomeButton } from './HomeButton'
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowLeft,
-  ArrowLeftRight,
+    ArrowLeftRight,
   Camera,
   Check,
   CheckCircle2,
@@ -696,15 +696,7 @@ export function Translate() {
       {/* ── Top Bar ── */}
       <header className="tr-topbar no-drag shrink-0 px-3 sm:px-6 py-2.5 pt-[max(10px,env(safe-area-inset-top))] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => useTranslate.setState({ open: false })}
-            className="tr-chip-btn h-9 w-9 md:w-auto md:px-3 rounded-xl flex items-center justify-center gap-1.5 shrink-0"
-            aria-label="Back"
-          >
-            <ArrowLeft size={16} strokeWidth={1.75} />
-            <span className="hidden md:inline text-[13px] font-medium">Home</span>
-          </button>
+          <HomeButton onClick={() => useTranslate.setState({ open: false })} />
           <div className="flex items-center gap-2 min-w-0">
             <span className="shrink-0 md:hidden lg:block"><Logo size={24} /></span>
             <div className="min-w-0">

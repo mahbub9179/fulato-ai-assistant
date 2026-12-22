@@ -1,6 +1,7 @@
+import { HomeButton, BackTo } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  ArrowLeft, AudioLines, Captions, Clapperboard, Columns2, Crop, Film, FolderOpen, Home, LayoutGrid, List, Activity, Plus,
+  AudioLines, Captions, Clapperboard, Columns2, Crop, Film, FolderOpen, LayoutGrid, List, Activity, Plus,
   Scissors, Search, Trash2, Wand2, XCircle, Folder, MoreHorizontal, Pencil, FolderInput, RotateCcw, ArrowDownUp, HardDrive,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -114,13 +115,14 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
   const s = q.trim().toLowerCase()
   const projs = projects.filter((p) => !s || p.name.toLowerCase().includes(s) || (p.folder || '').toLowerCase().includes(s))
   const edits = jobs.filter((j) => !s || (j.name || '').toLowerCase().includes(s) || (j.request || '').toLowerCase().includes(s))
-  const nav: [View, string, React.ReactNode][] = [['home', 'Home', <Home size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />], ['storage', 'Storage', <HardDrive size={17} key="s" />]]
+  const nav: [View, string, React.ReactNode][] = [['home', 'Start', <LayoutGrid size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />], ['storage', 'Storage', <HardDrive size={17} key="s" />]]
 
   return (
     <motion.div className="nle fixed inset-0 z-50 flex flex-col pt-safe pb-safe" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <input ref={pick} type="file" multiple accept="video/*,image/*,audio/*" className="hidden" onChange={(e) => { startWith([...(e.target.files || [])], pickFor.current); e.target.value = '' }} />
       <header className="flex items-center gap-2 sm:gap-3 px-2 sm:px-4 h-14 sm:h-16 border-b border-[var(--nle-line)] shrink-0">
-        <button className="h-11 w-11 rounded-xl grid place-items-center text-[var(--nle-t2)] hover:text-white hover:bg-[var(--nle-card)] shrink-0" onClick={() => (job ? setOpen('') : onClose())} aria-label={job ? 'Back' : 'Close Video Studio'} title={job ? 'Back' : 'Close Video Studio (Esc)'}><ArrowLeft size={20} /></button>
+        <HomeButton onClick={onClose} />
+        {job && <BackTo onClick={() => setOpen('')} label="Studio" />}
         <div className="flex items-center gap-2.5">
           <Clapperboard size={20} className="text-[var(--nle-acc-hi)] hidden sm:block" />
           <span className="font-semibold text-[16px] hidden sm:inline">Video Studio</span>
@@ -189,7 +191,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
             className={`h-14 flex flex-col items-center justify-center gap-1 text-[12px] ${view === k ? 'text-white [&_svg]:text-[var(--nle-acc-hi)] font-semibold' : 'text-[var(--nle-t2)]'}`}>{ic}{k === 'projects' ? 'Projects' : l}</button>))}
       </nav>}
       {meta && <MetaDialog pr={meta.pr} what={meta.what} folders={folders} onSave={(b) => saveMeta(meta.pr, b)} onClose={() => setMeta(null)} />}
-      {editing && <div data-editor><Editor pid={editing} startTab={startTab} onClose={() => { setEditing(''); loadProjects() }} /></div>}
+      {editing && <div data-editor><Editor pid={editing} startTab={startTab} onClose={() => { setEditing(''); loadProjects() }} onHome={onClose} /></div>}
     </motion.div>
   )
 }
@@ -250,7 +252,7 @@ function StartPanel({ up, phone, onPick, onDrop, onShape }: { up: { name: string
 function Continue({ pr, onOpen }: { pr: Proj; onOpen: () => void }) {
   return (
     <button onClick={onOpen} className="group relative w-full rounded-2xl overflow-hidden bg-black border border-[var(--nle-line)] text-left min-h-[210px] sm:min-h-[280px] flex flex-col justify-end active:scale-[.995] transition">
-      {pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" className="absolute inset-0 w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity" />
+      {pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="absolute inset-0 w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity" />
         : <span className="absolute inset-0 grid place-items-center pb-16 text-[var(--nle-t3)]"><Frame shape={ratio(pr.w, pr.h) || '9:16'} /></span>}
       <span className="relative flex items-center gap-3 p-4 bg-[color:rgba(12,13,17,.86)]">
         <span className="min-w-0 flex-1"><span className="block text-[16px] font-semibold truncate">{pr.name}</span>
@@ -407,7 +409,7 @@ function TrashView({ list, onRestore, onForever }: { list: Proj[]; onRestore: (p
       {!list.length ? <div className="rounded-xl border border-dashed border-[var(--nle-line)] p-10 text-center text-[13px] text-[var(--nle-t3)]">The trash is empty.</div>
         : <div className="grid gap-2">{list.map((p) => (
           <div key={p.id} className="flex flex-wrap items-center gap-3 p-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)]">
-            <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0 opacity-70">{p.thumb ? <img src={mediaUrl(`/api/video/studio/media/${p.thumb}/thumb`)} alt="" className="w-full h-full object-cover" loading="lazy" /> : null}</div>
+            <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0 opacity-70">{p.thumb ? <img src={mediaUrl(`/api/video/studio/media/${p.thumb}/thumb`)} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="w-full h-full object-cover" loading="lazy" /> : null}</div>
             <div className="min-w-0 flex-1"><div className="text-[14px] truncate" title={p.name}>{p.name}</div>
               <div className="text-[12px] text-[var(--nle-t3)]">{secs(p.duration)} · {p.clips || 0} clip{p.clips === 1 ? '' : 's'} · deleted for good in {left(p)} day{left(p) === 1 ? '' : 's'}</div></div>
             <button className="btn !h-8 text-[13px]" onClick={() => onRestore(p)}><RotateCcw size={14} />Restore</button>
@@ -443,7 +445,7 @@ function MetaDialog({ pr, what, folders, onSave, onClose }: { pr: Proj; what: 'n
 
 function ProjectCard({ pr, onOpen, onDelete, list, acts }: { pr: Proj; onOpen: () => void; onDelete: () => void; list?: boolean; acts?: CardActs }) {
   const r = ratio(pr.w, pr.h)
-  const img = pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-500" loading="lazy" />
+  const img = pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-500" loading="lazy" />
     : <div className="w-full h-full grid place-items-center"><Scissors size={20} className="text-[var(--nle-t3)]" /></div>
   const meta = `${pr.w && pr.h ? `${Math.min(pr.w, pr.h)}p` : ''}${pr.w ? ' · ' : ''}${pr.clips || 0} ${pr.clips === 1 ? 'clip' : 'clips'} · Edited ${ago(pr.updated)}`
   if (list) return (

@@ -414,7 +414,8 @@ def cancel(jid: str) -> bool:
     _update(j["id"], status="cancelled", step="Cancelled", finished=time.time())
     p = _ctx.get("proc")
     if j["status"] == "running" and p and p.poll() is None:
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return True
 
 

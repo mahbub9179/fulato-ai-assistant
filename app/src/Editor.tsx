@@ -1,11 +1,14 @@
+import { createPortal } from 'react-dom'
+import SourceView, { type PlaceHow } from './SourceView'
+import { HomeButton, BackTo } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ChevronsRight, Gauge, LayoutGrid, SeparatorVertical, ListX, FoldHorizontal, ClipboardPaste, CopyPlus, Power, Paintbrush, PaintBucket, ArrowUpToLine,
   Eraser, Brush, Expand, Flag, ListOrdered, MousePointer2, Slice, ChevronsLeftRight, ArrowLeftRight, Columns2, Hand,
-  ArrowLeft, Copy, Download, ExternalLink, FolderOpen, Share2, Loader2, Minus, Music, Pause, Play, Plus, Redo2,
+  Copy, Download, ExternalLink, FolderOpen, Share2, Loader2, Minus, Music, Pause, Play, Plus, Redo2,
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
-  Smartphone, Monitor, Grid3x3, Square, RectangleVertical, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
+  Monitor, Grid3x3, Square, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
   FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace, History as HistoryIcon, Keyboard, MoreHorizontal } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, isNative, isStandaloneConn, mediaUrl, post, toast, useStore } from './api'
@@ -957,7 +960,7 @@ const WORD_MOVES: Record<string, { d: number; ease: string; from: MState }> = {
 function animStyle(kind: string, local: number, dur: number, sc = 1): React.CSSProperties { return motionStyle({ anim: kind }, local, dur, sc).outer }
 
 // ── editor ───────────────────────────────────────────────────────────────────
-export default function Editor({ pid, onClose, startTab = 'media' }: { pid: string; onClose: () => void; startTab?: LTab }) {
+export default function Editor({ pid, onClose, onHome, startTab = 'media' }: { pid: string; onClose: () => void; onHome?: () => void; startTab?: LTab }) {
   const [p, setP] = useState<Project | null>(null)
   const [media, setMedia] = useState<Record<string, Media>>({})
   const [proxyOn, setProxyOn] = useState(PROXY.on)
@@ -986,7 +989,8 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
   const evt = useStore((s) => s.studioEvt)
   const [ai, setAi] = useState<AiState>(null)
   const [beats, setBeats] = useState<{ media: string; bpm: number; beats: number[] } | null>(null)
-  const [exCard, setExCard] = useState(true)
+  const [exCard, setExCard] = useState(false)  // the result card: only for an export seen running here
+  useEffect(() => { if (p?.export?.status === 'running') setExCard(true) }, [p?.export?.status])
   const [tool, setTool] = useState<ToolKind>('select')
   const [box, setBox] = useState(false)  // the window with every tool
   const [loop, setLoop] = useState(false)
@@ -1395,6 +1399,43 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     const o: Ovl = { id: uid(), media: mid, start: tRef.current, dur: m.kind === 'video' ? Math.min(m.duration, 5) : 4, in: 0, x: 0.5, y: 0.3, w: 0.4,
       opacity: 1, round: false, anim: 'pop', volume: 0, key: '', keyStrength: 0.15 }
     commit({ ...p, overlays: [...p.overlays, o] }); setSel({ kind: 'overlay', id: o.id })
+  }
+  const [source, setSource] = useState('')  // the file open in the source viewer
+  /** Put a marked part of a file into the timeline, in one of seven ways. */
+  const placePart = (mid: string, a: number, b: number, how: PlaceHow): boolean => {
+    const m = media[mid], q = pRef.current
+    if (!m || !q) return false
+    const now = tRef.current
+    if (m.kind === 'audio') { const x: Aud = { id: uid(), media: mid, start: now, in: a, out: b, volume: 1 }; commit({ ...q, audio: [...q.audio, x] }); setSel({ kind: 'audio', id: x.id }); return true }
+    if (how === 'top') {
+      const o: Ovl = { id: uid(), media: mid, start: now, dur: b - a, in: a, x: 0.5, y: 0.3, w: 0.4, opacity: 1, round: false, anim: 'pop', volume: 0, key: '', keyStrength: 0.15 }
+      commit({ ...q, overlays: [...q.overlays, o] }); setSel({ kind: 'overlay', id: o.id }); return true
+    }
+    let nc: Clip = { id: uid(), media: mid, in: a, out: b, speed: 1, volume: 1, fit: 'cover' }
+    if (how === 'insert') { addMedia(mid, m, { in: a, out: b }); return true }
+    const st = starts(q), i = q.clips.findIndex((c, k) => now >= st[k] - 0.01 && now < st[k] + clipLen(c) - 0.01), under = q.clips[i]
+    let clips: Clip[]
+    if (how === 'append') clips = [...q.clips, nc]
+    else if (how === 'overwrite') {
+      const end = now + clipLen(nc), part = (c: Clip, x: number, y: number): Clip[] => y - x < 0.05 ? [] : [{ ...c, id: x > 0 ? uid() : c.id, in: c.in + x * c.speed, out: c.in + y * c.speed, trans: x > 0 ? undefined : c.trans, kf: kfCut(kfCut(c.kf, y, true), x, false) }]
+      const before = q.clips.flatMap((c, k) => part(c, 0, Math.min(clipLen(c), now - st[k])))
+      const after = q.clips.flatMap((c, k) => part(c, Math.max(0, end - st[k]), clipLen(c)))
+      clips = [...before, nc, ...after]
+    } else {
+      if (!under) { toast('Move the playhead onto a clip to replace it.', false); return false }
+      const want = clipLen(under)
+      if (how === 'fit') {
+        const sp = (b - a) / want
+        if (sp < 0.25 || sp > 4) { toast('That part is too long or too short to fit: the speed can go from 0.25x to 4x.', false); return false }
+        nc = { ...nc, speed: +sp.toFixed(4) }
+      } else if (how === 'replace') {
+        if (m.duration < want - 0.05) { toast(`That file is shorter than the clip (${fmt(m.duration)}). Try Fit to fill.`, false); return false }
+        const from = Math.min(a, Math.max(0, m.duration - want)); nc = { ...nc, in: from, out: Math.min(m.duration, from + want) }
+      }
+      nc = { ...nc, trans: under.trans, volume: under.volume, fit: under.fit }
+      clips = q.clips.map((c) => (c.id === under.id ? nc : c))
+    }
+    commit({ ...q, clips }); setSel({ kind: 'clip', id: nc.id }); return true
   }
   const [markList, setMarkList] = useState<{ x: number; y: number; focus?: string } | null>(null)
   /** M: a marker at the playhead (or open the one already there). */
@@ -1813,7 +1854,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
     if (await derive(c.media, 'freeze', c.in + local * c.speed, 'Saving the frame…')) { setLtab('media'); toast('Frame saved to the Media Pool') }
   }
   const zoomFit = () => {
-    const w = (document.querySelector('[data-tl-scroll]') as HTMLElement | null)?.clientWidth || 800
+    const tl = document.querySelector<HTMLElement>('[data-tl-scroll]'), w = tl ? tl.clientWidth - (tl.querySelector<HTMLElement>('.nle-heads')?.offsetWidth || 0) : 800
     setZoom(Math.max(6, Math.min(300, (w - 40) / Math.max(1, dur))))
   }
   const voice = async () => {
@@ -1853,10 +1894,9 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       {/* top bar */}
       <header className="nle-head relative z-[700] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-2 h-12 bg-[var(--nle-panel)] border-b border-[var(--nle-line)] shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-        <button className="btn !h-8 !px-3 text-[13px] shrink-0" title="Back to Video Studio" aria-label="Home" onClick={onClose}><ArrowLeft size={15} /><span className="hidden sm:inline">Home</span></button>
-        <div className="hidden md:flex items-center gap-2 shrink-0">
-          <Clapperboard size={15} className="text-[var(--nle-t2)]" />
-          <span className="font-medium text-[12px] text-[var(--nle-t2)] hidden xl:inline">Fulato Editor</span>
+        <div className="flex items-center gap-1 shrink-0">
+          {onHome && <HomeButton title="Home (your work is saved)" onClick={() => { onClose(); onHome() }} />}
+          <BackTo onClick={onClose} label="Projects" title="Back to your projects" />
         </div>
         <div className="min-w-0 leading-tight pl-1">
           <input aria-label="Project name" maxLength={40} title={`${p.name} (click to rename)`} className="block bg-transparent font-medium text-[14px] outline-none rounded px-1 -mx-1 border border-transparent hover:border-[var(--nle-line)] focus:border-[var(--nle-acc-hi)] min-w-0 w-[clamp(120px,17vw,300px)] text-ellipsis overflow-hidden"
@@ -1874,8 +1914,6 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           <span className="absolute left-0 right-0 bottom-0 h-[2px] overflow-hidden"><i className="block h-full w-1/3 bg-[var(--nle-acc-hi)] animate-[fx-busy_1.2s_ease-in-out_infinite]" /></span></span>}
         {recOn && <span className="inline-flex items-center gap-1.5 text-[12px] text-rose-300"><span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />Recording</span>}
         <div className="hidden md:flex items-center rounded-lg border border-[var(--nle-line)] bg-[var(--nle-panel)] p-0.5">
-          <button className="nle-icon" title="Undo (Ctrl+Z)" onClick={undo} disabled={!past.current.length}><Undo2 size={15} /></button>
-          <button className="nle-icon" title="Redo (Ctrl+Y)" onClick={redo} disabled={!future.current.length}><Redo2 size={15} /></button>
           {!TOUCH && <button className="nle-icon" title="Keyboard shortcuts (?)" onClick={() => setKeysOpen(true)}><Keyboard size={15} /></button>}
           <HistoryMenu pid={pid} onRestore={(q) => { commit(q, p); toast(`Went back to that version. ${say('Ctrl+Z', 'Undo')} brings your edit back.`) }} />
         </div>
@@ -1894,7 +1932,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       {keysOpen && <KeysPanel map={keyMap} set={(m) => { setKeyMap(m); saveKeys(m) }} close={() => setKeysOpen(false)} />}
       <AnimatePresence>{(exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
         <motion.div key="exp" initial={{ opacity: 0, y: -12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12 }}
-          className="fixed right-3 sm:right-5 top-16 z-[80] w-[min(380px,calc(100vw-24px))] shadow-2xl shadow-black/60">
+          className="nle-excard fixed right-3 sm:right-5 top-16 z-[80] w-[min(380px,calc(100vw-24px))]">
           {exporting ? <Working compact title={ex.batch ? `Exporting ${ex.batch.aspect || ''} · ${ex.batch.i} of ${ex.batch.of}` : 'Exporting your video'} step={ex.step || 'Getting ready'} pct={ex.pct ?? 0}
             steps={['Prepare', 'Render frames', 'Encode']} at={(ex.pct || 0) < 3 ? 1 : (ex.pct || 0) < 92 ? 2 : 3} />
             : ex.status === 'done' ? (
@@ -1924,7 +1962,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
 
       <div className={`flex-1 min-h-0 flex ${mob ? 'flex-col p-1.5' : 'flex-row gap-2 p-2'}`}>
         <MobSheet mob={mob} open={sheet === 'left'} close={() => setSheet('')} title={(RAIL.find(([k]) => k === ltab)?.[1] as string) || 'AI Tools'}>
-        <LeftPanel bare={mob} tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} pid={pid} onNest={nestProject} onMulticam={makeMulticam} setPeek={setPeek}
+        <LeftPanel bare={mob} tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onSource={(id) => { setPlaying(false); setSource(id) }} onText={addText} pid={pid} onNest={nestProject} onMulticam={makeMulticam} setPeek={setPeek}
           p={p} ai={ai} run={runAi} commit={commit} beats={beats} latest={() => pRef.current!} seek={(v) => { setPlaying(false); seek(v) }} />
         </MobSheet>
         <section ref={stageBox} className="nle-panel flex-1 min-w-0 min-h-[260px] flex flex-col overflow-hidden">
@@ -1983,20 +2021,20 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           className="absolute -top-1.5 inset-x-0 h-3 cursor-row-resize z-10 group" onPointerDown={resizeTl} onDoubleClick={() => { setTlH(300); localStorage.setItem('fulato.tlH', '300') }}
           onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setTlH((h) => { const n = Math.max(200, Math.min(640, h + (e.key === 'ArrowUp' ? 20 : -20))); localStorage.setItem('fulato.tlH', String(n)); return n }) } }}>
           <div className="mx-auto mt-1 w-12 h-1 rounded-full bg-[var(--nle-line)] group-hover:bg-[var(--nle-acc-hi)]" /></div>
-        <div className="flex items-center gap-0.5 px-2 h-11 border-b border-[var(--nle-line)] overflow-x-auto scroll-thin" role="toolbar" aria-label="Timeline tools">
+        <div className="nle-tbar" role="toolbar" aria-label="Timeline tools">
           {!mob && <><button className="nle-icon" title="Undo (Ctrl+Z)" onClick={undo} disabled={!past.current.length}><Undo2 size={16} /></button>
           <button className="nle-icon" title="Redo (Ctrl+Y)" onClick={redo} disabled={!future.current.length}><Redo2 size={16} /></button>
           <span className="nle-sep" /></>}
-          <button className="hud-btn !h-8 whitespace-nowrap" title={link ? 'Split every track at the playhead (S)' : 'Split at the playhead (S)'} onClick={() => split()}><Scissors size={15} />{say('Split (S)', 'Split')}</button>
+          <button className="nle-split" title={link ? 'Split every track at the playhead (S)' : 'Split at the playhead (S)'} onClick={() => split()}><Scissors size={15} />Split{!TOUCH && <kbd>S</kbd>}</button>
           {mob && <button className="nle-icon shrink-0" title="More: copy, paste, compound clip, presets" aria-label="More for the selected item" disabled={!sel} onClick={() => setMenu({ x: 0, y: 9999 })}><MoreHorizontal size={18} /></button>}
           <span className="nle-sep" />
-          <div className="flex items-center gap-0.5" role="radiogroup" aria-label="Edit tool">
+          <div className="nle-tgroup" role="radiogroup" aria-label="Edit tool">
             {TOOLS.filter(([k]) => !mob || (k !== 'hand' && k !== 'zoom')).map(([k, name, key, what]) => {
               const Ic = { select: MousePointer2, track: ChevronsRight, stretch: Gauge, razor: Slice, roll: Columns2, slip: ArrowLeftRight, slide: ChevronsLeftRight, hand: Hand, zoom: ZoomIn }[k]
-              return <button key={k} role="radio" aria-checked={tool === k} aria-label={name} className={`nle-icon ${tool === k ? '!bg-[var(--nle-acc)]/25 !text-[var(--nle-acc-hi)]' : ''}`} title={`${name} (${key}): ${what}`} onClick={() => setTool(k)}><Ic size={16} /></button>
+              return <button key={k} role="radio" aria-checked={tool === k} aria-label={name} className="nle-icon" title={`${name} (${key}): ${what}`} onClick={() => setTool(k)}><Ic size={16} /></button>
             })}
           </div>
-          <button className="hud-btn !h-8 whitespace-nowrap ml-1" data-toolbox aria-expanded={box} aria-haspopup="dialog" title="Every tool, with its name and key (F2)" onClick={() => setBox(!box)}><LayoutGrid size={15} />All tools</button>
+          <button className="nle-alltools" data-toolbox aria-expanded={box} aria-haspopup="dialog" title="Every tool, with its name and key (F2)" onClick={() => setBox(!box)}><LayoutGrid size={15} />All tools</button>
           <span className="nle-sep" />
           <button className="nle-icon" title="Delete left: trim the start up to the playhead (Q)" onClick={() => trimTo('l')}><ArrowLeftToLine size={16} /></button>
           <button className="nle-icon" title="Delete right: trim the end from the playhead (W)" onClick={() => trimTo('r')}><ArrowRightToLine size={16} /></button>
@@ -2049,6 +2087,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
           ] as [string, BoxItem[]][]
         })()} />}
         {menu && sel && <CtxMenu x={menu.x} y={menu.y} close={() => setMenu(null)} items={menuItems()} />}
+        {source && media[source] && createPortal(<div className="nle"><SourceView key={source} src={mediaUrl(`/api/video/studio/media/${source}/file`)} name={media[source].name} dur={media[source].duration} audio={media[source].kind === 'audio'} touch={TOUCH} close={() => setSource('')} place={(a, b, how) => placePart(source, a, b, how)} /></div>, document.body)}
         {markList && <MarkerList at={markList} p={p} t={t} commit={commit} seek={(v) => { setPlaying(false); seek(v) }} close={() => setMarkList(null)} onAdd={addMark} />}
       </div>
       {mob && (busy || ai?.status === 'running') && <div role="status" className="nle-mobbusy"><Loader2 size={15} className="animate-spin shrink-0" /><span className="truncate">{busy || ai?.step || 'Working…'}</span></div>}
@@ -2666,7 +2705,7 @@ function LeftPanel(props: LeftProps & { bare?: boolean }) {
       <aside className={`flex flex-col min-h-0 overflow-hidden ${props.bare ? 'flex-1 w-full' : 'nle-panel w-[300px] xl:w-[340px] shrink-0'}`} aria-label={title}>
         <div className={`nle-lp-body flex-1 min-h-0 ${LIB_TABS.includes(tab) ? 'flex' : 'overflow-y-auto scroll-thin p-3'}`}>
           {tab === 'media' ? <MediaBin {...props} />
-            : tab === 'audio' ? <MediaBin {...props} only="audio" />
+            : tab === 'audio' ? <MediaBin key="audio" {...props} only="audio" />
               : tab === 'captions' ? <SmartTools {...props} part="captions" />
                 : tab === 'trans' ? <TransitionsPane p={props.p} sel={props.sel} commit={props.commit} setPeek={props.setPeek} />
                   : tab === 'templates' ? <Templates p={props.p} commit={props.commit} />
@@ -3620,7 +3659,7 @@ function TransitionsPane({ p, sel, commit }: { p: Project; sel: Sel; commit: (p:
 /** Record the camera or the screen straight into Media (the browser records; the PC turns it into a normal video). Kept outside
  * the panel so a recording goes on while another tab is open. */
 const live: { cur: { kind: 'Camera' | 'Screen'; at: number; r: MediaRecorder } | null } = { cur: null }
-function Recorder({ onFile }: { onFile: (f: File) => void }) {
+function Recorder({ onFile, onText }: { onFile: (f: File) => void; onText?: () => void }) {
   const [, tick] = useState(0)
   const cur = live.cur
   useEffect(() => { if (!cur) return; const h = setInterval(() => tick((x) => x + 1), 500); return () => clearInterval(h) }, [cur])
@@ -3648,9 +3687,10 @@ function Recorder({ onFile }: { onFile: (f: File) => void }) {
     <button className="w-full h-9 rounded-lg flex items-center justify-center gap-2 text-[13px] bg-rose-600/90 hover:bg-rose-600 text-white" onClick={() => cur.r.stop()}>
       <span className="w-2.5 h-2.5 rounded-sm bg-white" />Stop {cur.kind.toLowerCase()} recording · {fmt((Date.now() - cur.at) / 1000)}</button>)
   return (
-    <div className="grid grid-cols-2 gap-2">
-      <button className="btn !h-8 text-[12px] justify-center" title="Record from the camera into Media" onClick={() => start('Camera')}><Camera size={14} />Camera</button>
-      {!!navigator.mediaDevices?.getDisplayMedia && <button className="btn !h-8 text-[12px] justify-center" title="Record the screen (a window, a tab or the whole screen) into Media" onClick={() => start('Screen')}><Monitor size={14} />Screen</button>}
+    <div className="nle-acts">
+      {onText && <button className="nle-act" title="Add text at the playhead" onClick={onText}><Type size={16} />Text</button>}
+      <button className="nle-act" title="Record from the camera into Media" onClick={() => start('Camera')}><Camera size={16} />Camera</button>
+      {!!navigator.mediaDevices?.getDisplayMedia && <button className="nle-act" title="Record the screen (a window, a tab or the whole screen) into Media" onClick={() => start('Screen')}><Monitor size={16} />Screen</button>}
     </div>)
 }
 
@@ -3659,9 +3699,9 @@ function MulticamPicker({ media, onMake, busy }: { media: Record<string, Media>;
   const [open, setOpen] = useState(false), [pick, setPick] = useState<string[]>([])
   const vids = Object.entries(media).filter(([, m]) => m.kind === 'video' && m.has_audio)
   return (
-    <div className="rounded-lg border border-[var(--nle-line)]">
-      <button className="w-full h-8 px-2.5 flex items-center gap-2 text-[12px]" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Clapperboard size={14} className="text-[var(--nle-acc-hi)]" /><span className="flex-1 text-left">Multicam: line up angles by sound</span>
+    <div className="nle-fold">
+      <button className="nle-fold-h" aria-expanded={open} title="Multicam: line up two to nine videos of one scene by their sound" onClick={() => setOpen(!open)}>
+        <span className="nle-fold-ic"><Clapperboard size={14} /></span><span className="nle-fold-t">Multicam</span>
         <ChevronDown size={13} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} /></button>
       {open && <div className="px-1.5 pb-1.5">
         {vids.length < 2 ? <div className="p-2 text-[11px] text-[var(--nle-t3)]">Import two or more videos with sound of the same scene.</div> : <>
@@ -3684,9 +3724,9 @@ function NestPicker({ pid, onNest, busy }: { pid?: string; onNest: (src: string,
   const [list, setList] = useState<{ id: string; name: string; duration: number; updated: number }[] | null>(null)
   useEffect(() => { if (open) api('/api/video/studio/projects').then((r) => setList((r.projects || []).filter((x: any) => x.id !== pid))).catch(() => setList([])) }, [open, pid])
   return (
-    <div className="rounded-lg border border-[var(--nle-line)]">
-      <button className="w-full h-8 px-2.5 flex items-center gap-2 text-[12px]" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Layers size={14} className="text-[var(--nle-acc-hi)]" /><span className="flex-1 text-left">Use another project as a clip</span>
+    <div className="nle-fold">
+      <button className="nle-fold-h" aria-expanded={open} title="Use another project as a clip" onClick={() => setOpen(!open)}>
+        <span className="nle-fold-ic"><Layers size={14} /></span><span className="nle-fold-t">Add a project</span>
         <ChevronDown size={13} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} /></button>
       {open && <div className="px-1.5 pb-1.5 max-h-52 overflow-y-auto scroll-thin">
         {list === null ? <div className="p-2 text-[11px] text-[var(--nle-t3)]">Loading…</div>
@@ -3698,10 +3738,10 @@ function NestPicker({ pid, onNest, busy }: { pid?: string; onNest: (src: string,
     </div>)
 }
 
-function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest, onMulticam, busy: working }: {
+function MediaBin({ media, setMedia, onAdd, onOverlay, onText, onSource, only, pid, onNest, onMulticam, busy: working }: {
   pid?: string; onNest?: (src: string, name: string) => void; busy?: string; onMulticam?: (ids: string[]) => void
   media: Record<string, Media>; setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void
-  onAdd: (mid: string, m: Media) => void; onOverlay: (mid: string, m: Media) => void; onText: () => void; only?: 'audio'
+  onAdd: (mid: string, m: Media) => void; onOverlay: (mid: string, m: Media) => void; onText: () => void; only?: 'audio'; onSource?: (mid: string) => void
 }) {
   const [busy, setBusy] = useState('')
   const [q, setQ] = useState('')
@@ -3734,18 +3774,18 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest
     <CatPanel cats={cats} cat={cat} setCat={setCat} label={only ? 'Audio' : 'Media'} onDrop={upload}>
       {cat === 'sfx' || cat.startsWith('s:') ? <SoundPack key={cat} pid={cat === 'sfx' ? undefined : cat.slice(2)} setMedia={setMedia} onAdd={onAdd} q={q} setQ={setQ} /> : cat.startsWith('m:') ? <SoundPack key={cat} kind="music" pid={cat.slice(2) || undefined} setMedia={setMedia} onAdd={onAdd} q={q} setQ={setQ} /> : <div className="space-y-2.5">
         <div className="grid grid-cols-2 gap-2">
-          <label className="btn btn-primary !h-9 text-[13px] cursor-pointer justify-center">
+          <label className={`nle-import ${only ? '' : 'col-span-2'}`}>
             {busy ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}Import
             <input type="file" multiple accept={only === 'audio' ? 'audio/*' : 'video/*,audio/*,image/*'} className="hidden" onChange={(e) => { upload(e.target.files); e.target.value = '' }} />
           </label>
-          <button className="btn !h-9 text-[13px] justify-center" onClick={onText}><Type size={15} />Text</button>
+          {only && <button className="nle-act" onClick={onText}><Type size={15} />Text</button>}
         </div>
-        {!only && <Recorder onFile={(f) => upload([f])} />}
+        {!only && <Recorder onText={onText} onFile={(f) => upload([f])} />}
         {!only && onNest && <NestPicker pid={pid} onNest={onNest} busy={!!working} />}
         {!only && onMulticam && <MulticamPicker media={media} onMake={onMulticam} busy={!!working} />}
         <div className="flex gap-1.5 items-center">
           <label className="nle-search flex-1 min-w-0"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search media" /></label>
-          <select aria-label="Sort media" title="Sort" className="field !h-8 !min-h-0 !py-0 !text-xs !w-[84px] shrink-0" value={sort} onChange={(e) => setSort(e.target.value as any)}>
+          <select aria-label="Sort media" title="Sort" className="field !w-[88px] shrink-0" value={sort} onChange={(e) => setSort(e.target.value as any)}>
             <option value="new">Newest</option><option value="name">Name</option><option value="long">Longest</option></select>
         </div>
         {busy && <div className="text-[11px] text-[var(--nle-t2)] truncate">Adding {busy}…</div>}
@@ -3759,6 +3799,8 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, only, pid, onNest
                 {m.kind !== 'image' && <span className="absolute left-1 bottom-1 px-1 rounded bg-[color:rgba(0,0,0,0.7)] text-white text-[9.5px] tc">{fmt(m.duration).replace(/\.\d$/, '')}</span>}
                 <button className="absolute bottom-1 right-1 w-6 h-6 rounded-md grid place-items-center bg-[color:rgba(0,0,0,0.7)] text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--nle-acc)]"
                   title="Insert at the playhead" aria-label={`Insert ${m.name}`} onClick={(e) => { e.stopPropagation(); onAdd(mid, m) }}><Plus size={13} /></button>
+                {onSource && m.kind !== 'image' && <button className="absolute bottom-1 right-8 w-6 h-6 rounded-md grid place-items-center bg-[color:rgba(0,0,0,0.7)] text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--nle-acc)]"
+                  title="Choose a part, then how to add it" aria-label={`Choose a part of ${m.name}`} onClick={(e) => { e.stopPropagation(); onSource(mid) }}><Scissors size={12} /></button>}
                 {m.kind !== 'audio' && <button className="absolute top-1 left-1 w-6 h-6 rounded-md grid place-items-center bg-[color:rgba(0,0,0,0.7)] text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-violet-600"
                   title="Put on top (overlay, logo, picture-in-picture)" aria-label={`Put ${m.name} on top`} onClick={(e) => { e.stopPropagation(); onOverlay(mid, m) }}><Layers size={12} /></button>}
               </div>
@@ -4972,36 +5014,40 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       {tools()}
     </>
   } else {
-    const ICON: Record<string, React.ReactNode> = { '9:16': <Smartphone size={14} />, '16:9': <Monitor size={14} />, '1:1': <Square size={14} />, '4:5': <RectangleVertical size={14} /> }
+    const USE: Record<string, string> = { '9:16': 'Reels', '16:9': 'YouTube', '1:1': 'Square', '4:5': 'Portrait' }
+    const len = fmt(total(p)).replace(/\.\d$/, '')
     body = <>
-      <H>Video settings</H>
-      <Field label="Shape / aspect ratio">
-        <div className="grid grid-cols-4 gap-1">{ASPECTS.map(([k, w, h]) => (
-          <button key={k} onClick={() => commit({ ...p, w, h })} aria-pressed={p.w === w && p.h === h} className="nle-chip !h-9 !px-1 flex items-center justify-center gap-1">{ICON[k]}{k}</button>))}</div>
-      </Field>
-      <Field label="Background">
-        <div className="flex items-center gap-2">
-          <input type="color" aria-label="Background colour" className="w-9 h-9 rounded bg-transparent shrink-0" value={p.bg} onChange={(e) => live({ ...p, bg: e.target.value })} onBlur={done} />
-          <input className="field tc uppercase" aria-label="Background hex" defaultValue={p.bg} key={p.bg}
+      <H>Shape</H>
+      <div className="nle-ratios" role="radiogroup" aria-label="Shape of the video">{ASPECTS.map(([k, w, h]) => (
+        <button key={k} role="radio" aria-checked={p.w === w && p.h === h} onClick={() => commit({ ...p, w, h })} className="nle-ratio">
+          <span className="nle-ratio-pic"><i style={{ aspectRatio: `${w} / ${h}`, [w >= h ? 'width' : 'height']: w === h ? 20 : 26 }} /></span><b>{k}</b><small>{USE[k]}</small></button>))}</div>
+      <H>Background</H>
+      <div>
+        <div className="flex items-center gap-1.5 mb-2" role="group" aria-label="Background colours">{['#000000', '#ffffff', '#1f2937', '#4f46e5', '#0f766e', '#be123c', '#f59e0b'].map((c2) => (
+          <button key={c2} className="nle-sw !w-6 !h-6 !rounded-full" role="radio" aria-checked={p.bg.toLowerCase() === c2} aria-label={`Background ${c2}`} style={{ background: c2 }} onClick={() => commit({ ...p, bg: c2 })} />))}</div>
+        <div className="nle-colour">
+          <input type="color" aria-label="Background colour" value={p.bg} onChange={(e) => live({ ...p, bg: e.target.value })} onBlur={done} />
+          <input className="tc uppercase" aria-label="Background hex" defaultValue={p.bg} key={p.bg}
             onBlur={(e) => { const v = e.target.value.trim(); if (/^#?[0-9a-f]{6}$/i.test(v)) commit({ ...p, bg: v.startsWith('#') ? v : '#' + v }); else e.target.value = p.bg }} />
         </div>
-      </Field>
+      </div>
       {p.clips.length > 0 && <>
-        <H>Enhancements</H>
-        <Field label="Filter for every clip">
+        <H>Filter for every clip</H>
+        <div>
           <select className="field" value={p.clips.every((c2) => (c2.look?.preset || '') === (p.clips[0].look?.preset || '')) ? p.clips[0].look?.preset || '' : 'mixed'}
             onChange={(e) => e.target.value !== 'mixed' && commit({ ...p, clips: p.clips.map((y) => ({ ...y, look: { ...(y.look || {}), preset: e.target.value, intensity: y.look?.intensity ?? 1 } })) })}>
             {!p.clips.every((c2) => (c2.look?.preset || '') === (p.clips[0].look?.preset || '')) && <option value="mixed">Mixed</option>}
             {PRESETS.map(([k, n]) => <option key={k || 'none'} value={k}>{n}</option>)}
           </select>
-        </Field>
+        </div>
       </>}
-      <H>Sequence summary</H>
-      <div className="text-[12px] text-[var(--nle-t2)] tc">{p.clips.length} clips · {p.texts.length} texts · {(p.overlays || []).length} overlays · {p.audio.length} sounds · {fmt(total(p))}</div>
-      {!TOUCH && <div className="rounded-lg bg-[var(--nle-card)] border border-[var(--nle-line)] p-3 text-[11px] text-[var(--nle-t2)] leading-relaxed">
-        <div className="font-medium text-[var(--nle-t1)] mb-1">Shortcuts</div>
-        Space play · S split · Q / W delete left / right · Del delete · ←/→ one frame · Home/End · Ctrl+Z undo · T text · C razor · H hand · Z zoom · V select
-      </div>}
+      <H>In this video</H>
+      <dl className="nle-stats">{([[<Film size={14} />, p.clips.length, 'Clips'], [<Type size={14} />, p.texts.length, 'Texts'], [<Layers size={14} />, (p.overlays || []).length, 'Overlays'], [<Music size={14} />, p.audio.length, 'Sounds'], [<Gauge size={14} />, len, 'Length'], [<Maximize size={14} />, `${Math.min(p.w, p.h)}p`, 'Size']] as [React.ReactNode, React.ReactNode, string][]).map(([ic, v, l]) => (
+        <div key={l}><dt>{ic}{l}</dt><dd>{v}</dd></div>))}</dl>
+      {!TOUCH && <>
+        <H>Shortcuts</H>
+        <div className="nle-keys">{([['Space', 'Play'], ['S', 'Split'], ['Q', 'Trim start'], ['W', 'Trim end'], ['Del', 'Delete'], ['T', 'Text'], ['C', 'Razor'], ['V', 'Select'], ['Ctrl+Z', 'Undo'], ['F2', 'All tools']] as const).map(([k, l]) => <div key={k}><kbd>{k}</kbd><span>{l}</span></div>)}</div>
+      </>}
       <div className="text-[11px] text-[var(--nle-t3)] leading-relaxed">{say('Click', 'Tap')} a clip, text, overlay or sound on the timeline to change it. {say('Click', 'Tap')} ◆ between two clips for a transition.</div>
     </>
   }
@@ -5085,7 +5131,7 @@ type Live = { t: number; subs: Set<() => void> }
 function Playhead({ live, zoom }: { live: Live; zoom: number }) {
   const t = useSyncExternalStore((f) => { live.subs.add(f); return () => { live.subs.delete(f) } }, () => live.t)
   return <div className="absolute top-0 bottom-0 w-px bg-rose-500 pointer-events-none z-[600]" style={{ left: 8 + t * zoom }}>
-    <span className="absolute top-0.5 left-0 -translate-x-1/2 px-1.5 h-[18px] leading-[18px] rounded bg-rose-500 text-white text-[10px] tc whitespace-nowrap">{tc(t)}</span>
+    <span className="nle-ph tc" style={{ transform: `translateX(${-Math.min(50, (8 + t * zoom) / 0.72)}%)` }}>{tc(t)}</span>
   </div>
 }
 function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = [], tool, flags, setFlags, snap, onRazor, zoomBy, onDrop, height = 262, onMenu, onMark, playing = false }: {
@@ -5094,16 +5140,18 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
   tool: ToolKind; flags: Flags; setFlags: (f: Flags) => void; snap: boolean; onRazor: (s: Sel, at: number) => void; zoomBy: (k: number) => void
   onDrop: (mid: string, lane: Lane, at: number) => void; onMenu?: (x: number, y: number) => void; onMark?: (id: string) => void
 }) {
-  const scroller = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLDivElement>(null), tracks = useRef<HTMLDivElement>(null), heads = useRef<HTMLDivElement>(null)
   // while playing only the playhead moves: the tracks are drawn again when something else changes or playback stops
   const live = useRef<Live>({ t, subs: new Set() }).current
   live.t = t
   useEffect(() => { live.subs.forEach((f) => f()) })
   const dur = total(p)
   const width = Math.max((dur + 5) * zoom, 600)
+  const [roomW, setRoomW] = useState(0)  // the ruler and tracks fill the window, however short the video is
+  useEffect(() => { const el = scroller.current; if (!el) return; const ro = new ResizeObserver(() => setRoomW(el.clientWidth - (heads.current?.offsetWidth || 0))); ro.observe(el); return () => ro.disconnect() }, [])
   const st = starts(p)
   const step = zoom > 80 ? 1 : zoom > 30 ? 2 : zoom > 12 ? 5 : 10
-  const toTime = (clientX: number) => Math.max(0, (clientX - scroller.current!.getBoundingClientRect().left + scroller.current!.scrollLeft - 8) / zoom)
+  const toTime = (clientX: number) => Math.max(0, (clientX - tracks.current!.getBoundingClientRect().left - 8) / zoom)
   const ovs = p.overlays || []
   const laneOf: Record<string, Lane> = { text: 'T', overlay: 'O', adjust: 'O', clip: 'V', trans: 'V', audio: 'A' }
   // snap points: playhead, every clip edge, every text / overlay / sound edge
@@ -5128,6 +5176,8 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
   const lockedSel = (s: Sel) => !!s && rowFlags(flags, laneOf[s.kind], s.kind === 'clip' || s.kind === 'trans' ? 0 : rowOfSel(s)).lock
   /** The track under the pointer (y) for an item of this kind, or its own track when the pointer is not over one (or it is locked). */
   const rowTo = (lane: RowLane, y: number, cur: number) => {
+    const v = scroller.current?.querySelector('[data-row="V:0"]')?.getBoundingClientRect()
+    if (v && y >= v.top && y < v.bottom) return cur  // the main video stays on top of whatever is scrolled under it
     for (const el of scroller.current?.querySelectorAll<HTMLElement>(`[data-row^="${lane}:"]`) || []) {
       const r = el.getBoundingClientRect()
       if (y >= r.top && y < r.bottom) { const n = +el.dataset.row!.split(':')[1]; return rowFlags(flags, lane, n).lock ? cur : n }
@@ -5201,6 +5251,18 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
   const rowH = (k: Lane, r: number) => spare(k, r) ? 14 : rowFlags(flags, k, r).collapse ? 16 : k === 'V' ? laneH('V', 58, height) : k === 'A' ? (r === 0 ? laneH('A', 50, height) : 44) : 36
   const tint = (k: Lane, r: number) => { const c = rowFlags(flags, k, r).color; return c ? { background: c + 'd9', borderColor: c } : {} }
 
+  // The main video never leaves the window: it sticks to the top or bottom edge while the other tracks scroll behind it.
+  const place = (k: Lane, r: number) => { let y = 28; for (const [a, b] of rowsList) { const h = rowH(a, b); if (a === k && b === r) return [y + 4, y + 4 + h]; y += h + 4 } return [28, 28] }
+  useLayoutEffect(() => { const el = scroller.current; if (el) el.scrollTop = Math.max(0, place('A', 0)[1] + 4 - el.clientHeight) }, [])  // start with the first sound track in view  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {  // bring the chosen item's track out from behind the main video
+    const el = scroller.current, k = sel && laneOf[sel.kind]
+    if (!el || !sel || !k || k === 'V') return
+    const [a, b] = place(k, rowOfSel(sel)), [v0, v1] = place('V', 0), vh = v1 - v0 + 4, half = (b - a) / 2
+    const up = k === 'A' ? 28 + vh : 28, down = k === 'A' ? 0 : vh
+    if (a + half < el.scrollTop + up) el.scrollTo({ top: a - up - 4, behavior: 'smooth' })
+    else if (b - half > el.scrollTop + el.clientHeight - down) el.scrollTo({ top: b + down + 4 - el.clientHeight, behavior: 'smooth' })
+  }, [sel?.kind, sel?.id])  // eslint-disable-line react-hooks/exhaustive-deps
+
   // hand tool pans, zoom tool zooms; both win over clicks on clips
   const capture = (e: React.PointerEvent) => {
     if (tool === 'zoom') { e.stopPropagation(); e.preventDefault(); zoomBy(e.altKey ? 1 / 1.4 : 1.4); return }
@@ -5220,31 +5282,31 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
     }
     if (tool !== 'hand') return
     e.stopPropagation(); e.preventDefault()
-    const el = scroller.current!, ox = e.clientX, sx = el.scrollLeft
-    const mv = (ev: PointerEvent) => { el.scrollLeft = sx - (ev.clientX - ox) }
+    const el = scroller.current!, ox = e.clientX, sx = el.scrollLeft, oy = e.clientY, sy = el.scrollTop
+    const mv = (ev: PointerEvent) => { el.scrollLeft = sx - (ev.clientX - ox); el.scrollTop = sy - (ev.clientY - oy) }
     const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up) }
     addEventListener('pointermove', mv); addEventListener('pointerup', up)
   }
 
   const view = useMemo(() => (
-    <div className="flex items-start overflow-y-auto scroll-thin" style={{ height }}>
+    <div ref={scroller} data-tl-scroll className="nle-tl scroll-thin" style={{ height }}><div className="nle-tl-in">
       {/* track headers */}
-      <div className="w-[132px] shrink-0 border-r border-[var(--nle-line)] bg-[var(--nle-panel)] self-stretch min-h-max">
-        <div className="h-7 border-b border-[var(--nle-line)]" />
+      <div ref={heads} className="nle-heads">
+        <div className="nle-corner" />
         {rowsList.map(([k, r]) => {
           const f = rowFlags(flags, k, r), id = `${k}${r + 1}`, kind = { T: 'Text', O: 'Overlay', V: 'Video', A: 'Audio' }[k]
-          if (spare(k, r)) return <div key={id} className="text-[9px] text-[var(--nle-t3)] px-2 leading-[14px] truncate" style={{ height: 14, marginTop: 4 }} title={`Drag a ${kind.toLowerCase()} item here to put it on a new track (${id})`}>+ {id}</div>
+          if (spare(k, r)) return <div key={id} className="nle-spare-h" style={{ height: 14, marginTop: 4 }} title={`Drag a ${kind.toLowerCase()} item here to put it on a new track (${id})`}>+ {id}</div>
           const label = f.name || id
           return (
-            <div key={id} className="nle-track !gap-0.5" style={{ height: rowH(k, r), marginTop: 4, ...(f.color ? { boxShadow: `inset 3px 0 0 ${f.color}` } : {}) }} title={`${kind} track ${id}${f.name ? ': ' + f.name : ''}`}>
+            <div key={id} className={`nle-track !gap-0.5 ${k === 'V' ? 'is-main' : ''}`} data-kind={k} style={{ height: rowH(k, r), marginTop: 4, ...(f.color ? { '--trk': f.color } as React.CSSProperties : {}) }} title={`${kind} track ${id}${f.name ? ': ' + f.name : ''}`}>
               {k !== 'V' ? <button className="nle-icon !w-4 !h-4 shrink-0" aria-label={f.collapse ? `Expand ${label}` : `Collapse ${label}`} aria-expanded={!f.collapse} onClick={() => flip(k, r, 'collapse')}>
-                <ChevronRight size={11} className={f.collapse ? '' : 'rotate-90'} /></button> : <span className="w-4 shrink-0" />}
+                <ChevronRight size={11} className={f.collapse ? '' : 'rotate-90'} /></button> : <Film size={12} className="w-4 shrink-0 text-[var(--k-v)]" aria-label="Main video" />}
               {naming === id
                 ? <input autoFocus className="field !h-5 !px-1 !text-[11px] w-[52px] shrink-0" aria-label={`Name of track ${id}`} maxLength={24} defaultValue={f.name}
                     onBlur={(e) => { setNaming(''); if (e.target.value.trim() !== f.name) setFlags(setRowFlags(flags, k, r, { name: e.target.value.trim() })) }}
                     onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setNaming('') }} />
-                : <button className="w-[52px] shrink-0 text-left text-[11.5px] font-medium text-[var(--nle-t1)] truncate" title={`${label}: double-click to rename`} onDoubleClick={() => setNaming(id)}>{label}</button>}
-              <button className="w-3 h-3 shrink-0 rounded-full border border-white/30" aria-label={`Colour of ${label}`} title="Track colour (click for the next one)" style={{ background: f.color || 'transparent' }}
+                : <button className="nle-tname" title={`${label}: double-click to rename`} onDoubleClick={() => setNaming(id)}>{label}</button>}
+              <button className="nle-tcol" aria-label={`Colour of ${label}`} title="Track colour (click for the next one)" data-set={!!f.color || undefined}
                 onClick={() => { const cs = ['', ...MARK_COLORS.map((c) => c[0])]; setFlags(setRowFlags(flags, k, r, { color: cs[(cs.indexOf(f.color) + 1) % cs.length] })) }} />
               {!f.collapse && <>
                 <button className="nle-icon !w-5 !h-5 shrink-0" aria-pressed={f.lock} title={f.lock ? `Unlock ${label}` : `Lock ${label} (no edits)`} onClick={() => flip(k, r, 'lock')}>{f.lock ? <Lock size={12} /> : <Unlock size={12} />}</button>
@@ -5255,19 +5317,19 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
           )
         })}
       </div>
-      <div ref={scroller} data-tl-scroll className={`flex-1 self-stretch min-h-max overflow-x-auto overflow-y-hidden scroll-thin relative bg-[color:#141414] ${cursor}`} onPointerDownCapture={capture}
+      <div ref={tracks} className={`nle-tracks ${cursor}`} style={{ width: Math.max(width + 16, roomW) }} onPointerDownCapture={capture}
         onContextMenu={(e) => { e.preventDefault(); if (!(e.target === e.currentTarget || (e.target as HTMLElement).dataset.lane)) onMenu?.(e.clientX, e.clientY) }}
         onPointerDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.lane) { setSel(null); seek(toTime(e.clientX)) } }}>
-        <div className="relative" style={{ width: width + 16, minHeight: '100%', paddingLeft: 8 }}>
+        <div data-lane="1" className="relative min-h-full">
           {/* ruler */}
-          <div className="h-7 relative border-b border-[var(--nle-line)] cursor-pointer" data-lane="1"
+          <div className="nle-ruler cursor-pointer" data-lane="1" style={{ backgroundSize: `${(step * zoom) / 5}px 5px` }}
             onPointerDown={(e) => {
               e.stopPropagation(); seek(toTime(e.clientX))
               const mv = (ev: PointerEvent) => seek(toTime(ev.clientX))
               const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up) }
               addEventListener('pointermove', mv); addEventListener('pointerup', up)
             }}>
-            {Array.from({ length: Math.ceil(width / zoom / step) + 1 }, (_, k) => k * step).map((s) => (
+            {Array.from({ length: Math.ceil(Math.max(width, roomW) / zoom / step) + 1 }, (_, k) => k * step).map((s) => (
               <span key={s} className="absolute bottom-0 h-3 border-l border-[color:rgba(255,255,255,0.2)] text-[10px] tc text-[var(--nle-t3)] pointer-events-none" style={{ left: 8 + s * zoom }}>
                 <span className="absolute -top-3.5 left-1 whitespace-nowrap" style={{ opacity: Math.abs(s - t) * zoom < 62 ? 0 : 1 }}>{tc(s).slice(0, 8)}</span></span>
             ))}
@@ -5295,56 +5357,57 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
           </div>
           {/* text tracks (highest on top) */}
           {rowsList.filter(([k]) => k === 'T').map(([, r]) => (
-          <div key={r} data-row={`T:${r}`} className={`relative mt-1 ${dim('T', r)} ${spare('T', r) ? 'border border-dashed border-white/10 rounded' : ''}`} style={{ height: rowH('T', r) }} {...laneProps('T')}>
+          <div key={r} data-row={`T:${r}`} className={`nle-lane ${dim('T', r)} ${spare('T', r) ? 'is-spare' : ''}`} style={{ height: rowH('T', r) }} {...laneProps('T')}>
             {p.texts.filter((x) => rowOf(x) === r).map((x) => (
-              <div key={x.id} className={`absolute top-0.5 bottom-0.5 rounded-md bg-indigo-500/85 border border-indigo-300/40 text-[12px] text-white px-2 flex items-center truncate cursor-grab ${ring(x.id)}`}
+              <div key={x.id} className={`absolute top-0.5 bottom-0.5 nle-item is-text ${ring(x.id)}`}
                 style={{ left: 8 + x.start * zoom, width: Math.max(6, x.dur * zoom), ...tint('T', r) }}
                 onPointerDown={(e) => dragging(e, { kind: 'text', id: x.id }, (b, dt, _x, py) => mapT(b, x.id, (y) => ({ ...y, start: moved(x.start, x.dur, dt), row: rowTo('T', py, r) })), true)}>
                 <Handle side="l" on={(e) => dragging(e, { kind: 'text', id: x.id }, (b, dt) => mapT(b, x.id, (y) => {
                   const s = Math.max(0, Math.min(x.start + x.dur - 0.2, snapTo(x.start + dt, [x.start]))); return { ...y, start: s, dur: x.start + x.dur - s }
                 }))} />
-                <Type size={11} className="mr-1 shrink-0" />{x.cap ? 'Caption: ' : 'Text: '}{x.text}
+                {x.cap ? <Captions size={12} className="nle-item-ic" /> : <Type size={12} className="nle-item-ic" />}<span className="truncate">{x.text}</span>
                 <Handle side="r" on={(e) => dragging(e, { kind: 'text', id: x.id }, (b, dt) => mapT(b, x.id, (y) => ({ ...y, dur: Math.max(0.2, snapTo(x.start + x.dur + dt, [x.start + x.dur]) - x.start) })))} />
               </div>
             ))}
           </div>))}
           {/* overlay tracks (highest on top), with adjustment layers */}
           {rowsList.filter(([k]) => k === 'O').map(([, r]) => (
-          <div key={r} data-row={`O:${r}`} className={`relative mt-1 ${dim('O', r)} ${spare('O', r) ? 'border border-dashed border-white/10 rounded' : ''}`} style={{ height: rowH('O', r) }} {...laneProps('O')}>
+          <div key={r} data-row={`O:${r}`} className={`nle-lane ${dim('O', r)} ${spare('O', r) ? 'is-spare' : ''}`} style={{ height: rowH('O', r) }} {...laneProps('O')}>
+            {r === 0 && !ovs.length && !(p.adjust || []).length && !rowFlags(flags, 'O', 0).collapse && <span className="nle-lane-hint">Put a logo, picture or second video on top here</span>}
             {ovs.filter((o) => rowOf(o) === r).map((o) => {
               const m = media[o.media], top = m?.kind === 'video' ? m.duration : 36000
               return (
-                <div key={o.id} className={`absolute top-0.5 bottom-0.5 rounded-md bg-violet-600/80 border border-violet-300/40 text-[12px] text-white px-2 flex items-center truncate cursor-grab ${ring(o.id)}`}
+                <div key={o.id} className={`absolute top-0.5 bottom-0.5 nle-item is-over ${ring(o.id)}`}
                   style={{ left: 8 + o.start * zoom, width: Math.max(6, o.dur * zoom), ...tint('O', r) }}
                   onPointerDown={(e) => dragging(e, { kind: 'overlay', id: o.id }, (b, dt, _x, py) => mapO(b, o.id, (y) => ({ ...y, start: moved(o.start, o.dur, dt), row: rowTo('O', py, r) })), true)}>
                   <Handle side="l" on={(e) => dragging(e, { kind: 'overlay', id: o.id }, (b, dt) => mapO(b, o.id, (y) => {
                     const d = Math.max(Math.max(-o.start, m?.kind === 'video' ? -o.in : -o.start), Math.min(o.dur - 0.2, dt))
                     return { ...y, start: o.start + d, dur: o.dur - d, in: m?.kind === 'video' ? o.in + d : o.in }
                   }))} />
-                  <Layers size={11} className="mr-1 shrink-0" />{o.key ? '✂ ' : ''}{m?.name}
+                  {o.key ? <Scissors size={12} className="nle-item-ic" /> : <Layers size={12} className="nle-item-ic" />}<span className="truncate">{m?.name}</span>
                   <Handle side="r" on={(e) => dragging(e, { kind: 'overlay', id: o.id }, (b, dt) => mapO(b, o.id, (y) => ({ ...y, dur: Math.max(0.2, Math.min(top - o.in, o.dur + dt)) })))} />
                 </div>
               )
             })}
             {(p.adjust || []).filter((j) => rowOf(j) === r).map((j) => (
-              <div key={j.id} className={`absolute top-0.5 bottom-0.5 rounded-md bg-amber-600/80 border border-amber-200/40 text-[12px] text-white px-2 flex items-center truncate cursor-grab ${ring(j.id)}`}
+              <div key={j.id} className={`absolute top-0.5 bottom-0.5 nle-item is-adj ${ring(j.id)}`}
                 style={{ left: 8 + j.start * zoom, width: Math.max(6, j.dur * zoom) }} title="Adjustment layer"
                 onPointerDown={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt, _x, py) => mapJ(b, j.id, (y) => ({ ...y, start: moved(j.start, j.dur, dt), row: rowTo('O', py, r) })), true)}>
                 <Handle side="l" on={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt) => mapJ(b, j.id, (y) => {
                   const d = Math.max(-j.start, Math.min(j.dur - 0.2, dt)); return { ...y, start: j.start + d, dur: j.dur - d }
                 }))} />
-                <SlidersHorizontal size={11} className="mr-1 shrink-0" />Adjustment
+                <SlidersHorizontal size={12} className="nle-item-ic" /><span className="truncate">Adjustment</span>
                 <Handle side="r" on={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt) => mapJ(b, j.id, (y) => ({ ...y, dur: Math.max(0.2, j.dur + dt) })))} />
               </div>))}
           </div>))}
           {/* main video lane */}
-          <div data-row="V:0" className={`relative mt-1 ${dim('V')}`} style={{ height: rowH('V', 0) }} {...laneProps('V')}>
+          <div data-row="V:0" className={`nle-lane is-main ${dim('V')}`} style={{ height: rowH('V', 0) }} {...laneProps('V')}>
             {p.clips.map((c, i) => {
               const m = media[c.media]
               const fx = !!(c.look?.preset || (c.motion && c.motion !== 'none') || Object.values(c.look?.adjust || {}).some(Boolean) || Object.values(c.look?.effects || {}).some(Boolean))
               return (
-                <div key={c.id} title={c.off ? 'Deactivated: not shown or heard' : undefined} className={`absolute top-0 bottom-0 rounded-[3px] overflow-hidden bg-[color:#2a2f45] border border-[color:#4b5170] cursor-grab ${ring(c.id)} ${c.off ? 'opacity-40 grayscale' : ''}`}
-                  style={{ left: 8 + st[i] * zoom, width: Math.max(6, clipLen(c) * zoom), zIndex: i, backgroundImage: m && m.kind !== 'audio' ? `url(${thumb(c.media)})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x', backgroundPosition: '0 14px' }}
+                <div key={c.id} title={c.off ? 'Deactivated: not shown or heard' : undefined} className={`absolute top-0 bottom-0 nle-vclip ${ring(c.id)} ${c.off ? 'opacity-40 grayscale' : ''}`}
+                  style={{ left: 8 + st[i] * zoom, width: Math.max(6, clipLen(c) * zoom), zIndex: i, backgroundImage: m && m.kind !== 'audio' ? `url(${thumb(c.media)})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x', backgroundPosition: '0 16px' }}
                   onPointerDown={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'r')) : tool === 'slip' ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => {
                     const d = Math.max(-c.in, Math.min(maxOut(c) - c.out, dt * c.speed))  // the same length, another part of the source
                     return { ...y, in: c.in + d, out: c.out + d }
@@ -5362,7 +5425,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
                     const clips = [...rest]; clips.splice(k, 0, c)
                     return clips.map((y) => y.id).join() === b.clips.map((y) => y.id).join() ? b : { ...b, clips }
                   })}>
-                  <div className="absolute inset-x-0 top-0 h-[14px] bg-black/55 text-[10px] text-[#d8d8d8] px-1.5 truncate leading-[14px]">{fx ? 'fx · ' : ''}{c.speed !== 1 ? `${c.speed}× · ` : ''}{m?.name}</div>
+                  <div className="nle-vclip-h">{fx ? 'fx · ' : ''}{c.speed !== 1 ? `${c.speed}× · ` : ''}{m?.name}</div>
                   <Handle side="l" on={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'l')) : tool === 'roll' && i > 0 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i - 1, dt))
                     : dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => ({ ...y, in: Math.max(0, Math.min(c.out - 0.1, c.in + dt * c.speed)) })))} />
                   <Handle side="r" on={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'r')) : tool === 'roll' && i < p.clips.length - 1 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i, dt))
@@ -5387,16 +5450,17 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
           </div>
           {/* sound tracks */}
           {rowsList.filter(([k]) => k === 'A').map(([, r]) => (
-          <div key={r} data-row={`A:${r}`} className={`relative mt-1 ${rowFlags(flags, 'A', r).mute ? 'opacity-50' : ''} ${spare('A', r) ? 'border border-dashed border-white/10 rounded' : ''}`} style={{ height: rowH('A', r) }} {...laneProps('A')}>
+          <div key={r} data-row={`A:${r}`} className={`nle-lane ${rowFlags(flags, 'A', r).mute ? 'opacity-50' : ''} ${spare('A', r) ? 'is-spare' : ''}`} style={{ height: rowH('A', r) }} {...laneProps('A')}>
             {r === 0 && marks.map((m, k) => <span key={k} className="absolute top-0 bottom-0 w-px bg-amber-300/70 pointer-events-none z-10" style={{ left: 8 + m * zoom }} />)}
+            {r === 0 && !p.audio.length && !rowFlags(flags, 'A', 0).collapse && <span className="nle-lane-hint">Drag music or a sound here</span>}
             {p.audio.filter((a) => rowOf(a) === r).map((a) => {
               const w = Math.max(6, (a.out - a.in) * zoom)
               return (
-                <div key={a.id} className={`absolute top-0.5 bottom-0.5 rounded-md overflow-hidden bg-teal-700/80 border border-teal-300/40 text-[11px] text-white cursor-grab ${ring(a.id)}`}
+                <div key={a.id} className={`absolute top-0.5 bottom-0.5 nle-item is-sound ${ring(a.id)}`}
                   style={{ left: 8 + a.start * zoom, width: w, ...tint('A', r) }}
                   onPointerDown={(e) => dragging(e, { kind: 'audio', id: a.id }, (b, dt, _x, py) => mapA(b, a.id, (y) => ({ ...y, start: moved(a.start, a.out - a.in, dt), row: rowTo('A', py, r) })), true)}>
                   {media[a.media]?.kind === 'audio' && <Waveform mid={a.media} from={a.in} to={a.out} width={w} />}
-                  <span className="absolute left-2 top-0.5 right-2 truncate drop-shadow"><Music size={10} className="inline mr-1" />{media[a.media]?.name}</span>
+                  <span className="nle-sound-h"><Music size={11} className="inline mr-1 -mt-px" />{media[a.media]?.name}</span>
                   <Handle side="l" on={(e) => dragging(e, { kind: 'audio', id: a.id }, (b, dt) => mapA(b, a.id, (y) => {
                     const d = Math.max(-a.in, Math.min(a.out - a.in - 0.2, dt)); return { ...y, in: a.in + d, start: Math.max(0, a.start + d) }
                   }))} />
@@ -5411,7 +5475,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
           <Playhead live={live} zoom={zoom} />
         </div>
       </div>
-    </div>
-  ), [p, media, zoom, sel, flags, snap, tool, height, marks.join(','), naming, playing ? -1 : t])  // eslint-disable-line react-hooks/exhaustive-deps
+    </div></div>
+  ), [p, media, zoom, sel, flags, snap, tool, height, roomW, marks.join(','), naming, playing ? -1 : t])  // eslint-disable-line react-hooks/exhaustive-deps
   return view
 }

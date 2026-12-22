@@ -4,6 +4,22 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+- Video Studio: choose a part of a video or sound before adding it (scissors on a file), and seven ways to place it: insert,
+  overwrite, replace, replace with the full part, fit to fill, on top, at the end.
+- A Home button in the same place in every section.
+- Glass menus, with a switch in Settings, Appearance.
+
+### Changed
+- Video Studio: new panels and controls; the main video track always stays in view while the other tracks scroll.
+- The microphone's check for the name FULATO is much lighter: one short try per language for each phrase.
+
+### Fixed
+- Starting FULATO no longer opens many terminal windows (18 were counted before, none now).
+- Closing FULATO: the window goes at once and the program always ends. It could stay behind and block the next start.
+- What is said near the microphone is no longer written to the log file.
+- The playhead of the timeline lines up with the clips.
+
 ## [1.5.0] - 2026-12-21
 
 ### Changed

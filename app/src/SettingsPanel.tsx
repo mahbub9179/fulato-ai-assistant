@@ -1,5 +1,6 @@
+import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ShieldCheck, AlarmClock, Bot, Check, ChevronLeft, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { ShieldCheck, AlarmClock, Bot, Check, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -8,7 +9,7 @@ import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut
 import { askSignOut } from './ConfirmDialog'
 import { openTranslate } from './overlays'
 import { useMedia } from './hooks'
-import { applyTheme, getTheme, ThemeMode } from './theme'
+import { applyTheme, getGlass, getTheme, setGlass, ThemeMode } from './theme'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
 import { ProviderLogo } from './ProviderLogos'
@@ -200,15 +201,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
       >
         <div role="dialog" aria-modal="true" aria-label="Settings" className="settings stg-content h-full flex flex-col pt-safe pb-safe">
           <div className="stg-header flex items-center gap-2 px-3 h-14 shrink-0">
-            <button
-              type="button"
-              aria-label="Back"
-              data-hit
-              onClick={onClose}
-              className="stg-close shrink-0"
-            >
-              <ChevronLeft size={18} strokeWidth={1.6} />
-            </button>
+            <HomeButton onClick={onClose} />
             <h2 className="text-[16px] font-semibold text-[var(--text-1)]">Settings</h2>
             <span role="status" className="text-[12px] text-[var(--text-3)] ml-2 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
           </div>
@@ -319,6 +312,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
 // ── Appearance (Light / Dark / System) ────────────────────────────────────────
 function AppearanceCard({ say }: { say: (t: string) => void }) {
   const [mode, setMode] = useState<ThemeMode>(() => getTheme())
+  const [glass, setGl] = useState(getGlass)
   const pick = (next: ThemeMode) => {
     setMode(applyTheme(next))
     say(next === 'light' ? 'Light mode enabled' : next === 'dark' ? 'Dark mode enabled' : 'Following system theme')
@@ -340,6 +334,11 @@ function AppearanceCard({ say }: { say: (t: string) => void }) {
           </button>
         ))}
       </div>
+      <label className="flex items-center justify-between gap-3 min-h-11 cursor-pointer">
+        <span className="min-w-0"><span className="block text-[13px] text-[var(--text-1)]">Glass menus</span>
+          <span className="block text-[12px] text-[var(--text-3)]">Menus and pop-ups let the colours behind them through. Turn off on a slow PC.</span></span>
+        <input type="checkbox" role="switch" className="w-5 h-5 shrink-0 accent-[#4f6bff]" checked={glass} onChange={(e) => { setGl(e.target.checked); setGlass(e.target.checked) }} />
+      </label>
     </Section>
   )
 }

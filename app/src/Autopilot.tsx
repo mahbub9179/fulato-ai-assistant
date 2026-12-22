@@ -1,5 +1,6 @@
+import { HomeButton } from './HomeButton'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Ban, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleDashed, Compass, Loader2, Play, RotateCcw, ShieldCheck, Wrench, XCircle } from 'lucide-react'
+import { ArrowRight, Ban, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleDashed, Compass, Loader2, Play, RotateCcw, ShieldCheck, Wrench, XCircle } from 'lucide-react'
 import { api, post } from './api'
 import { ModelPicker, chatModel } from './ModelPicker'
 import { useAutopilot, openAutopilot } from './overlays'
@@ -74,10 +75,7 @@ export function Autopilot() {
   return (
     <div className="ap-shell fixed inset-0 z-[56] flex flex-col pt-safe pb-safe" role="dialog" aria-label="Autopilot">
       <header className="ap-topbar shrink-0 h-14 flex items-center gap-3 px-3 sm:px-5">
-        <button type="button" className="ap-btn shrink-0" onClick={() => useAutopilot.setState({ open: false })} aria-label="Back">
-          <ArrowLeft size={15} />
-          <span className="hidden sm:inline">Home</span>
-        </button>
+        <HomeButton onClick={() => useAutopilot.setState({ open: false })} />
         <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#2563eb]/15 to-[#6366f1]/20 border border-[#3b82f6]/25 grid place-items-center text-[#3b82f6] shrink-0">
           <Compass size={17} />
         </span>

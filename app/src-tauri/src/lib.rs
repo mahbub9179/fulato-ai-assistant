@@ -351,6 +351,25 @@ fn stop_backend(state: &EngineState) {
     }
 }
 
+/// The windows go away at once; the engine and the programs it started are stopped behind them. Stopping them first
+/// would leave a frozen window on the screen until the last one is gone.
+fn quit(app: &AppHandle, state: &Arc<EngineState>) {
+    if state.quitting.swap(true, Ordering::SeqCst) {
+        return; // already closing
+    }
+    for win in app.webview_windows().values() {
+        let _ = win.hide();
+    }
+    let (app, state) = (app.clone(), Arc::clone(state));
+    thread::spawn(move || {
+        stop_backend(&state);
+        app.exit(0);
+        // A program that stays behind blocks the next start, so it never waits longer than this.
+        thread::sleep(Duration::from_secs(3));
+        std::process::exit(0);
+    });
+}
+
 fn spawn_backend_once(root: &Path) -> std::io::Result<Child> {
     let logs_dir = root.join("logs");
     let _ = fs::create_dir_all(&logs_dir);
@@ -518,11 +537,7 @@ fn setup_tray(app: &AppHandle, state: Arc<EngineState>) -> tauri::Result<()> {
                 show_main_window(app);
                 thread::spawn(|| post_engine("/api/listen"));
             }
-            "quit" => {
-                state.quitting.store(true, Ordering::SeqCst);
-                stop_backend(&state);
-                app.exit(0);
-            }
+            "quit" => quit(app, &state),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -598,12 +613,11 @@ pub fn run() {
             let close_app = handle.clone();
             let close_state = Arc::clone(&state_for_setup);
             win.on_window_event(move |event| {
-                if let WindowEvent::CloseRequested { .. } = event {
+                if let WindowEvent::CloseRequested { api, .. } = event {
                     // Close-to-exit by default: stop FULATO-owned backend and exit completely
                     // (background execution & tray persistence are disabled by default).
-                    close_state.quitting.store(true, Ordering::SeqCst);
-                    stop_backend(&close_state);
-                    close_app.exit(0); // the hidden quick window must not keep the program running
+                    api.prevent_close(); // quit() ends the program, the hidden quick window too
+                    quit(&close_app, &close_state);
                 }
             });
 
