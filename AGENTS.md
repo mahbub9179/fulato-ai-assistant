@@ -197,6 +197,7 @@ npm audit
 | 2026-12-22 | Claude | Python packages with known weaknesses replaced for new installs; chatterbox-tts package dropped (only its parts are needed) | 217 unit tests and the GPU tools in a separate environment, old and new results compared; pip-audit: 1 advisory left without a fix |
 | 2026-12-22 | Claude | Privacy centre (devices, my data, backup, restore); HTML from answers and documents is cleaned before it is shown | tests/test_privacy.py (7), clicked through at 1440 and 390 px on a throw-away engine, script probe before and after |
 | 2026-12-22 | Claude | Compare models side by side; the voice stops when somebody talks over it; web pages and folders in the knowledge base, with Index again | tests/test_interrupt.py (6), tests/test_knowledge.py (10), real speech models on mixed recordings, clicked through at 1440 px |
+| 2026-12-22 | Claude | Desktop overlay: Ctrl+Alt+J opens a small window over other programs; the hotkey, lost in v1.2.15, is registered again | cargo test (4), isolated debug build driven with real key presses, page answered in Chrome at 460 px |
 
 ## 6. Verified state (2026-12-14)
 

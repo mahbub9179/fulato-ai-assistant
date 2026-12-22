@@ -148,7 +148,7 @@ export default function App() {
   const apOpen = useAutopilot((s) => s.open)
   const trOpen = useTranslate((s) => s.open)
   const cmpOpen = useCompare((s) => s.open)
-  const overlayOpen = Boolean(wizard || panel || admin || apps || menu || studio || about || wsOpen || apOpen || trOpen)
+  const overlayOpen = Boolean(wizard || panel || admin || apps || menu || studio || about || wsOpen || apOpen || trOpen || cmpOpen)
   const wide = useMedia('(min-width: 768px)')
 
   useEffect(() => {

@@ -166,7 +166,8 @@ One question to several models, with the answers next to each other.
 Talking over a spoken answer stops it at once and what was said becomes the next command; Stop now also cuts a sentence in the middle. Tested with the real speech models on recorded voices mixed with FULATO's own voice (6 of 6), not yet with a real microphone and loudspeakers in a room. Can be turned off in Settings
 Stop the voice answer when the user starts to talk.
 
-### 28. Desktop overlay
+### 28. Desktop overlay: done 2026-12-22
+Ctrl+Alt+J opens a small window over other programs (app/src/Quick.tsx, toggle_quick_window in lib.rs) and listens; Esc or the same keys hide it. The hotkey had not been registered since v1.2.15 and works again. Real window tried with an isolated debug build: opens with the main window minimized, stays on top, hides, and closing the main window ends the program. Not tried: the release build
 A small window over other programs, opened by the hotkey. Today the hotkey opens the main window.
 
 ### 29. Knowledge base: done 2026-12-22

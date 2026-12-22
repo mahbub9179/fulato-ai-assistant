@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MotionConfig } from 'framer-motion'
 import '@fontsource-variable/inter'
@@ -10,9 +11,12 @@ import './deviceVoice'  // before the app: it looks for voice input when it load
 import { initTheme } from './theme'
 import App from './App'
 
+const Quick = lazy(() => import('./Quick'))
+const quick = new URLSearchParams(location.search).has('quick')  // the desktop app's small window
+
 initTheme()
 createRoot(document.getElementById('root')!).render(
   <MotionConfig reducedMotion="user">
-    <App />
+    {quick ? <Suspense><Quick /></Suspense> : <App />}
   </MotionConfig>,
 )

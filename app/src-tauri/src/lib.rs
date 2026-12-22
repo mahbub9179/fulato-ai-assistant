@@ -121,6 +121,63 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// The small window over other programs. The hotkey opens it (and starts listening) or hides it again.
+fn toggle_quick_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("quick") {
+        if win.is_visible().unwrap_or(false) && win.is_focused().unwrap_or(false) {
+            let _ = win.hide();
+            return;
+        }
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        thread::spawn(|| post_engine("/api/listen"));
+        return;
+    }
+    // Built on its own thread: on Windows, creating a window inside an event handler can lock up.
+    let app = app.clone();
+    thread::spawn(move || {
+        if !ping_engine() {
+            show_main_window(&app); // still starting: the main window says so
+            return;
+        }
+        let Ok(target) = url::Url::parse(&format!("{ENGINE_URL}/?quick=1")) else {
+            return;
+        };
+        let built = WebviewWindowBuilder::new(&app, "quick", WebviewUrl::External(target))
+            .title("FULATO quick window")
+            .inner_size(460.0, 420.0)
+            .min_inner_size(340.0, 260.0)
+            .center()
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(true)
+            .initialization_script(bridge_script("quick"))
+            .on_new_window(|url, _features| {
+                open_external_url(url.as_str());
+                NewWindowResponse::Deny
+            })
+            .build();
+        if let Ok(win) = built {
+            let hidden = win.clone();
+            win.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close(); // kept ready, so the next time it opens at once
+                    let _ = hidden.hide();
+                }
+            });
+            let _ = win.set_focus();
+            post_engine("/api/listen");
+        }
+    });
+}
+
+/// The window bridge for one window: its buttons and dragging must move that window, not another.
+fn bridge_script(label: &str) -> String {
+    DESKTOP_BRIDGE_SCRIPT.replace("label: 'main'", &format!("label: '{label}'"))
+}
+
 fn set_splash_text(app: &AppHandle, title: &str, subtitle: &str) {
     if let Some(win) = app.get_webview_window("main") {
         let t = serde_json::to_string(title).unwrap_or_else(|_| "\"STARTING\"".into());
@@ -500,8 +557,7 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
-                        show_main_window(app);
-                        thread::spawn(|| post_engine("/api/listen"));
+                        toggle_quick_window(app);
                     }
                 })
                 .build(),
@@ -534,6 +590,12 @@ pub fn run() {
             })
             .build()?;
 
+            // Works while FULATO is open, also when it is minimized. Another program may own the keys: then
+            // everything else still works.
+            let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyJ);
+            let _ = app.global_shortcut().register(shortcut);
+
+            let close_app = handle.clone();
             let close_state = Arc::clone(&state_for_setup);
             win.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { .. } = event {
@@ -541,6 +603,7 @@ pub fn run() {
                     // (background execution & tray persistence are disabled by default).
                     close_state.quitting.store(true, Ordering::SeqCst);
                     stop_backend(&close_state);
+                    close_app.exit(0); // the hidden quick window must not keep the program running
                 }
             });
 
@@ -604,6 +667,13 @@ mod tests {
         assert!(!is_http_url("javascript:alert(1)"));
         assert!(!is_http_url("file:///C:/Windows/System32/cmd.exe"));
         assert!(!is_http_url("not a url"));
+    }
+
+    #[test]
+    fn quick_window_controls_only_itself() {
+        assert!(DESKTOP_BRIDGE_SCRIPT.contains("label: 'main'"));
+        let quick = bridge_script("quick");
+        assert!(quick.contains("label: 'quick'") && !quick.contains("label: 'main'"));
     }
 
     #[test]

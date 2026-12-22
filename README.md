@@ -139,7 +139,7 @@ Sign in, then change the password in **Admin → My account**.
 Want 100% internet-free AI on your PC? Open **Settings → General → Offline AI Models (Optional)** and download individual packs (*Offline AI Brain*, *Offline Speech Recognition*, *Offline Neural Voices*) or all packs at once with live progress.
 
 **Say hello**
-Press **Ctrl+Alt+J** anywhere (or say the wake name when offline speech is installed) and talk. Opening `FULATO.exe` starts the background local server automatically; closing the window exits FULATO completely and stops the server. FULATO does not start with Windows.
+While FULATO is open, press **Ctrl+Alt+J** in any program: a small window opens on top and listens. Speak or type, and press Esc to hide it. You can also say the wake name when offline speech is installed. Opening `FULATO.exe` starts the background local server automatically; closing the window exits FULATO completely and stops the server. FULATO does not start with Windows.
 
 ---
 
