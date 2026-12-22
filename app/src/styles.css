@@ -1838,3 +1838,7 @@ html body .nle .nle-lib-name.flex { display: flex; min-height: 0; -webkit-line-c
 .chat-code-top button { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 8px; border-radius: 6px; color: #d5e0f0; }
 .chat-code-top button:hover { background: rgba(255,255,255,.08); }
 .chat-code code { display: block; padding: 10px 12px; overflow-x: auto; white-space: pre; font: 12.5px/1.55 ui-monospace, Consolas, monospace; color: #e6edf7; }
+
+.fresh-page { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 9000; display: flex; align-items: center; gap: 14px; padding: 8px 8px 8px 16px; border-radius: 999px; background: #12151d; color: #f2f4f8; border: 1px solid #2c3240; box-shadow: 0 12px 34px rgb(0 0 0 / .35); font-size: 14px; white-space: nowrap; }
+.fresh-page button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: 999px; background: #2563eb; color: #fff; font-weight: 600; }
+.fresh-page button:hover { background: #1d4ed8; }

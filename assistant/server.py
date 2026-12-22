@@ -310,6 +310,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        if resp.headers.get("content-type", "").startswith("text/html"):
+            resp.headers.setdefault("Cache-Control", "no-cache")  # else a browser may show the page from before an update
         resp.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
         # no other site may frame the app, load plugins or change where links point
         resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")

@@ -10,6 +10,7 @@ import './styles.css'
 import './deviceVoice'  // before the app: it looks for voice input when it loads
 import { initTheme } from './theme'
 import App from './App'
+import FreshPage from './FreshPage'
 
 const Quick = lazy(() => import('./Quick'))
 const quick = new URLSearchParams(location.search).has('quick')  // the desktop app's small window
@@ -17,6 +18,6 @@ const quick = new URLSearchParams(location.search).has('quick')  // the desktop 
 initTheme()
 createRoot(document.getElementById('root')!).render(
   <MotionConfig reducedMotion="user">
-    {quick ? <Suspense><Quick /></Suspense> : <App />}
+    {quick ? <Suspense><Quick /></Suspense> : <><App /><FreshPage /></>}
   </MotionConfig>,
 )
