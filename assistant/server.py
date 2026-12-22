@@ -1235,7 +1235,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     async def studio_multicam(body: dict, request: Request):
         """Angles of one scene lined up by their sound (multicam)."""
         uid, admin = _who(request)
-        return await asyncio.to_thread(_sp, lambda: studio.multicam(list(body.get("media") or []), uid, admin))
+        return await asyncio.to_thread(_sp, lambda: studio.multicam(list(body.get("media") or []), uid, admin, body.get("sound") is True))
 
     @app.get("/api/video/studio/projects/{pid}/speech")
     async def studio_speech(pid: str, request: Request):

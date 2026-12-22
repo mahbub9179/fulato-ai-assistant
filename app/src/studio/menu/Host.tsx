@@ -123,7 +123,7 @@ export default function MenuHost({ c }: { c: any }) {
     c.setBusy(how === 'wave' ? 'Lining up by sound…' : 'Lining up by timecode…')
     try {
       const off = new Map<string, number>()
-      if (how === 'wave') { const r = await post('/api/video/studio/multicam', { media: [...new Set([ref.x.media, ...free.map((i) => i.x.media)])] }); for (const a of r.angles) if (a.sure >= 0.05) off.set(a.media, a.off) }
+      if (how === 'wave') { const r = await post('/api/video/studio/multicam', { media: [...new Set([ref.x.media, ...free.map((i) => i.x.media)])], sound: true }); for (const a of r.angles) if (a.sure >= 0.05) off.set(a.media, a.off) }
       else { const at = async (m: string) => { const d = (await post('/api/video/studio/library/details', { media: m })).details, code = String(d?.camera?.Timecode || ''), rate = parseFloat(d?.video?.['Frame rate']) || fps, q = code.split(/[:;]/).map(Number); return q.length === 4 && q.every(Number.isFinite) ? q[0] * 3600 + q[1] * 60 + q[2] + q[3] / rate : null }, z = await at(ref.x.media); if (z !== null) for (const i of free) { const v = await at(i.x.media); if (v !== null) off.set(i.x.media, v - z) } }
       const ok = free.filter((i) => off.has(i.x.media)); if (!ok.length) return toast(how === 'wave' ? 'The sounds are too different to line up.' : 'These files have no timecode to line up with.', false)
       const q = cur(), mine = new Map(ok.map((i) => [i.x.id, i]))

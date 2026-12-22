@@ -2337,9 +2337,9 @@ def _pcm(path: str, sr: int, secs: float):
     return a - a.mean() if a.size else a
 
 
-def multicam(ids: list, uid: str, admin: bool) -> dict:
+def multicam(ids: list, uid: str, admin: bool, sound: bool = False) -> dict:
     """Angles of one scene lined up by their sound: for each, how many seconds after the first angle it started
-    (cross-correlation of the sound, 8 kHz, first 10 minutes), and how sure that is (0..1)."""
+    (cross-correlation of the sound, 8 kHz, first 10 minutes), and how sure that is (0..1). With `sound`, sound files from a separate microphone count too."""
     import numpy as np
     mine = {k: v for k, v in media().items() if admin or v.get("owner") == uid}
     ids = [str(x) for x in ids][:25]
@@ -2347,8 +2347,8 @@ def multicam(ids: list, uid: str, admin: bool) -> dict:
         raise Problem("Choose two to 25 different video clips.")
     for i in ids:
         it = mine.get(i)
-        if not it or it["kind"] != "video":
-            raise Problem("Every angle must be one of your video clips.")
+        if not it or it["kind"] not in (("video", "audio") if sound else ("video",)):
+            raise Problem("Choose videos or sounds to line up." if sound else "Every angle must be one of your video clips.")
         if not it.get("has_audio"):
             raise Problem(f"“{it.get('name', 'A clip')}” has no sound, so it can't be lined up by sound.")
     sr, secs = 8000, 600

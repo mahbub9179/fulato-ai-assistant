@@ -5245,7 +5245,8 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
     const before = p, ox = e.clientX
     let last = p
     // several chosen: the free items move together, and stay together at the start of the film
-    const crew = rows && s && ids.has(s.id) && ids.size > 1 ? freeAll(p).filter(([k, x]) => ids.has(x.id) && !rowFlags(flags, laneOf[k], rowOf(x)).lock).map(([, x]) => x) : []
+    const lk = s && !ids.has(s.id) && vw.linksel ? freeAll(p).find(([, x]) => x.id === s.id)?.[1].lk : undefined, mine = lk ? new Set(freeAll(p).filter(([, x]) => x.lk === lk).map(([, x]) => x.id)) : ids  // an item that was not chosen yet brings its linked ones
+    const crew = rows && s && mine.has(s.id) && mine.size > 1 ? freeAll(p).filter(([k, x]) => mine.has(x.id) && !rowFlags(flags, laneOf[k], rowOf(x)).lock).map(([, x]) => x) : []
     const gang = (n: Project): Project => {
       if (crew.length < 2) return n
       const me = freeAll(n).find(([, x]) => x.id === s!.id)![1], was = crew.find((x) => x.id === s!.id)!, d = Math.max(-Math.min(...crew.map((x) => x.start)), me.start - was.start), at = new Map(crew.map((x) => [x.id, +(x.start + d).toFixed(4)]))
