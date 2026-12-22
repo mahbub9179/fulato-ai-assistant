@@ -1932,6 +1932,36 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except Exception as e:
             return wsfail(e)
 
+    @app.post("/api/ws/knowledge/rebuild")
+    def ws_knowledge_rebuild(request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            return knowledge.rebuild(uid_of(request))
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/knowledge/page")
+    def ws_knowledge_page(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        if not asst.online():
+            return wsfail(ValueError("FULATO is offline. Switch to Auto or Online to add a website."))
+        try:
+            return wsp.add_page(uid_of(request), str(body.get("url") or ""))
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/compare")
+    def ws_compare(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            accounts.count_command(uid_of(request))
+            return wsp.compare_one(asst, str(body.get("question") or ""), str(body.get("model") or ""), asst.online())
+        except Exception as e:
+            return wsfail(e)
+
     @app.get("/api/ws/knowledge/status")
     def ws_knowledge_status(request: Request):
         try:

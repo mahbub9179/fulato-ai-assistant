@@ -15,7 +15,7 @@ import { ProviderLogo } from './ProviderLogos'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
-  name: string; pc_access: boolean; pc_access_locked: boolean; call_names: string[]; allow_commands: boolean; companion: boolean; companion_minutes: number; screen_helper: boolean; screen_minutes: number; user_title: string; reply_language?: string; mode: string; lan: boolean
+  name: string; pc_access: boolean; pc_access_locked: boolean; call_names: string[]; allow_commands: boolean; companion: boolean; companion_minutes: number; interrupt?: boolean; screen_helper: boolean; screen_minutes: number; user_title: string; reply_language?: string; mode: string; lan: boolean
   llm: string; en_voice: string; voice_rate: number; voice_gain: number; premium_voice: boolean; mic_on: boolean
   online: { llm?: string; voices?: boolean; bn_voice?: string; en_voice?: string }
   choices: { en_voices: string[]; online_voices: { bn: string[]; en: string[] }; models: string[]; api_models: ApiModel[] }
@@ -673,7 +673,7 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
   }
   useEffect(() => { api<S>('/api/settings').then((v) => { setS(v); setNames((v.call_names || []).join(', ')) }).catch((e) => say(String(e))); loadPair().catch(() => {}) }, [])
   const up = (p: Partial<S>) => setS((o) => (o ? { ...o, ...p } : o))
-  const payload = (x: S, n: string) => ({ ...(x.pc_access ? { pc_access: true } : {}), call_names: n.split(',').map((w) => w.trim()).filter(Boolean), companion: x.companion, companion_minutes: x.companion_minutes, screen_helper: x.screen_helper, screen_minutes: x.screen_minutes, allow_commands: x.allow_commands, user_title: x.user_title,
+  const payload = (x: S, n: string) => ({ ...(x.pc_access ? { pc_access: true } : {}), call_names: n.split(',').map((w) => w.trim()).filter(Boolean), companion: x.companion, companion_minutes: x.companion_minutes, interrupt: x.interrupt !== false, screen_helper: x.screen_helper, screen_minutes: x.screen_minutes, allow_commands: x.allow_commands, user_title: x.user_title,
     mode: x.mode, lan: x.lan, llm: x.llm, en_voice: x.en_voice, online: x.online,
     voice_rate: x.voice_rate ?? 8, voice_gain: x.voice_gain ?? 100, premium_voice: !!x.premium_voice })
   // What was last loaded or saved; the Save bar appears as soon as anything differs from it.
@@ -810,6 +810,9 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
               {[20, 30, 45, 60, 90, 120, 180].map((m) => <option key={m} value={m}>About every {m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}</option>)}
             </select>
           </Row>}
+          <div className="flex items-start gap-3"><Toggle on={s.interrupt !== false} set={(v) => up({ interrupt: v })} label="Stop when I talk" />
+            <div className="min-w-0 flex-1"><div className="text-[13px] font-medium text-[var(--text-1)]">Stop when I talk</div>
+              <div className="text-[12px] text-[var(--text-3)] leading-snug">Start talking over a spoken answer and FULATO goes quiet and listens to you. Works with the microphone of this PC. Turn it off in a noisy room.</div></div></div>
           <div className="flex items-start gap-3"><Toggle on={s.screen_helper} set={(v) => up({ screen_helper: v })} label="Screen helper" />
             <span>Screen helper: while you work, it looks at your screen every few minutes (on this PC only, nothing is sent) and warns you if something looks wrong or could be done better.</span></div>
         </div>

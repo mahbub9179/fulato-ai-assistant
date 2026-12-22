@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from assistant import knowledge as kn, office, workspace as ws
 
@@ -51,6 +52,60 @@ class Knowledge(unittest.TestCase):
     def test_saved_writing_documents_are_searched(self):
         ws.save_doc("a", {"kind": "write", "title": "Plan", "html": "<p>Launch day is Friday the 9th.</p>"})
         self.assertEqual(kn.search("a", "launch day")[0]["name"], "Plan")
+
+
+class Pages(unittest.TestCase):
+    def setUp(self):
+        Knowledge.setUp(self)
+
+    def tearDown(self):
+        Knowledge.tearDown(self)
+
+    def test_only_the_public_internet(self):
+        import socket
+        for url in ("http://127.0.0.1:8765/api/ping", "http://localhost/", "http://192.168.0.1/", "http://[::1]/", "http://169.254.169.254/x",
+                    "http://[::ffff:127.0.0.1]/", "http://2130706433/", "file:///C:/Windows/win.ini", "ftp://example.com/", "http://a:b@example.com/", ""):
+            with self.assertRaises(ValueError, msg=url):
+                ws.add_page("a", url)
+        with mock.patch.object(socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("10.0.0.5", 80))]):  # a public-looking name
+            with self.assertRaisesRegex(ValueError, "public"):
+                ws.add_page("a", "https://inside.example.com/")
+        self.assertEqual(ws.list_files("a"), [])
+
+    def test_a_redirect_into_the_home_network_is_refused(self):
+        import requests
+        seen = []
+
+        def get(self, url, **k):
+            seen.append(url)
+            r = requests.Response()
+            r.status_code, r.headers["location"] = 302, "http://192.168.0.1/admin"
+            r.raw = mock.Mock(_connection=None)
+            return r
+        with mock.patch.object(ws.socket, "getaddrinfo", side_effect=lambda h, p: [(2, 1, 6, "", ("192.168.0.1" if h[0] == "1" else "93.184.216.34", p))]), \
+                mock.patch.object(requests.Session, "get", get), self.assertRaisesRegex(ValueError, "public"):
+            ws.add_page("a", "https://example.com/")
+        self.assertEqual(seen, ["https://example.com/"])
+
+    def test_page_is_saved_once_and_found(self):
+        page = "<html><title>Opening &amp; hours</title><nav>menu menu</nav><body><script>bad()</script><p>The library opens at nine in the morning " \
+               "and closes at eight in the evening on every working day.</p></body></html>"
+        with mock.patch.object(ws, "_get_public", return_value=("https://example.com/hours", page)):
+            ws.add_page("a", "example.com/hours")
+            ws.add_page("a", "example.com/hours")
+        f, = ws.list_files("a")
+        self.assertEqual((f["name"], f["url"]), ("Opening & hours.txt", "https://example.com/hours"))
+        text = ws.doc_text("a", f["id"])[0]
+        self.assertTrue("opens at nine" in text and "bad()" not in text and "menu" not in text)
+        self.assertEqual(kn.search("a", "library opens")[0]["name"], "Opening & hours.txt")
+
+    def test_index_again_adds_what_was_missing(self):
+        office.create("a", "docx", "Lease", "# Lease\nThe rent is 18000 taka.")
+        self.assertFalse(kn.sync("a")["meaning"])
+        kn.embed = lambda texts: [[1.0, 0.0] for _ in texts]
+        self.assertFalse(kn.sync("a")["meaning"])  # nothing changed, so nothing is read again by itself
+        r = kn.rebuild("a")
+        self.assertTrue(r["meaning"] and r["files"] == 1 and r["pieces"] >= 1)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,8 @@ Each account's work lives in data/workspace/<uid>/ (documents as JSON, uploaded 
 """
 from __future__ import annotations
 
+import socket
+import ipaddress
 import base64
 import hashlib
 import html
@@ -313,6 +315,36 @@ def assist(asst, kind: str, prompt: str, context: str = "", selection: str = "",
     return {"text": text, "model": use, "ms": int((time.time() - t) * 1000)}
 
 
+def compare_one(asst, question: str, model: str, online: bool) -> dict:
+    """One model's own answer to a question, with nothing else in front of it, for the side-by-side view."""
+    if not question.strip():
+        raise ValueError("Write a question first.")
+    if not model or model == "auto":
+        raise ValueError("Choose a model.")
+    use, _ = pick_model(model, asst.brain.model, False, online)
+    msgs = [{"role": "system", "content": "You are a helpful assistant. Answer in the language of the question."},
+            {"role": "user", "content": question.strip()[:8000]}]
+    t = time.time()
+    try:
+        if use.startswith("api:"):
+            from . import providers
+            text = providers.chat(use, msgs, []).message.content or ""
+        else:
+            with asst._lock:  # one model at a time on the graphics card; waiting for it is not the model's time
+                t = time.time()
+                r = asst.brain.client.chat(model=use, messages=msgs, think=False, keep_alive="2m",
+                                           options={"temperature": 0.4, "num_ctx": 8192, "num_predict": 1500})
+                text = r.message.content or ""
+    except Exception as e:
+        record(use, False, readable(e))
+        raise ValueError(readable(e)) from e
+    record(use, True)
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    if not text:
+        raise ValueError("The model gave an empty answer.")
+    return {"text": text, "model": use, "ms": int((time.time() - t) * 1000)}
+
+
 # ── saved work (writing documents, research reports, code notes) ──────────────
 def _docs(uid: str) -> Path:
     p = _home(uid) / "docs"
@@ -550,6 +582,72 @@ def add_file(uid: str, name: str, data: bytes) -> dict:
     except Exception as e:
         meta["error"] = ("The file is empty." if not data else f"This {ext[1:].upper()} file could not be read. It is damaged, locked with a password, or not really a {ext[1:].upper()} file.")
     _meta_path(uid, fid).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return meta
+
+
+def _public_ip(ip: str) -> bool:
+    a = ipaddress.ip_address(ip.split("%")[0])
+    a = getattr(a, "ipv4_mapped", None) or a
+    return a.is_global and not a.is_multicast
+
+
+def _get_public(url: str) -> tuple[str, str]:
+    """(final address, HTML) of a page on the public internet. Never this PC or the home network, also not through a
+    redirect or a name that points there: an account could otherwise read the router or another program's page."""
+    import requests
+    for _ in range(6):
+        u = urllib.parse.urlsplit(url)
+        if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+            raise ValueError("Write a full web address, for example https://example.com/page.")
+        try:
+            ips = {i[4][0] for i in socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80))}
+        except (OSError, UnicodeError) as e:
+            raise ValueError("This website could not be found. Check the address.") from e
+        if not ips or not all(_public_ip(i) for i in ips):
+            raise ValueError("Only public websites can be added.")
+        try:
+            with requests.Session() as s:
+                s.trust_env = False
+                with s.get(url, headers={"User-Agent": "Mozilla/5.0 FULATO"}, timeout=12, stream=True, allow_redirects=False) as r:
+                    sock = getattr(getattr(r.raw, "_connection", None), "sock", None)
+                    if sock is not None and not _public_ip(sock.getpeername()[0]):  # the name changed in between
+                        raise ValueError("Only public websites can be added.")
+                    if r.is_redirect:
+                        url = urllib.parse.urljoin(url, r.headers["location"])
+                        continue
+                    if r.status_code != 200:
+                        raise ValueError(f"The website answered with an error ({r.status_code}).")
+                    if "html" not in r.headers.get("Content-Type", "").lower():
+                        raise ValueError("This address is not a web page. Download the file and upload it here instead.")
+                    raw = r.raw.read(3_000_000, decode_content=True)
+                    enc = r.encoding if "charset" in r.headers.get("Content-Type", "").lower() else "utf-8"
+        except requests.RequestException as e:
+            raise ValueError("The website did not answer. Try again later.") from e
+        return url, raw.decode(enc or "utf-8", "ignore")
+    raise ValueError("This address keeps sending to another one.")
+
+
+def add_page(uid: str, url: str) -> dict:
+    """Save the text of one web page among the account's documents, so questions can use it."""
+    url = url.strip()
+    if "://" not in url:
+        url = "https://" + url
+    final, raw = _get_public(url[:2000])
+    m = re.search(r"(?is)<title[^>]*>(.*?)</title>", raw)
+    title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))).strip() if m else ""
+    body = re.sub(r"(?is)<(script|style|nav|footer|header|aside|noscript|svg|form|template)\b[^>]*>.*?</\1>", " ", raw)
+    main = re.search(r"(?is)<(main|article)\b[^>]*>(.*)</\1>", body)
+    text = html_to_text(main.group(2) if main and len(main.group(2)) > 500 else re.sub(r"(?is)^.*?<body[^>]*>", "", body)).strip()
+    if len(text) < 80:
+        raise ValueError("No readable text was found on this page. It may need a sign-in.")
+    host = urllib.parse.urlsplit(final).hostname or "page"
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", title or host).strip()[:100] or host
+    for f in list_files(uid, "doc"):  # the same page again: the newer text takes its place
+        if f.get("url") == final:
+            delete_file(uid, f["id"])
+    meta = add_file(uid, f"{name}.txt", f"{title or host}\n{final}\n\n{text[:400_000]}".encode("utf-8"))
+    meta["url"] = final
+    _meta_path(uid, meta["id"]).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     return meta
 
 

@@ -937,12 +937,33 @@ function OfficeDialog({ mode, file, defaultKind = 'xlsx', onClose, onDone }: { m
 
 type AskSource = { n: number; name: string; page: number; src: string; text: string }
 /** Ask a question across every file and saved document of this account; the answer cites file and page. */
-function AskAllDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (fileId: string) => void }) {
+function AskAllDialog({ onClose, onOpen, onAdded }: { onClose: () => void; onOpen: (fileId: string) => void; onAdded: () => void }) {
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [res, setRes] = useState<{ answer: string; sources: AskSource[]; model: string } | null>(null)
   const [err, setErr] = useState('')
   const [open, setOpen] = useState<number | null>(null)
+  const [url, setUrl] = useState('')
+  const [work, setWork] = useState('')
+  const [note, setNote] = useState('')
+  const [st, setSt] = useState<{ files: number; pieces: number; meaning: boolean } | null>(null)
+  const dir = useRef<HTMLInputElement>(null)
+  const status = () => api('/api/ws/knowledge/status').then(setSt).catch(() => {})
+  useEffect(() => { status(); dir.current?.setAttribute('webkitdirectory', '') }, [])
+  const doing = async (label: string, fn: () => Promise<string>) => {
+    setWork(label); setErr(''); setNote('')
+    try { setNote(await fn()); await status(); onAdded() } catch (e: any) { setErr(String(e.message || e)) } finally { setWork('') }
+  }
+  const addPage = () => doing('Reading the page…', async () => { const m = await post('/api/ws/knowledge/page', { url }); setUrl(''); return `Added “${m.name.replace(/\.txt$/, '')}”.` })
+  const addFolder = (list: FileList | null) => {
+    const ok = [...(list || [])].filter((f) => /\.(pdf|docx|pptx|xlsx|txt|md|csv)$/i.test(f.name) && !/(^|\/)[.~]/.test(f.webkitRelativePath) && f.size <= 40 * 2 ** 20), fs = ok.slice(0, 200)
+    if (!fs.length) return setErr('No PDF, Word, PowerPoint, Excel or text files in this folder.')
+    doing('Adding the folder…', async () => {
+      let bad = 0
+      for (let i = 0; i < fs.length; i++) { setWork(`Adding ${i + 1} of ${fs.length}…`); try { if ((await upload(fs[i])).error) bad++ } catch { bad++ } }
+      return `Added ${fs.length - bad} files.${bad ? ` ${bad} could not be read.` : ''}${ok.length > 200 ? ' Only the first 200 were taken.' : ''}`
+    })
+  }
   const go = async () => {
     if (q.trim().length < 3 || busy) return
     setBusy(true); setErr(''); setRes(null)
@@ -959,6 +980,18 @@ function AskAllDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (fileI
           <button className="studio-primary-btn h-10 px-4 rounded-xl text-[13.5px] font-medium flex items-center gap-1.5" disabled={busy || q.trim().length < 3} onClick={go}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}Ask</button>
         </div>
         <p className="text-[12px] text-[var(--text-3)]">Searches the files in Documents and your saved Writing and Research documents. Only your own files.</p>
+        <div className="rounded-xl border border-[var(--border-1)] p-3 space-y-2">
+          <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (url.trim()) addPage() }}>
+            <input value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Web address" placeholder="Add a web page: https://…" inputMode="url" className="studio-input flex-1 min-w-[180px] h-9 px-3 text-[13px]" />
+            <button className="ws-btn !h-9" disabled={!!work || !url.trim()}><Plus size={14} />Add page</button>
+            <button type="button" className="ws-btn !h-9" disabled={!!work} onClick={() => dir.current?.click()}><FolderOpen size={14} />Add folder</button>
+          </form>
+          <input ref={dir} type="file" multiple hidden onChange={(e) => { addFolder(e.target.files); e.target.value = '' }} />
+          <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-3)]">
+            <span className="flex-1 min-w-0" role="status">{work ? <span className="inline-flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" />{work}</span> : note || (st ? `${st.files} files ready to search${st.pieces && !st.meaning ? ', by words only. Index again to also search by meaning.' : '.'}` : '')}</span>
+            <button className="ws-chip" disabled={!!work} onClick={() => doing('Reading all files again…', async () => { const r = await post('/api/ws/knowledge/rebuild', {}); return `Indexed ${r.files} files again.${r.pieces && !r.meaning ? ' The memory model is not available, so only words are searched.' : ''}` })}>Index again</button>
+          </div>
+        </div>
         {err && <p className="text-[12.5px] text-rose-400">{err}</p>}
         {res && <div className="min-h-0 overflow-y-auto space-y-3">
           <div className="bn text-[14px] leading-relaxed select-text" dir="auto"><Rich text={res.answer} /></div>
@@ -1196,7 +1229,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
         </div>
       </div>
       {(dialog === 'new' || dialog === 'edit') && <OfficeDialog mode={dialog} defaultKind={newKind} file={cur} onClose={() => setDialog(null)} onDone={done} />}
-      {dialog === 'ask' && <AskAllDialog onClose={() => setDialog(null)} onOpen={(id) => { setDialog(null); open(id) }} />}
+      {dialog === 'ask' && <AskAllDialog onAdded={load} onClose={() => setDialog(null)} onOpen={(id) => { setDialog(null); open(id) }} />}
     </Dropper>
   )
 }

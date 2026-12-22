@@ -27,6 +27,7 @@ class Assistant:
         self._alarm_stop = threading.Event()
         self._stop = threading.Event()
         self.brain = self.speaker = self.listener = None
+        self._cut_in = False  # the next phrase was said over an answer
         self.await_command = 0.0  # until then the next phrase is a command even without the name
         self.ready = threading.Event()
         self.error = ""
@@ -69,6 +70,7 @@ class Assistant:
                     self.listener = None
                 if self.speaker:
                     self.speaker.listener = self.listener if self.use_mic else None
+                    self.set_interrupt()
             self.status("Warming up the brain...")
             threading.Thread(target=tools._store_apps, daemon=True).start()  # app list ready before the first 'open X'
             self.brain.warm_up(online=self.online())
@@ -277,6 +279,18 @@ class Assistant:
         self.last_active = time.time()
         self.hub.emit("state", state="listening" if self.mic_live() else "idle")
 
+    def interrupted(self) -> None:
+        """Somebody started to talk over the spoken answer: be quiet and take what they say as the next command."""
+        log.info("interrupted by speech")
+        self._cut_in = True
+        self.await_command = time.time() + self.cfg["listen"]["follow_up_seconds"] + 5
+        self.stop_speaking()
+        self.hub.emit("status", text="Listening…")
+
+    def set_interrupt(self) -> None:
+        if self.speaker:
+            self.speaker.interrupted = self.interrupted if self.cfg.get("interrupt", True) else None
+
     def stop_speaking(self) -> None:
         self._alarm_stop.set()
         if self.speaker:
@@ -369,6 +383,11 @@ class Assistant:
             # Without its name, speech only counts right after it said "Yes?" or the Listen button was pressed;
             # never after its own replies, or it answers people talking nearby (and itself) in a loop.
             in_conversation = time.time() < self.await_command
+            if in_conversation and self._cut_in:
+                self._cut_in = False
+                if L.only_stop(rough):  # "stop" said over an answer: it is quiet now, that was all
+                    self.await_command = 0
+                    continue
             self.await_command = 0
             if not rough or not (in_conversation or L.heard_name(rough)):
                 continue
@@ -389,7 +408,7 @@ class Assistant:
         return {"name": c["name"], "wake_words": c.get("wake_words", []), "user_title": c.get("user_title", ""),
                 "reply_language": c.get("reply_language", "auto"),
                 "languages": c.get("languages", []), "mode": c.get("mode", "auto"), "lan": c.get("lan", False),
-                "pc_access": c.get("pc_access", True), "allow_commands": c.get("allow_commands", False), "companion": c.get("companion", False), "companion_minutes": c.get("companion_minutes", 60), "screen_helper": c.get("screen_helper", False), "screen_minutes": c.get("screen_minutes", 8), "name_locked": True, "pc_access_locked": c.get("pc_access_locked", False), "call_names": c.get("call_names", []), "mic_on": c.get("mic_on", True), "voice_rate": c.get("voice_rate", 8), "voice_gain": c.get("voice_gain", 100), "premium_voice": c.get("premium_voice", False),
+                "pc_access": c.get("pc_access", True), "allow_commands": c.get("allow_commands", False), "companion": c.get("companion", False), "companion_minutes": c.get("companion_minutes", 60), "screen_helper": c.get("screen_helper", False), "screen_minutes": c.get("screen_minutes", 8), "name_locked": True, "pc_access_locked": c.get("pc_access_locked", False), "call_names": c.get("call_names", []), "mic_on": c.get("mic_on", True), "interrupt": c.get("interrupt", True), "voice_rate": c.get("voice_rate", 8), "voice_gain": c.get("voice_gain", 100), "premium_voice": c.get("premium_voice", False),
                 "llm": c["llm"].get("main"), "online": c.get("online", {}),
                 "en_voice": c["tts"]["en"].get("voice"),
                 "choices": {"en_voices": KOKORO_VOICES, "online_voices": ONLINE_VOICES, "models": self.models(), "api_models": providers.all_models()}}
@@ -404,7 +423,7 @@ class Assistant:
         c = self.cfg
         lan_before = c.get("lan", False)
         # The name, its spellings and the wake words are locked: only the admin changes them in config/assistant.json.
-        for k in ("lan", "allow_commands", "companion", "screen_helper", "premium_voice"):
+        for k in ("lan", "allow_commands", "companion", "screen_helper", "premium_voice", "interrupt"):
             if k in new:
                 c[k] = bool(new[k])
         if "user_title" in new:
@@ -443,6 +462,7 @@ class Assistant:
         if new.get("en_voice") in KOKORO_VOICES:
             c["tts"]["en"]["voice"] = new["en_voice"]
         config.save(c)
+        self.set_interrupt()
         self.hub.name = c["name"]
         if self.listener:
             from .voice_in import wake_list

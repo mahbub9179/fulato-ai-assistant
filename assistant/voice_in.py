@@ -24,6 +24,10 @@ HALLUCINATIONS = {
 
 
 
+# said over an answer to make it stop
+STOP_WORDS = {"stop", "wait", "quiet", "enough", "থামো", "থাম", "থামুন", "চুপ", "দাঁড়াও", "দাঁড়ান", "বন্ধ", "রুকো", "रुको", "बस", "चुप"}
+
+
 def wake_list(cfg: dict) -> list[str]:
     """The locked name, the admin's wake words, and any extra names the user calls it by."""
     words = [cfg["name"], cfg.get("name_bn", ""), *cfg.get("wake_words", []), *cfg.get("call_names", [])]
@@ -49,6 +53,9 @@ class Listener:
         self._q: queue.Queue = queue.Queue()
         self._muted = threading.Event()
         self._epoch = 0
+        self._gq: queue.Queue | None = None  # what the microphone hears while FULATO talks
+        self._carry: list = []
+        self._guard_vad = None
         self._off = threading.Event()       # the user turned the microphone off: the device is closed
         self._on_again = threading.Event()
         if cfg.get("mic_on") is False:
@@ -68,19 +75,114 @@ class Listener:
         return not self._off.is_set()
 
     # ── microphone ──────────────────────────────────────────────────────────
-    def mute(self):
+    def mute(self, guard=None):
+        """guard: (what is being said, call this) while FULATO talks: nothing is taken as a command, but when a
+        person starts to talk over it, the call stops the voice and their words are kept as the next phrase."""
         self._muted.set()
         self._epoch += 1
+        self._carry = []
+        if guard and self.is_on:
+            self._gq = queue.Queue()
+            threading.Thread(target=self._guard, args=(self._gq, *guard), daemon=True, name="interrupt").start()
 
     def unmute(self):
+        gq, self._gq = self._gq, None
+        if gq:
+            gq.put(None)
         while not self._q.empty():
             self._q.get_nowait()
         self._epoch += 1
+        if self._carry:  # the person is still talking: go on with what they already said
+            for f in self._carry:
+                self._q.put(f)
+            while gq and not gq.empty():
+                f = gq.get_nowait()
+                if f is not None:
+                    self._q.put(f)
+        self._carry = []
         self._muted.clear()
 
     def _callback(self, indata, frames, t, status):
         if not self._muted.is_set():
             self._q.put(indata[:, 0].copy())
+        elif (gq := self._gq) is not None:
+            gq.put(indata[:, 0].copy())
+
+    def _guard(self, gq: queue.Queue, said, stop) -> None:
+        """Listens while FULATO talks. The microphone also hears FULATO itself, so a phrase only counts when its
+        words are not the ones being spoken."""
+        try:
+            import torch
+            if self._guard_vad is None:
+                from silero_vad import load_silero_vad
+                self._guard_vad = load_silero_vad()
+            vad = self._guard_vad
+            vad.reset_states()
+            buf, voiced, silence, tried, seen = [], 0, 0, 0, 0
+            pre: collections.deque = collections.deque(maxlen=10)
+            while (frame := gq.get()) is not None:
+                if len(frame) != FRAME:
+                    continue
+                if vad(torch.from_numpy(frame), SR).item() >= max(0.6, self.cfg["listen"]["vad_threshold"]):
+                    buf = buf or list(pre)
+                    voiced, silence = voiced + 1, 0
+                elif buf:
+                    silence += 1
+                pre.append(frame)
+                if not buf:
+                    continue
+                buf.append(frame)
+                ended = silence * FRAME >= 0.5 * SR
+                if voiced * FRAME >= 0.3 * SR and (ended or voiced - tried >= int(0.8 * SR / FRAME)):
+                    tried = voiced
+                    words = said()
+                    last = np.concatenate(buf[-int(6 * SR / FRAME):])
+                    # the last moment on its own too: a short "stop" gets lost in a long stretch of FULATO's own voice
+                    heard = self._overheard(last, words)
+                    unsure = self.is_person(heard, words) and not self._says_stop(heard, words)
+                    seen = seen + 1 if unsure else 0  # a cut-off word is easily misheard: other words must come twice
+                    if seen >= 2 or (unsure and ended and voiced * FRAME > SR) or \
+                            self._says_stop(heard, words) or (
+                            len(last) > 2 * SR and self._says_stop(self._overheard(last[-int(1.4 * SR):], words), words)):
+                        if gq is self._gq:
+                            self._carry = buf
+                            stop()
+                        return
+                if ended:
+                    buf, voiced, silence, tried, seen = [], 0, 0, 0, 0
+        except Exception:
+            log.exception("listening while talking failed")
+
+    def _overheard(self, audio, said: str) -> str:
+        def run(model, lang):
+            segs, info = model.transcribe(audio, language=lang, beam_size=1, condition_on_previous_text=False)
+            segs = [s for s in segs if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0]
+            return " ".join(s.text for s in segs).strip(), info.language
+        if self.bangla and BN_CHARS.search(said):  # its own Bangla, cut short, is easily taken for another language
+            return run(self.bangla, "bn")[0]
+        text, lang = run(self.main, None)
+        return run(self.bangla, "bn")[0] if lang == "bn" and self.bangla else text
+
+    def is_person(self, heard: str, said: str) -> bool:
+        from rapidfuzz import fuzz
+        words = self._words(heard)
+        if not words or heard.lower().strip() in HALLUCINATIONS:
+            return False
+        own = self._words(said)
+        new = [not any(fuzz.ratio(w, o) >= 74 for o in own) for w in words]
+        fresh = [w for w, n in zip(words, new) if n]
+        if self._says_stop(heard, said) or (fresh and self.heard_name(" ".join(fresh))):
+            return True
+        run = max((len(r) for r in "".join("x" if n else " " for n in new).split()), default=0)
+        return run >= 3 or (len(fresh) >= 2 and len(fresh) >= 0.6 * len(words))
+
+    def _says_stop(self, heard: str, said: str) -> bool:
+        return bool(STOP_WORDS & set(self._words(heard)) - set(self._words(said)))
+
+    def only_stop(self, text: str) -> bool:
+        """"Stop", "থামো": the voice is already silent, there is nothing more to do."""
+        words = self._words(self.strip_name(text))
+        return bool(words) and len(words) <= 3 and all(w in STOP_WORDS or w in ("please", "now", "এখন", "a", "it") for w in words)
 
     def utterances(self):
         """Yield one float32 array per spoken phrase, cut by voice activity detection."""

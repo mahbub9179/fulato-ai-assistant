@@ -158,16 +158,19 @@ Reminders and schedules work, but there is no run history, retry limit or failur
 Settings, Privacy: signed-in devices with Sign out, a ZIP of the account's own data, and for the owner on the PC a checked backup (optional password) and restore. A restore is applied at the next start, copies what it replaces, and puts everything back if one file fails. Restores were tried only on throw-away data
 One page with sessions, data export, backup and restore. Test a restore on a copy, never on real data.
 
-### 26. Compare models side by side
+### 26. Compare models side by side: done 2026-12-22
+Model menu, Compare models: one question to 2 to 4 models, answers and seconds next to each other, Use in chat. Models on the PC run one after the other, online ones together. Tried with qwen2.5-coder:32b and qwen3.8:27b
 One question to several models, with the answers next to each other.
 
-### 27. Interrupt by speaking
+### 27. Interrupt by speaking: partly 2026-12-22
+Talking over a spoken answer stops it at once and what was said becomes the next command; Stop now also cuts a sentence in the middle. Tested with the real speech models on recorded voices mixed with FULATO's own voice (6 of 6), not yet with a real microphone and loudspeakers in a room. Can be turned off in Settings
 Stop the voice answer when the user starts to talk.
 
 ### 28. Desktop overlay
 A small window over other programs, opened by the hotkey. Today the hotkey opens the main window.
 
-### 29. Knowledge base
+### 29. Knowledge base: done 2026-12-22
+Documents, Ask all files: add a web page (public internet only), add a folder, Index again. Tried in Chrome with a Wikipedia page and a folder
 Test adding folders and websites, and add a button to index again.
 
 ### 30. Post to YouTube and social media

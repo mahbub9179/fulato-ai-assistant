@@ -17,7 +17,7 @@ import { langOfText, micProblem } from './deviceVoice'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
 import { ModelPicker, chatModel } from './ModelPicker'
-import { openAutopilot, openTranslate, openWorkspace, useAutopilot, useTranslate, useWs, type WsId } from './overlays'
+import { openAutopilot, openTranslate, openWorkspace, useAutopilot, useCompare, useTranslate, useWs, type WsId } from './overlays'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
 import ChatPictures from './ChatPictures'
@@ -34,6 +34,7 @@ const SetupWizard = lazy(() => import('./SetupWizard'))
 const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Workspace })))
 const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Autopilot })))
 const Translate = lazy(() => import('./Translate').then((m) => ({ default: m.Translate })))
+const Compare = lazy(() => import('./Compare'))
 
 /** Brand, owner and photo: set by the admin, updated live. */
 function useBrand() {
@@ -146,6 +147,7 @@ export default function App() {
   const wsOpen = useWs((s) => Boolean(s.open))
   const apOpen = useAutopilot((s) => s.open)
   const trOpen = useTranslate((s) => s.open)
+  const cmpOpen = useCompare((s) => s.open)
   const overlayOpen = Boolean(wizard || panel || admin || apps || menu || studio || about || wsOpen || apOpen || trOpen)
   const wide = useMedia('(min-width: 768px)')
 
@@ -208,6 +210,7 @@ export default function App() {
       if (document.querySelector('[data-phone-editor]')) { window.dispatchEvent(new Event('fulato-studio-back')); return true }
       if (st.studio) { st.set({ studio: false }); return true }
       // 3. Full-screen secondary views (Translate, Workspace & Autopilot)
+      if (useCompare.getState().open) { useCompare.setState({ open: false }); return true }
       if (tr.open) { useTranslate.setState({ open: false }); return true }
       if (ws.open) { ws.set({ open: null }); return true }
       if (ap.open) { useAutopilot.setState({ open: false }); return true }
@@ -300,6 +303,7 @@ export default function App() {
         {wsOpen && <Workspace />}
         {apOpen && <Autopilot />}
         {trOpen && <Translate />}
+        {cmpOpen && <Compare />}
       </Suspense>
       <AnimatePresence>
         {menu && <MobileNav key="nav" onClose={() => setMenu(false)} onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />}
