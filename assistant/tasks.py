@@ -27,7 +27,12 @@ log = logging.getLogger(__name__)
 ROOT = DATA / "tasks"
 MAX_STEPS, MAX_ROUNDS, RETRIES, MAX_OPEN = 8, 8, 1, 3
 STEP_SECONDS, TASK_SECONDS = 240, 1200
+RETRY_WAIT = 5  # seconds before a step is tried again after an error
 OPEN = ("queued", "planning", "running")
+
+
+class SlowStep(Exception):
+    """One step took too long: it may be tried again, the task goes on."""
 
 
 class Stopped(Exception):
@@ -121,6 +126,20 @@ class Engine:
             self._emit(t)
         return t
 
+    def again(self, uid: str, tid: str) -> dict:
+        """Go on with a task that did not finish: the same plan, from the first step that is not done."""
+        t = get(uid, tid)
+        if t["status"] in OPEN or t["status"] == "done":
+            raise ValueError("Only a task that did not finish can be tried again.")
+        if sum(x["status"] in OPEN for x in listing(uid)) >= MAX_OPEN:
+            raise ValueError(f"You already have {MAX_OPEN} tasks open. Wait for one to finish or cancel one.")
+        t["status"], t["result"] = "queued", ""
+        self._log(t, "Trying again from the first step that is not done.")
+        _save(t)
+        self.q.put((uid, tid))
+        self._emit(t)
+        return t
+
     # worker ------------------------------------------------------------------
     def _worker(self) -> None:
         while True:
@@ -147,7 +166,7 @@ class Engine:
             if time.time() - start > TASK_SECONDS:
                 raise Stopped(f"The task took longer than {TASK_SECONDS // 60} minutes.")
             if step_start and time.time() - step_start > STEP_SECONDS:
-                raise Stopped(f"A step took longer than {STEP_SECONDS} seconds.")
+                raise SlowStep(f"The step took longer than {STEP_SECONDS // 60} minutes")
         try:
             brain = self.asst.brain
             model = self._model(t, brain)
@@ -156,14 +175,21 @@ class Engine:
             t["status"] = "planning"
             self._log(t, f"Planning with {model}.")
             self._save_emit(t)
-            with self.asst._lock:
-                plan = self._plan(brain, model, t["goal"], names)
-            t["steps"] = [{"n": i + 1, "title": s, "status": "pending", "result": "", "attempts": 0, "notes": ""}
-                          for i, s in enumerate(plan)]
+            if t["steps"]:  # tried again: keep the plan and what is finished
+                for s in t["steps"]:
+                    if s["status"] != "done":
+                        s.update(status="pending", result="", attempts=0, notes="", tools=[])
+            else:
+                with self.asst._lock:
+                    plan = self._plan(brain, model, t["goal"], names)
+                t["steps"] = [{"n": i + 1, "title": s, "status": "pending", "result": "", "attempts": 0, "notes": ""}
+                              for i, s in enumerate(plan)]
             t["status"] = "running"
-            self._log(t, f"Plan: {len(plan)} step(s).")
+            self._log(t, f"Plan: {len(t['steps'])} step(s).")
             self._save_emit(t)
             for s in t["steps"]:
+                if s["status"] == "done":
+                    continue
                 check()
                 self._step(t, s, brain, model, online, check)
                 if s["status"] != "done":
@@ -222,7 +248,24 @@ class Engine:
                     {"role": "user", "content": s["title"]}]
             with self.asst._lock:
                 first = len(msgs)
-                result = brain._loop(msgs, model, online, rounds=MAX_ROUNDS, stop=lambda: check(began), ground=not done)
+                brain.acted = []
+                try:
+                    result = brain._loop(msgs, model, online, rounds=MAX_ROUNDS, stop=lambda: check(began), ground=not done)
+                except Stopped:
+                    raise
+                except Exception as e:
+                    from .workspace import readable
+                    feedback = str(e) if isinstance(e, SlowStep) else readable(e)
+                    s["status"], s["notes"] = "failed", feedback
+                    self._log(t, f"Step {s['n']} did not work: {feedback}")
+                    self._save_emit(t)
+                    if brain.acted:  # it already did something, for example sent a message: doing it twice is worse
+                        s["notes"] += f". It is not repeated by itself, because this was already done: {', '.join(brain.acted)}"
+                        return
+                    check()
+                    if attempt < RETRIES and not isinstance(e, SlowStep):
+                        time.sleep(RETRY_WAIT)
+                    continue
                 result = re.sub(r"<think>.*?</think>", "", result or "", flags=re.S).strip()
                 ran = self._tool_runs(msgs[first:])
                 result = self._fix_links(result, "\n".join(r["output"] for r in ran) + "\n" + "\n".join(done))

@@ -140,13 +140,16 @@ API keys are sealed with Windows DPAPI only. Add Keychain and Secret Service thr
 
 ## Part D. The rest of the app
 
-### 22. Check all six workspaces
+### 22. Check all six workspaces: done 2026-12-22
+All six workspaces were given a real task, an error and a wrong file on a throw-away engine; every screen was measured in Chrome at 320, 390, 768, 1024, 1440, 1768 px. Fixed: Admin bar cut off at 768 px and unreadable tab in the light theme, crowded Translate bar, damaged files now get a clear message without a folder path
 Write, Docs, Code, Research, Apps and Visual: test each one with a real task, an error, and a wrong file. Also check every screen at 320, 360, 390, 430, 768, 1024, 1280, 1366, 1440, 1768 and 1920 px.
 
-### 23. Autopilot
+### 23. Autopilot: done 2026-12-22
+A step that hits an error or takes over 4 minutes is tried once more, never after it already sent or changed something; Try again goes on from the first step that is not done; the reason is shown
 Add retry, a time limit per step, and a clear message when a step fails.
 
-### 24. Automation history
+### 24. Automation history: done 2026-12-22
+Settings, Tasks, History, Runs: every run with its result, at most 3 tries, an alert when it fails, Run again. Fixed two faults of the released app: reminders and alarms never rang on the PC, and timed tasks set on the screen never ran
 Reminders and schedules work, but there is no run history, retry limit or failure alert.
 
 ### 25. Privacy centre

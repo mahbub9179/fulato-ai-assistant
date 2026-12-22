@@ -61,7 +61,8 @@ class Brain:
         ensure_ollama()
         self.cfg = cfg
         self.model = cfg["llm"]["main"]
-        self.client = ollama.Client(host=OLLAMA)
+        self.acted: list[str] = []  # tools of the current answer that change something: such an answer is never repeated
+        self.client = ollama.Client(host=OLLAMA, timeout=600)  # a hung model must not block everything for ever
         self.history: list[dict] = []
         self._members: dict[str, list] = {}  # each customer account keeps its own short conversation
         self.skills = skills
@@ -103,6 +104,7 @@ class Brain:
         on_text(piece) gets the answer while it is being written, so it can be spoken at once."""
         api = providers.is_api_model(model)
         sandbox.new_answer()
+        self.acted = []
         used = nudged = False
         asked = next((str(m.get("content", "")) for m in reversed(msgs) if isinstance(m, dict) and m.get("role") == "user"), "")
         fresh = online and bool(_FRESH.search(asked)) and tools.web_answer in self._tools(online)
@@ -166,6 +168,8 @@ class Brain:
                     out = ("Not done: the owner did not allow this on the PC (denied, or no answer in "
                            f"{safety.WAIT} seconds). Tell the user it needs the owner's OK on the PC.")
                 else:
+                    if fn in tools.CHANGES:
+                        self.acted.append(name)
                     try:
                         out = fn(**args) if fn else f"Unknown tool {name}."
                     except Exception as e:

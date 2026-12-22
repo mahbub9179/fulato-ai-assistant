@@ -706,7 +706,7 @@ export function Translate() {
             <span className="hidden md:inline text-[13px] font-medium">Home</span>
           </button>
           <div className="flex items-center gap-2 min-w-0">
-            <Logo size={24} />
+            <span className="shrink-0 md:hidden lg:block"><Logo size={24} /></span>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-[15px] sm:text-[16px] font-semibold tracking-tight truncate">FULATO Translate</span>

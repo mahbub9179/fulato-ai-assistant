@@ -408,6 +408,8 @@ html[data-theme="light"] [class*="ring-white/"]:not(.nle *) { border-color: rgba
 html[data-theme="light"] .text-white:not(.btn-primary):not(.ws-primary):not(.hero-title):not(.hero-pill):not([class*="bg-[#2f8cff]"]):not([class*="bg-[#287df0]"]):not([class*="bg-[#2563eb]"]):not([class*="bg-blue-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-gradient-to-r"]):not(.nle *) {
   color: #0d0d0d !important;
 }
+/* a pale blue tint is not a blue button: white text on it cannot be read on a light page */
+html[data-theme="light"] .text-white:is([class*="bg-[#2f8cff]/15"], [class*="bg-[#287df0]/15"]):not(.topbar-mode-btn) { color: var(--text-1) !important; }
 html[data-theme="light"] [class*="bg-[#2f8cff]"],
 html[data-theme="light"] [class*="bg-[#287df0]"],
 html[data-theme="light"] [class*="bg-[#2563eb]"],

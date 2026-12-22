@@ -1068,7 +1068,7 @@ function Desc({ text }: { text?: string }) {
   return (
     <div>
       <p dir="auto" className={`bn text-[12.5px] text-[var(--text-2)] leading-relaxed whitespace-pre-line break-words ${open ? '' : 'line-clamp-2'}`}>{t}</p>
-      {long && <button className="mt-1 text-[12px] font-medium text-sky-300 hover:underline" onClick={() => setOpen(!open)}>{open ? 'Show less →' : 'View details →'}</button>}
+      {long && <button className="mt-0.5 py-1.5 text-[12px] font-medium text-sky-300 hover:underline" onClick={() => setOpen(!open)}>{open ? 'Show less →' : 'View details →'}</button>}
     </div>
   )
 }
@@ -1325,13 +1325,14 @@ function MicToggle() {
 
 /** Reminders, alarms, scheduled jobs, notes and Telegram. */
 type Item = { id: string; kind: string; text: string; at: number; repeat: string; status: string; cancelled?: number }
+type Run = { id: string; kind: string; text: string; due: number; started: number; ended: number; status: 'running' | 'done' | 'failed' | 'missed'; tries: number; note: string }
 type Note = { id: string; text: string; t: number }
 type Tg = { ready: boolean; bot?: string; chats: string[]; default: string }
 function TasksTab({ say }: { say: (t: string) => void }) {
   const tick = useStore((s) => s.scheduleTick)
   const isAdmin = useStore((s) => s.user?.role === 'admin')
-  const [d, setD] = useState<{ items: Item[]; notes: Note[]; telegram: Tg; tz_offset?: number; tz_name?: string } | null>(null)
-  const [hist, setHist] = useState<'done' | 'cancelled'>('done')
+  const [d, setD] = useState<{ items: Item[]; runs?: Run[]; notes: Note[]; telegram: Tg; tz_offset?: number; tz_name?: string } | null>(null)
+  const [hist, setHist] = useState<'runs' | 'done' | 'cancelled'>('runs')
   const [f, setF] = useState({ kind: 'remind', when: '', text: '', repeat: 'none' })
   const [note, setNote] = useState('')
   const [token, setToken] = useState('')
@@ -1361,6 +1362,17 @@ function TasksTab({ say }: { say: (t: string) => void }) {
       <div className="min-w-0 flex-1"><div dir="auto" className={`bn text-[var(--text-1)] font-medium truncate ${i.status === 'cancelled' ? 'line-through' : ''}`}>{i.text || 'Alarm'}</div>
         <div className="text-[11px] text-[var(--text-3)]">{fmt(i.at)}{i.repeat !== 'none' ? ` · ${i.repeat}` : ''}{i.status === 'cancelled' && i.cancelled ? ` · cancelled ${fmt(i.cancelled)}` : ''}</div></div>
       {i.status === 'waiting' && <button className="p-1.5 text-[var(--text-3)] hover:text-rose-300" title="Cancel" aria-label="Cancel" onClick={() => act(i.id, () => api(`/api/schedule/${i.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>}
+    </div>
+  )
+  const runs = Array.isArray(d.runs) ? d.runs : []
+  const RUN: Record<Run['status'], [string, string]> = { running: ['Running', 'text-sky-400'], done: ['Worked', 'text-emerald-500'], failed: ['Did not work', 'text-rose-500'], missed: ['Missed', 'text-amber-500'] }
+  const runRow = (r: Run) => (
+    <div key={r.id} className="stg-card-row flex items-start gap-3 text-sm px-3 py-2">
+      <span className={`text-[12px] font-medium w-20 shrink-0 pt-0.5 ${RUN[r.status][1]}`}>{RUN[r.status][0]}</span>
+      <div className="min-w-0 flex-1"><div dir="auto" className="bn text-[var(--text-1)] font-medium break-words">{r.text || KIND[r.kind]}</div>
+        <div className="text-[11px] text-[var(--text-3)]">{KIND[r.kind] || r.kind} · {fmt(r.due)}{r.kind === 'task' && r.ended && r.status !== 'missed' ? ` · ${Math.max(1, Math.round(r.ended - r.started))} s` : ''}{r.tries > 1 ? ` · ${r.tries} tries` : ''}</div>
+        {r.note && <div dir="auto" className="bn text-[12px] text-[var(--text-2)] mt-0.5 break-words">{r.note}</div>}</div>
+      {isAdmin && r.kind === 'task' && (r.status === 'failed' || r.status === 'missed') && <button className="btn shrink-0 !h-8 text-xs" disabled={!!busy} onClick={() => act(r.id, () => post(`/api/schedule/runs/${r.id}/again`, {}))}><RotateCcw size={13} />Run again</button>}
     </div>
   )
   const tg = d.telegram || { ready: false, chats: [], default: '' }
@@ -1398,13 +1410,14 @@ function TasksTab({ say }: { say: (t: string) => void }) {
         )}
       </Section>
       <Section title="History">
-        <div className="stg-seg grid grid-cols-2 gap-1">
-          {([['done', 'Completed'], ['cancelled', 'Cancelled']] as const).map(([k, l]) => (
+        <div className="stg-seg grid grid-cols-3 gap-1">
+          {([['runs', 'Runs'], ['done', 'Completed'], ['cancelled', 'Cancelled']] as const).map(([k, l]) => (
             <button key={k} type="button" onClick={() => setHist(k)} className={`stg-seg-btn !h-8 text-xs flex items-center justify-center ${hist === k ? 'is-active' : ''}`}>
-              {l} ({allItems.filter((i) => i.status === k).length})</button>
+              {l} ({k === 'runs' ? runs.length : allItems.filter((i) => i.status === k).length})</button>
           ))}
         </div>
-        {!past.length ? <p className="text-[12.5px] text-[var(--text-3)]">{hist === 'done' ? 'Nothing completed yet.' : 'Nothing cancelled.'}</p> : (
+        {hist === 'runs' ? (!runs.length ? <p className="text-[12.5px] text-[var(--text-3)]">Nothing has run yet. Each reminder, alarm and task is listed here with how it ended.</p>
+          : <div className="stg-card divide-y divide-[var(--border-1)] overflow-hidden max-h-[420px] overflow-y-auto">{runs.map(runRow)}</div>) : !past.length ? <p className="text-[12.5px] text-[var(--text-3)]">{hist === 'done' ? 'Nothing completed yet.' : 'Nothing cancelled.'}</p> : (
           <div className="stg-card divide-y divide-[var(--border-1)] overflow-hidden">{past.map(row)}</div>
         )}
       </Section>

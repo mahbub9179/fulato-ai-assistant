@@ -8,7 +8,7 @@ import {
 import Scenery, { phaseOf } from './Scenery'
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { api, connectLive, desktop, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
+import { nextAlerts, api, connectLive, desktop, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
 import { Logo, greeting } from './brand'
 import { useMedia } from './hooks'
 import ToolsMenu from './ToolsMenu'
@@ -536,7 +536,7 @@ function MemberModeSwitch() {
 function AlertModal() {
   const { alert, set } = useStore(useShallow((s) => ({ alert: s.alert, set: s.set })))
   if (!alert) return null
-  const close = () => { set({ alert: null }); post('/api/stop', {}).catch(() => {}) }
+  const close = () => { set({ alert: nextAlerts.shift() || null }); post('/api/stop', {}).catch(() => {}) }
   const snooze = async () => {
     close()
     try {
@@ -544,7 +544,7 @@ function AlertModal() {
       toast('Snoozed for 10 minutes')
     } catch (e: any) { toast(String(e.message || e), false) }
   }
-  const title = alert.kind === 'alarm' ? 'Alarm' : alert.kind === 'task' ? 'Scheduled task' : 'Reminder'
+  const title = alert.kind === 'alarm' ? 'Alarm' : alert.failed ? 'Task did not work' : alert.kind === 'task' ? 'Scheduled task' : 'Reminder'
   return (
     <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 backdrop-blur-sm p-4">
       <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
@@ -552,6 +552,7 @@ function AlertModal() {
         <AlarmClock size={38} className="mx-auto text-amber-300 animate-pulse" />
         <div className="text-amber-200 text-sm mt-3 tracking-wider uppercase">{title}</div>
         <div dir="auto" className="bn text-white text-xl font-semibold mt-1 break-words">{alert.text || 'Time is up'}</div>
+        {alert.failed && <div dir="auto" className="text-rose-300 text-[13px] mt-2 break-words">{alert.failed}</div>}
         <div className="text-slate-500 text-xs mt-1">{new Date(alert.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
         <div className="flex gap-2 mt-5">
           {alert.kind !== 'task' && <button className="hud-btn flex-1 justify-center" onClick={snooze}>Snooze 10 min</button>}
@@ -1044,7 +1045,7 @@ function TodayTasks({ onOpen }: { onOpen: (t: string) => void }) {
     <div className="card !rounded-2xl p-4 min-w-0 flex flex-col">
       <div className="flex items-center gap-2">
         <h3 className="text-[15px] font-semibold text-white flex-1">Upcoming</h3>
-        <button onClick={() => onOpen('tasks')} className="text-[13px] text-[#6cb6ff] hover:text-white inline-flex items-center gap-0.5 transition">View all<ChevronRight size={14} /></button>
+        <button onClick={() => onOpen('tasks')} className="py-1 text-[13px] text-[#6cb6ff] hover:text-white inline-flex items-center gap-0.5 transition">View all<ChevronRight size={14} /></button>
       </div>
       <div className="mt-3 flex-1 flex flex-col gap-1">
         {items === null ? <div className="h-16 rounded-lg bg-white/[0.03] animate-pulse" />

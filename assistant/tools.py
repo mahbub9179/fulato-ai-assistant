@@ -971,6 +971,8 @@ _VIDEO = [edit_video, change_video_edit, video_jobs_status]
 TOOLS += _VIDEO
 REGISTRY.update({f.__name__: f for f in _VIDEO})
 SAFE |= {video_jobs_status}
+# tools that change or send something: an answer that already used one is never repeated by itself after an error
+CHANGES = (set(TOOLS) - SAFE) | set(_PLAN) | {create_document, remember, forget}
 
 
 # Who is talking right now. The PC itself (voice, the desktop app, the planner) is the owner; every web or phone

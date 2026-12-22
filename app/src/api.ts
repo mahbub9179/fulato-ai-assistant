@@ -61,7 +61,8 @@ export const desktop = (window as any).desktop as
 export type Msg = { type: 'user' | 'reply'; text: string; source?: string; t: number; images?: number; thumbs?: string[]; model?: string }
 export type Conn = { base: string; token: string; fingerprint?: string }
 export type User = { id: string; first: string; last: string; email: string; role: 'admin' | 'user'; provider?: string; photo_v?: number; online_admin?: boolean }
-export type Alert = { kind: string; text: string; id: string; t: number }
+export const nextAlerts: Alert[] = []
+export type Alert = { kind: string; text: string; id: string; t: number; failed?: string }
 export type VideoJob = {
   id: string; name: string; input: string; output: string; style: string; opts: Record<string, any>
   status: 'queued' | 'running' | 'done' | 'error' | 'cancelled'; step: string; error?: string
@@ -353,7 +354,11 @@ export function connectLive(): () => void {
       else if (m.type === 'mic') st.set({ micOn: !!m.on })
       else if (m.type === 'partial') st.set({ partial: useStore.getState().partial + m.text })
       else if (m.type === 'schedule') st.set({ scheduleTick: Date.now() })
-      else if (m.type === 'alert') st.set({ alert: { kind: m.kind, text: m.text, id: m.id, t: Date.now() }, scheduleTick: Date.now() })
+      else if (m.type === 'alert') {
+        const a: Alert = { kind: m.kind, text: m.text, id: m.id, t: Date.now(), failed: m.failed }
+        if (st.alert && st.alert.id !== a.id) { nextAlerts.push(a); st.set({ scheduleTick: Date.now() }) } // two at the same time: one after the other
+        else st.set({ alert: a, scheduleTick: Date.now() })
+      }
       else if (m.type === 'video') st.set({ video: m.job })
       else if (m.type === 'video_done') st.set({ video: m.job, studio: true })
       else if (m.type === 'hello') st.set({ halted: !!m.halted })

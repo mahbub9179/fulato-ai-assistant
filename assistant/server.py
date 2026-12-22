@@ -67,7 +67,7 @@ class Hub:
                 uid = ""
         return uid or "admin"
 
-    def emit(self, kind: str, to: str | None = None, **data) -> None:
+    def emit(self, kind: str, /, to: str | None = None, **data) -> None:
         """to: "admin" (every admin), "local_admin", a user id (only that account), or None (everyone).
         Conversation events (PRIVATE) default to the account that is talking, never to everyone."""
         if to is None and kind in self.PRIVATE:
@@ -766,7 +766,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         now = time.time()
         its = planner.mine()
         return {"items": sorted(its, key=lambda i: (i["status"] != "waiting", i["at"] if i["status"] == "waiting" else -i["at"])),
-                "notes": planner.notes()[::-1], "telegram": planner.tg_public(),
+                "runs": planner.runs(), "notes": planner.notes()[::-1], "telegram": planner.tg_public(),
                 "now": now, "tz_offset": int(datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60),
                 "tz_name": time.strftime("%Z")}
 
@@ -783,6 +783,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return {"result": fn(body.get("when", ""), str(body.get("text", "")).strip(), body.get("repeat", "none"))}
         except Exception as e:
             return fail(Problem(f"I couldn't understand that time ({e})."))
+
+    @app.post("/api/schedule/runs/{rid}/again")
+    def schedule_again(rid: str, request: Request):
+        if request.state.user.get("role") != "admin":
+            return JSONResponse({"error": "Timed tasks run on the owner's PC, so only the owner can run them."}, status_code=403)
+        try:
+            return {"result": planner.run_again(rid)}
+        except ValueError as e:
+            return fail(Problem(str(e)))
 
     @app.delete("/api/schedule/{iid}")
     def schedule_cancel(iid: str):
@@ -1653,6 +1662,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
             t = tasklib.get(uid_of(request), tid)
             t.pop("who", None)
             return t
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/tasks/{tid}/again")
+    def task_again(tid: str, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            return engine().again(uid_of(request), tid)
         except Exception as e:
             return wsfail(e)
 

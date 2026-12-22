@@ -284,6 +284,8 @@ ROLE = {
 
 def assist(asst, kind: str, prompt: str, context: str = "", selection: str = "", images: list[str] | None = None,
            model: str = "auto", online: bool = True) -> dict:
+    if not prompt.strip():
+        raise ValueError("Write what you want first.")
     brain = asst.brain
     use, _ = pick_model(model, brain.model, bool(images), online)
     sys = (f"You are FULATO, working as {ROLE.get(kind, ROLE['write'])} "
@@ -546,7 +548,7 @@ def add_file(uid: str, name: str, data: bytes) -> dict:
     try:
         meta |= _extract_meta(uid, fid, ext)
     except Exception as e:
-        meta["error"] = f"Could not read this file: {e}"
+        meta["error"] = ("The file is empty." if not data else f"This {ext[1:].upper()} file could not be read. It is damaged, locked with a password, or not really a {ext[1:].upper()} file.")
     _meta_path(uid, fid).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     return meta
 
@@ -764,6 +766,8 @@ def find_sources(question: str, depth: str = "standard") -> list[dict]:
 def research(asst, question: str, depth: str = "standard", model: str = "auto", online: bool = True) -> dict:
     if not online:
         raise ValueError("Research needs the internet, and the assistant is offline right now.")
+    if not question:
+        raise ValueError("Write a question first.")
     t = time.time()
     try:
         src = find_sources(question, depth)

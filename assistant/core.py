@@ -139,8 +139,8 @@ class Assistant:
 
     # ── conversation ────────────────────────────────────────────────────────
     def ask(self, text: str, source: str, images: list[str] | None = None, on_text=None, settle: bool = True,
-            model: str = "", online: bool | None = None) -> str:
-        """online: False keeps this one answer off the internet (a member's own Offline choice)."""
+            model: str = "", online: bool | None = None, failed: list | None = None) -> str:
+        """failed: gets the reason when there is no real answer. online: False keeps this one answer off the internet (a member's own Offline choice)."""
         if not self.ready.wait(300):
             return "I am still starting, please try again in a moment."
         self.hub.emit("user", text=text, source=source, images=len(images or []))
@@ -170,6 +170,8 @@ class Assistant:
                 workspace.record(model, False, workspace.readable(e))
             log.exception("brain failed")
             from .workspace import readable
+            if failed is not None:
+                failed.append(readable(e))
             reply = (f"The model {model} could not answer. {readable(e)} Choose Auto or another model." if model
                      else f"Sorry, something went wrong: {e}")
             if self.brain:
