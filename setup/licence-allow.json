@@ -1,0 +1,10 @@
+{
+ "mouseinfo": "GPL-3.0+. Comes with pyautogui; the person installs it from PyPI, FULATO does not ship it.",
+ "pymsgbox": "GPL-3.0+. Comes with pyautogui; the person installs it from PyPI, FULATO does not ship it.",
+ "phonemizer": "GPL-3.0+. Comes with kokoro-onnx (English voice); the person installs it from PyPI, FULATO does not ship it.",
+ "espeakng-loader": "The package states no licence. It only loads eSpeak NG (GPL-3.0+); the person installs it from PyPI, FULATO does not ship it.",
+ "pyinstaller": "GPL-2.0 with an exception that allows any program to be built with it. A build tool, not part of the app.",
+ "pyinstaller-hooks-contrib": "GPL-2.0 or Apache-2.0, a build tool, not part of the app.",
+ "kokoro-onnx": "MIT, no licence field in the package.",
+ "llvmlite": "BSD-2-Clause, no licence field in the package."
+}

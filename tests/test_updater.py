@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,6 +105,85 @@ class UpdaterTests(unittest.TestCase):
             with mock.patch.dict(updater._apply_state, {"done": True}):  # installed, waiting for a restart
                 updater.auto_update_if_available()
             mstart.assert_called_once()
+
+
+class ProgramFile(unittest.TestCase):
+    """FULATO.exe is replaced while it runs, only after its checksum fits, and the old one stays for going back."""
+
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.dir = Path(self.d.name)
+        self.exe = self.dir / "FULATO.exe"
+        self.new = self.dir / "download.bin"
+        self.p = mock.patch.object(updater, "exe_targets", return_value=[self.exe])
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+        self.d.cleanup()
+
+    def names(self):
+        return sorted(x.name for x in self.dir.iterdir())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows keeps running programs locked")
+    def test_replaced_while_it_runs(self):
+        shutil.copy2(Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE", self.exe)
+        old = self.exe.read_bytes()
+        run = subprocess.Popen([str(self.exe), "-n", "30", "127.0.0.1"], stdout=subprocess.DEVNULL)
+        try:
+            self.new.write_bytes(b"new program")
+            with self.assertRaises(OSError):
+                self.exe.write_bytes(b"x")  # it really is locked
+            self.assertTrue(updater.install_exe(self.new, self.exe, updater.sha256_file(self.new)))
+            self.assertIsNone(run.poll())
+        finally:
+            run.kill()
+            run.wait()
+        self.assertEqual(self.exe.read_bytes(), b"new program")
+        self.assertEqual((self.dir / "FULATO.old.exe").read_bytes(), old)
+        self.assertEqual(self.names(), ["FULATO.exe", "FULATO.old.exe", "download.bin"])
+        self.assertEqual(updater.restore_exe(), [str(self.exe)])
+        self.assertEqual(self.exe.read_bytes(), old)
+
+    def test_wrong_file_is_refused(self):
+        self.exe.write_bytes(b"old")
+        self.new.write_bytes(b"tampered")
+        with self.assertRaises(RuntimeError):
+            updater.install_exe(self.new, self.exe, "0" * 64)
+        self.assertEqual(self.exe.read_bytes(), b"old")
+        self.assertEqual(self.names(), ["FULATO.exe", "download.bin"])
+
+    def test_finished_at_the_next_start(self):
+        self.exe.write_bytes(b"old")
+        self.new.write_bytes(b"new")
+        real, fail = os.replace, [True]
+
+        def replace(a, b):
+            if fail[0] and str(a).endswith(".new"):
+                raise PermissionError("locked")
+            return real(a, b)
+        with mock.patch.object(updater.os, "replace", side_effect=replace):
+            self.assertFalse(updater.install_exe(self.new, self.exe, updater.sha256_file(self.new)))
+            self.assertEqual(self.exe.read_bytes(), b"old")  # still a working program
+            fail[0] = False
+            self.assertEqual(updater.finish_exe(), 1)
+        self.assertEqual(self.exe.read_bytes(), b"new")
+        (self.dir / "FULATO.exe.new").write_bytes(b"changed on disk")
+        (self.dir / "FULATO.exe.new.sha256").write_text("0" * 64)
+        self.assertEqual(updater.finish_exe(), 0)
+        (self.dir / "FULATO.exe.new").write_bytes(b"no checksum beside it")
+        self.assertEqual(updater.finish_exe(), 0)
+        self.assertEqual(self.exe.read_bytes(), b"new")
+        self.assertFalse((self.dir / "FULATO.exe.new").exists())
+
+    def test_a_release_without_checksums_changes_nothing(self):
+        self.exe.write_bytes(b"old")
+        with mock.patch.object(updater, "_download_verified") as dl, mock.patch.object(updater, "log"):
+            updater._apply_worker({"windows_url": "https://github.com/x", "latest_version": "9.9.9"})
+            dl.assert_not_called()
+        self.assertTrue(updater._apply_state["error"])
+        updater._apply_state = {"running": False, "step": "", "done": False, "error": ""}
+        self.assertEqual(self.exe.read_bytes(), b"old")
 
 
 if __name__ == "__main__":

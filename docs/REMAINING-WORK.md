@@ -112,7 +112,8 @@ assistant/sandbox.py runs Python in a Windows AppContainer with limits; Developm
 - Then add the loop: run, test, fix, repeat, with a clear stop.
 - **Done when:** code in the sandbox cannot read `data/` or the user's own files, with tests that prove it.
 
-### 15. Updating a running FULATO.exe
+### 15. Updating a running FULATO.exe: done 2026-12-22
+The new FULATO.exe is checked against SHA256SUMS.txt and put in place at once, also while the old one runs (renamed to FULATO.old.exe); if Windows refuses, the next start finishes it after checking again. Going back: python -m assistant.updater restore-exe. A release without checksums is refused. Not tried with a real new release
 The updater does not replace `FULATO.exe` while it runs. Finish the update at the next start, check the checksum first, and keep the old file for going back.
 
 ### 16. Sign the Windows program (needs the owner: costs money or an application)
@@ -127,10 +128,12 @@ Go through the open Dependabot and CodeQL alerts (in particular `Workspace.tsx`)
 ### 19. Capacitor 9
 Dependabot pull requests 4, 5 and 6: a large upgrade. Migrate the Android project on its own branch and test on a phone.
 
-### 20. Out-of-date security test, SBOM and licences
+### 20. Out-of-date security test, SBOM and licences: done 2026-12-22
+tests/live_security.py now starts its own throw-away engine (tests/throwaway_engine.py), so it cannot touch data/ or the emergency stop: 81 of 81 checks pass. docs/sbom.cdx.json lists all 782 parts with licences; setup/sbom.py --check runs in deps-audit.yml (the CI job itself has not run yet)
 Update `tests/live_security.py` for closed sign-up. Add an SBOM and an automatic licence check in CI.
 
-### 21. Keys on Mac and Linux
+### 21. Keys on Mac and Linux: done 2026-12-22
+assistant/secure.py: with the optional keyring package, values are encrypted with a key from Keychain or Secret Service; a locked or missing keychain never loses a key. Tested with a pretend keychain, not on a real Mac or Linux PC
 API keys are sealed with Windows DPAPI only. Add Keychain and Secret Service through `keyring`, with a safe move and no loss of keys.
 
 ---

@@ -43,3 +43,13 @@ jobs:
             PYSEC-2026-1977 PYSEC-2026-1980 PYSEC-2026-1981 PYSEC-2026-1982 PYSEC-2026-1983 PYSEC-2026-1984
             PYSEC-2026-1985 PYSEC-2026-1986 PYSEC-2026-1987 PYSEC-2026-1988 PYSEC-2026-2288 PYSEC-2026-2289
             PYSEC-2026-2290 PYSEC-2026-3929
+
+  # Every open-source part and its licence are listed in docs/sbom.cdx.json; this fails when a package changed without
+  # the list, or when a part has a licence that does not fit (rules in setup/sbom.py).
+  licences:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 setup/sbom.py --check

@@ -92,6 +92,7 @@ class Assistant:
                 def _bg_update():
                     from . import updater
                     updater.set_on_installed_callback(lambda ver: self.hub.emit("update_installed", version=ver))
+                    updater.finish_exe()  # a new FULATO.exe that could not be put in place while the old one ran
                     time.sleep(15)
                     while not self._stop.is_set():
                         try:

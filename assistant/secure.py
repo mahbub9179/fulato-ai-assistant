@@ -1,13 +1,22 @@
 """Secrets at rest: API keys, OAuth secrets and bot tokens are sealed with Windows DPAPI (tied to this Windows
 user), so copying data/*.json to another PC or account does not reveal them. Old plain values keep working and
-are sealed the next time they are saved. Off Windows, values pass through unchanged."""
+are sealed the next time they are saved.
+
+On Mac and Linux they are encrypted with a random key that lives in the Keychain or Secret Service (through the optional
+`keyring` package). Without it, or when the keychain is locked, a value is kept as it is: a key is never lost."""
 import base64
 import ctypes
 import os
+import logging
 import sys
+import threading
 from ctypes import wintypes
 
 PREFIX = "dpapi:"
+RING = "keyring:"  # Mac and Linux
+SEALED = (PREFIX, RING)
+_ring_key: bytes | None = None
+_ring_lock = threading.Lock()
 
 
 class _Blob(ctypes.Structure):
@@ -26,10 +35,35 @@ def _call(fn, data: bytes) -> bytes:
         ctypes.windll.kernel32.LocalFree(out.pbData)
 
 
+def _ring(make: bool) -> bytes | None:
+    """The encryption key in the Keychain or Secret Service. make: create it when there is none yet. None: not usable."""
+    global _ring_key
+    with _ring_lock:
+        if _ring_key:
+            return _ring_key
+        try:
+            import keyring
+            got = keyring.get_password("FULATO", "data-key")  # an error here (locked) must not lead to a second key
+            if not got and make:
+                from cryptography.fernet import Fernet
+                keyring.set_password("FULATO", "data-key", Fernet.generate_key().decode())
+                got = keyring.get_password("FULATO", "data-key")  # use only what really was stored
+            _ring_key = got.encode() if got else None
+        except Exception as e:  # not installed, no keychain service, or locked
+            logging.getLogger("secure").warning("keychain not usable: %s", type(e).__name__)
+        return _ring_key
+
+
 def seal(value: str) -> str:
     """Encrypt a secret for storage. Empty or already sealed values are returned as they are."""
-    if not value or value.startswith(PREFIX) or sys.platform != "win32":
+    if not value or value.startswith(SEALED):
         return value
+    if sys.platform != "win32":
+        key = _ring(make=True)
+        if not key:
+            return value
+        from cryptography.fernet import Fernet
+        return RING + Fernet(key).encrypt(value.encode("utf-8")).decode()
     c = ctypes.windll.crypt32
     sealed = _call(lambda i, d, e, r, p, f, o: c.CryptProtectData(i, d, e, r, p, f, o), value.encode("utf-8"))
     return PREFIX + base64.b64encode(sealed).decode()
@@ -37,8 +71,16 @@ def seal(value: str) -> str:
 
 def unseal(value: str) -> str:
     """Decrypt a stored secret. Plain (old) values are returned unchanged."""
-    if not isinstance(value, str) or not value.startswith(PREFIX):
+    if not isinstance(value, str) or not value.startswith(SEALED):
         return value
+    if value.startswith(RING):
+        key = _ring(make=False)
+        if not key:
+            raise OSError("The keychain is locked or missing. Unlock it and try again; the saved key is still there.")
+        from cryptography.fernet import Fernet
+        return Fernet(key).decrypt(value[len(RING):].encode()).decode("utf-8")
+    if sys.platform != "win32":
+        raise OSError("This was sealed on a Windows PC and can only be opened there.")
     c = ctypes.windll.crypt32
     raw = base64.b64decode(value[len(PREFIX):])
     return _call(lambda i, d, e, r, p, f, o: c.CryptUnprotectData(i, None, e, r, p, f, o), raw).decode("utf-8")
@@ -54,15 +96,15 @@ def migrate() -> None:
         f = DATA / "providers.json"
         if f.exists():
             raw = json.loads(f.read_text(encoding="utf-8"))
-            if any(p.get("api_key") and not str(p["api_key"]).startswith(PREFIX) for p in raw.get("providers", [])) or \
-                    any(v and not str(v).startswith(PREFIX) for a in raw.get("apis", []) for v in (a.get("headers") or {}).values()):
+            if any(p.get("api_key") and not str(p["api_key"]).startswith(SEALED) for p in raw.get("providers", [])) or \
+                    any(v and not str(v).startswith(SEALED) for a in raw.get("apis", []) for v in (a.get("headers") or {}).values()):
                 from . import providers
                 providers._save(providers._load())
                 log.info("sealed API keys in providers.json")
         f = DATA / "telegram.json"
         if f.exists():
             raw = json.loads(f.read_text(encoding="utf-8"))
-            if raw.get("token") and not str(raw["token"]).startswith(PREFIX):
+            if raw.get("token") and not str(raw["token"]).startswith(SEALED):
                 from . import planner
                 planner._tg_write(planner.tg_conf())
                 log.info("sealed the Telegram token")
@@ -71,7 +113,7 @@ def migrate() -> None:
             raw = json.loads(f.read_text(encoding="utf-8"))
             changed = False
             for c in (raw.get("oauth") or {}).values():
-                if c.get("client_secret") and not str(c["client_secret"]).startswith(PREFIX):
+                if c.get("client_secret") and not str(c["client_secret"]).startswith(SEALED):
                     c["client_secret"] = seal(c["client_secret"])
                     changed = True
             if changed:
