@@ -1202,6 +1202,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.speak(
             str(body.get("text", "")), str(body.get("voice", "auto")), str(body.get("ref", "")), float(body.get("speed") or 1), uid, admin)})
 
+    @app.post("/api/video/studio/tools/dub")
+    async def studio_tools_dub(body: dict, request: Request):
+        """The captions spoken in another language, at the same moments: a new sound item."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        lines = [x for x in (body.get("lines") or []) if isinstance(x, dict)]
+        return await asyncio.to_thread(_sp, lambda: studio_tools.dub(asst, lines, str(body.get("target") or ""), str(body.get("name") or ""),
+                                                                     bool(body.get("man")), uid, admin))
+
     @app.post("/api/video/studio/upload")
     async def studio_upload(request: Request):
         from urllib.parse import unquote

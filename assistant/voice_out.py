@@ -234,7 +234,9 @@ class Speaker:
 
     def _synth_bn(self, text):
         import torch
-        text = normalize(text)
+        text = normalize(text).strip()
+        if text and text[-1] not in "।.?!,;:":
+            text += "।"  # without an end mark the voice swallows the last word or goes on with made-up ones
         for attempt in range(3):
             torch.manual_seed(1234 + attempt * 13)
             try:

@@ -122,6 +122,16 @@ def _lyrics(pid: str, pr: dict, body: dict) -> dict:
     return {"captions": out, "count": len(words)}
 
 
+def _translate_one(asst, model: str, text: str, name: str, code: str) -> str:
+    from . import translate as tr
+    if not text:
+        return ""
+    raw = tr._run_chat(asst, model, [
+        {"role": "system", "content": "You translate what is said in a video. Reply ONLY with the translation: no notes, no quotes."},
+        {"role": "user", "content": f"Translate into {name} ({code}):\n{text}"}])
+    return " ".join(str(raw or "").split()).strip('"“” ')
+
+
 def translate_lines(asst, lines: list, target: str, target_name: str = "") -> dict:
     """The second caption line: every line translated on this PC (an offline Argos pack, else a local model)."""
     from . import translate as tr
@@ -155,7 +165,9 @@ def translate_lines(asst, lines: list, target: str, target_name: str = "") -> di
         if not isinstance(got, list) or len(got) != len(part):
             import re
             got = [re.sub(r"^\s*\d+[.)]\s*", "", x) for x in raw.splitlines() if re.match(r"^\s*\d+[.)]", x)]
-        if len(got) != len(part):
+        if len(got) != len(part):  # a small model split or skipped a line: one at a time, nothing can get mixed up
+            got = [_translate_one(asst, use, x, name, tgt) for x in part]
+        if any(x and not str(g).strip() for x, g in zip(part, got)):
             raise Problem("The translation came back incomplete. Try again.")
         out += [str(x).strip() for x in got]
     return {"lines": out, "by": use}

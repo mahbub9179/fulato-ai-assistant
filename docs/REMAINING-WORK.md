@@ -61,7 +61,8 @@ Touch screens get their own wording in the editor. *Before:*
 - Search `app/src/Editor.tsx` for "on this PC" and make sure none of it can appear on a phone without a PC.
 - **Done when:** a phone user never reads an instruction that a phone cannot do.
 
-### 5. The PC version: look at it once through the screen
+### 5. The PC version: look at it once through the screen: done 2026-12-22
+One LUT export made from a project on the test engine (signed in, separate data): colours changed as the LUT says. The Studio's first page and editor were clicked through at 1440 and 390 px. Still open: Arabic letters one by one do not join
 A PC export with Hindi letter-by-letter text and a voice effect passed on 2026-12-21, called from code. Not done: the new first page and one LUT export in the signed-in app on the PC. Arabic letters shown one by one do not join; decide whether such text should appear word by word.
 
 ### 6. Release 1.5.0: done if the GitHub releases page shows v1.5.0
@@ -177,10 +178,12 @@ Test adding folders and websites, and add a button to index again.
 ### 30. Post to YouTube and social media
 Only through official APIs, with the owner's own account and approval before each post. Do not store passwords.
 
-### 31. Old name
+### 31. Old name: done 2026-12-22
+The name is FULATO; it answers to Fulato and still to every old wake word (tests/test_dub.py)
 `config/assistant.json` still holds the old name "MAHBUB", which is also the wake name. Change it to FULATO carefully, and keep the old wake name working.
 
-### 32. Studio extras
+### 32. Studio extras: done 2026-12-22
+Captions, Voice translation: what is said is translated and spoken on the PC in English, Bengali, Hindi, Spanish, French, Italian or Portuguese at the same moments. Tried from English to Spanish and Bengali on screen, exported and heard back. 12 more project templates (23 in all). Not on the phone
 - Automatic voice translation (speech in one language, voice out in another).
 - More template packs.
 

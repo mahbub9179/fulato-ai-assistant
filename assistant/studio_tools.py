@@ -370,6 +370,111 @@ def speak(text: str, voice: str, ref: str, speed: float, uid: str, admin: bool) 
     return studio.add_media(out, uid)
 
 
+# ── voice translation: what is said in the captions, spoken in another language at the same moments ──
+DUB = {  # language: (woman's voice, man's voice, Kokoro language); Bangla has its own on-device voice
+    "en": ("af_heart", "am_michael", "en-us"), "es": ("ef_dora", "em_alex", "es"), "fr": ("ff_siwis", "", "fr-fr"),
+    "hi": ("hf_alpha", "hm_omega", "hi"), "it": ("if_sara", "im_nicola", "it"), "pt": ("pf_dora", "pm_alex", "pt-br"),
+    "bn": ("", "", "bn"),
+}
+
+
+def dub_groups(lines: list) -> list[dict]:
+    """Captions are a few words each. Whole sentences translate and sound far better, so neighbours are joined."""
+    out: list[dict] = []
+    items = []
+    for x in lines[:1500]:
+        a, b = float(x.get("start") or 0), float(x.get("end") or 0)
+        text = " ".join(str(x.get("text") or "").split())
+        if text and 0 <= a < b:
+            items.append({"text": text[:300], "start": a, "end": b})
+    for x in sorted(items, key=lambda i: i["start"]):
+        g = out[-1] if out else None
+        if (g and x["start"] - g["end"] < 0.7 and g["text"][-1] not in ".?!।。？！" and x["end"] - g["start"] < 12
+                and len(g["text"]) + len(x["text"]) < 220):
+            g["text"] += " " + x["text"]
+            g["end"] = max(g["end"], x["end"])
+        else:
+            out.append(dict(x))
+    return out
+
+
+def dub_place(groups: list[dict], lengths: list[float]) -> list[tuple[float, float]]:
+    """(start, speed) of every spoken line: at its own moment, a little faster when it is longer than its room, and
+    never on top of the line before it."""
+    out, free = [], 0.0
+    for i, (g, n) in enumerate(zip(groups, lengths)):
+        at = max(g["start"], free)
+        room = (groups[i + 1]["start"] if i + 1 < len(groups) else g["end"] + 3) - at - 0.08
+        speed = min(1.35, max(1.0, n / room)) if room > 0.2 else 1.35
+        out.append((round(at, 3), round(speed, 3)))
+        free = at + n / speed + 0.05
+    return out
+
+
+def dub(asst, lines: list, target: str, name: str, man: bool, uid: str, admin: bool) -> dict:
+    """The captions translated and spoken: one sound as long as the video, plus the translated lines."""
+    import hashlib
+    import numpy as np
+    import soundfile as sf
+    from . import studio_ai
+    from .voice_out import sentences
+    if target not in DUB:
+        raise studio.Problem("There is no on-device voice for this language yet.")
+    groups = dub_groups(lines)
+    if not groups:
+        raise studio.Problem("Make captions first: they say what is spoken and when.")
+    if groups[-1]["end"] > 3 * 3600:
+        raise studio.Problem("The video is too long for this.")
+    said = studio_ai.translate_lines(asst, [g["text"] for g in groups], target, name)
+    folder = OUT / "speech"
+    folder.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(repr((target, man, groups, said["lines"])).encode()).hexdigest()[:12]
+    out = folder / f"Dubbed {target} {key}.m4a"
+    if not out.exists():
+        sp, sr = _speak_engine(), 24000
+        woman, his, code = DUB[target]
+        if target == "bn":
+            sp.bn_ready.wait(240)
+            if sp.bn is None:
+                raise studio.Problem("The on-device voice model is not ready: " + (sp.bn_error or "still loading"))
+        wavs, tmp = [], folder / f"dub-{key}.wav"
+        try:
+            for text in said["lines"]:
+                if not text:
+                    wavs.append(np.zeros(1, np.float32))
+                    continue
+                if target == "bn":
+                    parts = [sp._synth_bn(s) for s in sentences(text)]
+                    w, r = np.concatenate([x.reshape(-1) for x, _ in parts]), parts[0][1]
+                else:
+                    w, r = sp._load_kokoro().create(text, voice=(man and his) or woman, speed=1, lang=code)
+                w = np.asarray(w, np.float32).reshape(-1)
+                if r != sr:
+                    import librosa
+                    w = librosa.resample(w, orig_sr=r, target_sr=sr)
+                loud = np.flatnonzero(np.abs(w) > 0.01)  # silence at the ends would push the next line back
+                wavs.append(w[max(0, loud[0] - 600):loud[-1] + 1800] if len(loud) else np.zeros(1, np.float32))
+            places = dub_place(groups, [len(w) / sr for w in wavs])
+            total = np.zeros(int(sr * (max(at + len(w) / sr / v for (at, v), w in zip(places, wavs)) + 0.3)), np.float32)
+            for (at, v), w in zip(places, wavs):
+                if v > 1.01 and len(w) > 2048:
+                    sf.write(str(tmp), w, sr)
+                    fast = tmp.with_suffix(".fast.wav")
+                    _run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-af", f"atempo={v}", str(fast)], "fit the voice")
+                    w = sf.read(str(fast), dtype="float32")[0]
+                    fast.unlink(missing_ok=True)
+                i = int(at * sr)
+                n = min(len(w), len(total) - i)
+                total[i:i + n] += w[:n]
+            sf.write(str(tmp), sp._master(total), sr)
+            _run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-c:a", "aac", "-b:a", "160k", str(out)], "save the voice")
+        finally:
+            tmp.unlink(missing_ok=True)
+            tmp.with_suffix(".fast.wav").unlink(missing_ok=True)
+    return {"media": studio.add_media(out, uid), "by": said["by"],
+            "lines": [{**g, "text": t} for g, t in zip(groups, said["lines"])]}
+
+
 # ── AI remove: paint over a thing, it is filled in from what is around it (LaMa) ──
 def _lama():
     if "remove" not in _models:

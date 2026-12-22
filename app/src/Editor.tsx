@@ -1856,7 +1856,7 @@ export default function Editor({ pid, onClose, startTab = 'media' }: { pid: stri
       <div className={`flex-1 min-h-0 flex ${mob ? 'flex-col p-1.5' : 'flex-row gap-2 p-2'}`}>
         <MobSheet mob={mob} open={sheet === 'left'} close={() => setSheet('')} title={(RAIL.find(([k]) => k === ltab)?.[1] as string) || 'AI Tools'}>
         <LeftPanel bare={mob} tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onText={addText} pid={pid} onNest={nestProject} onMulticam={makeMulticam} setPeek={setPeek}
-          p={p} ai={ai} run={runAi} commit={commit} beats={beats} seek={(v) => { setPlaying(false); seek(v) }} />
+          p={p} ai={ai} run={runAi} commit={commit} beats={beats} latest={() => pRef.current!} seek={(v) => { setPlaying(false); seek(v) }} />
         </MobSheet>
         <section ref={stageBox} className="nle-panel flex-1 min-w-0 min-h-[260px] flex flex-col overflow-hidden">
           <div className="nle-progbar flex items-center gap-2 px-3 h-11 border-b border-[var(--nle-line)] shrink-0 overflow-x-auto scroll-thin">
@@ -2260,6 +2260,8 @@ const capStyle = (s: CapStyle) => (CAP_STYLES.find(([k]) => k === s) || CAP_STYL
 /** The translated line under a caption: smaller, plain, no per-word moves (keeps the caption's colours and effect). */
 const trLine = (c: Txt, text: string, h: number): Txt => ({ ...c, id: uid(), text, tr: true, size: Math.round(c.size * 0.62), anim: 'fade', wm: 'none', hl: '', hbg: '', said: '',
   y: Math.min(0.97, c.y + (c.size * 1.25) / h), out: '', loop: '' })
+/** languages with a natural voice on the PC (DUB in studio_tools.py) */
+const DUB_LANGS = ['en', 'bn', 'hi', 'es', 'fr', 'it', 'pt']
 const LANGS: [string, string][] = [['en', 'English'], ['bn', 'Bengali'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
   ['pt', 'Portuguese'], ['ru', 'Russian'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['ko', 'Korean'], ['id', 'Indonesian'], ['tr', 'Turkish'], ['it', 'Italian']]
 type Tpl = { name: string; note: string; look: Look; motion: 'none' | 'zoom' | 'pan' | 'slow'; trans: Trans; cap: CapStyle; mine?: boolean }
@@ -2320,7 +2322,8 @@ function Tool({ icon, title, note, children, busy }: { icon: React.ReactNode; ti
 }
 const runBtn = 'w-full h-8 rounded-lg text-xs font-medium bg-[var(--nle-acc)] text-white hover:bg-[var(--nle-acc-hi)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-1.5'
 
-function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
+function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick, setMedia, latest }: {
+  setMedia: React.Dispatch<React.SetStateAction<Record<string, Media>>>; latest: () => Project
   part?: 'captions' | 'ai'; pick?: string
   p: Project; media: Record<string, Media>; ai: AiState; run: (tool: string, args: Record<string, any>) => void
   commit: (p: Project) => void; beats: { media: string; bpm: number; beats: number[] } | null; seek: (t: number) => void
@@ -2348,6 +2351,24 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
       commit({ ...p, texts: [...p.texts.filter((x) => !x.tr), ...add] }); toast(`${add.length} translated lines added (${r.by})`)
     } catch (e) { err(e) } finally { setTbusy(false) }
   }
+  const [dlang, setDlang] = useState('en')
+  const [man, setMan] = useState(false)
+  const [quiet, setQuiet] = useState(true)
+  const [dbusy, setDbusy] = useState(false)
+  const isDub = (a: Aud) => /^Dubbed [a-z]{2} /.test(media[a.media]?.name || '')
+  const dubbed = p.audio.filter(isDub)
+  const dub = async () => {
+    setDbusy(true)
+    try {
+      const r = await post('/api/video/studio/tools/dub', { lines: mains.map((x) => ({ text: x.text, start: x.start, end: x.start + x.dur })), target: dlang, name: LANGS.find(([k]) => k === dlang)?.[1], man })
+      const { id, ...m } = r.media
+      setMedia((y) => ({ ...y, [id]: m }))
+      const cur = latest()
+      commit({ ...cur, clips: cur.clips.map((c) => (media[c.media]?.has_audio && media[c.media]?.kind === 'video' ? { ...c, volume: quiet ? 0.12 : 0 } : c)),
+        audio: [...cur.audio.filter((a) => !isDub(a)), { id: uid(), media: id, start: 0, in: 0, out: m.duration, volume: 1 }] })
+      toast(`The voice now speaks ${LANGS.find(([k]) => k === dlang)?.[1]}. Undo brings the original back.`)
+    } catch (e) { err(e) } finally { setDbusy(false) }
+  }
   const talk = p.clips.filter((c) => media[c.media]?.kind === 'video' && media[c.media]?.has_audio)
   const cleaned = talk.filter((c) => c.denoise).length
   const tracks = Array.from(new Set(p.audio.map((a) => a.media)))
@@ -2365,7 +2386,7 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
     <span className={`nle-an-${s.anim}`} style={{ fontFamily: FONT_CSS[s.font!], fontSize: big ? 13 : 12, fontWeight: 700, color: s.color, ...(s.bg ? { background: s.bg, padding: '1px 5px', borderRadius: 3 } : { textShadow: '0 1px 3px #000', WebkitTextStroke: s.stroke ? '0.5px #000' : undefined }) }}>
       <span style={{ ...tfxStyle(s.tfx, s.hl || s.color!), color: s.hl || s.color, background: s.hbg || undefined, padding: s.hbg ? '0 3px' : undefined, borderRadius: 3 }}>Your</span> <span style={tfxStyle(s.tfx, s.color!)}>words</span></span>)
   if (part === 'captions') return (
-    <CatPanel label="Captions" cat={ccat} setCat={setCcat} cats={[['auto', 'Auto captions'], ['lyrics', 'Lyrics'], ['bi', 'Bilingual', trs.length || undefined], ['styles', 'Styles', CAP_STYLES.length], ['edit', 'Edit words', caps.length]]}>
+    <CatPanel label="Captions" cat={ccat} setCat={setCcat} cats={[['auto', 'Auto captions'], ['lyrics', 'Lyrics'], ['bi', 'Bilingual', trs.length || undefined], ...(phoneOnly() ? [] : [['dub', 'Voice translation', dubbed.length || undefined] as [string, string, number?]]), ['styles', 'Styles', CAP_STYLES.length], ['edit', 'Edit words', caps.length]]}>
       {busy && ai?.tool === 'captions' && <div className="mb-2.5"><Working compact title="Making captions" step={ai?.step} /></div>}
       {ccat === 'auto' && <Tool icon={<Captions size={16} />} title="Auto captions" note="Listens to the speech and writes timed captions in any language." busy={now('captions')}>
         <div className="flex gap-1">{[['auto', 'Detect language'], ['en', 'English']].map(([k, l]) => <button key={k} className={`${pill(lang === k)} flex-1`} onClick={() => setLang(k)}>{l}</button>)}</div>
@@ -2393,6 +2414,14 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick }: {
         <button className={runBtn} disabled={tbusy || !mains.length} onClick={translate}>{tbusy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}{trs.length ? 'Translate again' : 'Add translated line'}</button>
         {trs.length > 0 && <button className="hud-btn w-full justify-center !text-[11px] text-rose-300" onClick={() => commit({ ...p, texts: p.texts.filter((x) => !x.tr) })}>Remove the translated lines</button>}
         <div className="text-[10px] text-[var(--nle-t2)]">{mains.length ? `${mains.length} captions${trs.length ? ` · ${trs.length} translated` : ''}. Fix any line in Edit words.` : 'Make captions or lyrics first.'}</div>
+      </Tool>}
+      {ccat === 'dub' && <Tool icon={<Speech size={16} />} title="Voice translation" note={`Translates what is said and speaks it in the new language at the same moments. Everything happens on ${here()}.`} busy={dbusy}>
+        <select className="field !h-8 !text-xs w-full" value={dlang} onChange={(e) => setDlang(e.target.value)} aria-label="New language">
+          {LANGS.filter(([k]) => DUB_LANGS.includes(k)).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        {!['bn', 'fr'].includes(dlang) && <div className="flex gap-1" role="group" aria-label="Voice">{[[false, "Woman's voice"], [true, "Man's voice"]].map(([k, l]) => <button key={String(k)} aria-pressed={man === k} className={`${pill(man === k)} flex-1`} onClick={() => setMan(k as boolean)}>{l}</button>)}</div>}
+        <label className="flex items-center gap-2 text-[11px] text-[var(--nle-t1)]"><input type="checkbox" checked={quiet} onChange={(e) => setQuiet(e.target.checked)} />Keep the original sound quietly underneath</label>
+        <button className={runBtn} disabled={dbusy || !mains.length} onClick={dub}>{dbusy ? <Loader2 size={13} className="animate-spin" /> : <Speech size={13} />}{dbusy ? 'Translating and speaking…' : dubbed.length ? 'Translate the voice again' : 'Translate the voice'}</button>
+        <div className="text-[10px] text-[var(--nle-t2)] leading-snug">{mains.length ? 'It follows the captions, so correct them first in Edit words. The voice is not the speaker\'s own.' : 'Make captions first: they say what is spoken and when.'}</div>
       </Tool>}
       {phoneOnly() && ['auto', 'lyrics'].includes(ccat) && <div className="text-[11px] text-[var(--nle-t3)] leading-snug mt-2">Runs on this phone with a small free speech model (74 MB, downloaded once). It is good at English and other big languages, but makes more mistakes in Bengali. A PC uses a bigger model.</div>}
       {ccat === 'styles' && <>
