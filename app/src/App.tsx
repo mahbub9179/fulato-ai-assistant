@@ -365,10 +365,10 @@ function MicSwitch() {
   }
   return (
     <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip}
-      className={`no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        !micOn ? 'border-rose-400/60 bg-rose-500/15 text-rose-200'
-          : hearing ? 'border-emerald-400/70 bg-emerald-400/15 text-emerald-100 shadow-[0_0_14px_-2px_#34d399]'
-          : 'border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
+      className={`topbar-mic-btn no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        !micOn ? 'is-muted border-rose-400/60 bg-rose-500/15 text-rose-200'
+          : hearing ? 'is-hearing border-emerald-400/70 bg-emerald-400/15 text-emerald-100 shadow-[0_0_14px_-2px_#34d399]'
+          : 'is-on border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
       {micOn ? <Mic size={15} className={hearing ? 'animate-pulse' : ''} /> : <MicOff size={15} />}
       <span className="hidden sm:inline min-w-[64px] text-left">{label}</span>
     </motion.button>
@@ -476,19 +476,19 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
         className="hidden xl:flex items-center gap-2 h-8 px-3 rounded-lg text-[12.5px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)]">
         <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />{connected ? 'Connected' : 'Connecting…'}</span>
       <span title={connected ? 'Connected' : 'Connecting…'} className={`hidden lg:inline-block xl:hidden w-1.5 h-1.5 rounded-full shrink-0 ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />
-      {isAdmin && <><div className="no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
+      {isAdmin && <><div className="topbar-mode-seg no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
         {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
           <button key={m} onClick={() => setMode(m)}
-            className={`px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mode === m ? 'bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
+            className={`topbar-mode-btn px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mode === m ? 'is-active bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
             {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
           </button>
         ))}
       </div>
       <motion.button whileTap={{ scale: 0.92 }} onClick={togglePc} title="PC Mode: let the assistant control this PC"
-        className={`no-drag shrink-0 whitespace-nowrap hidden md:flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
-          pcAccess ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-200' : 'border-[var(--color-line)] text-slate-400'}`}>
+        className={`topbar-pc-btn no-drag shrink-0 whitespace-nowrap hidden md:flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
+          pcAccess ? 'is-on border-emerald-400/50 bg-emerald-400/10 text-emerald-200' : 'border-[var(--color-line)] text-slate-400'}`}>
         <MonitorCog size={15} /><span className="hidden min-[400px]:inline">{pcAccess ? 'PC Mode' : 'Grant PC access'}</span>
-        {pcLocked ? <Lock size={11} className="text-emerald-300/80" /> : <span className={`w-1.5 h-1.5 rounded-full ${pcAccess ? 'bg-emerald-400' : 'bg-slate-500'}`} />}
+        {pcLocked ? <Lock size={11} className="topbar-pc-lock text-emerald-300/80" /> : <span className={`w-1.5 h-1.5 rounded-full ${pcAccess ? 'bg-emerald-400' : 'bg-slate-500'}`} />}
       </motion.button>
       <ScreenSwitch />
       <MicSwitch />
@@ -496,7 +496,7 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
       {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="no-drag hidden lg:inline">
         {online ? <Wifi size={18} className="text-[#4aa8ff]" /> : <WifiOff size={18} className="text-slate-500" />}
       </span>}
-      <button className="no-drag hidden lg:inline-flex w-9 h-9 items-center justify-center rounded-xl hover:bg-white/5 text-slate-300 hover:text-white transition" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={18} /></button>
+      <button className="topbar-icon-btn no-drag hidden lg:inline-flex w-9 h-9 items-center justify-center rounded-xl hover:bg-white/5 text-slate-300 hover:text-white transition" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={18} /></button>
       {desktop && (
         <div className="no-drag ml-2 pl-2.5 border-l border-white/[0.08] flex items-center">
           <TrafficLights />

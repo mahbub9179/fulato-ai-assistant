@@ -660,17 +660,44 @@ function stripDataUrl(raw: string): { mime: string; b64: string } {
   return { mime: 'image/jpeg', b64: raw }
 }
 
-const IMAGE_EDIT_RE = /\b(edit|change|remove|replace|add|make|turn|convert|transform|restyle|retouch|generate|create|draw)\b.*(image|photo|picture|pic|background|style|cartoon|anime|portrait|poster|logo)|ছবি.*(এডিট|বানা|তৈরি|চেঞ্জ|রিমুভ|ব্যাকগ্রাউন্ড)/i
+const IMAGE_EDIT_RE = /\b(edit|change|remove|replace|add|make|turn|convert|transform|restyle|retouch|generate|create|draw|erase|cutout|cut out|blur|upscale|enhance)\b.*(image|photo|picture|pic|background|bg|style|cartoon|anime|portrait|poster|logo|object|person)|ছবি.*(এডিট|বানা|তৈরি|চেঞ্জ|রিমুভ|ব্যাকগ্রাউন্ড)|(ব্যাকগ্রাউন্ড|background).*(রিমুভ|মুছ|remove|clear|transparent|white)/i
 
-async function tryGeminiImageEdit(p: StandaloneProvider, text: string, images: string[]): Promise<{ text: string; images: string[] } | null> {
-  if (p.kind !== 'gemini' || !p.api_key) return null
-  if (!IMAGE_EDIT_RE.test(text || '')) return null
-  const imgModels = ['gemini-2.0-flash-exp-image-generation', 'gemini-2.5-flash-image-preview']
+/** Detect degenerate model output such as repeated literal "\n\n\n..." or empty loops. */
+function isDegenerateReply(raw: string): boolean {
+  const s = String(raw || '').trim()
+  if (!s) return true
+  const withoutEscNewlines = s.replace(/(?:\\n|\\r|\\t|\s)+/g, '')
+  if (!withoutEscNewlines) return true
+  if (/(?:\\n){6,}/.test(s) && withoutEscNewlines.length < s.length * 0.25) return true
+  return false
+}
+
+function dataUrlToBlob(dataUrl: string): { blob: Blob; ext: string } {
+  const { mime, b64 } = stripDataUrl(dataUrl)
+  const bin = atob(b64)
+  const arr = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
+  const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg'
+  return { blob: new Blob([arr], { type: mime }), ext }
+}
+
+type ImageGenResult = { text: string; images: string[]; model: string }
+type ImageGenAttempt = { result: ImageGenResult | null; error?: string }
+
+async function tryGeminiImageEdit(p: StandaloneProvider, text: string, images: string[]): Promise<ImageGenAttempt> {
+  if (p.kind !== 'gemini' || !p.api_key) return { result: null }
+  const imgModels = [
+    'gemini-2.5-flash-image',
+    'gemini-2.5-flash-image-preview',
+    'gemini-2.0-flash-preview-image-generation',
+    'gemini-2.0-flash-exp-image-generation',
+  ]
   const parts: any[] = [{ text: `${text}\n\n(${languageInstruction()})` }]
   for (const raw of images.filter(Boolean)) {
     const { mime, b64 } = stripDataUrl(raw)
     parts.push({ inlineData: { mimeType: mime, data: b64 } })
   }
+  let lastErr = ''
   for (const m of imgModels) {
     try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(p.api_key)}`, {
@@ -681,28 +708,53 @@ async function tryGeminiImageEdit(p: StandaloneProvider, text: string, images: s
           generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
         }),
       })
-      if (!r.ok) continue
+      if (!r.ok) {
+        const errBody = await r.text().catch(() => '')
+        lastErr = `Gemini (${m}) returned ${r.status}${/quota|429|RESOURCE_EXHAUSTED/i.test(errBody) ? ' (quota limit reached)' : ''}`
+        continue
+      }
       const j = await r.json()
       const candParts = j?.candidates?.[0]?.content?.parts || []
       const outTexts: string[] = []
       const outImgs: string[] = []
       for (const cp of candParts) {
-        if (cp.text) outTexts.push(String(cp.text))
+        if (cp.text && !isDegenerateReply(cp.text)) outTexts.push(String(cp.text))
         if (cp.inlineData?.data) {
           outImgs.push(`data:${cp.inlineData.mimeType || 'image/png'};base64,${cp.inlineData.data}`)
         }
       }
-      if (outImgs.length) return { text: outTexts.join('\n').trim() || 'Here is your edited image:', images: outImgs }
-    } catch {}
+      if (outImgs.length) {
+        return { result: { text: outTexts.join('\n').trim() || 'Here is your edited image:', images: outImgs, model: m } }
+      }
+    } catch (e: any) {
+      lastErr = String(e?.message || e)
+    }
   }
-  return null
+  return { result: null, error: lastErr || undefined }
 }
 
-async function tryProviderImageGen(p: StandaloneProvider, text: string, images: string[]): Promise<{ text: string; images: string[] } | null> {
-  if (!IMAGE_EDIT_RE.test(text || '') || !p.api_key) return null
-  if (p.kind === 'gemini') return tryGeminiImageEdit(p, text, images)
-  if (p.kind === 'openai' && !images.length) {
-    try {
+async function tryOpenAiImageEdit(p: StandaloneProvider, text: string, images: string[]): Promise<ImageGenAttempt> {
+  if (p.kind !== 'openai' || !p.api_key) return { result: null }
+  try {
+    if (images.length) {
+      const fd = new FormData()
+      fd.append('model', 'gpt-image-1')
+      fd.append('prompt', text)
+      const { blob, ext } = dataUrlToBlob(images[0])
+      fd.append('image', blob, `photo.${ext}`)
+      const r = await fetch(`${p.base_url}/images/edits`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${p.api_key}` },
+        body: fd,
+      })
+      if (r.ok) {
+        const j = await r.json()
+        const b64 = j?.data?.[0]?.b64_json
+        if (b64) return { result: { text: 'Here is your edited image:', images: [`data:image/png;base64,${b64}`], model: 'gpt-image-1' } }
+      } else {
+        return { result: null, error: `OpenAI image edit returned ${r.status}` }
+      }
+    } else {
       const r = await fetch(`${p.base_url}/images/generations`, {
         method: 'POST',
         headers: headersFor(p),
@@ -711,11 +763,34 @@ async function tryProviderImageGen(p: StandaloneProvider, text: string, images: 
       if (r.ok) {
         const j = await r.json()
         const b64 = j?.data?.[0]?.b64_json
-        if (b64) return { text: 'Here is your generated image:', images: [`data:image/png;base64,${b64}`] }
+        if (b64) return { result: { text: 'Here is your generated image:', images: [`data:image/png;base64,${b64}`], model: 'gpt-image-1' } }
+      } else {
+        return { result: null, error: `OpenAI image generation returned ${r.status}` }
       }
-    } catch {}
+    }
+  } catch (e: any) {
+    return { result: null, error: String(e?.message || e) }
   }
-  return null
+  return { result: null }
+}
+
+async function tryAnyProviderImageGen(preferred: StandaloneProvider | null, text: string, images: string[]): Promise<ImageGenAttempt> {
+  if (!IMAGE_EDIT_RE.test(text || '')) return { result: null }
+  const all = loadStandaloneProviders().filter((p) => p.enabled && p.api_key && (p.kind === 'gemini' || p.kind === 'openai'))
+  const ordered: StandaloneProvider[] = []
+  if (preferred && (preferred.kind === 'gemini' || preferred.kind === 'openai') && preferred.api_key) ordered.push(preferred)
+  for (const p of all) {
+    if (!ordered.some((x) => x.id === p.id)) ordered.push(p)
+  }
+  let lastErr = ''
+  for (const p of ordered) {
+    const attempt = p.kind === 'gemini'
+      ? await tryGeminiImageEdit(p, text, images)
+      : await tryOpenAiImageEdit(p, text, images)
+    if (attempt.result) return attempt
+    if (attempt.error) lastErr = attempt.error
+  }
+  return { result: null, error: lastErr || undefined }
 }
 
 async function callGeminiNative(
@@ -1307,30 +1382,69 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     try {
       const hasCloud = loadStandaloneProviders().some((p) => p.enabled && p.models.length)
       const requestedLocalId = typeof body.model === 'string' && body.model.startsWith('local:') ? body.model.slice(6) : ''
-      if (isNative && (requestedLocalId || isOfflineLocalMode() || !hasCloud)) {
+      const wantsImageEdit = IMAGE_EDIT_RE.test(text)
+      const useLocalOffline = isNative && (requestedLocalId || isOfflineLocalMode() || !hasCloud)
+      if (useLocalOffline && !(images.length > 0 && hasCloud && !requestedLocalId && !isOfflineLocalMode())) {
+        if (images.length > 0) {
+          const replyText = wantsImageEdit
+            ? 'On-device local AI models currently support text only and cannot edit photos or remove backgrounds. Add a Google Gemini or OpenAI API key in Settings → API Keys (with internet on) to edit images.'
+            : 'On-device local AI models currently support text only and cannot inspect photos. Connect online with a vision-capable API key (such as Google Gemini or OpenAI in Settings → API Keys) to analyze images.'
+          const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: 'local-guard' }
+          st.add(replyMsg)
+          await saveStandaloneHistory([...afterUser, replyMsg])
+          st.set({ state: 'idle', status: 'Ready (Offline AI)' })
+          return { ok: true, reply: replyText } as T
+        }
         const sys = `You are FULATO, a helpful, concise private offline AI assistant. ${languageInstruction()}`
         const localRes = await runLocalOfflineInference(text, hist, sys, requestedLocalId || undefined)
-        const replyMsg: Msg = { type: 'reply', text: localRes.text, t: Date.now() / 1000, model: localRes.model }
+        const cleanLocal = isDegenerateReply(localRes.text)
+          ? 'The on-device model returned an unreadable response. Please try rephrasing your message, or switch to another model in the picker.'
+          : localRes.text
+        const replyMsg: Msg = { type: 'reply', text: cleanLocal, t: Date.now() / 1000, model: localRes.model }
         st.add(replyMsg)
         await saveStandaloneHistory([...afterUser, replyMsg])
         st.set({ state: 'idle', status: 'Ready (Offline AI)' })
-        return { ok: true, reply: localRes.text } as T
+        return { ok: true, reply: cleanLocal } as T
       }
       const { provider, candidates } = resolveModel(body.model)
-      const imgRes = await tryProviderImageGen(provider, text, images)
-      if (imgRes) {
-        const replyMsg: Msg = { type: 'reply', text: imgRes.text, t: Date.now() / 1000, model: `${provider.kind}-image`, thumbs: imgRes.images }
-        st.add(replyMsg)
-        await saveStandaloneHistory([...afterUser, replyMsg])
-        st.set({ state: 'idle', status: 'Ready (API Mode)' })
-        return { ok: true, reply: imgRes.text } as T
+      if (wantsImageEdit) {
+        const imgAttempt = await tryAnyProviderImageGen(provider, text, images)
+        if (imgAttempt.result) {
+          const replyMsg: Msg = {
+            type: 'reply',
+            text: imgAttempt.result.text,
+            t: Date.now() / 1000,
+            model: imgAttempt.result.model,
+            thumbs: imgAttempt.result.images,
+          }
+          st.add(replyMsg)
+          await saveStandaloneHistory([...afterUser, replyMsg])
+          st.set({ state: 'idle', status: 'Ready (API Mode)' })
+          return { ok: true, reply: imgAttempt.result.text } as T
+        }
+        if (images.length > 0) {
+          const hasImgProvider = loadStandaloneProviders().some((p) => p.enabled && p.api_key && (p.kind === 'gemini' || p.kind === 'openai'))
+          const replyText = hasImgProvider
+            ? `Image editing could not complete right now${imgAttempt.error ? ` (${imgAttempt.error})` : ''}. Check your Google Gemini or OpenAI API key quota in Settings → API Keys and try again.`
+            : 'Editing photos (such as removing a background) requires an image-capable AI provider. Add a Google Gemini or OpenAI API key in Settings → API Keys to enable image editing.'
+          const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: 'image-guard' }
+          st.add(replyMsg)
+          await saveStandaloneHistory([...afterUser, replyMsg])
+          st.set({ state: 'idle', status: 'Ready (API Mode)' })
+          return { ok: true, reply: replyText } as T
+        }
       }
       let replyText = ''
       let usedModel = candidates[0]?.model || ''
       let lastErr: any = null
       for (const c of candidates) {
         try {
-          replyText = await callProviderChat(c.provider, c.model, hist, text, images)
+          const raw = await callProviderChat(c.provider, c.model, hist, text, images)
+          if (isDegenerateReply(raw)) {
+            lastErr = new Error(`${c.provider.name} (${c.model}) returned an unreadable response`)
+            continue
+          }
+          replyText = raw
           usedModel = c.model
           lastErr = null
           break
