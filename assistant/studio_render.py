@@ -318,6 +318,14 @@ def _run(pid: str, args: list, secs: float = 0, tell=None, cwd=None) -> None:
         raise RuntimeError(((err or [""])[0].strip() or "FFmpeg failed.")[-260:])
 
 
+def _loud(f: Path) -> dict:
+    """What a finished sound really measures: whole-film loudness and true peak."""
+    said = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(f), "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                          text=True, encoding="utf-8", errors="ignore", creationflags=NO_WINDOW).stderr.rsplit("Summary:", 1)[-1]
+    i, tp = re.search(r"I:\s+(-?[\d.]+) LUFS", said), re.search(r"Peak:\s+(-?[\d.]+) dBFS", said)
+    return {"i": float(i[1]), "tp": float(tp[1])} if i and tp else {}
+
+
 def _srt(texts: list, a: float, b: float, vtt: bool) -> str:
     def f(t):
         ms = max(0, round(t * 1000))
@@ -594,7 +602,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
                     gain = s["norm"]["i"] - l["i"]
                     g = tmp / "a0n.wav"  # a plain gain, and a limiter that only acts above the peak asked for
                     _run(pid, ["-i", str(f), "-af", f"volume={gain:.2f}dB,aresample=192000,alimiter=limit={10 ** ((s['norm']['tp'] - 0.2) / 20):.5f}:attack=2:release=60:level=disabled:latency=1,aresample=48000", "-c:a", "pcm_f32le", str(g)])
-                    f = g
+                    f, loud = g, _loud(g) or l
             wavs.append((lab, f))
     # subtitles and chapters
     sub = None

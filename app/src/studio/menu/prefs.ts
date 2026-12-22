@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import SCHEMA from '../../../../assistant/studioset.json'
-import { api, post, toast } from '../../api'
+import { api, isStandaloneConn, post, toast, useStore } from '../../api'
 
 
 export type SetItem = { k: string; l: string; t: string; d?: any; o?: [any, string][]; min?: number; max?: number; step?: number; u?: string; note?: string; ph?: string; if?: [string, any[]]; n?: boolean }
@@ -13,7 +13,9 @@ export const PDEF: Record<string, any> = defs(SETS.project), UDEF: Record<string
 export const setOf = (p: { set?: Record<string, any>; w: number; h: number }): Record<string, any> => ({ ...PDEF, res: `${p.w}x${p.h}`, ...(p.set || {}) })
 
 const KEY = 'fulato.prefs'
-let v: Record<string, any> = {}, got = false
+let v: Record<string, any> = {}, got = false, old = false
+/** True when the PC still runs an engine from before these settings: it would leave out what it does not know when a video is saved. */
+export const useOldEngine = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f) } }, () => old)
 try { v = JSON.parse(localStorage.getItem(KEY) || '{}') } catch { /* starts empty */ }
 const subs = new Set<() => void>()
 const put = (n: Record<string, any>) => { v = n; try { localStorage.setItem(KEY, JSON.stringify(v)) } catch { /* full */ } subs.forEach((f) => f()) }
@@ -24,7 +26,7 @@ export const usePrefs = () => useSyncExternalStore((f) => { subs.add(f); return 
 export async function loadPrefs() {
   if (got) return
   got = true
-  try { const r = await api<any>('/api/video/studio/prefs'); if (r?.prefs && (Object.keys(r.prefs).length || !Object.keys(v).length)) put(r.prefs); else if (Object.keys(v).length) await post('/api/video/studio/prefs', { prefs: v }) } catch { /* the copy is used */ }
+  try { const r = await api<any>('/api/video/studio/prefs'); if (r?.prefs && (Object.keys(r.prefs).length || !Object.keys(v).length)) put(r.prefs); else if (Object.keys(v).length) await post('/api/video/studio/prefs', { prefs: v }) } catch (e: any) { got = false; if (/not found/i.test(String(e?.message || e)) && !isStandaloneConn(useStore.getState().conn)) { old = true; subs.forEach((f) => f()) } }  // the copy is used
 }
 /** The microphone of Preferences > Video and Audio I/O, with the wanted extras. */
 export const micOf = (x: MediaTrackConstraints = {}): MediaTrackConstraints => (pref('mic') ? { ...x, deviceId: { ideal: pref('mic') } } : x)

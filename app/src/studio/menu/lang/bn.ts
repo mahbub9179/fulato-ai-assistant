@@ -1220,5 +1220,7 @@ const D: Record<string, string> = {
   "Written into HDR10 files (H.265 and AV1). The Auto encoder then uses the CPU, because graphics cards leave it out.": "HDR10 ফাইলে (H.265 ও AV1) লেখা হয়। তখন অটো এনকোডার প্রসেসর ব্যবহার করে, কারণ গ্রাফিক্স কার্ড এটা লেখে না।",
   "HDR needs 10 bits. Choose H.265, AV1 or ProRes.": "HDR-এর জন্য ১০ বিট লাগে। H.265, AV1 বা ProRes বাছুন।",
   "Use H.265": "H.265 নিন",
+  "FULATO was updated. Close it and open it again before you edit, or new tools and settings are not saved.": "FULATO আপডেট হয়েছে। কাজ শুরুর আগে বন্ধ করে আবার খুলুন, নইলে নতুন টুল ও সেটিং সেভ হবে না।",
+  "OK": "ঠিক আছে",
 }
 export default D

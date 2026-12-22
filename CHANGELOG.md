@@ -5,6 +5,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ## [Unreleased]
 
 ### Added
+- Video Studio: eight pages (Media, Photo, Cut, Edit, Fusion, Color, Fairlight, Deliver) with a node engine, color wheels, curves and
+  scopes, a mixer with buses, a photo page, script cut, angle switching and camera tracking.
+- Video Studio: a menu bar with 14 menus, own keyboard shortcuts, Project Settings and Preferences, in English and Bengali.
+- Quick Export and a Deliver page: a saved render queue, MP4, MOV, MKV, WebM, ProRes, DNxHR, AV1, GIF, image sequences and sound files,
+  single clips, chapters, subtitles, loudness (the finished job shows what was measured) and 10-bit HDR.
+- Clone Tool with checksums, bins, several timelines in a project, Smart Reframe and a synced project folder.
 - Video Studio: choose a part of a video or sound before adding it (scissors on a file), and seven ways to place it: insert,
   overwrite, replace, replace with the full part, fit to fill, on top, at the end.
 - A Home button in the same place in every section.
@@ -15,6 +21,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The microphone's check for the name FULATO is much lighter: one short try per language for each phrase.
 
 ### Fixed
+- Space plays the video right after a project is opened with the keyboard or the mouse.
+- A render that Windows interrupts for a moment is tried once more.
 - Starting FULATO no longer opens many terminal windows (18 were counted before, none now).
 - Closing FULATO: the window goes at once and the program always ends. It could stay behind and block the next start.
 - What is said near the microphone is no longer written to the log file.

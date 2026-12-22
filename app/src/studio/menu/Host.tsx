@@ -17,7 +17,7 @@ import { actionsFor, comboOf, KEY_ACTIONS, keyLabel, loadKeys, presetKeys, saveK
 import { flat, MenuBar, MenuSheet, subOf, type Item, type Menu } from './MenuBar'
 import { buildMenus, PAGE_ID, PAGE_NAMES } from './menus'
 import { all, change, copy, cutNear, duplicate, find, ioOf, join, kept, nudge, paste, pickSel, ripple, secsOf, setLen, setSpeed, span, transition, without } from './ops'
-import { loadPrefs, pref, setOf, setPrefs, usePrefs, layouts, saveLayouts } from './prefs'
+import { loadPrefs, useOldEngine, pref, setOf, setPrefs, usePrefs, layouts, saveLayouts } from './prefs'
 
 const P = '/api/video/studio/projects', err = (e: any) => toast(String(e?.message || e), false)
 const old = (e: any) => { const m = String(e?.message || e); toast(/not found|404/i.test(m) ? 'This needs the newest FULATO engine. Close FULATO and open it again.' : m, false) }
@@ -44,7 +44,7 @@ export default function MenuHost({ c }: { c: any }) {
   usePrefs(); useLang()
   const [ask, setAsk] = useState<Ask | null>(null), [sheet, setSheet] = useState(false), [list, setList] = useState<any[]>([]), [feed, setFeed] = useState<'' | 'dual' | 'clean'>(''), [box, setBox] = useState<HTMLElement | null>(null), win = useRef<Window | null>(null), [fullWin, setFullWin] = useState(!!document.fullscreenElement), [, bump] = useState(0), opened = useRef<Project | null>(null)
   if (!opened.current) opened.current = p
-  useEffect(() => { void loadPrefs() }, [])
+  useEffect(() => { void loadPrefs() }, []); const oldEngine = useOldEngine(), [seen, setSeen] = useState(false)
   const fam = (p as any).fam || p.id, loadList = () => api<any>(P).then((r) => setList(r.projects)).catch(() => {})
   useEffect(() => { void loadList() }, [pid])
   useEffect(() => { const f = () => setFullWin(document.fullscreenElement === document.documentElement); document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f) }, [])
@@ -269,6 +269,7 @@ export default function MenuHost({ c }: { c: any }) {
   }
 
   // ── keyboard ──
+  useEffect(() => { const e = document.activeElement as HTMLElement | null; if (e && !e.closest('[data-editor]')) e.blur() }, [])  // the card that opened the project must not keep the keys (Space plays)
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (c.keysOpen || ask || sheet || e.defaultPrevented || document.querySelector('.fm-list')) return
@@ -300,6 +301,7 @@ export default function MenuHost({ c }: { c: any }) {
   useEffect(() => (pf.midi ? startMidi(() => pref('midimap') || {}, (a, v, k) => knobs.current(a, v, k)) : undefined), [pf.midi])
   const others = mates.length > 1 || (p as any).fam
   return <>
+    {oldEngine && !seen && createPortal(<div role="alert" className="fresh-page fm-old"><span>{tr('FULATO was updated. Close it and open it again before you edit, or new tools and settings are not saved.')}</span><button type="button" onClick={() => setSeen(true)}>{tr('OK')}</button></div>, document.body)}
     {c.mob ? c.slot && createPortal(<button className="nle-icon" aria-label={tr('Menu')} title={tr('Menu')} onClick={() => setSheet(true)}><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden><path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg></button>, c.slot)
       : c.big !== 'cinema' && <MenuBar menus={menus} keyOf={keyOf} end={others ? <span className="fm-tl"><small>{tr('Timeline')}</small><select aria-label={tr('Switch Timeline')} value={pid} onChange={(e) => void open(e.target.value)}>{(mates.some((x) => x.id === pid) ? mates : [{ id: pid, name: p.name }, ...mates]).map((x) => <option key={x.id} value={x.id}>{x.id === pid ? p.name : x.name}</option>)}</select></span> : null} />}
     {sheet && <MenuSheet menus={menus} close={() => setSheet(false)} />}
