@@ -19,7 +19,7 @@ export function Kf({ w, keys }: { w: Work; keys: string[] }) {
   if (!w.node) return null
   const s = kfState(w.node, keys, w.local, w.fps)
   return <button className="nle-kf" aria-pressed={s === 'here'} title={s === 'here' ? 'Remove the keyframe at the playhead' : 'Add a keyframe at the playhead'} onClick={() => w.now(toggleKf(w.node!, keys, w.local, w.fps))}>
-    <Diamond size={11} fill={s === 'here' ? 'currentColor' : 'none'} className={s === 'has' ? 'text-indigo-300' : ''} /></button>
+    <Diamond size={11} fill={s === 'here' ? 'currentColor' : 'none'} className={s === 'has' ? 'text-amber-300' : ''} /></button>
 }
 /** Number that scrubs: drag left and right, click to type. */
 export function Scrub({ label, value, onLive, onDone, min = -1, max = 1, step = 0.01, mul = 1, dp = 2, col, wide }: { label: string; value: number; onLive: (v: number) => void; onDone: () => void; min?: number; max?: number; step?: number; mul?: number; dp?: number; col?: string; wide?: boolean }) {

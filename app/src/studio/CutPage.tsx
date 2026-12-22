@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDownToLine, Captions, Grid2x2, ArrowLeft, ArrowRight, ArrowRightToLine, Columns2, FastForward, Film, Layers2, Loader2, Pause, Play, Replace, Scan, SquareStack, Timer, X, ZoomIn } from 'lucide-react'
+import { ArrowDownToLine, Captions, Grid2x2, ArrowLeft, ArrowRight, ArrowRightToLine, Columns2, FastForward, Film, Layers2, Loader2, Pause, Play, Replace, Scan, SlidersVertical, SquareStack, Timer, X, ZoomIn } from 'lucide-react'
 import { mediaUrl, post, toast } from '../api'
 import { clipGeo, clipLen, clipOpts, fmt, starts, tc } from '../Editor'
 import { Slider } from '../ui'
@@ -9,7 +9,8 @@ import { still } from './frame'
 import { clamp, dragging } from './parts'
 import type { Host, Media, Project } from './host'
 import { Angles, ScriptCut } from './SmartCut'
-import { getView, setView, useView } from './view'
+import { getView, putTab, setView, useTab, useView } from './view'
+import { useBus } from './menu/bus'
 
 type Tape = { mid: string; m: Media; a: number; len: number }
 const url = (id: string) => mediaUrl(`/api/video/studio/media/${id}/file`), thumb = (id: string) => mediaUrl(`/api/video/studio/media/${id}/thumb`)
@@ -17,7 +18,7 @@ const synced = new Map<string, Promise<{ media: string; off: number; sure: numbe
 const hue = (s: string) => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h }
 export default function CutPage({ h }: { h: Host }) {
   const { p, media, t } = h, [tape, setTape] = useState(false), [tp, setTp] = useState(0), [run, setRun] = useState(false), [mark, setMark] = useState<{ mid: string; a?: number; b?: number }>({ mid: '' })
-  const [ab, setAb] = useState(false), [bin, setBin] = useState(false), [bore, setBore] = useState(false), [long, setLong] = useState(8), [short, setShort] = useState(0.5), [fast, setFast] = useState(false), [order, setOrder] = useState<'name' | 'len'>('name')
+  const [ab, setAb] = useState(false), [bin0, setBin0] = useTab<string>('cut.bin', ''), bin = bin0 === '1', setBin = (v: boolean) => setBin0(v ? '1' : ''), [bore, setBore] = useState(false), [long, setLong] = useState(8), [short, setShort] = useState(0.5), [fast, setFast] = useState(false), [order, setOrder] = useState<'name' | 'len'>('name')
   const [ang, setAng] = useState(false), [scr, setScr] = useState(false), want = useView().want
   useEffect(() => { if (!getView().want) return; if (want === 'script') setScr(true); else if (want === 'angles') { setAng(true); setTape(false); setAb(false) } setView({ want: undefined }) }, [want])
   const all = useMemo<Tape[]>(() => { let a = 0; const l = Object.entries(media).filter(([, m]) => m.kind !== 'audio'); l.sort((x, y) => (order === 'name' ? x[1].name.localeCompare(y[1].name, undefined, { numeric: true }) : x[1].duration - y[1].duration)); return l.map(([mid, m]) => { const len = m.kind === 'image' ? 3 : m.duration, o = { mid, m, a, len }; a += len; return o }) }, [media, order])
@@ -48,6 +49,9 @@ export default function CutPage({ h }: { h: Host }) {
   const under = cuts.at(p, t).i
   useEffect(() => { if (fast && h.playing) h.rate(cuts.reviewRate(clipLen(p.clips[under] || p.clips[0]))) }, [fast, under, h.playing && fast])
   useEffect(() => { if (!h.playing) setFast(false) }, [h.playing])
+  useEffect(() => { putTab('cut.fast', fast ? '1' : ''); return () => putTab('cut.fast', '') }, [fast])
+  const review = () => { if (fast) { setFast(false); return h.play() } if (!p.clips.length) return toast('Add a clip to the timeline first.', false); setFast(true); h.rate(cuts.reviewRate(clipLen(p.clips[under] || p.clips[0]))) }
+  useBus({ cut: (m: string) => { if (m === 'fast') review() } })
   const B = (Ic: any, l: string, d: string, on: () => void, off = false, act?: boolean) => <button key={l} className="ct-b" title={d} aria-pressed={act} disabled={off} onClick={on}><Ic size={16} strokeWidth={1.7} /><span>{l}</span></button>
   const none = !cur, has = p.clips.length > 0
   const strip = <div className="ct"><div className="ct-bar" role="toolbar" aria-label="Cut tools">
@@ -56,7 +60,7 @@ export default function CutPage({ h }: { h: Host }) {
     {B(Replace, 'Ripple overwrite', 'Replace the clip at the playhead; everything after it moves along', () => { const c = clip(); if (c) apply(cuts.rippleOver(q(), c, now()), c.id) }, none || !has)}{B(ZoomIn, 'Close up', 'Five seconds closer on the face at the playhead', () => void close(), !has || !!h.busy)}
     {B(Layers2, 'Place on top', 'Put the source over the picture at the playhead', () => { const s = src(); if (s) h.commit(cuts.onTop(q(), s.mid, a, s.m.kind === 'image' ? 3 : b, now())) }, none || !has)}{B(SquareStack, 'Source overwrite', 'Put the source on top exactly where its sound matches', () => void overSync(), none || !has || !!h.busy)}<span className="nle-sep" />
     {B(ArrowLeft, 'Swap back', 'Change places with the clip before', () => apply(cuts.swap(q(), h.sel?.kind === 'clip' ? h.sel.id : p.clips[under]?.id, -1)), !has)}{B(ArrowRight, 'Swap on', 'Change places with the clip after', () => apply(cuts.swap(q(), h.sel?.kind === 'clip' ? h.sel.id : p.clips[under]?.id, 1)), !has)}<span className="nle-sep" />
-    {B(Columns2, 'Trim editor', 'Both sides of the nearest cut, side by side', () => { setAb(!ab); setTape(false) }, p.clips.length < 2, ab)}{B(Scan, 'Sync bin', 'What the other cameras saw at this moment', () => setBin(!bin), !has, bin)}{B(Timer, 'Boring detector', 'Marks shots that are too long and cuts that are too fast', () => setBore(!bore), !has, bore)}{B(FastForward, 'Fast review', 'Play the film quickly: long shots run faster', () => { setFast(true); h.rate(cuts.reviewRate(clipLen(p.clips[under] || p.clips[0]))) }, !has, fast)}
+    {B(Columns2, 'Trim editor', 'Both sides of the nearest cut, side by side', () => { setAb(!ab); setTape(false) }, p.clips.length < 2, ab)}{B(Scan, 'Sync bin', 'What the other cameras saw at this moment', () => setBin(!bin), !has, bin)}{B(Timer, 'Boring detector', 'Marks shots that are too long and cuts that are too fast', () => setBore(!bore), !has, bore)}{B(FastForward, 'Fast review', 'Play the film quickly: long shots run faster', review, !has, fast)}{B(SlidersVertical, 'Audio level', 'The mixer beside the timeline', () => h.setMixer?.(!h.mixer), false, h.mixer)}
       <span className="nle-sep" />{B(Captions, 'Script cut', 'A rough cut from a written script', () => setScr(true), none)}{B(Grid2x2, 'Angles', 'Every angle of the multicam clip at once; can follow the speaker', () => { setAng(!ang); setTape(false); setAb(false) }, !p.clips.some((c) => c.mc), ang)}
     </div>
     {bore && <div className="ct-bore"><Slider label="Too long" value={long} def={8} min={2} max={60} step={0.5} mul={1} unit=" s" fmt={(v) => v.toFixed(1)} onChange={setLong} onCommit={() => {}} /><Slider label="Too short" value={short} def={0.5} min={0.1} max={2} step={0.05} mul={1} unit=" s" fmt={(v) => v.toFixed(2)} onChange={setShort} onCommit={() => {}} /><span>{flags.filter((f) => f.k === 'long').length} long, {flags.filter((f) => f.k === 'short').length} short</span><button className="hud-btn" disabled={!flags.length} onClick={() => { const n = flags.find((f) => f.a > now() + 0.05) || flags[0]; h.seek(n.a); h.setSel({ kind: 'clip', id: p.clips[n.i].id }) }}>Next</button></div>}

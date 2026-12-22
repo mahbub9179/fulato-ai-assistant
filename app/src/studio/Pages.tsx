@@ -26,7 +26,9 @@ function NodePages({ h }: { h: Host }) {
     {h.slots.O && createPortal(<><Wipe w={w} box={h.stage} /><OnPic p={h.p} media={h.media} t={w.local} dur={w.dur} ed={w.ed} optsOf={w.optsOf} box={h.stage} /></>, h.slots.O)}</>
 }
 export default function Pages(h: Host) {
+  const dock = h.slots.M && (h.page === 'edit' || h.page === 'cut') ? <Suspense fallback={null}><AudioPage h={h} dock /></Suspense> : null
+  if (h.page === 'edit') return dock
   if (h.page === 'color' || h.page === 'effects') return <NodePages h={h} key="nodes" />
   const P = { media: MediaPage, photo: PhotoPage, cut: CutPage, audio: AudioPage, deliver: DeliverPage }[h.page as 'media']
-  return P ? <Suspense fallback={<Busy el={h.slots.F || h.slots.B} />}><P h={h} /></Suspense> : null
+  return P ? <Suspense fallback={<Busy el={h.slots.F || h.slots.B} />}><P h={h} />{dock}</Suspense> : null
 }

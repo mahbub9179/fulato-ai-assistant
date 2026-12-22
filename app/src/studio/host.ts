@@ -8,5 +8,6 @@ export type Host = {
   addMedia: (mid: string, m: Media, extra?: Partial<Clip>) => void; addOverlay: (mid: string, m: Media) => void; split: () => void
   doExport: (quality: string, range?: [number, number], opts?: any, shapes?: string[]) => void; placePart: (mid: string, a: number, b: number, how: any) => boolean
   setMode: (m: Mode) => void; play: () => void; rate: (r: number) => void; openSource: (id: string) => void; exporting: boolean; zoomFit: () => void; saveNow: () => Promise<void>
+  /** the small mixer beside the timeline of the Cut and Edit pages */ mixer?: boolean; setMixer?: (v: boolean) => void; setDual?: (v: boolean) => void
 }
 export type { Clip, Media, Mode, Ovl, Project, Sel }

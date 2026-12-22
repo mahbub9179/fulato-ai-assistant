@@ -59,6 +59,14 @@ function Duration({ E, close }: P) {
   const i = E.pickAny(), [v, setV] = useState(i ? tc(lenOf(i.kind, i.x)) : ''), s = E.secs(v), go = () => { if (!i || !s) return; const r = E.setLen(i.x.id, s); if (typeof r === 'string') return toast(r, false); close() }
   return <Win title="Change Clip Duration" close={close} size="is-s" onEnter={go} foot={<><Btn l="Cancel" on={close} /><Btn l="Change" main off={!s} on={go} /></>}><Row l="Duration" note="Hours:minutes:seconds:frames, or seconds like 2.5"><input type="text" className="is-tc" aria-label={tr('Duration')} value={v} onChange={(e) => setV(e.target.value)} /></Row></Win>
 }
+/** A new shape for the film; every clip is moved so its subject stays in the picture. */
+function Reframe({ E, close }: P) {
+  const SH: [string, number, number, string][] = [['9:16', 1080, 1920, 'TikTok, Reels, Shorts'], ['1:1', 1080, 1080, 'Square post'], ['4:5', 1080, 1350, 'Feed post'], ['16:9', 1920, 1080, 'YouTube, TV']], [k, setK] = useState(E.aspect === '9:16' ? '1:1' : '9:16'), n = E.p.clips.length
+  const go = () => { const s = SH.find((x) => x[0] === k)!; close(); E.commit({ ...E.pRef.current, w: s[1], h: s[2] }); setTimeout(() => void E.saveNow().then(() => E.runAi('reframe', {})).catch(err), 60) }
+  return <Win title="Smart Reframe" close={close} size="is-s" onEnter={() => n && go()} foot={<><Btn l="Cancel" on={close} /><Btn l="Reframe" main off={!n} on={go} /></>}>
+    <div className="fm-shapes" role="radiogroup" aria-label={tr('Shape')}>{SH.map(([s, w, h, l]) => <button key={s} type="button" role="radio" aria-checked={k === s} onClick={() => setK(s)}><i style={{ width: 34 * Math.min(1, w / h), height: 34 * Math.min(1, h / w) }} /><b>{s}</b><small>{tr(l)}</small></button>)}</div>
+    <p className="fm-p">{tr(n ? 'The AI on this PC looks at every clip and keeps the person or subject in the picture. Undo brings the old shape back.' : 'Add a clip to the timeline first.')}</p></Win>
+}
 function GoTime({ E, close }: P) {
   const [v, setV] = useState(tc(E.tRef.current)), s = E.secs(v), go = () => { if (s === null) return; E.seek(s); close() }
   return <Win title="Go to Timecode" close={close} size="is-s" onEnter={go} foot={<><Btn l="Cancel" on={close} /><Btn l="Go" main off={s === null} on={go} /></>}><Row l="Timecode" note="Hours:minutes:seconds:frames, or seconds like 2.5"><input type="text" className="is-tc" aria-label={tr('Timecode')} value={v} onChange={(e) => setV(e.target.value)} /></Row></Win>
@@ -167,7 +175,7 @@ function Console({ E, arg, close }: P) {
 export const transitionNames = () => TRANS.filter(([k]) => k !== 'none')
 export { uid }
 
-const MAP: Record<string, (x: P) => React.ReactNode> = { pset: ProjectSettings, prefs: Preferences, about: About, update: Update, new: New, history: History, speed: Speed, clipDur: Duration, goTime: GoTime, marker: Marker, attrs: Attributes, norm: Norm, fades: Fades, subs: Subs, bounce: Bounce, burn: Burn, tracks: Tracks, buses: Buses, layout: Layout, manual: Manual, pm: Manager, console: Console, quick: QuickExport }
+const MAP: Record<string, (x: P) => React.ReactNode> = { pset: ProjectSettings, prefs: Preferences, about: About, update: Update, new: New, history: History, speed: Speed, clipDur: Duration, reframe: Reframe, goTime: GoTime, marker: Marker, attrs: Attributes, norm: Norm, fades: Fades, subs: Subs, bounce: Bounce, burn: Burn, tracks: Tracks, buses: Buses, layout: Layout, manual: Manual, pm: Manager, console: Console, quick: QuickExport }
 export default function Dialogs({ d, E, close }: { d: Ask; E: any; close: () => void }) {
   if (d.k === 'revert') return <Sure title="Revert to Last Saved" text="Every change since you opened this project is taken back. Undo brings the changes again." yes="Revert" on={E.revert} close={close} />
   if (d.k === 'inplace') { const c = E.pickClip(); return <Sure title="Render in Place" text="The clip is rendered with its effects into a new video and put in the same place. Decompose in Place brings the original back." yes="Render" on={() => c && E.compound(c, 1)} close={close} /> }

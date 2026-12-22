@@ -309,8 +309,8 @@ def _start(uid: str, kind: str, work) -> dict:
     return job(uid)
 
 
-def _md5(p: Path, j: dict) -> str:
-    h = hashlib.md5()  # the checksum camera and archive tools read (.md5 lists); it finds damage, it is not a security check
+def _sum(p: Path, j: dict, new=hashlib.md5) -> str:
+    h = new()  # MD5 by default: the checksum camera and archive tools read (.md5 lists); it finds damage, it is not a security check
     with p.open("rb") as f:
         while b := f.read(4 << 20):
             if j["stop"]:
@@ -319,7 +319,7 @@ def _md5(p: Path, j: dict) -> str:
     return h.hexdigest()
 
 
-def clone(src: str, dst: str, uid: str, admin: bool, add: bool) -> dict:
+def clone(src: str, dst: str, uid: str, admin: bool, add: bool, kind: str = "md5") -> dict:
     """Copies a card or folder and proves every copy: each file is read back and its checksum compared. Nothing is replaced or deleted."""
     if not admin:
         raise Problem("Only the owner of this PC can copy folders.")
@@ -333,6 +333,10 @@ def clone(src: str, dst: str, uid: str, admin: bool, add: bool) -> dict:
         raise Problem("Choose a folder outside the one being copied.")
 
     def work(j):
+        new_sum, ext = hashlib.md5, "md5"
+        if kind == "xxh64":
+            from .xxh64 import Xxh64  # compiled on first use: a few seconds
+            new_sum, ext = Xxh64, "xxh64"
         files = [p for p in a.rglob("*") if p.is_file() and not p.is_symlink()]
         if not files:
             raise Problem("The first folder is empty.")
@@ -345,9 +349,9 @@ def clone(src: str, dst: str, uid: str, admin: bool, add: bool) -> dict:
             rel = p.relative_to(a)
             t = out / rel
             j.update(step=str(rel)[-60:], pct=round(done * 100 / total, 1))
-            want = _md5(p, j)
+            want = _sum(p, j, new_sum)
             if t.exists():
-                if _md5(t, j) != want:
+                if _sum(t, j, new_sum) != want:
                     bad.append(f"{rel} (another file has this name)")
                     done += p.stat().st_size
                     continue
@@ -356,7 +360,7 @@ def clone(src: str, dst: str, uid: str, admin: bool, add: bool) -> dict:
                 tmp = t.with_name(t.name + ".part")
                 try:
                     shutil.copy2(p, tmp)
-                    if _md5(tmp, j) != want:
+                    if _sum(tmp, j, new_sum) != want:
                         bad.append(f"{rel} (the copy differs)")
                         continue
                     tmp.rename(t)
@@ -365,7 +369,7 @@ def clone(src: str, dst: str, uid: str, admin: bool, add: bool) -> dict:
             rows.append(f"{want}  {rel.as_posix()}")
             new.append(t)
             done += p.stat().st_size
-        lst = out / f"checksums-{time.strftime('%Y%m%d-%H%M%S')}.md5"
+        lst = out / f"checksums-{time.strftime('%Y%m%d-%H%M%S')}.{ext}"
         out.mkdir(parents=True, exist_ok=True)
         lst.write_text("\n".join(rows) + "\n", encoding="utf-8")
         ids = []

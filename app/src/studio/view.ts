@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import type { Target } from './edit'
 
 /** What the pages show on the viewer besides the finished picture. Kept out of the project: it is never saved. */
@@ -19,9 +19,18 @@ export type View = {
   out?: { w: number; h: number; scale: string } | null
   /** a still wiped over the picture */
   wipe?: { url: string; m: 'v' | 'h' | 'd' | 'mix'; at: number } | null
+  /** which tab each part of a page is on: the buttons at the top of the page show and change it too */
+  tabs?: Record<string, string>
 }
 let v: View = {}
 const subs = new Set<() => void>()
 export const getView = () => v
 export const setView = (x: Partial<View>) => { v = { ...v, ...x }; subs.forEach((f) => f()) }
+export const putTab = (k: string, x: string) => { if (v.tabs?.[k] !== x) setView({ tabs: { ...v.tabs, [k]: x } }) }
 export const useView = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, getView)
+/** A tab that the page strip can change as well. */
+export function useTab<T extends string>(k: string, first: T): [T, (x: T) => void] {
+  const x = useView().tabs?.[k] as T | undefined
+  useEffect(() => { if (getView().tabs?.[k] === undefined) putTab(k, first) }, [k]) // eslint-disable-line react-hooks/exhaustive-deps
+  return [x ?? first, (y) => putTab(k, y)]
+}
