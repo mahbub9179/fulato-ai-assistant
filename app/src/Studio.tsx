@@ -2,7 +2,7 @@ import { HomeButton, BackTo } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AudioLines, Captions, Clapperboard, Columns2, Crop, Film, FolderOpen, LayoutGrid, List, Activity, Plus,
-  Scissors, Search, Trash2, Wand2, XCircle, Folder, MoreHorizontal, Pencil, FolderInput, RotateCcw, ArrowDownUp, HardDrive,
+  Scissors, Search, Trash2, Wand2, XCircle, Folder, MoreHorizontal, Pencil, FolderInput, RotateCcw, ArrowDownUp, HardDrive, Lock,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, getSession, isStandaloneConn, mediaUrl, post, toast, useStore, videoUrl, type VideoJob } from './api'
@@ -10,7 +10,7 @@ import Editor, { TemplateArt, type StudioTemplate } from './Editor'
 import { Scan, Wave, Working } from './Working'
 import { loadPrefs, pref } from './studio/menu/prefs'
 
-type Proj = { id: string; name: string; duration: number; updated: number; created?: number; thumb?: string; clips?: number; w?: number; h?: number; folder?: string; trashed?: number }
+type Proj = { id: string; name: string; duration: number; updated: number; created?: number; thumb?: string; clips?: number; w?: number; h?: number; folder?: string; trashed?: number; locked?: boolean }
 const err = (e: any) => toast(String(e?.message || e), false)
 const secs = (n?: number) => (n ? `${Math.floor(n / 60)}:${String(Math.round(n % 60)).padStart(2, '0')}` : '0:00')
 const STEP = (s: string) => (s.startsWith('[1/3]') ? 1 : s.startsWith('[2/3]') ? 2 : s.startsWith('[3/3]') ? 3 : 0)
@@ -67,7 +67,9 @@ export default function Studio({ onClose }: { onClose: () => void }) {
   const [tpls, setTpls] = useState<StudioTemplate[]>([])
   const pick = useRef<HTMLInputElement>(null)
   const pickFor = useRef<'media' | 'smart'>('media')
-  const loadProjects = () => api('/api/video/studio/projects').then((r) => { setProjects(r.projects); return r.projects as Proj[] }).catch(() => [] as Proj[])
+  const [listed, setListed] = useState(false), again = useRef(0)
+  const loadProjects = (): Promise<Proj[]> => api('/api/video/studio/projects').then((r) => { setProjects(r.projects); setListed(true); again.current = 0; return r.projects as Proj[] })
+    .catch(() => { if (again.current++ < 5) setTimeout(loadProjects, 1500 * again.current); else setListed(true); return [] as Proj[] })
   useEffect(() => { if (editing) try { localStorage.setItem('nle.last', editing) } catch { /* not remembered */ } }, [editing])
   const newProject = (body: Record<string, any>, tab: 'media' | 'smart' = 'media') =>
     post('/api/video/studio/projects', body).then((r) => { setStartTab(tab); setEditing(r.project.id); loadProjects() }).catch(err)
@@ -184,7 +186,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
               <motion.div key={view} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="p-4 sm:p-8 max-w-[1500px] mx-auto">
                 {view === 'storage' ? <StorageView projects={[...projects, ...trashed]} phone={phone} />
                   : view === 'trash' ? <TrashView list={trashed.filter((p) => !s || p.name.toLowerCase().includes(s))} onRestore={restoreProject} onForever={deleteForever} />
-                  : view === 'projects' ? <ProjectsView projects={projs} folders={folders} onOpen={(id) => { setStartTab('media'); setEditing(id) }} onDelete={removeProject} acts={cardActs} onNew={() => newProject({ aspect: '9:16' })} />
+                  : view === 'projects' ? <ProjectsView loading={!listed} projects={projs} folders={folders} onOpen={(id) => { setStartTab('media'); setEditing(id) }} onDelete={removeProject} acts={cardActs} onNew={() => newProject({ aspect: '9:16' })} />
                     : <Recent only="ai" projects={projs} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob} />}
               </motion.div>
             )}
@@ -322,8 +324,8 @@ const SORTS: [string, string, (a: Proj, b: Proj) => number][] = [
   ['new', 'Newest first', (a, b) => (b.created || 0) - (a.created || 0)], ['old', 'Oldest first', (a, b) => (a.created || 0) - (b.created || 0)],
   ['long', 'Longest first', (a, b) => (b.duration || 0) - (a.duration || 0)],
 ]
-function ProjectsView({ projects, folders, onOpen, onDelete, acts, onNew }: {
-  projects: Proj[]; folders: string[]; onOpen: (id: string) => void; onDelete: (p: Proj) => void; acts: CardActs; onNew: () => void
+function ProjectsView({ loading, projects, folders, onOpen, onDelete, acts, onNew }: {
+  loading?: boolean; projects: Proj[]; folders: string[]; onOpen: (id: string) => void; onDelete: (p: Proj) => void; acts: CardActs; onNew: () => void
 }) {
   const [folder, setFolder] = useState<string | null>(null)  // null = all, '' = not in a folder
   const [sort, setSort] = useState(() => localStorage.getItem('studio.sort') || 'edited')
@@ -352,7 +354,7 @@ function ProjectsView({ projects, folders, onOpen, onDelete, acts, onNew }: {
           <span className="opacity-60 text-[11px]">{projects.filter((p) => p.folder === f).length}</span></button>)}
         <button className={chip(folder === '')} onClick={() => setFolder('')}>Not in a folder</button>
       </div>}
-      {!list.length ? <div className="rounded-xl border border-dashed border-[var(--nle-line)] p-10 text-center text-[13px] text-[var(--nle-t3)]">No projects here.</div>
+      {!list.length ? <div className="rounded-xl border border-dashed border-[var(--nle-line)] p-10 text-center text-[13px] text-[var(--nle-t3)]">{loading ? 'Loading your projects…' : 'No projects here.'}</div>
         : <div className={grid ? 'grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 sm:gap-5' : 'grid gap-2'}>{list.map((p) => (
           <ProjectCard key={p.id} pr={p} list={!grid} acts={acts} onOpen={() => onOpen(p.id)} onDelete={() => onDelete(p)} />))}</div>}
     </section>
@@ -452,13 +454,13 @@ function MetaDialog({ pr, what, folders, onSave, onClose }: { pr: Proj; what: 'n
 function ProjectCard({ pr, onOpen, onDelete, list, acts }: { pr: Proj; onOpen: () => void; onDelete: () => void; list?: boolean; acts?: CardActs }) {
   const r = ratio(pr.w, pr.h)
   const img = pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-500" loading="lazy" />
-    : <div className="w-full h-full grid place-items-center"><Scissors size={20} className="text-[var(--nle-t3)]" /></div>
+    : <div className="w-full h-full grid place-items-center">{pr.locked ? <Lock size={20} className="text-[var(--nle-t3)]" /> : <Scissors size={20} className="text-[var(--nle-t3)]" />}</div>
   const meta = `${pr.w && pr.h ? `${Math.min(pr.w, pr.h)}p` : ''}${pr.w ? ' · ' : ''}${pr.clips || 0} ${pr.clips === 1 ? 'clip' : 'clips'} · Edited ${ago(pr.updated)}`
   if (list) return (
     <div className="group flex items-center gap-3 p-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[color:#3a3f55]">
       <button onClick={onOpen} className="flex items-center gap-3 flex-1 min-w-0 text-left">
         <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0">{img}</div>
-        <div className="min-w-0"><div className="text-[14px] truncate" title={pr.name}>{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)]">{secs(pr.duration)} · {r} · {pr.folder ? `${pr.folder} · ` : ''}{meta}</div></div>
+        <div className="min-w-0"><div className="text-[14px] truncate" title={pr.name}>{pr.locked && <Lock size={12} className="inline -mt-0.5 mr-1.5" aria-label="Locked with a password" />}{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)]">{secs(pr.duration)} · {r} · {pr.folder ? `${pr.folder} · ` : ''}{meta}</div></div>
       </button>
       <CardMenu pr={pr} acts={acts} onDelete={onDelete} className="relative" />
     </div>)
@@ -470,7 +472,7 @@ function ProjectCard({ pr, onOpen, onDelete, list, acts }: { pr: Proj; onOpen: (
           <span className="absolute bottom-2 left-2 text-[11px] tc text-white bg-black/70 rounded px-1.5 py-0.5">{secs(pr.duration)}</span>
           {r && <span className="absolute bottom-2 right-2 text-[11px] text-white bg-black/70 rounded px-1.5 py-0.5">{r}</span>}
         </div>
-        <div className="p-3.5"><div className="text-[15px] font-medium truncate" title={pr.name}>{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{pr.folder && <><Folder size={11} className="inline -mt-0.5 mr-1" />{pr.folder} · </>}{meta}</div></div>
+        <div className="p-3.5"><div className="text-[15px] font-medium truncate" title={pr.name}>{pr.locked && <Lock size={13} className="inline -mt-0.5 mr-1.5" aria-label="Locked with a password" />}{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{pr.folder && <><Folder size={11} className="inline -mt-0.5 mr-1" />{pr.folder} · </>}{meta}</div></div>
       </button>
       <CardMenu pr={pr} acts={acts} onDelete={onDelete} className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition" />
     </div>

@@ -18,6 +18,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Video Studio: files that were moved or deleted are marked, and the Media page finds them again in a folder or puts another file in
   their place. The export names the missing file.
 - Subtitles can listen to the video, the audio tracks or both; a voice-over is heard by itself when the video says nothing.
+- Video Studio: a Production menu for whole films: script and paper edit, story templates, shot log, cut stages with Picture Lock,
+  versions, change list, project password, credits, subtitle rules with SCC files, quality check, rights and cue sheet, review notes,
+  marked screeners, turnover to effects and sound, masters and a checked archive.
+- Video Studio: broadcast frame rates with drop-frame timecode, interlaced files, film shutter, DPX, 5.1 and 7.1, stems and textless masters.
+- Video Studio: a notice when the same project is open or was changed in another window, and bins that can be locked.
 - A Home button in the same place in every section.
 - Glass menus, with a switch in Settings, Appearance.
 
@@ -36,6 +41,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   runs at a time.
 - A new bin, album or sound channel takes the typed name instead of adding it to the old one.
 - Notices in the video editor are dark like the editor.
+- A new bin made on the Edit page no longer replaces the bins made before.
+- An imported cut takes the file its project already uses when two files have the same name.
+- The project list says that it is loading and tries again instead of showing "No projects".
 - Cutting a clip, text, overlay, sound or adjustment layer no longer changes the picture or the sound: repeating movements, noise,
   particles, keyframe curves, start and end animations and fades go on across the cut. Joining the pieces gives back the original,
   also for pictures on an overlay track.

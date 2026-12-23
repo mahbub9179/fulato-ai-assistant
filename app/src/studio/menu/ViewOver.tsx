@@ -6,6 +6,8 @@ import { kfAt, type KPt } from '../../gfx/graph'
 import { colorAt, hexOf, shoot } from '../frame'
 import { useView } from '../view'
 import { tr } from './i18n'
+import { prodOf, withProd } from '../prod/data'
+import { Frame } from '../prod/ui'
 import type { Vw } from './menus'
 
 type K = 's' | 'x' | 'y' | 'r'
@@ -33,6 +35,8 @@ export default function ViewOver({ p, media, t, playing, sel, vw, W, H, setP, co
     {!!(p as any).burn?.length && vw.burn && <Data p={p} media={media} t={t} H={Math.min(W, H)} c={c} />}
     {vw.shadow && c && <div className="fv-shadow" aria-hidden><i style={{ width: `${(local / Math.max(0.01, clipLen(c))) * 100}%` }} /><span>{tc(local)}</span></div>}
     {mine && !tool && (vw.mode === 'zoom' ? <Zoom p={p} c={c!} W={W} H={H} setP={setP} commit={commit} /> : <Box key={vw.mode} p={p} c={c!} m={media[c!.media]} local={local} W={W} H={H} crop={vw.mode === 'crop'} setP={setP} commit={commit} />)}
+    {vw.onion && c && i > 0 && !playing && <Onion p={p} media={media} c={p.clips[i - 1]} />}
+    {vw.eye && c && !playing && <Eye p={p} i={i} W={W} H={H} setP={setP} commit={commit} />}
     {vw.rgb && c && <Rgb p={p} media={media} c={c} start={st[i]} t={t} W={W} H={H} />}
   </>
 }
@@ -122,4 +126,18 @@ function Rgb({ p, media, c, start, t, W, H }: { p: Project; media: Record<string
     el.addEventListener('pointermove', mv); el.addEventListener('pointerleave', out); return () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerleave', out) }
   }, [])
   return <div ref={ref} className="fv-rgb" style={at ? { left: `${at.x * 100}%`, top: `${at.y * 100}%` } : { visibility: 'hidden' }} data-side={at && at.x > 0.7 ? 'l' : 'r'} data-up={at && at.y > 0.8 ? '1' : undefined}>{at && <span><i style={{ background: hexOf(at.c) }} />R {Math.round(at.c[0] * 255)} G {Math.round(at.c[1] * 255)} B {Math.round(at.c[2] * 255)}<small>{hexOf(at.c)}</small></span>}</div>
+}
+/** The last frame of the clip before, half seen over this one. */
+function Onion({ p, media, c }: { p: Project; media: Record<string, Media>; c: Clip }) {
+  const [on, setOn] = useState(() => +(localStorage.getItem('nle.onion') || 45))
+  return <><div className="fv-onion" aria-hidden><Frame p={p} media={media} c={c} end="out" w={960} style={{ opacity: on / 100 }} /></div>
+    <div className="fv-bar" title={tr('Last frame of the clip before')} onPointerDown={(e) => e.stopPropagation()}><input type="range" min={5} max={95} value={on} aria-label={tr('Onion skin')} onChange={(e) => { setOn(+e.target.value); localStorage.setItem('nle.onion', e.target.value) }} /></div></>
+}
+/** Where people look at the start and the end of a clip. The blue mark is where the clip before left the eye. */
+function Eye({ p, i, W, H, setP, commit }: { p: Project; i: number; W: number; H: number; setP: P['setP']; commit: P['commit'] }) {
+  const c = p.clips[i], all = prodOf(p).eye || {}, me = all[c.id] || {}, was = i > 0 ? all[p.clips[i - 1].id]?.o : undefined, a = me.i || [0.5, 0.42], b = me.o || a
+  const put = (k: 'i' | 'o', x: number, y: number) => withProd(p, { eye: { ...all, [c.id]: { i: a as [number, number], o: b as [number, number], [k]: [r4(Math.max(0, Math.min(1, x))), r4(Math.max(0, Math.min(1, y)))] } } })
+  const Dot = ({ k, v, l }: { k: 'i' | 'o'; v: number[]; l: string }) => <><i style={{ left: `${v[0] * 100}%`, top: `${v[1] * 100}%`, opacity: me[k] ? 1 : 0.5 }} /><button type="button" title={tr(l)} aria-label={tr(l)} style={{ left: `${v[0] * 100}%`, top: `${v[1] * 100}%` }} onPointerDown={(e) => drag(e, p, setP, commit, (dx, dy) => put(k, v[0] + dx / W, v[1] + dy / H))} onKeyDown={(e) => { const s = e.shiftKey ? 0.05 : 0.01, d = ({ ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] } as Record<string, number[]>)[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); commit(put(k, v[0] + d[0], v[1] + d[1])) } }} /></>
+  return <div className="fv-eye"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>{[...(was ? [[was, a, '#7dd3fc']] : []), [a, b, '#ffd166']].map(([q, z, col]: any, k) => <line key={k} x1={q[0] * 100} y1={q[1] * 100} x2={z[0] * 100} y2={z[1] * 100} stroke={col} strokeWidth="1.5" strokeDasharray="5 4" vectorEffect="non-scaling-stroke" />)}</svg>
+    {was && <i className="is-from" style={{ left: `${was[0] * 100}%`, top: `${was[1] * 100}%` }} />}<Dot k="i" v={a} l="Where people look when the clip starts" /><Dot k="o" v={b} l="Where people look when the clip ends" /></div>
 }

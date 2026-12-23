@@ -44,7 +44,7 @@ def clean(v, *parts: str) -> dict:
             continue
         if t == "res":
             m = re.fullmatch(r"(\d{2,4})x(\d{2,4})", str(x))
-            if m and all(64 <= int(q) <= 7680 for q in m.groups()) and 0.2 <= int(m[1]) / int(m[2]) <= 5:
+            if m and all(64 <= int(q) <= 8192 for q in m.groups()) and 0.2 <= int(m[1]) / int(m[2]) <= 5:
                 out[k] = f"{int(m[1]) // 2 * 2}x{int(m[2]) // 2 * 2}"
             continue
         if t in ("sel", "radio"):

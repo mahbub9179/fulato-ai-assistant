@@ -1343,6 +1343,13 @@ def create_app(hub: Hub, asst) -> FastAPI:
         from . import studio_media
         return {"job": studio_media.job(_who(request)[0])}
 
+    @app.post("/api/video/studio/prod/{what}")
+    async def studio_prod_do(what: str, body: dict, request: Request):
+        """The Production menu: scans, plates, copies, the archive, sync tones, the project password, other programs."""
+        from . import studio_prod
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio_prod.do(what, body, uid, admin))
+
     @app.post("/api/video/studio/library/{what}")
     async def studio_library_do(what: str, body: dict, request: Request):
         """Long or heavy work on files: copy a card, gather a project's files, find cuts, look, details, attributes."""

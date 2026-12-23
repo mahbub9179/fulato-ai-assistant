@@ -22,6 +22,15 @@ Read `docs/studio-brief.md` first. Update this file after every finished piece.
 - Media page by hand: corrected copies (3D, progressive, turned, frame rate), gather copy / master / trim and use them, smart bins, spoken word search. Fast review, video-only and audio-only transitions, the HyperFrames preview, 4K export (45.6 dB against the source). Button texts measured in 145 views at 1600 and 111 at 1366.
 - Recording takes, sound sync, fader automation, single frames, naming windows, linked dragging.
 
+## Second brief (`docs/studio-brief-2.md`)
+- One menu, Production, opens every window. Frontend `app/src/studio/prod/`, backend `assistant/studio_prod.py` (`POST /api/video/studio/prod/<what>`), saved in the project under `prod`.
+- Script and paper edit, formats and story templates, shot log, stringout, cut stages with Picture Lock, change list, cut A / cut B, project password, credits, subtitle tools with SCC, quality check of the film and of the finished file, rights and cue sheet, notes, milestones, screeners with a hidden pattern, turnover, masters, archive, folder tree.
+- Deliver: NTSC rates with drop-frame timecode, interlaced files, shutter, 2-pass and constant rate, DPX, textless, 5.1 and 7.1, stems, a note about AI in the file.
+- Outside programs are looked for and used when found, never downloaded: DCP-o-matic, asdcplib, braw-decode, REDline, art-cmd, dovi_tool, hdr10plus_tool, pyaaf2. None of them is on the PC this was built on, so those paths were only tested up to the call.
+
+## Third brief
+`docs/studio-brief-3.md`: 56 more tools. Look at what exists first.
+
 ## Next, in this order
 1. Unit tests in 4 groups, live security test, build `app/dist`, commit on this PC, row in AGENTS.md, CHANGELOG.
 2. Look again for what is missing.

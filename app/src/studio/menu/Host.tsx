@@ -1,6 +1,6 @@
 /** Everything behind the menus: the open editor hands over its state as `c`; this adds the windows, the shortcuts and the commands. */
 import './menu.css'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, desktop, isNative, post, toast } from '../../api'
 import { TF0, aspectOf, clipLen, cutAt, newFit, rowFlags, sendFile, setRowFlags, starts, tc, total, uid } from '../../Editor'
@@ -17,6 +17,10 @@ import { actionsFor, comboOf, KEY_ACTIONS, keyLabel, loadKeys, presetKeys, saveK
 import { flat, MenuBar, MenuSheet, subOf, type Item, type Menu } from './MenuBar'
 import { buildMenus, PAGE_ID, PAGE_NAMES } from './menus'
 import { all, change, copy, cutNear, duplicate, find, ioOf, join, kept, nudge, paste, pickSel, ripple, secsOf, setLen, setSpeed, span, transition, without } from './ops'
+import Chips, { Others } from '../prod/Chips'
+import { useHere } from '../prod/here'
+import { readScc } from '../prod/subs'
+import { startWork } from '../prod/work'
 import { loadPrefs, useOldEngine, pref, setOf, setPrefs, usePrefs, layouts, saveLayouts } from './prefs'
 
 const P = '/api/video/studio/projects', err = (e: any) => toast(String(e?.message || e), false)
@@ -75,6 +79,8 @@ export default function MenuHost({ c }: { c: any }) {
     const r = await post(P, { name, aspect }), s = { ...(q.set || {}) }; if (aspect !== aspectOf(q)) delete s.res
     await post(`${P}/${r.project.id}`, { ...r.project, set: s, fps: q.fps, fam }); c.onOpen(r.project.id)
   }
+  /** A new timeline of this project with its own content. `stay` leaves this one open. */
+  const makeTl = async (name: string, body: any, stay = false) => { await c.saveNow(); const q = c.whole(cur()), id = await copyTo({ ...q, prod: { ...q.prod, lock: null, snaps: [], ab: null, script: undefined } }, { fam, ...body }, name.slice(0, 40)); if (!stay) c.onOpen(id); return id }
   const mates = list.filter((x) => x.id === fam || x.fam === fam || x.id === pid).sort((a, b) => (a.created || 0) - (b.created || 0))
 
   // ── files ──
@@ -82,8 +88,8 @@ export default function MenuHost({ c }: { c: any }) {
     for (const [i, f] of files.entries()) { c.setBusy(files.length > 1 ? `Importing ${i + 1} of ${files.length}: ${f.name}` : `Importing ${f.name}`); try { const { id, ...m } = (await sendFile(f, f.name)).media; c.setMedia((x: any) => ({ ...x, [id]: m })) } catch (e) { err(e) } }
     c.setBusy(''); if (files.length) toast(files.length > 1 ? `${files.length} files are in the Media Pool` : `"${files[0].name}" is in the Media Pool`)
   }
-  const importCut = async (accept: string) => { const [f] = await pickFile(accept); if (!f) return; try { const r = readCut(await f.text(), f.name, fps, c.media); if (!r.found.size) return toast(`None of the ${r.evs.length} clips were found. Add their files to the media first: ${r.missing.slice(0, 3).join(', ')}`, false); c.commit(applyCut(cur(), r, c.media)); toast(r.missing.length ? `Timeline opened. Not found: ${r.missing.slice(0, 4).join(', ')}` : `Timeline opened: ${r.evs.length} clips. Undo brings the old one back.`) } catch (e) { err(e) } }
-  const importSubs = async () => { const [f] = await pickFile('.srt,.vtt'); if (!f) return; const l = readSubs(await f.text()); if (!l.length) return toast('No subtitles were found in this file.', false); const q = cur(); c.commit({ ...q, texts: [...q.texts.filter((x) => !x.cap), ...l.map((x) => ({ id: uid(), ...x, ...subStyle(st) }) as any)] }); toast(`${l.length} subtitles added`) }
+  const importCut = async (accept: string) => { const [f] = await pickFile(accept); if (!f) return; try { const r = readCut(await f.text(), f.name, fps, c.media, c.p); if (!r.found.size) return toast(`None of the ${r.evs.length} clips were found. Add their files to the media first: ${r.missing.slice(0, 3).join(', ')}`, false); c.commit(applyCut(cur(), r, c.media)); toast(r.missing.length ? `Timeline opened. Not found: ${r.missing.slice(0, 4).join(', ')}` : `Timeline opened: ${r.evs.length} clips. Undo brings the old one back.`) } catch (e) { err(e) } }
+  const importSubs = async () => { const [f] = await pickFile('.srt,.vtt,.scc'); if (!f) return; const raw = await f.text(), l = /^\ufeff?Scenarist_SCC/i.test(raw) || /\.scc$/i.test(f.name) ? readScc(raw) : readSubs(raw); if (!l.length) return toast('No subtitles were found in this file.', false); const q = cur(); c.commit({ ...q, texts: [...q.texts.filter((x) => !x.cap), ...l.map((x) => ({ id: uid(), ...x, ...subStyle(st) }) as any)] }); toast(`${l.length} subtitles added`) }
   const importProject = async () => {
     const [f] = await pickFile('.fulato,.json'); if (!f) return
     try {
@@ -211,6 +217,7 @@ export default function MenuHost({ c }: { c: any }) {
     backTo: (k: number) => { const l = [...c.past.current, cur(), ...[...c.future.current].reverse()] as Project[]; if (!l[k] || k === c.past.current.length) return; c.past.current = l.slice(0, k); c.future.current = l.slice(k + 1).reverse(); const x = { ...l[k], dlv: cur().dlv }; c.setP(x); c.persist(x) },
     revert: () => { c.commit({ ...opened.current!, export: p.export }); c.setSel(null); toast('Back to how it was when you opened it') },
     openSource: c.openSource, pickCut: () => { const i = cutNear(p, now(), null); if (i < 1) return none('There is no cut between two clips yet.'); c.setSel({ kind: 'trans', id: p.clips[i].id }); c.seek(starts(p)[i]) },
+    addMedia: ({ id, ...m }: any) => c.setMedia((x: any) => ({ ...x, [id]: m })), pickOvl: (id: string) => c.setSel({ kind: 'overlay', id }), makeTl, reload: loadList, beat: (name: string, color: string) => { const q = cur(), t = +now().toFixed(4), l = (q.marks || []).filter((m) => Math.abs(m.t - t) >= 0.6 / fps); c.commit({ ...q, marks: [...l, { id: uid(), t, name: tr(name), color }].sort((a, b) => a.t - b.t) }); toast(tr(name)) },
     dupTimeline: () => make({ kind: 'timeline', name: `${p.name} copy`.slice(0, 40), empty: false }).then(() => toast('Timeline copied: this is the copy')).catch(err), make, open, clone: async (id: string) => { const r = await api<any>(`${P}/${id}`); await copyTo(r.project, { fam: undefined }, `${r.project.name} copy`.slice(0, 40)); toast('Project duplicated'); void loadList() }, nextTimeline: () => `Timeline ${mates.length + 1}`,
     timelines: (): Item[] => { const l: Item[] = mates.map((x) => ({ l: x.id === pid ? p.name : x.name, raw: true, on: x.id === pid, run: () => { if (x.id !== pid) void open(x.id) } })); return [...(l.length ? l : [{ l: p.name, raw: true, on: true }] as Item[]), '-', { l: 'Create New Timeline...', id: 'newTl', run: () => run.newTl() }] },
     sceneCuts, align, cleanTracks, script: () => { setView({ want: 'script' }); c.pickMode('cut') }, newCompound, compound: c.compound, newFusion: (x?: Clip) => { if (x) { c.setSel({ kind: 'clip', id: x.id }); return go('effects') } const j = { id: uid(), start: +now().toFixed(3), dur: st.fudur, b: 1, c: 1, s: 1, h: 0, w: 0, g: 0, bl: 0, gfx: { n: [], l: [{ a: 'in', b: 'out', i: 0 }] } } as any; c.commit({ ...cur(), adjust: [...(cur().adjust || []), j] }); c.setSel({ kind: 'adjust', id: j.id }); go('effects'); toast(`A composition of ${st.fudur} seconds was added at the playhead`) }, breakApart: c.breakApart, openCompound: c.openCompound, attributes: (x: Clip) => { go('media', { do: 'attr', id: x.media }) },
@@ -300,13 +307,18 @@ export default function MenuHost({ c }: { c: any }) {
   }
   useEffect(() => (pf.midi ? startMidi(() => pref('midimap') || {}, (a, v, k) => knobs.current(a, v, k)) : undefined), [pf.midi])
   const others = mates.length > 1 || (p as any).fam
+  useEffect(() => startWork(pid), [pid])
+  useEffect(() => { void loadLib() }, [])  // names, ratings, takes and rights of the files: the Production windows need them on every page
+  const here = useHere(pid, c.count.saves, c.count.loads); useEffect(() => { if (c.mob && (here.newer || here.others.length)) toast(tr(here.newer ? 'This project was changed in another window. Open it again to see the newer one.' : 'Also open in another window'), !here.newer) }, [!!here.newer, !!here.others.length])
   return <>
     {oldEngine && !seen && createPortal(<div role="alert" className="fresh-page fm-old"><span>{tr('FULATO was updated. Close it and open it again before you edit, or new tools and settings are not saved.')}</span><button type="button" onClick={() => setSeen(true)}>{tr('OK')}</button></div>, document.body)}
     {c.mob ? c.slot && createPortal(<button className="nle-icon" aria-label={tr('Menu')} title={tr('Menu')} onClick={() => setSheet(true)}><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden><path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg></button>, c.slot)
-      : c.big !== 'cinema' && <MenuBar menus={menus} keyOf={keyOf} end={others ? <span className="fm-tl"><small>{tr('Timeline')}</small><select aria-label={tr('Switch Timeline')} value={pid} onChange={(e) => void open(e.target.value)}>{(mates.some((x) => x.id === pid) ? mates : [{ id: pid, name: p.name }, ...mates]).map((x) => <option key={x.id} value={x.id}>{x.id === pid ? p.name : x.name}</option>)}</select></span> : null} />}
+      : c.big !== 'cinema' && <MenuBar menus={menus} keyOf={keyOf} end={<><Others h={here} reload={c.readAgain} /><Chips p={p} ask={(k, arg) => setAsk({ k, arg })} />{others ? <span className="fm-tl"><small>{tr('Timeline')}</small><select aria-label={tr('Switch Timeline')} value={pid} onChange={(e) => void open(e.target.value)}>{(mates.some((x) => x.id === pid) ? mates : [{ id: pid, name: p.name }, ...mates]).map((x) => <option key={x.id} value={x.id}>{x.id === pid ? p.name : x.name}</option>)}</select></span> : null}</>} />}
     {sheet && <MenuSheet menus={menus} close={() => setSheet(false)} />}
     {ask && <Dialogs d={ask} E={E} close={() => setAsk(null)} />}
     {box && createPortal(c.stageView(feed === 'dual'), box)}
+    {c.vw.mon && <Suspense fallback={null}><Monitor close={() => setVw({ mon: false })} /></Suspense>}
   </>
 }
+const Monitor = lazy(() => import('../prod/Monitor'))
 export { PAGE_NAMES, subOf }

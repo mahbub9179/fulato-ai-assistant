@@ -176,24 +176,24 @@ export class Chain {
 }
 /** Loudness after ITU-R BS.1770 / EBU R128: momentary, short-term, integrated, range and true peak. */
 export class Loud {
-  f = [new Biquad(), new Biquad()]; acc = 0; n = 0; hop: number; h: number[] = []; all: number[] = []; sh: number[] = []; tp = 0; m = -99; s = -99; buf = [new Float64Array(12), new Float64Array(12)]; static T: number[][]
+  f = [new Biquad(), new Biquad()]; acc = 0; n = 0; hop: number; h: number[] = []; pw: number[] = []; pa = 0; all: number[] = []; sh: number[] = []; tp = 0; m = -99; s = -99; buf = [new Float64Array(12), new Float64Array(12)]; static T: number[][]
   constructor(private sr: number) { this.hop = Math.round(sr * 0.1); this.reset() }
   reset() {
     // the two K-weighting filters, for any sample rate
     const w = (f0: number, Q: number, G: number, hp: boolean, q: Biquad) => { const K = Math.tan((Math.PI * f0) / this.sr); if (!hp) { const V = 10 ** (G / 20), Vb = V ** 0.4996667741545416, a = 1 + K / Q + K * K; q.b0 = (V + (Vb * K) / Q + K * K) / a; q.b1 = (2 * (K * K - V)) / a; q.b2 = (V - (Vb * K) / Q + K * K) / a; q.a1 = (2 * (K * K - 1)) / a; q.a2 = (1 - K / Q + K * K) / a } else { const a = 1 + K / Q + K * K; q.b0 = 1; q.b1 = -2; q.b2 = 1; q.a1 = (2 * (K * K - 1)) / a; q.a2 = (1 - K / Q + K * K) / a } q.x.fill(0) }
-    w(1681.974450955533, 0.7071752369554196, 3.999843853973347, false, this.f[0]); w(38.13547087602444, 0.5003270373238773, 0, true, this.f[1]); this.h = []; this.all = []; this.sh = []; this.acc = this.n = this.tp = 0; this.m = this.s = -99
+    w(1681.974450955533, 0.7071752369554196, 3.999843853973347, false, this.f[0]); w(38.13547087602444, 0.5003270373238773, 0, true, this.f[1]); this.h = []; this.pw = []; this.pa = 0; this.all = []; this.sh = []; this.acc = this.n = this.tp = 0; this.m = this.s = -99
     if (!Loud.T) Loud.T = [0.25, 0.5, 0.75].map((d) => Array.from({ length: 12 }, (_, i) => { const x = i - 5.5 - (d - 0.5), v = Math.abs(x) < 1e-9 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x); return v * (0.5 + 0.5 * Math.cos((Math.PI * x) / 6.5)) }))
   }
   run(l: A, r: A, n: number) {
     for (let i = 0; i < n; i++) {
-      for (let c = 0 as 0 | 1; ; c = 1) { const v = c ? r[i] : l[i], y = this.f[1].tick(this.f[0].tick(v, c), c); this.acc += y * y; const b = this.buf[c]; b.copyWithin(0, 1); b[11] = v; const a = Math.abs(v); if (a > this.tp) this.tp = a; if (a > this.tp * 0.5) for (const T of Loud.T) { let s = 0; for (let k = 0; k < 12; k++) s += b[k] * T[k]; if (s < 0) s = -s; if (s > this.tp) this.tp = s } if (c) break }
-      if (++this.n >= this.hop) { this.h.push(this.acc / this.n); this.acc = this.n = 0; if (this.h.length > 30) this.h.shift(); const M = (k: number) => { const q = this.h.slice(-k); return q.reduce((x, y) => x + y, 0) / q.length }; if (this.h.length >= 4) { const z = M(4); this.m = lufs(z); this.all.push(z) } if (this.h.length >= 30) { const z = M(30); this.s = lufs(z); if (this.sh.length < 200000) this.sh.push(z) } }
+      for (let c = 0 as 0 | 1; ; c = 1) { const v = c ? r[i] : l[i], y = this.f[1].tick(this.f[0].tick(v, c), c); this.acc += y * y; this.pa += v * v; const b = this.buf[c]; b.copyWithin(0, 1); b[11] = v; const a = Math.abs(v); if (a > this.tp) this.tp = a; if (a > this.tp * 0.5) for (const T of Loud.T) { let s = 0; for (let k = 0; k < 12; k++) s += b[k] * T[k]; if (s < 0) s = -s; if (s > this.tp) this.tp = s } if (c) break }
+      if (++this.n >= this.hop) { this.h.push(this.acc / this.n); this.pw.push(this.pa / this.n / 2); this.acc = this.n = this.pa = 0; if (this.h.length > 30) this.h.shift(); if (this.pw.length > 3) this.pw.shift(); const M = (k: number) => { const q = this.h.slice(-k); return q.reduce((x, y) => x + y, 0) / q.length }; if (this.h.length >= 4) { const z = M(4); this.m = lufs(z); this.all.push(z) } if (this.h.length >= 30) { const z = M(30); this.s = lufs(z); if (this.sh.length < 200000) this.sh.push(z) } }
     }
   }
   read() {
     const gate = (l: number[], rel: number) => { const a = l.filter((z) => lufs(z) > -70); if (!a.length) return []; const t = lufs(a.reduce((x, y) => x + y, 0) / a.length) + rel; return a.filter((z) => lufs(z) > t) }
     const g = gate(this.all, -10), i = g.length ? lufs(g.reduce((x, y) => x + y, 0) / g.length) : -99, q = gate(this.sh, -20).map(lufs).sort((a, b) => a - b), lra = q.length > 1 ? q[Math.min(q.length - 1, Math.floor(q.length * 0.95))] - q[Math.floor(q.length * 0.1)] : 0
-    return { m: this.m, s: this.s, i, lra, tp: this.tp > 0 ? toDb(this.tp) : -99 }
+    const e = this.pw.reduce((x, y) => x + y, 0) / Math.max(1, this.pw.length); return { m: this.m, s: this.s, i, lra, rms: e > 0 ? 10 * Math.log10(e) : -99, tp: this.tp > 0 ? toDb(this.tp) : -99 }
   }
 }
 export const lufs = (z: number) => (z > 0 ? -0.691 + 10 * Math.log10(z) : -99)

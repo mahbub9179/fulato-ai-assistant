@@ -69,7 +69,7 @@
 .fm-row-c { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .fm-row-c > small { flex-basis: 100%; font-size: 11.5px; line-height: 1.45; color: var(--nle-t3); } .fm-row-c > small:empty { display: none; }
 .fm-win .is-bad, .fm-row-c > small.is-bad { color: #ff9c8f; }
-.fm-win :is(input[type=text], input[type=number], input[type=search], select, textarea) { height: 30px; width: 100%; min-width: 0; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; background: #101116; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07); color: var(--nle-t1); font-size: 12.5px; outline: none; }
+.fm-win :is(input[type=text], input[type=number], input[type=search], input[type=password], input[type=email], select, textarea) { height: 30px; width: 100%; min-width: 0; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; background: #101116; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07); color: var(--nle-t1); font-size: 12.5px; outline: none; }
 .fm-win textarea { height: auto; padding: 8px 10px; line-height: 1.45; resize: vertical; }
 html body .fm-old.fresh-page { white-space: normal; background: #1a1c22; color: #f2f4f8; border-color: #3a3d47; bottom: auto; top: calc(56px + env(safe-area-inset-top)); width: max-content; max-width: min(640px, calc(100vw - 24px)); border-radius: 14px; padding: 10px 10px 10px 16px; font-size: 13px; line-height: 1.45; }
 html body .fm-old button { background: #f5a524; color: #1a1205; flex: none; }
@@ -126,7 +126,7 @@ html body .nle .fm-win input[type=range] { flex: 1; min-width: 90px; height: 20p
 @media (max-width: 767px) {
   .fm-back { padding: 0; place-items: end stretch; } .fm-win, .fm-win.is-s, .fm-win.is-l, .fm-win.is-xl { width: 100%; height: auto; max-height: 90vh; border-radius: 18px 18px 0 0; }
   .fm-win.is-xl { height: 90vh; } .fm-win-m { flex-direction: column; } .fm-side { display: flex; gap: 4px; width: 100%; padding: 8px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--fm-hair); } .fm-side button { width: auto; min-height: 40px; white-space: nowrap; } .fm-side button[aria-current]::before { left: 10px; right: 10px; top: auto; bottom: 3px; width: auto; height: 3px; } .fm-side h5 { display: none; }
-  .fm-row, .fm-win.is-s .fm-row { grid-template-columns: 1fr; gap: 6px; padding: 8px 0; } .fm-win :is(input[type=text], input[type=number], select) { height: 42px; font-size: 16px; } .fm-btn { min-height: 44px; } .fm-check { min-height: 40px; } .fm-seg button { min-height: 38px; } .fm-win > footer { padding-bottom: calc(11px + env(safe-area-inset-bottom)); }
+  .fm-row, .fm-win.is-s .fm-row { grid-template-columns: 1fr; gap: 6px; padding: 8px 0; } .fm-win :is(input[type=text], input[type=number], input[type=search], input[type=password], input[type=email], select) { height: 42px; font-size: 16px; } .fm-win textarea { height: auto !important; min-height: 84px; font-size: 16px; } .fm-win textarea[rows='15'] { min-height: 46vh; } .fm-btn { min-height: 44px; } .fm-check { min-height: 40px; } .fm-seg button { min-height: 38px; } .fm-win > footer { flex-wrap: wrap; padding-bottom: calc(11px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) { .fm-list, .fm-back, .fm-sheet, .fm-flash { animation: none; } }
 

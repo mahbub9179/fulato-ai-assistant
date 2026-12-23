@@ -344,6 +344,16 @@ def add_media(path: str | Path, uid: str = "") -> dict:
     return {"id": mid, **m[mid]}
 
 
+def by_ai(m: dict, what: str) -> dict:
+    """Remembers that a file was made or changed by an AI tool, for the disclosure list of a film."""
+    with _lock:
+        l = media()
+        if m.get("id") in l and l[m["id"]].get("ai") != what:
+            l[m["id"]]["ai"] = what
+            _write(MEDIA, l)
+    return {**m, "ai": what}
+
+
 def _fix_recording(p: Path) -> Path:
     out = p.with_suffix(".mp4")
     r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(p), "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-r", "30",
@@ -552,13 +562,15 @@ def _pp(pid: str) -> Path:
 
 def projects(uid: str, admin: bool, trash: bool = False) -> list[dict]:
     """The account's projects; with trash=True only the ones in the trash."""
+    from . import studio_prod
     out = []
     for p in PROJECTS.glob("*.json"):
         pr = _read(p)
         if pr and (admin or pr.get("owner") == uid) and bool(pr.get("trashed")) == trash:
-            first = next((c["media"] for c in pr.get("clips", [])), "")
+            shut = studio_prod.locked(pr["id"], uid)
+            first = "" if shut else next((c["media"] for c in pr.get("clips", [])), "")
             out.append({k: pr.get(k) for k in ("id", "name", "w", "h", "updated", "created", "export", "trashed", "fam", "fps")}
-                       | {"folder": pr.get("folder", "")}
+                       | {"folder": pr.get("folder", "")} | ({"locked": True} if shut else {})
                        | {"duration": duration(pr), "thumb": first, "clips": len(pr.get("clips", []))})
     return sorted(out, key=lambda x: -(x["updated"] or 0))
 
@@ -667,7 +679,7 @@ def set_meta(pid: str, uid: str, admin: bool, body: dict) -> dict:
 def trash(pid: str, uid: str, admin: bool, back: bool = False) -> None:
     """Move a project to the trash (kept TRASH_DAYS days) or bring it back."""
     with _lock:
-        pr = get(pid, uid, admin)
+        pr = _mine(pid, uid, admin)
         if not back and pid in _renders:
             raise Problem("Wait for the export to finish first.")
         if back:
@@ -677,10 +689,18 @@ def trash(pid: str, uid: str, admin: bool, back: bool = False) -> None:
         _write(_pp(pid), pr)
 
 
-def get(pid: str, uid: str, admin: bool) -> dict:
+def _mine(pid: str, uid: str, admin: bool) -> dict:
     pr = _read(_pp(pid))
     if not pr or not (admin or pr.get("owner") == uid):
         raise Problem("Project not found.")
+    return pr
+
+
+def get(pid: str, uid: str, admin: bool) -> dict:
+    pr = _mine(pid, uid, admin)
+    from . import studio_prod
+    if studio_prod.locked(pid, uid):
+        raise Problem("This project is locked with a password.")
     return pr
 
 
@@ -1011,7 +1031,7 @@ def _clean_clips(raw: list, m: dict) -> list:
     return clips
 
 
-def _snapshot(pr: dict, label: str = "", force: bool = False, uid: str = "") -> None:
+def _snapshot(pr: dict, label: str = "", force: bool = False, uid: str = "", pin: bool = False) -> None:
     """Keeps the project as it was: at most one version every HISTORY_GAP seconds, the newest HISTORY_KEEP."""
     if not any(pr.get(k) for k in ("clips", "texts", "audio", "overlays", "adjust")):
         return  # an empty project (a new one, or a template before it is filled in) is nothing to go back to
@@ -1029,9 +1049,10 @@ def _snapshot(pr: dict, label: str = "", force: bool = False, uid: str = "") -> 
     if have and not force and now - int(have[-1].stem) < gap * 1000:
         return
     keep = {k: v for k, v in pr.items() if k != "export"}
-    _write(folder / f"{now}.json", {"at": now / 1000, "label": label, "project": keep})
+    _write(folder / f"{now}.json", {"at": now / 1000, "label": label, "project": keep} | ({"pin": True} if pin else {}))
     for old in have[: max(0, len(have) + 1 - most)]:
-        old.unlink(missing_ok=True)
+        if not (_read(old) or {}).get("pin"):  # a version the editor named stays until the project is deleted
+            old.unlink(missing_ok=True)
 
 
 def history(pid: str, uid: str, admin: bool) -> list[dict]:
@@ -1053,7 +1074,7 @@ def history_read(pid: str, hid: str, uid: str, admin: bool) -> dict:
     h = _read(HISTORY / pid / f"{hid}.json") if re.fullmatch(r"\d{10,16}", str(hid)) else None
     if not h or not isinstance(h.get("project"), dict):
         raise Problem("Version not found.")
-    return {k: h["project"].get(k) or [] for k in ("clips", "texts", "audio", "overlays")}
+    return {**{k: h["project"].get(k) or [] for k in ("clips", "texts", "audio", "overlays", "adjust", "marks")}, **{k: h["project"][k] for k in ("tracks", "mix", "master", "io", "groups", "gtl", "gshare") if h["project"].get(k)}}
 
 
 def history_get(pid: str, hid: str, uid: str, admin: bool) -> dict:
@@ -1170,6 +1191,8 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
         pr["master"] = {"lufs": round(float(lufs), 1)} if isinstance(lufs, (int, float)) and not isinstance(lufs, bool) and -40 <= lufs <= -5 else {}
         pr.update(studio_gfx.project(body, pr, m))
         pr["mix"] = studio_mix.clean(body.get("mix", pr.get("mix")))
+        from . import studio_prod
+        pr["prod"] = studio_prod.clean(body.get("prod", pr.get("prod")))
         pr.update(clips=clips, texts=texts, audio=audio, overlays=overlays, adjust=adjust, tracks=_tracks(body.get("tracks", pr.get("tracks"))),
                   cover=None if body.get("cover", pr.get("cover")) is None else round(_num(body.get("cover", pr.get("cover")), 0, 36000, 0), 3),
                   updated=time.time())
@@ -1211,7 +1234,7 @@ def _trans(v) -> dict:
 
 
 def delete(pid: str, uid: str, admin: bool) -> None:
-    get(pid, uid, admin)
+    _mine(pid, uid, admin)  # a project whose password was forgotten can still be thrown away, only not opened
     if pid in _renders:
         raise Problem("Wait for the export to finish first.")
     if RENDERS / pid in _previews:
@@ -1219,6 +1242,8 @@ def delete(pid: str, uid: str, admin: bool) -> None:
     _pp(pid).unlink(missing_ok=True)
     shutil.rmtree(RENDERS / pid, ignore_errors=True)
     shutil.rmtree(HISTORY / pid, ignore_errors=True)
+    from . import studio_prod
+    studio_prod.forget(pid)
 
 
 # ── HyperFrames composition ──────────────────────────────────────────────────

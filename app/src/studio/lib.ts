@@ -5,24 +5,30 @@ import { uid } from '../Editor'
 import type { Graph } from '../gfx/graph'
 import type { Media, Project } from './host'
 
-export type Bin = { id: string; name: string; up?: string; col?: string }
+export type Bin = { id: string; name: string; up?: string; col?: string; lock?: boolean }
 export type Rule = { f: string; op: string; v: string }
 export type Smart = { id: string; name: string; any?: boolean; rules: Rule[] }
 export type Sub = { id: string; name: string; in: number; out: number }
 export type Crop = { x: number; y: number; w: number; h: number; r: number; q: number; fh: boolean; fv: boolean }
 export type PEdit = { look?: any; gfx?: Graph; crop?: Crop }
-export type Meta = { name?: string; note?: string; scene?: string; shot?: string; take?: string; cam?: string; angle?: string; about?: string; day?: string; size?: string; bin?: string; rate?: number; flag?: 'pick' | 'reject' | ''; col?: string; tags?: string[]; people?: string[]; albums?: string[]; cuts?: number[]; subs?: Sub[]; edit?: PEdit }
+export type Meta = { name?: string; note?: string; scene?: string; shot?: string; take?: string; cam?: string; angle?: string; about?: string; day?: string; size?: string; reel?: string; line?: string; prop?: string; ward?: string; light?: string; beat?: string; src?: string; lic?: string; licid?: string; until?: string; holder?: string; composer?: string; publisher?: string; rights?: string; use?: string; bin?: string; rate?: number; flag?: 'pick' | 'reject' | ''; col?: string; tags?: string[]; people?: string[]; albums?: string[]; cuts?: number[]; subs?: Sub[]; edit?: PEdit }
 export type Lib = { bins: Bin[]; smart: Smart[]; albums: Bin[]; meta: Record<string, Meta>; ready?: boolean }
 let lib: Lib = { bins: [], smart: [], albums: [], meta: {} }, who = '', wait: any = 0, todo: any = {}
 const subs = new Set<() => void>(), tell = () => subs.forEach((f) => f())
 export const getLib = () => lib
 /** Reads the library once for each account that signs in. */
 export async function loadLib(force = false) {
-  const me = localStorage.getItem('session') || '-'; if (who === me && !force) return; who = me
-  try { const r = await api<any>('/api/video/studio/library'); lib = { bins: r.bins || [], smart: r.smart || [], albums: r.albums || [], meta: r.meta || {}, ready: true } } catch (e: any) { who = ''; toast(/not found/i.test(String(e?.message)) ? 'Close FULATO and open it again to use bins and tags.' : String(e?.message || e), false) }
+  const me = localStorage.getItem('session') || '-'; if (who === me && !force) return; if (who && who !== me) { todo = {}; lib = { bins: [], smart: [], albums: [], meta: {} } } who = me
+  try {
+    const r = await api<any>('/api/video/studio/library'), first = !lib.ready, n: Lib = { bins: r.bins || [], smart: r.smart || [], albums: r.albums || [], meta: { ...(r.meta || {}) }, ready: true }
+    // what was changed while the library was still on its way: new bins join the ones that are there and never replace them
+    for (const k of ['bins', 'smart', 'albums'] as const) if (todo[k]) { const l = first ? [...n[k], ...todo[k].filter((x: any) => !(n[k] as any[]).some((y) => y.id === x.id))] : todo[k]; (n as any)[k] = l; todo[k] = l }
+    for (const [k, v] of Object.entries<any>(todo.meta || {})) if (v) n.meta[k] = { ...n.meta[k], ...v }; else delete n.meta[k]
+    lib = n
+  } catch (e: any) { who = ''; toast(/not found/i.test(String(e?.message)) ? 'Close FULATO and open it again to use bins and tags.' : String(e?.message || e), false) }
   tell()
 }
-async function flush() { clearTimeout(wait); wait = 0; const b = todo; todo = {}; if (!Object.keys(b).length) return; try { await post('/api/video/studio/library', b) } catch (e: any) { toast(String(e?.message || e), false) } }
+async function flush() { clearTimeout(wait); wait = 0; if (!lib.ready && (todo.bins || todo.smart || todo.albums)) { await loadLib(); if (!lib.ready) { wait = setTimeout(flush, 3000); return } } const b = todo; todo = {}; if (!Object.keys(b).length) return; try { await post('/api/video/studio/library', b) } catch (e: any) { toast(String(e?.message || e), false) } }
 addEventListener('pagehide', () => { void flush() })
 export const flushLib = flush
 /** Shows a change at once and saves it a moment later. */
@@ -38,10 +44,12 @@ export const usedIn = (p: Project) => new Set([...p.clips, ...p.audio, ...p.over
 export const newBin = (l: Bin[], name = 'Bin'): Bin => { let n = 1; while (l.some((b) => b.name === `${name} ${n}`)) n++; return { id: uid(), name: `${name} ${n}` } }
 /** The bin and every bin inside it. */
 export const under = (l: Bin[], id: string): Set<string> => { const s = new Set([id]); for (let go = true; go;) { go = false; for (const b of l) if (b.up && s.has(b.up) && !s.has(b.id)) { s.add(b.id); go = true } } return s }
+/** Kinds of shots; the first five are what Analyze finds by itself. */
+export const SHOT_SIZES = ['Close-up', 'Medium', 'Wide', 'Aerial', 'Detail', 'Extreme wide', 'Medium close-up', 'Extreme close-up', 'Over the shoulder', 'Two-shot', 'POV', 'Insert', 'Cutaway']
 export const RULES: [string, string, [string, string][], 'text' | 'num' | [string, string][]][] = (() => {
   const T: [string, string][] = [['has', 'contains'], ['is', 'is'], ['not', 'is not']], N: [string, string][] = [['more', 'at least'], ['less', 'at most']], Y: [string, string][] = [['is', 'is'], ['not', 'is not']]
   return [['name', 'Name', T, 'text'], ['tag', 'Keyword', T, 'text'], ['person', 'Person', T, 'text'], ['about', 'Description', T, 'text'], ['scene', 'Scene', T, 'text'], ['kind', 'Type', Y, [['video', 'Video'], ['image', 'Picture'], ['audio', 'Sound']]],
-    ['rate', 'Rating', N, 'num'], ['flag', 'Flag', Y, [['pick', 'Picked'], ['reject', 'Rejected']]], ['size', 'Shot size', Y, ['Close-up', 'Medium', 'Wide', 'Aerial', 'Detail'].map((x) => [x, x] as [string, string])], ['day', 'Light', Y, ['Day', 'Night', 'Indoor'].map((x) => [x, x] as [string, string])],
+    ['rate', 'Rating', N, 'num'], ['flag', 'Flag', Y, [['pick', 'Picked'], ['reject', 'Rejected']]], ['size', 'Shot size', Y, SHOT_SIZES.map((x) => [x, x] as [string, string])], ['day', 'Light', Y, ['Day', 'Night', 'Indoor'].map((x) => [x, x] as [string, string])],
     ['long', 'Seconds long', N, 'num'], ['wide', 'Short side, pixels', N, 'num'], ['new', 'Days since added', N, 'num'], ['used', 'In this project', Y, [['yes', 'Used']]], ['sound', 'Has sound', Y, [['yes', 'Yes']]]] as any
 })()
 export function fits(s: Smart, id: string, m: Media, x: Meta, used: Set<string>): boolean {

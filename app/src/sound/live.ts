@@ -2,7 +2,7 @@
 import url from './worklet.ts?worker&url'
 import { acts, mixActs, type Mix, type Strip } from './types'
 
-export type Look = { s: Record<string, number[]>; m: number[]; l: { m: number; s: number; i: number; lra: number; tp: number }; w?: Float32Array }
+export type Look = { s: Record<string, number[]>; m: number[]; l: { m: number; s: number; i: number; lra: number; rms: number; tp: number }; w?: Float32Array }
 const PORTS = 32
 let ctx: AudioContext | null = null, ends: AudioNode[] = [], node: AudioWorkletNode | null = null, making: Promise<void> | null = null, want = false, mix: Mix = {}, last = { t: 0, rate: 0, at: 0 }, watching = ''
 const ports: ({ el: HTMLMediaElement; from: AudioNode; key: string; ref?: Strip } | undefined)[] = []

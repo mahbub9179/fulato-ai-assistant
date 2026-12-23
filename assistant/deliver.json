@@ -6,10 +6,10 @@
     "webm": {"name": "WebM", "ext": ".webm", "video": ["vp9", "av1"], "audio": ["opus"], "subs": "webvtt", "chapters": true},
     "mxf": {"name": "MXF", "ext": ".mxf", "video": ["dnxhr", "h264"], "audio": ["pcm"], "subs": "", "chapters": false},
     "gif": {"name": "GIF", "ext": ".gif", "video": ["gif"], "audio": [], "subs": "", "chapters": false},
-    "seq": {"name": "Image Sequence", "ext": "", "video": ["png", "tiff", "exr"], "audio": [], "subs": "", "chapters": false}
+    "seq": {"name": "Image Sequence", "ext": "", "video": ["png", "tiff", "exr", "dpx"], "audio": [], "subs": "", "chapters": false}
   },
   "sound": {"aac": ".m4a", "pcm": ".wav", "mp3": ".mp3", "flac": ".flac", "opus": ".opus"},
-  "video": {"h264": "H.264", "h265": "H.265 / HEVC", "prores": "Apple ProRes", "dnxhr": "DNxHR", "av1": "AV1", "vp9": "VP9", "gif": "GIF", "png": "PNG", "tiff": "TIFF", "exr": "OpenEXR"},
+  "video": {"h264": "H.264", "h265": "H.265 / HEVC", "prores": "Apple ProRes", "dnxhr": "DNxHR", "av1": "AV1", "vp9": "VP9", "gif": "GIF", "png": "PNG", "tiff": "TIFF", "exr": "OpenEXR", "dpx": "DPX 10-bit"},
   "audio": {"aac": "AAC", "pcm": "Linear PCM", "mp3": "MP3", "flac": "FLAC", "opus": "Opus"},
   "profiles": {
     "prores": {"proxy": "422 Proxy", "lt": "422 LT", "422": "422", "hq": "422 HQ", "4444": "4444"},
@@ -33,8 +33,8 @@
   "levels": {"": "Auto", "video": "Video", "full": "Full"},
   "scale": {"fill": "Scale full frame with crop", "fit": "Scale entire image to fit", "center": "Center crop with no resizing", "stretch": "Stretch frame to all corners"},
   "names": {"h264": "H.264 Master", "h265": "H.265 Master", "prores": "Apple ProRes 422 HQ"},
-  "sizes": [[1920, 1080, "Full HD"], [3840, 2160, "Ultra HD"], [2560, 1440, "QHD"], [1280, 720, "HD"], [4096, 2160, "DCI 4K"], [1080, 1920, "Vertical"], [2160, 3840, "Vertical 4K"], [720, 1280, "Vertical HD"], [1080, 1080, "Square"], [1080, 1350, "Portrait 4:5"]],
-  "bpp": {"h264": 0.11, "h265": 0.07, "av1": 0.05, "vp9": 0.06, "gif": 0.9, "png": 12, "tiff": 24, "exr": 28, "prores": {"proxy": 0.72, "lt": 1.64, "422": 2.36, "hq": 3.54, "4444": 5.3}, "dnxhr": {"lb": 0.72, "sq": 2.33, "hq": 3.54, "hqx": 3.54}},
+  "sizes": [[1920, 1080, "Full HD"], [3840, 2160, "Ultra HD"], [2560, 1440, "QHD"], [1280, 720, "HD"], [4096, 2160, "DCI 4K"], [7680, 4320, "8K Ultra HD"], [8192, 4320, "DCI 8K"], [6144, 3240, "6K"], [4096, 1716, "Cinema 2.39:1"], [3996, 2160, "Cinema 1.85:1"], [2048, 1080, "DCI 2K"], [2048, 858, "2K 2.39:1"], [1998, 1080, "2K 1.85:1"], [1080, 1920, "Vertical"], [2160, 3840, "Vertical 4K"], [720, 1280, "Vertical HD"], [1080, 1080, "Square"], [1080, 1350, "Portrait 4:5"]],
+  "bpp": {"h264": 0.11, "h265": 0.07, "av1": 0.05, "vp9": 0.06, "gif": 0.9, "png": 12, "tiff": 24, "exr": 28, "dpx": 32, "prores": {"proxy": 0.72, "lt": 1.64, "422": 2.36, "hq": 3.54, "4444": 5.3}, "dnxhr": {"lb": 0.72, "sq": 2.33, "hq": 3.54, "hqx": 3.54}},
   "presets": [
     {"id": "custom", "name": "Custom Export", "icon": "film", "job": {}},
     {"id": "h264", "name": "H.264", "text": "H.264", "quick": true, "job": {"fmt": "mp4", "codec": "h264"}},

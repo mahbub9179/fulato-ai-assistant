@@ -1,4 +1,5 @@
 /** Changes to a project made by the menus: plain functions from one project to the next, for one item or many at once. */
+import { codeSec } from '../tc'
 import { clipLen, cutAt, starts, total, uid } from '../../Editor'
 import type { Clip, Media, Project, Sel } from '../host'
 
@@ -181,5 +182,5 @@ export const secsOf = (text: string, fps: number): number | null => {
   if (/^\d+(\.\d+)?\s*s?$/.test(s) && !/^\d{5,}$/.test(s)) return parseFloat(s)
   const q = /^\d{5,8}$/.test(s) ? s.padStart(8, '0').match(/../g)! : s.split(/[:;]/), n = q.map(Number); if (n.some((v) => !Number.isFinite(v)) || n.length > 4) return null
   const [f, sec, m = 0, h = 0] = n.length === 4 || /^\d{5,8}$/.test(s) ? [...n].reverse() : [0, ...[...n].reverse()]
-  return h * 3600 + m * 60 + sec + f / fps
+  return codeSec(h, m, sec, f, fps, s.includes(';'))
 }

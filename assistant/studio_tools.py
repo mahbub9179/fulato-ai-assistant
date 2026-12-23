@@ -188,7 +188,7 @@ def separate(mid: str, uid: str, admin: bool) -> dict:
                 _run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-c:a", "aac", "-b:a", "192k", str(p)], "save the sound")
             finally:
                 tmp.unlink(missing_ok=True)
-    return {k: studio.add_media(p, uid) for k, p in outs.items()}
+    return {k: studio.by_ai(studio.add_media(p, uid), "stems") for k, p in outs.items()}
 
 
 # ── sharper and bigger (Real-ESRGAN general v3, compact network) ─────────────
@@ -260,7 +260,7 @@ def upscale(mid: str, uid: str, admin: bool) -> dict:
             with _gpu:
                 y = _sharpen(torch.from_numpy(im.copy())[None], tw, th)[0].numpy()
             Image.fromarray(y).save(out)
-        return studio.add_media(out, uid)
+        return studio.by_ai(studio.add_media(out, uid), "upscale")
     if float(it.get("duration") or 0) > 600:
         raise studio.Problem("Use a clip shorter than 10 minutes.")
     out = folder / f"{stem} upscaled.mp4"
@@ -290,7 +290,7 @@ def upscale(mid: str, uid: str, admin: bool) -> dict:
             dec.kill()
             enc.kill()
             tmp.unlink(missing_ok=True)
-    return studio.add_media(out, uid)
+    return studio.by_ai(studio.add_media(out, uid), "upscale")
 
 
 # ── text to speech, and a voice copied from a clip ───────────────────────────
@@ -367,7 +367,7 @@ def speak(text: str, voice: str, ref: str, speed: float, uid: str, admin: bool) 
             _run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), *atempo, "-c:a", "aac", "-b:a", "160k", str(out)], "save the voice")
         finally:
             tmp.unlink(missing_ok=True)
-    return studio.add_media(out, uid)
+    return studio.by_ai(studio.add_media(out, uid), "voice")
 
 
 # ── voice translation: what is said in the captions, spoken in another language at the same moments ──
@@ -471,7 +471,7 @@ def dub(asst, lines: list, target: str, name: str, man: bool, uid: str, admin: b
         finally:
             tmp.unlink(missing_ok=True)
             tmp.with_suffix(".fast.wav").unlink(missing_ok=True)
-    return {"media": studio.add_media(out, uid), "by": said["by"],
+    return {"media": studio.by_ai(studio.add_media(out, uid), "dub"), "by": said["by"],
             "lines": [{**g, "text": t} for g, t in zip(groups, said["lines"])]}
 
 
@@ -597,7 +597,7 @@ def remove(mid: str, mask_png: bytes, a: float, b: float, uid: str, admin: bool)
             with _gpu:
                 y = _fill(torch.from_numpy(im.copy())[None], m, win)[0].numpy()
             Image.fromarray(y).save(out)
-        return studio.add_media(out, uid)
+        return studio.by_ai(studio.add_media(out, uid), "remove")
     out = folder / f"{stem} removed {key}.mp4"
     if not out.exists():
         try:
@@ -644,7 +644,7 @@ def remove(mid: str, mask_png: bytes, a: float, b: float, uid: str, admin: bool)
             dec.kill()
             enc.kill()
             tmp.unlink(missing_ok=True)
-    return studio.add_media(out, uid)
+    return studio.by_ai(studio.add_media(out, uid), "remove")
 
 
 # ── models that are a whole folder (diffusers pipelines), pinned to one commit and checked file by file ──
@@ -857,7 +857,7 @@ def expand(mid: str, shape: str, prompt: str, t: float, uid: str, admin: bool) -
         if not out.exists():
             with _gpu:
                 _outpaint(Image.open(src).convert("RGB"), out_sz, inner, gen, prompt).save(out)
-        return studio.add_media(out, uid)
+        return studio.by_ai(studio.add_media(out, uid), "expand")
     out = folder / f"{stem} expanded {tag} {key}.mp4"
     if not out.exists():
         frame_p = folder / f"expand-frame-{key}.png"
@@ -880,7 +880,7 @@ def expand(mid: str, shape: str, prompt: str, t: float, uid: str, admin: bool) -
             for p in (frame_p, mask_p, tmp):
                 p.unlink(missing_ok=True)
             bg_p.unlink(missing_ok=True)
-    return studio.add_media(out, uid)
+    return studio.by_ai(studio.add_media(out, uid), "expand")
 
 
 # ── AI video: text to a short clip (Wan2.1 1.3B), in its own process with a newer diffusers ──
@@ -979,7 +979,7 @@ def make_video(prompt: str, shape: str, seconds: int, uid: str, admin: bool) -> 
                         tmp.unlink(missing_ok=True)
                         raise studio.Problem("Could not make the video: " + (err.strip().splitlines() or ["unknown error"])[-1][:200])
                 os.replace(tmp, out)
-            job["media"] = studio.add_media(out, uid)
+            job["media"] = studio.by_ai(studio.add_media(out, uid), "video")
             job["status"] = "done"
         except Exception as e:  # noqa: BLE001 - shown in the app
             job["status"], job["error"] = "error", (str(e) or "Could not make the video.")[:240]

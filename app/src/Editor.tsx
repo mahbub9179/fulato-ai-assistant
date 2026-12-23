@@ -45,6 +45,8 @@ import { emit } from './studio/menu/bus'
 import { tr, useLang } from './studio/menu/i18n'
 import { askName } from './studio/menu/ask'
 import { PAGE_NAMES, VW0, type Vw } from './studio/menu/menus'
+import { dropOf, timing } from './studio/prod/data'
+import { tcf } from './studio/tc'
 import { all as allItems, bare, copy as copyItems, dress, duplicate as dupItems, find as findItem, ioOf, kept, paste as pasteItems, without } from './studio/menu/ops'
 import { micOf, pref, prefs, setOf, usePrefs } from './studio/menu/prefs'
 import { subStyle } from './studio/menu/Host'
@@ -133,7 +135,9 @@ export type Project = { id: string; name: string; w: number; h: number; bg: stri
   /** the mixer */
   mix?: Mix
   /** project settings (studioset.json), In and Out, the family of timelines it belongs to, data shown over the picture */
-  set?: Record<string, any>; io?: [number | null, number | null] | null; fam?: string; dlv?: any; burn?: { k: string; at: string; t?: string }[] }
+  set?: Record<string, any>; io?: [number | null, number | null] | null; fam?: string; dlv?: any; burn?: { k: string; at: string; t?: string }[]
+  /** the making of the film: stage, versions, notes, script, dates (studio/prod/data.ts) */
+  prod?: any }
 /** A timeline marker: a moment with a name, color and note (for editing; it is not drawn in the video). */
 export type Mark = { id: string; t: number; name: string; color: string; note?: string; dur?: number }
 const MARK_COLORS: [string, string][] = [['#f5b301', 'Yellow'], ['#ef4444', 'Red'], ['#22c55e', 'Green'], ['#3b82f6', 'Blue'], ['#06b6d4', 'Cyan'], ['#a855f7', 'Purple'], ['#ec4899', 'Pink']]
@@ -382,16 +386,13 @@ function lookCss(l: Look | undefined, sc = 1, fxOnly = false) {
 }
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
 /** Frames a second of the open project: timecode and frame steps follow it. */
-let FPS = 30
+let FPS = 30, DROP = false
 const uid = () => Math.random().toString(16).slice(2, 10)
 const err = (e: any) => toast(String(e?.message || e), false)
 const clipLen = (c: Clip) => (c.out - c.in) / c.speed
 const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
 /** Editor timecode HH:MM:SS:FF at the preview frame rate. */
-const tc = (t: number) => {
-  const f = Math.max(0, Math.round(t * FPS)), s = Math.floor(f / FPS), p2 = (n: number) => String(n).padStart(2, '0')
-  return `${p2(Math.floor(s / 3600))}:${p2(Math.floor(s / 60) % 60)}:${p2(s % 60)}:${p2(f % FPS)}`
-}
+const tc = (t: number) => tcf(t, FPS, DROP)
 type ToolKind = 'select' | 'trim' | 'track' | 'razor' | 'stretch' | 'roll' | 'slip' | 'slide' | 'hand' | 'zoom'
 /** Timeline tools: [kind, name, key, what it does]. Select trims with ripple on the main track (later clips move up). */
 const TOOLS: [ToolKind, string, string, string][] = [
@@ -1146,13 +1147,17 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const [sheet, setSheet] = useState<'' | 'left' | 'insp'>('')
   useEffect(() => { const f = () => { setLtab('cutout'); setSheet('left') }; window.addEventListener('nle-ai-open', f); return () => window.removeEventListener('nle-ai-open', f) }, [])
   const [peek, setPeek] = useState<Peek>(null)
-  const [itab, setItab] = useState<ITab>('video')
+  const [itab, setItab] = useState<ITab>('video'), [tryN, setTry] = useState(0), [count, setCount] = useState({ saves: 0, loads: 0 }), wrote = () => setCount((x) => ({ ...x, saves: x.saves + 1 }))
   pRef.current = p
-  FPS = p?.fps || 30
+  FPS = p?.fps || 30; DROP = !!p && dropOf(p)
 
   useEffect(() => {
-    api(`/api/video/studio/projects/${pid}`).then((r) => { setP(packRows({ ...r.project, overlays: r.project.overlays || [] })); setMedia(r.media); const n = [...usedIn(r.project)].filter((k) => r.media[k]?.lost).length; if (n) toast(`${n === 1 ? 'A file' : `${n} files`} of this project ${n === 1 ? 'is' : 'are'} missing. The Media page can find ${n === 1 ? 'it' : 'them'} again.`, false) }).catch((e) => { err(e); onClose() })
-  }, [pid])
+    api(`/api/video/studio/projects/${pid}`).then((r) => { setP(packRows({ ...r.project, overlays: r.project.overlays || [] })); setMedia(r.media); setCount((x) => ({ ...x, loads: x.loads + 1 })); const n = [...usedIn(r.project)].filter((k) => r.media[k]?.lost).length; if (n) toast(`${n === 1 ? 'A file' : `${n} files`} of this project ${n === 1 ? 'is' : 'are'} missing. The Media page can find ${n === 1 ? 'it' : 'them'} again.`, false) }).catch(async (e) => {
+      // a project with a password asks for it here
+      if (/locked with a password/.test(String(e?.message))) { const { openLocked } = await import('./studio/prod/Key'); if (await openLocked(pid)) return setTry((x) => x + 1); return onClose() }
+      err(e); onClose()
+    })
+  }, [pid, tryN])
   useEffect(() => { if (evt && evt.project === pid) setP((x) => x && { ...x, export: evt.export }) }, [evt])
   // progress also by asking, while an export runs: live events go only to the project's owner and can drop with the connection
   const exportRuns = p?.export?.status === 'running'
@@ -1169,7 +1174,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const [insideOn, setInsideOn] = useState(false)
   /** What is saved: the project itself, or (inside a compound clip) the project with that clip's own clips put back. */
   const whole = (x: Project) => {
-    const n = inside.current, q = n ? { ...n.outer, clips: n.outer.clips.map((y) => (y.id === n.id ? { ...y, sub: x.clips } : y)) } : x
+    const n = inside.current, q = n ? { ...n.outer, clips: n.outer.clips.map((y) => (y.id === n.id ? { ...y, sub: x.clips } : y)), prod: x.prod } : x
     return { ...q, aspect: aspectOf(q) }
   }
   const persist = useCallback((next: Project) => {
@@ -1180,14 +1185,17 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
       setSaved('saving')
       try {
         const r = await post(`/api/video/studio/projects/${pid}`, whole(next))
-        setP((cur) => (cur ? { ...cur, export: r.project.export } : cur)); setSaved('saved')
+        setP((cur) => (cur ? { ...cur, export: r.project.export } : cur)); setSaved('saved'); wrote()
       } catch (e) { err(e); setSaved('unsaved') }
     }, 700)
   }, [pid])
   /** Every finished change goes through here: undo history + autosave. */
-  const commit = useCallback((next: Project, before?: Project) => {
+  const commit = useCallback((next: Project, before?: Project, force = false, placed = false) => {
     const prev = before || pRef.current
-    if (prev) { next = placeNew(prev, followClips(prev, next)); past.current.push(prev); if (past.current.length > 100) past.current.shift() }
+    // Picture Lock: clips and overlays keep their order and length, everything else stays free
+    if (!force && prev?.prod?.lock && next.prod?.lock && (prev.clips !== next.clips || prev.overlays !== next.overlays) && timing(prev) !== timing(next)) { toast('The picture is locked, so cuts and lengths stay as they are. Unlock it in Production > Cut Stages and Versions.', false); pRef.current = prev; setP(prev); return }
+    if (prev) { next = placeNew(prev, placed ? next : followClips(prev, next));  // placed: the caller has already moved titles and sounds
+      past.current.push(prev); if (past.current.length > 100) past.current.shift() }
     future.current = []
     setP(next); persist(next)
   }, [persist])
@@ -1740,11 +1748,11 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
       : sel.kind === 'overlay' ? p.overlays.find((y) => y.id === sel.id) : sel.kind === 'adjust' ? (p.adjust || []).find((y) => y.id === sel.id) : null
     return x ? [x.start, x.start + (x.dur ?? x.out - x.in)] : null
   }
-  const saveNow = async () => { clearTimeout(saveTimer.current); await post(`/api/video/studio/projects/${pid}`, whole(pRef.current!)); setSaved('saved') }
+  const saveNow = async () => { clearTimeout(saveTimer.current); await post(`/api/video/studio/projects/${pid}`, whole(pRef.current!)); setSaved('saved'); wrote() }
   const doExport = async (quality: string, range?: [number, number], opts?: ExpOpts, shapes?: string[]) => {
     clearTimeout(saveTimer.current)
     try {
-      await post(`/api/video/studio/projects/${pid}`, whole(p)); setSaved('saved')
+      await post(`/api/video/studio/projects/${pid}`, whole(p)); setSaved('saved'); wrote()
       const r = await post(`/api/video/studio/projects/${pid}/${shapes && shapes.length ? 'versions' : 'export'}`, { quality, opts, aspects: shapes, ...(range ? { range: [+range[0].toFixed(3), +Math.min(range[1], dur).toFixed(3)] } : {}) }); setP({ ...p, export: r.export }); setExCard(true)
     } catch (e) { err(e) }
   }
@@ -2021,7 +2029,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
 
   return (
     <motion.div className="nle fixed inset-0 z-[60] flex flex-col pt-safe pb-safe select-none" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-      <MenuHost c={{ p, pid, mode, ids, sel, media, t, tRef, pRef, past, future, pickClip, setSel, setMulti, commit, setP, persist, whole, saveNow, onOpen: onOpen || (() => {}), onClose, onHome, setMedia, setBusy, busy, vw, setVw, flags, setFlags, compound, breakApart, openCompound, insideOn, ATTR_GROUPS, stageView, pickMode, hides, hide: hides[mode] || {}, setHides,
+      <MenuHost c={{ count, readAgain: () => { clearTimeout(saveTimer.current); past.current = [...past.current, pRef.current!]; future.current = []; setSel(null); setTry((x) => x + 1); toast('The newer version is open. Undo goes back to yours.') }, p, pid, mode, ids, sel, media, t, tRef, pRef, past, future, pickClip, setSel, setMulti, commit, setP, persist, whole, saveNow, onOpen: onOpen || (() => {}), onClose, onHome, setMedia, setBusy, busy, vw, setVw, flags, setFlags, compound, breakApart, openCompound, insideOn, ATTR_GROUPS, stageView, pickMode, hides, hide: hides[mode] || {}, setHides,
         scopes, setScopes: (v: boolean) => { localStorage.setItem('nle.scopes', v ? '1' : '0'); setScopes(v) }, big, setBig, tlH, setTlH: setTlHs, pageH, setPageH: (v: Record<string, number>) => { setPageH(v); localStorage.setItem('fulato.pageH', JSON.stringify(v)) }, pz, setPz, keyMap, setKeyMap, keysOpen, setKeysOpen, seek: (v: number) => { setPlaying(false); seek(v) }, runAi, tool, setTool, dyn, toggleDyn, snap, setSnap, posLock, togglePosLock: () => { posFrom.current = null; setPosLock(!posLock) }, loop, setLoop, playing, setPlaying, playToggle, shuttleGo,
         stopAt: () => { until.current = null; setShuttle(1) }, playSpan, grid, setGrid, bypass, setBypass, compare, setCompare, undo, redo, openCut, openSource, reverse, freeze, setLtab, setSheet, setItab, openMarks, jumpMark, proxyOn, setProxy: (v: boolean) => { localStorage.setItem('nle.proxy', v ? '1' : '0'); setProxyOn(v) }, hfPreview, phone: phoneOnly(), remove, trimTo, more, split, swapSel, addText, stageBox, box, setBox, setZoom, live0: before0, zoomBy, zoomFit, switchAngle, mcAt, mob, slot: burger, mixer: mixOn, setMixer: (v: boolean) => setPanel('MX', v), dual: dualOn, setDual: (v: boolean) => setPanel('DV', v), dur, exporting, doExport }} />
       {/* top bar */}
@@ -3146,15 +3154,19 @@ function PhoneKeep({ list, pid }: { list: Pack[]; pid?: string }) {
   return <button className="btn btn-primary w-full justify-center !h-9 text-[13px]" disabled={!!packs.busy} onClick={() => getPacks(left.map((k) => k.id))}>
     <Download size={15} />Download {n === 1 ? 'the last one' : `all ${n}`} · about {mb(left.reduce((x, k) => x + k.size * k.items.filter((i) => !i.kept).length / Math.max(1, k.count), 0))}</button>
 }
+/** What a sound is for, by its name: the words a sound editor looks under. */
+const SND_KIND: [string, string, RegExp][] = [['amb', 'Ambience', /rain|drizzle|storm|waterfall|stream|waves|wind|breeze|air$|cricket|insect|cicada|frog|bird|owl|bees|fire|campfire|room|hum$|spaceship|generator|night/i], ['fol', 'Foley', /tap$|press|click|switch|page|paper|card|footstep|steps|stomp|door|knock|zip|typing|shutter|snap|sword|squeak|table hit|crunch|slap|applause/i],
+  ['hard', 'Hard effects', /glass break|crash|shatter|clang|pipe|wood break|rock|ice crack|punch|smack|hammer|explosion|thunder|engine|horn|bell|alarm|siren|laser|blaster|drum/i], ['rise', 'Risers', /ris(e|er)|power up|charge|warp|hyperspace|suspense|arp up|harp up|slide up|zoom in|climb/i], ['hit', 'Impacts', /impact|boom|thud|hit|drop|kick|shake|punch|rumble|smash|stomp/i], ['who', 'Whooshes', /whoosh|swipe|swoosh|flyby|arrow|swing|transition|slide (in|out)|spin|zoom|dash/i]]
 /** Sound effects, or one music mood: listen, star, insert at the playhead. Made on this PC or phone when asked. */
 function SoundPack({ setMedia, onAdd, q, setQ, kind = 'sounds', pid }: { setMedia: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd: (mid: string, m: Media) => void; q: string; setQ: (v: string) => void; kind?: 'sounds' | 'music'; pid?: string }) {
   const pk = usePacks(kind), shown = pid ? pk.packs.filter((x) => x.id === pid) : pk.packs, phone = phoneOnly()
   const [playing, setPlaying] = useState(''), [wait, setWait] = useState('')
   const [fav, star] = useFav(kind === 'music' ? 'music' : 'sfx')
+  const [cat, setCat] = useState(''), [over, setOver] = useState(() => localStorage.getItem('fulato.sndhover') === '1'), wantId = useRef<any>(0), byCat = SND_KIND.find(([k]) => k === cat)?.[2]
   const [room, setRoom] = useState(40), more = useRef<HTMLDivElement>(null)  // rows are drawn as you scroll, so hundreds of sounds open at once
   const au = useRef<HTMLAudioElement | null>(null)
   useEffect(() => () => { au.current?.pause(); au.current = null }, [])
-  useEffect(() => setRoom(40), [q])
+  useEffect(() => setRoom(40), [q, cat])
   useEffect(() => {
     if (!more.current) return
     const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) setRoom((n) => n + 40) }, { rootMargin: '300px' })
@@ -3176,15 +3188,16 @@ function SoundPack({ setMedia, onAdd, q, setQ, kind = 'sounds', pid }: { setMedi
   }
   const words = q.trim().toLowerCase()
   const all = shown.flatMap((k) => k.items.map((it) => ({ ...it, pid: k.id, pack: k.name })))
-  const items = all.filter((it) => !words || it.name.toLowerCase().includes(words) || it.pack.toLowerCase().includes(words)).sort((a, b) => +fav.includes(fk(b)) - +fav.includes(fk(a)))
+  const items = all.filter((it) => (!byCat || byCat.test(it.name)) && (cat !== 'fav' || fav.includes(fk(it)))).filter((it) => !words || it.name.toLowerCase().includes(words) || it.pack.toLowerCase().includes(words)).sort((a, b) => +fav.includes(fk(b)) - +fav.includes(fk(a)))
   const title = pid ? shown[0].name + (kind === 'music' ? ' music' : '') : kind === 'music' ? 'All music' : 'All sounds'
   return <div className="space-y-2.5">
     {phone ? <PhoneKeep list={shown} pid={pid} /> : shown.some((k) => !k.installed) && <><PackOffers {...pk} packs={shown} />{kind === 'music' && <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Original music composed on {here()} by Fulato. Free to use in any video, no credit needed.</div>}</>}{all.length > 0 && <>
       <label className="nle-search"><Search size={13} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={kind === 'music' ? 'Search music' : 'Search sounds'} aria-label={kind === 'music' ? 'Search music' : 'Search sounds'} /></label>
+      {kind === 'sounds' && !pid && <div className="nle-sndcat"><select className="nle-select" aria-label="Kind of sound" value={cat} onChange={(e) => setCat(e.target.value)}><option value="">Every kind</option>{SND_KIND.map(([k, l]) => <option key={k} value={k}>{l}</option>)}<option value="fav">Favourites</option></select>{!phone && <label><input type="checkbox" checked={over} onChange={(e) => { setOver(e.target.checked); localStorage.setItem('fulato.sndhover', e.target.checked ? '1' : '') }} />Play on hover</label>}</div>}
       <div className="text-[11px] text-[var(--nle-t3)]">{title} · {items.length} · {say('click', 'tap')} to listen</div>
       <div className="nle-sndlist">{items.slice(0, room).map((it) => {
         const id = it.pid + '/' + it.file, on = playing === id
-        return <div key={id} className="nle-sndrow" data-on={on || undefined}>
+        return <div key={id} className="nle-sndrow" data-on={on || undefined} onMouseEnter={over && !phone ? () => { clearTimeout(wantId.current); wantId.current = setTimeout(() => { if (playing !== id) hear(it) }, 260) } : undefined} onMouseLeave={over && !phone ? () => { clearTimeout(wantId.current); if (au.current) { au.current.pause(); au.current = null; setPlaying('') } } : undefined}>
           <button className="nle-sndplay" aria-pressed={on} aria-label={`Listen to ${it.name}`} title={`Listen to ${it.name}`} onClick={() => hear(it)}>
             <span className="nle-sndic">{wait === id ? <Loader2 size={14} className="animate-spin" /> : on ? <span className="nle-eq" aria-hidden="true"><i /><i /><i /></span> : <Play size={13} fill="currentColor" />}</span>
             <span className="min-w-0"><b>{it.name}</b><small>{pid ? '' : it.pack}{!pid && it.dur ? ' · ' : ''}{it.dur ? `${it.dur < 10 ? it.dur.toFixed(1) : Math.round(it.dur)} s` : ''}</small></span></button>

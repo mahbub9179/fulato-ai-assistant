@@ -1,13 +1,12 @@
 /** The cut as a file other editors read, and back: EDL (CMX 3600), FCPXML 1.9 and OTIO. Runs in the browser, so also on a phone. */
 import { clipLen, newFit, starts, total, uid } from '../Editor'
 import type { Clip, Media, Project } from './host'
+import { codeSec, drops, tcf } from './tc'
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!)
-const tcOf = (t: number, f: number) => { const n = Math.round(t * f), s = Math.floor(n / f), p = (x: number) => String(x).padStart(2, '0'); return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}:${p(n % f)}` }
-const secOf = (c: string, f: number) => { const m = c.match(/(\d+)[:;](\d+)[:;](\d+)[:;.](\d+)/); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / f : 0 }
-const HOUR = 3600
+const secOf = (c: string, f: number) => { const m = c.match(/(\d+)[:;](\d+)[:;](\d+)[:;.](\d+)/); return m ? codeSec(+m[1], +m[2], +m[3], +m[4], f, c.includes(';')) : 0 }
 export function toEdl(p: Project, media: Record<string, Media>): string {
-  const f = p.fps || 30, st = starts(p), l = [`TITLE: ${p.name}`, 'FCM: NON-DROP FRAME', '']; let n = 1
+  const f = p.fps || 30, st = starts(p), df = (p as any).set?.tcm === 'df' && drops(f), HOUR = codeSec(1, 0, 0, 0, f, df), tcOf = (t: number, r: number) => tcf(t, r, df), l = [`TITLE: ${p.name}`, `FCM: ${df ? '' : 'NON-'}DROP FRAME`, '']; let n = 1
   const ev = (reel: string, ch: string, a: number, b: number, at: number, len: number, name: string, speed = 1) => { l.push(`${String(n++).padStart(3, '0')}  ${reel.padEnd(8)} ${ch.padEnd(5)} C        ${tcOf(a, f)} ${tcOf(b, f)} ${tcOf(at + HOUR, f)} ${tcOf(at + len + HOUR, f)}`); if (speed !== 1) l.push(`M2   ${reel.padEnd(8)} ${(speed * f).toFixed(1).padStart(5, '0')}                ${tcOf(a, f)}`); l.push(`* FROM CLIP NAME: ${name}`, '') }
   p.clips.forEach((c, i) => { const len = (st[i + 1] ?? st[i] + clipLen(c)) - st[i], m = media[c.media]; ev('AX', m?.has_audio && c.volume > 0 ? 'B' : 'V', c.in, c.in + len * c.speed, st[i], len, m?.name || c.media, c.speed) })
   p.audio.forEach((a) => ev('AX', 'A' + ((a.row || 0) + 2), a.in, a.out, a.start, a.out - a.in, media[a.media]?.name || a.media)); return l.join('\r\n')
@@ -47,7 +46,8 @@ export function toOtio(p: Project, media: Record<string, Media>): string {
 type Ev = { name: string; a: number; b: number; at: number; speed: number; kind: 'v' | 'o' | 'a'; row: number }
 const base = (s: string) => decodeURIComponent(s.split(/[\\/]/).pop() || s).replace(/\.[a-z0-9]{2,5}$/i, '').toLowerCase().trim()
 /** Reads a cut made elsewhere. Clips are found by their file name among the files of this account. */
-export function readCut(text: string, name: string, fps: number, media: Record<string, Media>): { evs: Ev[]; found: Map<string, string>; missing: string[] } {
+/** `p`: the open project. Of two files with one name, the one this project already uses is taken, then one that is still there, then the newest. */
+export function readCut(text: string, name: string, fps: number, media: Record<string, Media>, p?: Project): { evs: Ev[]; found: Map<string, string>; missing: string[] } {
   let evs: Ev[] = []; const f = fps || 30
   if (/\.edl$/i.test(name) || /^\s*TITLE:/m.test(text)) {
     for (const line of text.split(/\r?\n/)) {
@@ -75,7 +75,8 @@ export function readCut(text: string, name: string, fps: number, media: Record<s
     } else throw new Error('This is not a timeline file that can be read (EDL, FCPXML, XML or OTIO).')
   }
   if (!evs.length) throw new Error('There are no clips in this file.')
-  const found = new Map<string, string>(), missing = new Set<string>(); for (const e of evs) { const k = base(e.name), hit = Object.entries(media).find(([, m]) => base(m.name) === k) || Object.entries(media).find(([, m]) => k.length > 3 && base(m.name).endsWith(k)); if (hit) found.set(e.name, hit[0]); else missing.add(e.name) }
+  const used = new Set(p ? [...p.clips, ...p.audio, ...p.overlays].map((x) => x.media) : []), all = Object.entries(media).sort(([a, x], [b, y]) => +used.has(b) - +used.has(a) || +!!(x as any).lost - +!!(y as any).lost || ((y as any).added || 0) - ((x as any).added || 0))
+  const found = new Map<string, string>(), missing = new Set<string>(); for (const e of evs) { const k = base(e.name), hit = all.find(([, m]) => base(m.name) === k) || all.find(([, m]) => k.length > 3 && base(m.name).endsWith(k)); if (hit) found.set(e.name, hit[0]); else missing.add(e.name) }
   return { evs, found, missing: [...missing] }
 }
 /** The project with the cut that was read; the files that were not found are left out. */

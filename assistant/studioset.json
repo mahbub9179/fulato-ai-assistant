@@ -2,8 +2,9 @@
   "project": [
     {"id": "master", "name": "Master Settings", "groups": [
       {"name": "Timeline format", "items": [
-        {"k": "res", "l": "Timeline resolution", "t": "res", "o": [["1920x1080", "1920 x 1080 Full HD"], ["3840x2160", "3840 x 2160 4K Ultra HD"], ["1080x1920", "1080 x 1920 Vertical 9:16 Reels"], ["2160x3840", "2160 x 3840 Vertical 4K"], ["1080x1080", "1080 x 1080 Square"], ["1080x1350", "1080 x 1350 Portrait 4:5"], ["2560x1440", "2560 x 1440 QHD"], ["1280x720", "1280 x 720 HD"], ["2048x1080", "2048 x 1080 2K DCI"], ["4096x2160", "4096 x 2160 4K DCI"], ["2560x1080", "2560 x 1080 Ultrawide"]]},
+        {"k": "res", "l": "Timeline resolution", "t": "res", "o": [["1920x1080", "1920 x 1080 Full HD"], ["3840x2160", "3840 x 2160 4K Ultra HD"], ["1080x1920", "1080 x 1920 Vertical 9:16 Reels"], ["2160x3840", "2160 x 3840 Vertical 4K"], ["1080x1080", "1080 x 1080 Square"], ["1080x1350", "1080 x 1350 Portrait 4:5"], ["2560x1440", "2560 x 1440 QHD"], ["1280x720", "1280 x 720 HD"], ["2048x1080", "2048 x 1080 2K DCI"], ["4096x2160", "4096 x 2160 4K DCI"], ["7680x4320", "7680 x 4320 8K Ultra HD"], ["8192x4320", "8192 x 4320 8K DCI"], ["6144x3240", "6144 x 3240 6K"], ["4096x1716", "4096 x 1716 Cinema 2.39:1"], ["3996x2160", "3996 x 2160 Cinema 1.85:1"], ["2048x858", "2048 x 858 2K 2.39:1"], ["1998x1080", "1998 x 1080 2K 1.85:1"], ["2560x1080", "2560 x 1080 Ultrawide"]]},
         {"k": "fps", "l": "Timeline frame rate", "t": "sel", "n": true, "d": 30, "o": [[24, "24 fps"], [25, "25 fps"], [30, "30 fps"], [50, "50 fps"], [60, "60 fps"]], "note": "Sets the frame step, the timecode and the frame rate of exports."},
+        {"k": "tcm", "l": "Timecode", "t": "sel", "d": "", "o": [["", "Exact frame rate"], ["ndf", "23.976 / 29.97 / 59.94, non-drop frame"], ["df", "29.97 / 59.94, drop frame"]], "note": "American television runs a thousandth slower. Exports follow it; drop frame keeps the timecode equal to the clock."},
         {"k": "par", "l": "Pixel aspect ratio", "t": "sel", "n": true, "d": 1, "o": [[1, "Square"], [1.3333, "16:9 anamorphic (1.33)"], [2, "Cinemascope (2.0)"], [1.4545, "PAL widescreen (1.45)"], [0.9091, "NTSC (0.91)"]], "note": "Written into the exported file; players stretch the picture back."}]},
       {"name": "Optimized media and cache", "items": [
         {"k": "proxy", "l": "Proxy resolution", "t": "sel", "d": "full", "o": [["full", "Full"], ["half", "Half"], ["quarter", "Quarter"]], "note": "How sharp effects are drawn while you edit. Exports are always full size."},
@@ -105,7 +106,10 @@
   "user": [
     {"id": "lang", "name": "UI Language", "groups": [
       {"name": "Interface", "items": [
-        {"k": "ui", "l": "Language", "t": "lang", "d": "en", "note": "Menus, windows, page bars and the Deliver page. The tool panels stay in English."}]}]},
+        {"k": "ui", "l": "Language", "t": "lang", "d": "en", "note": "Menus, windows, page bars and the Deliver page. The tool panels stay in English."}]},
+      {"name": "Working", "items": [
+        {"k": "chips", "l": "Show stage, date and length beside the menus", "t": "bool", "d": true},
+        {"k": "rest", "l": "Remind me to take a break", "t": "sel", "d": "0", "o": [["0", "Never"], ["25", "Every 25 minutes"], ["45", "Every 45 minutes"], ["60", "Every hour"], ["90", "Every 90 minutes"]], "note": "A small message for eyes and ears. It never stops playback."}]}]},
     {"id": "save", "name": "Project Save and Load", "groups": [
       {"name": "Save", "items": [
         {"k": "live", "l": "Live save", "t": "bool", "d": true, "note": "Every change is saved at once. When it is off, use File > Save Project."},

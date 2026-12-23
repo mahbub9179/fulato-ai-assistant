@@ -24,6 +24,7 @@ _enc: dict = {}
 _work: dict = {}  # project id -> the thread that renders its queue
 _halt: set = set()
 _ql = threading.RLock()
+ROLES = {"dx": "Dialogue", "mx": "Music", "fx": "Effects", "ad": "Audio description"}
 
 
 def _num(v, lo, hi, d):
@@ -46,16 +47,20 @@ def spec(v) -> dict:
     codec = pick("codec", c["video"], c["video"][0])
     ac = pick("ac", D["sound"] if not on else c["audio"], (c["audio"] or ["aac"])[0])
     s = {"on": on, "aon": aon, "fmt": fmt, "codec": codec, "prof": pick("prof", D["profiles"].get(codec, {}), "hq" if codec in ("prores", "dnxhr") else ""),
-         "enc": pick("enc", D["encoderNames"], "auto"), "w": int(_num(v.get("w"), 0, 7680, 0)) // 2 * 2, "h": int(_num(v.get("h"), 0, 7680, 0)) // 2 * 2,
+         "enc": pick("enc", D["encoderNames"], "auto"), "w": int(_num(v.get("w"), 0, 8192, 0)) // 2 * 2, "h": int(_num(v.get("h"), 0, 8192, 0)) // 2 * 2,
          "fps": pick("fps", D["fps"], 0), "kbps": int(_num(v.get("kbps"), 0, 400000, 0)), "gop": int(_num(v.get("gop"), 0, 600, 0)),
          "cs": pick("cs", D["space"], ""), "gm": pick("gm", D["gamma"], ""), "lv": pick("lv", D["levels"], ""), "net": v.get("net", True) is not False,
          "alpha": bool(v.get("alpha")) and codec in D["alpha"].get(fmt, []), "scale": pick("scale", D["scale"], "fill"), "q": pick("q", ("draft", "looks", "delivery"), "looks"),
          "ac": ac, "akbps": pick("akbps", D["kbps"], 320), "sr": pick("sr", D["rates"][ac], 48000), "bits": pick("bits", D["bits"].get(ac, []), 24 if ac in D["bits"] else 0),
-         "trk": v.get("trk") if v.get("trk") in ("main", "all") or re.fullmatch(r"[VOAB]\d{0,2}|bus:\w{1,12}", str(v.get("trk"))) else "main", "mono": bool(v.get("mono")), "disc": bool(v.get("disc")),
+         "trk": v.get("trk") if v.get("trk") in ("main", "all", "roles", "r:dx", "r:mx", "r:fx", "r:ad", "r:me") or re.fullmatch(r"[VOAB]\d{0,2}|bus:\w{1,12}", str(v.get("trk"))) else "main", "mono": bool(v.get("mono")), "disc": bool(v.get("disc")),
          "norm": None, "name": _name(v.get("name")), "src": bool(v.get("src")), "uniq": pick("uniq", ("prefix", "suffix"), ""), "dir": str(v.get("dir") or "")[:400],
          "sub": "/".join(x for x in (_name(q, 60) for q in re.split(r"[\\/]+", str(v.get("sub") or ""))) if x)[:160],
          "srt": pick("srt", ("", "burn", "srt", "vtt", "embed"), "burn"), "ch": v.get("ch") if v.get("ch") == "all" or re.fullmatch(r"#[0-9a-fA-F]{6}", str(v.get("ch"))) else "",
          "hnd": int(_num(v.get("hnd"), 0, 240, 0)), "part": None, "proxy": bool(v.get("proxy")), "cov": bool(v.get("cov")), "pre": _name(v.get("pre"), 40), "site": pick("site", ("youtube", "tiktok", "vimeo"), ""), "par": round(_num(v.get("par"), 0.5, 3, 1), 4) if v.get("par") else 0, "conv": pick("conv", ("hdr",), "") or bool(v.get("conv")),
+         "ntsc": bool(v.get("ntsc")), "df": bool(v.get("df")), "scan": pick("scan", ("tff", "bff", "pull"), "") if codec in ("h264", "prores") and fmt in ("mov", "mxf", "mkv", "mp4") else "", "shut": pick("shut", (90, 180, 270, 360), 0),
+         "rc": pick("rc", ("cbr", "2p"), "") if v.get("kbps") else "", "premul": bool(v.get("premul")), "txl": bool(v.get("txl")), "note": re.sub(r"[\x00-\x1f]+", " ", str(v.get("note") or ""))[:300], "chn": pick("chn", (1, 6, 8), 2) if ac != "mp3" or v.get("chn") == 1 else 2,
+         "roles": {str(k): r for k, r in list((v.get("roles") if isinstance(v.get("roles"), dict) else {}).items())[:80] if r in ROLES and re.fullmatch(r"[VOAB]\d{0,2}", str(k))},
+         "scr": {k: str((v.get("scr") if isinstance(v.get("scr"), dict) else {}).get(k) or "").strip()[:80] for k in ("name", "mail", "code")} if isinstance(v.get("scr"), dict) and v["scr"].get("name") else None,
          "nits": int(_num(v.get("nits"), 400, 4000, 1000)) if v.get("nits") else 0, "white": int(_num(v.get("white"), 100, 400, 203)) if v.get("white") else 0}
     if s["srt"] == "embed" and not (on and c["subs"]):
         s["srt"] = "srt"
@@ -85,6 +90,8 @@ def spec(v) -> dict:
 def resolved(s: dict, pr: dict) -> dict:
     """"Same as Project" filled in from Project Settings when the job starts."""
     o = studio_set.of(pr)
+    if not s["fps"] and o.get("tcm"):  # "Same as Project" with the speed of American television
+        s = {**s, "ntsc": True, "df": s["df"] or o["tcm"] == "df"}
     par, (w, h) = s["par"] or float(o["par"]), (int(x) // 2 * 2 for x in str(o["res"]).split("x"))
     w, h = (s["w"], s["h"]) if s["w"] else (round(w / par / 2) * 2, h)
     return {**s, "w": w, "h": h, "cs": s["cs"] or o["cs"], "gm": s["gm"] or o["gm"], "conv": s["conv"] or o["cm"] != "yrgb",
@@ -362,7 +369,12 @@ def _sounds(plan: dict, s: dict) -> list:
     t = s["trk"]
     if t == "all":
         return each
-    if t.startswith("bus:"):
+    role = lambda k: s["roles"].get(k) or ("dx" if k[0] in "VO" else "fx")  # noqa: E731
+    if t == "roles":  # one stem for each kind of sound
+        return [x for x in ([n, only({k for k in keys if role(k) == r})] for r, n in ROLES.items()) if x[1]["items"]]
+    if t.startswith("r:"):  # M&E is everything a dubbed version keeps
+        l = [["Music and effects" if t == "r:me" else ROLES[t[2:]], only({k for k in keys if (role(k) in ("mx", "fx") if t == "r:me" else role(k) == t[2:])})]]
+    elif t.startswith("bus:"):
         l = [["Bus", only({k for k in keys if strips.get(k, {}).get("out") == t[4:]})]]
     elif t != "main":
         l = [[lab(t), only({t})]]
@@ -416,13 +428,17 @@ def _vcodec(s: dict, enc: str) -> tuple[list, str]:
     """Encoder arguments and the pixel format for one try."""
     c, br = s["codec"], ["-b:v", f"{s['kbps']}k", "-maxrate", f"{round(s['kbps'] * 1.5)}k", "-bufsize", f"{s['kbps'] * 2}k"] if s["kbps"] else []
     gop = ["-g", str(s["gop"])] if s["gop"] else []
+    k = f"{s['kbps']}k"
+    if br and s["rc"] == "cbr":
+        br = ["-b:v", k, "-minrate", k, "-maxrate", k, "-bufsize", k]
+    lace = ["-flags", "+ildct"] if s["scan"] else []
     if c == "prores":
         n = {"proxy": 0, "lt": 1, "422": 2, "hq": 3, "4444": 4}["4444" if s["alpha"] else s["prof"]]
-        return ["-c:v", "prores_ks", "-profile:v", str(n), "-vendor", "apl0"], "yuva444p10le" if s["alpha"] else "yuv444p10le" if n == 4 else "yuv422p10le"
+        return ["-c:v", "prores_ks", "-profile:v", str(n), "-vendor", "apl0", *lace], "yuva444p10le" if s["alpha"] else "yuv444p10le" if n == 4 else "yuv422p10le"
     if c == "dnxhr":
         return ["-c:v", "dnxhd", "-profile:v", f"dnxhr_{s['prof']}"], studio_deliver.DNX[s["prof"]]
     if c == "vp9":
-        return ["-c:v", "libvpx-vp9", "-row-mt", "1", "-cpu-used", "3", "-deadline", "good", *(["-b:v", f"{s['kbps']}k"] if s["kbps"] else ["-crf", "24", "-b:v", "0"]), *gop, *(["-profile:v", "2"] if _ten(s) and not s["alpha"] else [])], "yuva420p" if s["alpha"] else "yuv420p10le" if _ten(s) else "yuv420p"
+        return ["-c:v", "libvpx-vp9", "-row-mt", "1", "-cpu-used", "3", "-deadline", "good", *(br if s["rc"] == "cbr" else ["-b:v", k] if s["kbps"] else ["-crf", "24", "-b:v", "0"]), *gop, *(["-profile:v", "2"] if _ten(s) and not s["alpha"] else [])], "yuva420p" if s["alpha"] else "yuv420p10le" if _ten(s) else "yuv420p"
     ten, hdr = _ten(s), _hdr10(s)
     e = D["encoders"][c][enc]
     best = {"draft": 6, "looks": 0, "delivery": -4}[s["q"]]
@@ -431,15 +447,19 @@ def _vcodec(s: dict, enc: str) -> tuple[list, str]:
         crf = {"h264": 18, "h265": 21, "av1": 27}[c] + best
         a += (["-preset", "7"] if c == "av1" else ["-preset", "veryfast" if s["q"] == "draft" else "medium"]) + (["-b:v", f"{s['kbps']}k"] if br and c == "av1" else br or ["-crf", str(crf)])
         if c == "h265":
-            a += ["-x265-params", "log-level=error" + (":" + hdr if hdr else "")]
+            a += ["-x265-params", "log-level=error" + (":" + hdr if hdr else "") + (":strict-cbr=1" if s["rc"] == "cbr" else "")]
+        elif c == "h264" and (s["scan"] or s["rc"] == "cbr"):
+            a += [*(["-flags", "+ilme+ildct"] if s["scan"] else []), "-x264-params", ":".join([*(["bff=1" if s["scan"] == "bff" else "tff=1"] if s["scan"] else []), *(["nal-hrd=cbr", "force-cfr=1"] if s["rc"] == "cbr" else [])])]
         elif c == "av1" and hdr:
             a += ["-svtav1-params", hdr]
     elif enc == "nvenc":
         a += ["-preset", "p5" if s["q"] != "delivery" else "p7", *(br or ["-rc", "vbr", "-cq", str({"h264": 20, "h265": 23, "av1": 27}[c] + best), "-b:v", "0"])]
+        if br and s["rc"]:
+            a += ["-rc", "cbr"] if s["rc"] == "cbr" else ["-rc", "vbr", "-multipass", "fullres"]
     elif enc == "qsv":
         a += br or ["-global_quality", str(21 + best)]
     elif enc == "amf":
-        a += br or ["-rc", "cqp", "-qp_i", str(20 + best), "-qp_p", str(22 + best)]
+        a += [*br, *(["-rc", "cbr"] if s["rc"] == "cbr" else [])] or ["-rc", "cqp", "-qp_i", str(20 + best), "-qp_p", str(22 + best)]
     else:
         a += br or ["-q:v", "65"]
     if s["prof"] or (ten and c == "h265"):
@@ -447,6 +467,29 @@ def _vcodec(s: dict, enc: str) -> tuple[list, str]:
     if c == "h265" and s["fmt"] in ("mp4", "mov"):
         a += ["-tag:v", "hvc1"]
     return a + gop, ("yuv420p10le" if enc == "cpu" else "p010le") if ten else ("nv12" if enc == "qsv" else "yuv420p")
+
+
+def _pass(va: list, s: dict, n: int) -> list:
+    """Encoder arguments for one of two passes. The notes of the first pass lie in the working folder."""
+    if s["codec"] != "h265":
+        return [*va, "-pass", str(n), "-passlogfile", "two"]
+    i = va.index("-x265-params")
+    return [*va[:i + 1], va[i + 1] + f":pass={n}:stats=two.log", *va[i + 2:]]
+
+
+def _shutter(s: dict, fps: int, slow: float) -> list:
+    """Motion blur like a film camera: three pictures are worked out between every two, and as many are mixed as the shutter was open."""
+    if not s["shut"]:
+        return []
+    k = {90: "1 1", 180: "1 2 1", 270: "1 2 2 1", 360: "1 2 2 3"}[s["shut"]]
+    n, r = len(k.split()), f"{fps * 1000}/1001" if slow > 1 else str(fps)
+    return ["tpad=stop_mode=clone:stop=3", f"minterpolate=fps={fps * 4000}/{1001 if slow > 1 else 1000}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1", f"tmix=frames={n}:weights='{k}'",
+            f"select='eq(mod(n,4),{n - 1})'", f"setpts=N/({r})/TB", f"fps={r}"]
+
+
+def _fields(s: dict) -> list:
+    """Two half pictures in a frame, or film stretched over American television (2:3)."""
+    return {"tff": ["interlace=scan=tff:lowpass=complex", "setfield=tff"], "bff": ["interlace=scan=bff:lowpass=complex", "setfield=bff"], "pull": ["telecine=first_field=top:pattern=23", "setfield=tff"]}.get(s["scan"], [])
 
 
 def _convert(s: dict, pri: str, trc: str, mat: str, rng: str, pix: str) -> list:
@@ -496,6 +539,13 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
     if not pr["clips"] and not pr["texts"] and not pr["overlays"] and not (pr["audio"] and not s["on"]):
         raise studio.Problem("Add a clip or some text first.")
     fps = s["fps"] or pr.get("fps") or 30  # "Same as Project" follows Project Settings
+    slow = 1.001 if s["ntsc"] and fps in (24, 30, 60) else 1  # 23.976, 29.97 and 59.94: the same frames, a thousandth slower
+    if s["scan"] == "pull":
+        fps = 24
+    elif s["scan"]:  # two half pictures for every frame: drawn at twice the rate
+        fps = {25: 50, 30: 60}.get(fps, fps)
+        if fps not in (50, 60):
+            raise studio.Problem("Interlaced video needs 25, 30, 50 or 60 frames per second. For 24 choose 2:3 pulldown.")
     total = max(studio.duration(pr), 0.5)
     a, b = s["part"] or [0, total]
     a, b = max(0, a - s["hnd"] / fps), min(total, b + s["hnd"] / fps)
@@ -514,6 +564,8 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
         view = {**view, "texts": [t for t in view["texts"] if not t.get("cap")]}
     if s["alpha"]:
         view = {**view, "bg": "transparent"}
+    if s["txl"]:  # textless: no titles, no captions
+        view = {**view, "texts": []}
     studio.composition(view, folder)
     d = folder_of(s, admin)
     d.mkdir(parents=True, exist_ok=True)
@@ -548,7 +600,9 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
         if s.get("burn"):
             m = studio.media()
             names = [[round(t, 4), round(t + (c["out"] - c["in"]) / c["speed"], 4), (m.get(c["media"]) or {}).get("name", "")] for t, c in zip(studio.clip_starts(pr["clips"]), pr["clips"])]
-            studio_deliver.burn(folder / "index.html", s, view, fps, names, time.strftime("%Y-%m-%d"))
+            studio_deliver.burn(folder / "index.html", s, view, fps, names, time.strftime("%Y-%m-%d"), bool(s["df"] and slow > 1 and fps in (30, 60)))
+        if s["scr"]:
+            studio_deliver.screener(folder / "index.html", s["scr"], view)
         ten = s["codec"] in ("prores", "dnxhr") or _ten(s)
         kind = "png-sequence" if seq else "mov" if s["alpha"] or ten else "mp4"
         master = tmp / ("frames" if seq else "master." + kind)
@@ -603,11 +657,15 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
                     g = tmp / "a0n.wav"  # a plain gain, and a limiter that only acts above the peak asked for
                     _run(pid, ["-i", str(f), "-af", f"volume={gain:.2f}dB,aresample=192000,alimiter=limit={10 ** ((s['norm']['tp'] - 0.2) / 20):.5f}:attack=2:release=60:level=disabled:latency=1,aresample=48000", "-c:a", "pcm_f32le", str(g)])
                     f, loud = g, _loud(g) or l
+            if slow > 1 or s["chn"] != 2:
+                g = tmp / f"a{i}c.wav"
+                _run(pid, ["-i", str(f), "-af", ",".join([*(["aresample=48000", "asetrate=47952", "aresample=48000"] if slow > 1 else []), *studio_deliver.speakers({"ch": s["chn"]}, [])[1:]]), "-c:a", "pcm_f32le", str(g)])
+                f = g
             wavs.append((lab, f))
     # subtitles and chapters
     sub = None
     if s["srt"] in ("srt", "vtt", "embed") and caps:
-        txt = _srt(caps, a, b, s["srt"] == "vtt")
+        txt = _srt([{**t, "start": t["start"] * slow, "dur": t["dur"] * slow} for t in caps] if slow > 1 else caps, a * slow, b * slow, s["srt"] == "vtt")
         if txt:
             if s["srt"] == "embed":
                 sub = tmp / "sub.srt"
@@ -619,12 +677,14 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
     elif s["srt"] in ("srt", "vtt", "embed"):
         note = "There are no captions in this film, so no subtitles were made."
     ch = chapters(pr.get("marks") or [], s["ch"], a, b) if s["ch"] else []
+    ch = [(t * slow, n) for t, n in ch] if slow > 1 else ch
+    secs *= slow
     amap = [["-map", f"{i + (1 if s['on'] else 0)}:a"] for i in range(len(wavs))]
     part = tmp / ("final" + ext)
     if seq:
         for q in master.glob("audio.*"):  # the renderer adds its own sound; the chosen one is written below
             q.unlink()
-        studio_deliver.post(master, out, {"fmt": s["codec"], "alpha": s["alpha"]}, w, h, min(w, h) if vf else 0)
+        studio_deliver.post(master, out, {"fmt": s["codec"], "alpha": s["alpha"], "premul": s["premul"]}, w, h, min(w, h) if vf else 0)
         for i, (_, f) in enumerate(wavs):
             shutil.copy2(f, out / f"audio{i + 1}.wav")
         one = list(out.iterdir())
@@ -637,7 +697,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
         g = f"fps={min(fps, 15)},scale={'640:-2' if w >= h else '-2:640'}:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"
         _run(pid, ["-i", str(master), "-an", "-filter_complex", ",".join([*vf, g]), "-loop", "0", str(part)], secs, lambda x: tell(92 + x * 7, "Encoding"))
     else:
-        ins = [*([*(hw if master.suffix == ".mp4" else []), "-i", str(master)] if s["on"] else []), *(x for _, f in wavs for x in ("-i", str(f)))]
+        ins = [*([*(hw if master.suffix == ".mp4" else []), *(["-r", f"{fps * 1000}/1001"] if slow > 1 else []), "-i", str(master)] if s["on"] else []), *(x for _, f in wavs for x in ("-i", str(f)))]
         n = len(wavs) + (1 if s["on"] else 0)
         maps, tail = (["-map", "0:v:0"] if s["on"] else []), []
         if sub:
@@ -668,11 +728,15 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
                     made.append(str(o))
             return {"out": made[0], "files": made[1:], "loud": loud, "size": sum(Path(x).stat().st_size for x in made)}
         ac = [*_acodec(s)] if wavs else ["-an"]
+        if s["note"]:  # which AI tools helped: a remark inside the file
+            tail += ["-metadata", f"comment={s['note']}"]
         fast = ["-movflags", "+faststart"] if s["net"] and ext in (".mp4", ".mov", ".m4a") else []
         if s["on"]:
             pri, trc, mat = _tags(s)
             rng = "pc" if s["lv"] == "full" else "tv"
             alt = can.get(s["codec"], [])
+            if s["scan"] or (s["rc"] == "2p" and s["codec"] == "h265"):  # only the CPU encoders can
+                alt = [e for e in alt if e == "cpu"] or alt
             if s["enc"] == "auto" and _hdr10(s):  # the brightness of the master goes into the file
                 alt = [*(e for e in alt if e == "cpu"), *(e for e in alt if e != "cpu")]
             want = [s["enc"]] if s["enc"] != "auto" else []
@@ -681,10 +745,15 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
             bad = ""
             for i, e in enumerate(tries or ["cpu"]):
                 va, pix = _vcodec(s, e or "cpu")
-                f = [*vf, *_convert(s, pri, trc, mat, rng, pix), f"setsar={round(s['par'] * 10000)}/10000", f"setparams=color_primaries={pri}:color_trc={trc}:colorspace={mat}:range={rng}"]
+                f = [*vf, *(["premultiply=inplace=1"] if s["alpha"] and s["premul"] else []), *_shutter(s, fps, slow), *_convert(s, pri, trc, mat, rng, pix), f"setsar={round(s['par'] * 10000)}/10000", f"setparams=color_primaries={pri}:color_trc={trc}:colorspace={mat}:range={rng}", *_fields(s)]
                 tag = ["-color_primaries", pri, "-color_trc", trc, "-colorspace", mat, "-color_range", rng]
+                if ext in (".mov", ".mxf") and (s["df"] or s.get("tc0")):
+                    tag += ["-timecode", s.get("tc0", "00:00:00") + (";00" if s["df"] and slow > 1 and fps in (30, 60) else ":00")]
+                two = s["rc"] == "2p" and s["kbps"] and (s["codec"] == "vp9" or (e == "cpu" and s["codec"] in ("h264", "h265")))
                 try:
-                    _run(pid, [*ins, *maps, "-vf", ",".join(f), *va, *tag, *ac, *tail, *fast, "-max_muxing_queue_size", "1024", str(part)], secs, lambda x: tell(92 + x * 7, "Encoding"))
+                    if two:  # the first pass only measures the picture
+                        _run(pid, [*ins, "-map", "0:v:0", "-vf", ",".join(f), *_pass(va, s, 1), "-an", "-f", "null", "-"], secs, lambda x: tell(92 + x * 3, "Measuring"), cwd=tmp)
+                    _run(pid, [*ins, *maps, "-vf", ",".join(f), *(_pass(va, s, 2) if two else va), *tag, *ac, *tail, *fast, *(["-t", f"{secs:.4f}"] if s["shut"] else []), "-max_muxing_queue_size", "1024", str(part)], secs, lambda x: tell(92 + x * 7, "Encoding"), cwd=tmp if two else None)
                     if s["enc"] not in ("auto", e) and e:
                         note = f"{D['encoderNames'][s['enc']]} cannot make this file here; {D['encoderNames'][e]} was used."
                     bad = ""

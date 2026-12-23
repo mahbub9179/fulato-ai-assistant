@@ -43,7 +43,8 @@ def _file(uid: str) -> Path:
 
 def _meta(v: dict) -> dict:
     out: dict = {}
-    for k, n in (("name", 120), ("note", 600), ("scene", 40), ("shot", 40), ("take", 20), ("cam", 60), ("angle", 40), ("about", 400), ("day", 20), ("size", 20)):
+    for k, n in (("name", 120), ("note", 600), ("scene", 40), ("shot", 40), ("take", 20), ("cam", 60), ("angle", 40), ("about", 400), ("day", 20), ("size", 20),
+                 ("reel", 32), ("line", 400), ("prop", 300), ("ward", 300), ("light", 200), ("beat", 40), ("src", 120), ("lic", 60), ("licid", 120), ("until", 10), ("holder", 120), ("composer", 120), ("publisher", 120), ("rights", 20), ("use", 40)):
         if t := _txt(v.get(k), n):
             out[k] = t
     if isinstance(v.get("bin"), str) and _ID.fullmatch(v["bin"]):
@@ -96,7 +97,7 @@ def change(uid: str, body: dict) -> dict:
         for k in ("bins", "albums"):
             if isinstance(body.get(k), list):
                 l = [{"id": b["id"], "name": _txt(b.get("name"), 60) or "Bin", **({"up": b["up"]} if isinstance(b.get("up"), str) and _ID.fullmatch(b["up"]) and b["up"] != b["id"] else {}),
-                      **({"col": _col(b.get("col"))} if _col(b.get("col")) else {})} for b in body[k][:300] if isinstance(b, dict) and _ID.fullmatch(str(b.get("id")))]
+                      **({"col": _col(b.get("col"))} if _col(b.get("col")) else {}), **({"lock": True} if b.get("lock") is True else {})} for b in body[k][:300] if isinstance(b, dict) and _ID.fullmatch(str(b.get("id")))]
                 d[k] = l
         if isinstance(body.get("smart"), list):
             d["smart"] = [{"id": s["id"], "name": _txt(s.get("name"), 60) or "Smart bin", "any": bool(s.get("any")),

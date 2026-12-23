@@ -3,6 +3,7 @@ import { clipLen, starts } from '../../Editor'
 import type { Media, Project } from '../host'
 import { ioOf } from '../menu/ops'
 import { setOf } from '../menu/prefs'
+import { aiUses, prodOf, roleOf, tracksOf } from '../prod/data'
 
 /** Everything the Deliver page and Quick Export offer comes from this file; the engine checks jobs against the same one. */
 export type Preset = { id: string; name: string; icon?: string; text?: string; color?: string; quick?: boolean; shape?: 'wide' | 'tall'; job: Partial<Job> }
@@ -18,7 +19,11 @@ export type Job = {
   pre: string; on: boolean; aon: boolean; fmt: string; codec: string; prof: string; enc: string; w: number; h: number; vert: boolean; fps: number; kbps: number; gop: number; cs: string; gm: string; lv: string; net: boolean; alpha: boolean; scale: string; q: 'draft' | 'looks' | 'delivery'; proxy: boolean
   ac: string; akbps: number; sr: number; bits: number; trk: string; mono: boolean; disc: boolean; norm: { i: number; tp: number } | null; std: string; aim: { i: number; tp: number }
   name: string; src: boolean; uniq: '' | 'prefix' | 'suffix'; dir: string; sub: string; srt: string; ch: string; hnd: number; each: boolean; whole: boolean; site: string; meta: Meta; shapes?: string[]; cov?: boolean; burn?: { k: string; at: string; text?: string }[]; size?: number; part?: [number, number]
+  /** broadcast and film: exact American speed, drop-frame timecode, fields, shutter, rate control, premultiplied alpha, no titles, speakers, roles of the tracks, the reviewer of a screener */
+  ntsc?: boolean; df?: boolean; scan?: '' | 'tff' | 'bff' | 'pull'; shut?: number; rc?: '' | 'cbr' | '2p'; premul?: boolean; txl?: boolean; chn?: number; roles?: Record<string, string>; scr?: { name: string; mail: string; code: string } | null
 }
+/** Codecs that can hold two half pictures in a frame. */
+export const SCANS = ['h264', 'prores']
 export const SHAPES: [string, string][] = [['16:9', 'Wide'], ['9:16', 'Tall'], ['1:1', 'Square'], ['4:5', 'Portrait']]
 export const shapeOf = (w: number, h: number) => SHAPES.find(([k]) => { const [a, b] = k.split(':').map(Number); return Math.abs(w / h - a / b) < 0.01 })?.[0] || ''
 export const hasCaps = (p: Project) => p.texts.some((x: any) => x.cap)
@@ -44,6 +49,8 @@ export function fit(j: Job): Job {
   if (n.enc !== 'auto' && !D.encoders[n.codec]?.[n.enc]) n.enc = 'auto'
   if (n.srt === 'embed' && !(n.on && c.subs)) n.srt = 'srt'
   if (!n.on && n.srt === 'burn') n.srt = ''
+  if (n.scan && !SCANS.includes(n.codec)) n.scan = ''
+  if (n.ac === 'mp3' && (n.chn || 2) > 2) n.chn = 2
   return n
 }
 const big = (p: Project) => Math.min(...ownSize(p)) >= 2160
@@ -73,7 +80,7 @@ export function guess(p: Project, j: Job, secs: number): number {
   let b = 0; const f = fpsOf(p, j)
   if (j.on) { let [w, h] = sizeOf(p, j), r = f; if (j.fmt === 'gif') { const k = 640 / Math.max(w, h); w *= k; h *= k; r = Math.min(15, f) }
     const v = D.bpp[j.codec], q = { draft: 0.55, looks: 1, delivery: 1.6 }[j.q]; b += j.kbps && !['prores', 'dnxhr', 'gif'].includes(j.codec) && j.fmt !== 'seq' ? j.kbps * 1000 : (typeof v === 'number' ? v * (j.fmt === 'seq' || j.fmt === 'gif' ? 1 : q) : v[j.prof] || 3.5) * w * h * r }
-  if (j.aon && (!j.on || D.containers[j.fmt].audio.length)) b += j.ac === 'pcm' ? j.sr * j.bits * 2 : j.ac === 'flac' ? j.sr * j.bits * 1.2 : j.akbps * 1000
+  if (j.aon && (!j.on || D.containers[j.fmt].audio.length)) b += j.ac === 'pcm' ? j.sr * j.bits * (j.chn || 2) : j.ac === 'flac' ? j.sr * j.bits * 1.2 : j.akbps * 1000
   return (b * secs) / 8
 }
 /** The part of the film that is exported: In to Out when they are set, else everything. */
@@ -84,7 +91,7 @@ export function jobsOf(p: Project, media: Record<string, Media>, j: Job, dur: nu
   return [...l, ...more.flatMap((k) => { const [a, b] = k.split(':').map(Number), m = short / Math.min(a, b); return l.map((x) => ({ ...x, name: `${x.name} ${k.replace(':', 'x')}`, w: Math.round((a * m) / 2) * 2, h: Math.round((b * m) / 2) * 2, vert: b > a })) })].map(({ shapes: _s, ...x }) => x as Job)
 }
 function parts(p: Project, media: Record<string, Media>, j: Job, dur: number): Job[] {
-  const base = (j.name.trim() || p.name).slice(0, 90), n = { ...fit(j), name: base, norm: j.norm ? j.aim : null }, [a, b] = partOf(p, j, dur)
+  const ai = prodOf(p).aitag === false ? [] : [...new Set(aiUses(p, media).map((x) => x.what))], base = (j.name.trim() || p.name).slice(0, 90), n = { ...fit(j), name: base, ...(ai.length ? { note: `AI was used in this film: ${ai.join(', ')}.`.slice(0, 300) } : {}), norm: j.norm ? j.aim : null, ...(/^r/.test(j.trk) ? { roles: Object.fromEntries(tracksOf(p).map((x) => [x.k, roleOf(p, media, x.k)])) } : {}) }, [a, b] = partOf(p, j, dur)
   if (!j.each) return [{ ...n, part: a > 0.001 || b < dur - 0.001 ? [a, b] : undefined }]
   const st = starts(p)
   return p.clips.flatMap((c, i) => { const x = Math.max(a, st[i]), y = Math.min(b, st[i + 1] ?? st[i] + clipLen(c)); return y - x < 0.1 || (c as any).off ? [] : [{ ...n, name: j.src ? base : `${base} ${String(i + 1).padStart(2, '0')} ${(media[c.media]?.name || 'clip').replace(/\.\w+$/, '')}`.slice(0, 110), part: [x, y] as [number, number] }] })

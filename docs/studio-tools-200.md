@@ -1,7 +1,7 @@
 # The 200 professional editing tools: what FULATO has
 
 A list of 200 tools of a professional video editor, and where each one stands in FULATO's Video Studio.
-**Have: 141. Partly: 46. Not in: 13.**
+**Have: 141. Partly: 48. Not in: 11.**
 
 "Have" means the tool is in the studio. "Partly" means a smaller version, with what is missing in the note.
 FULATO's tools are its own code and design; they are not the same algorithms as those of any other program.
@@ -24,8 +24,8 @@ The phone has most editing, colour, effect and audio tools; the ones that need F
 | 11 | Stereo 3D | Partly | Media › Details | Reads side by side and similar files. No depth controls or 3D export |
 | 12 | Super scale | Have | AI tools, Photo | Needs the free upscale model, already on the PC |
 | 13 | Media management | Have | Media › Gather this project |  |
-| 14 | Timeline compare, EDL and XML | Partly | Deliver | EDL and FCPXML in and out, compare versions. No AAF |
-| 15 | Multi-user clips and bin locking | Not in |  | Needs a shared server; FULATO works on one PC |
+| 14 | Timeline compare, EDL and XML | Partly | Deliver, Production | EDL, FCPXML and OTIO in and out, compare versions, change list. AAF needs the pyaaf2 package |
+| 15 | Multi-user clips and bin locking | Partly | Production, Media | Bins can be locked and another open window is named. No editing by several people at once |
 
 ## Photo
 
@@ -159,7 +159,7 @@ The phone has most editing, colour, effect and audio tools; the ones that need F
 | 121 | Histogram | Have | Color |  |
 | 122 | CIE diagram | Have | Color |  |
 | 123 | Gallery, stills, split compare | Have | Color |  |
-| 124 | Dolby Vision, HDR10+, HDR Vivid | Not in |  | Needs paid licences and an HDR picture chain |
+| 124 | Dolby Vision, HDR10+, HDR Vivid | Partly | Production › Turnover and Archive | Finished Dolby Vision or HDR10+ data can be put into a master with a free outside program. FULATO does not make that data |
 | 125 | Colour space transform, ACES | Partly | Color | Camera spaces to and from the working space. Not the official ACES output |
 | 126 | LUT browser and maker | Partly | Color | Browse, use and save .cube files. No DCTL |
 | 127 | LightBox | Have | Color |  |
@@ -186,7 +186,7 @@ The phone has most editing, colour, effect and audio tools; the ones that need F
 | 143 | Tone and noise | Have | Audio |  |
 | 144 | Loudness meters | Have | Audio |  |
 | 145 | Automation | Partly | Audio | Volume and pan are recorded. Not EQ or effect settings |
-| 146 | Surround sound | Partly | Deliver › Sound | 5.1 files are spread from the stereo mix. No Atmos or 7.1 mixing |
+| 146 | Surround sound | Partly | Deliver › Sound | 5.1 and 7.1 files are spread from the stereo mix. No Atmos |
 | 147 | Sound follows the face | Have | Audio | Left and right only |
 | 148 | Layered takes | Partly | Audio | Every take is kept as its own clip. No comping view |
 | 149 | Fixed playhead and scrollers | Not in |  | Not made |
@@ -201,7 +201,7 @@ The phone has most editing, colour, effect and audio tools; the ones that need F
 | 153 | Render queue | Have | Deliver |  |
 | 154 | Presets for sites | Have | Deliver |  |
 | 155 | Vertical and square | Have | Deliver |  |
-| 156 | Formats | Partly | Deliver | MP4, HEVC, AV1, ProRes, DNxHR, PNG, TIFF, EXR. EXR holds ordinary colours. No BRAW or DCP |
+| 156 | Formats | Partly | Deliver | MP4, HEVC, AV1, ProRes, DNxHR, PNG, TIFF, DPX, EXR. EXR holds ordinary colours. DCP, IMF, BRAW, R3D and ARRIRAW need a free outside program |
 | 157 | Each clip on its own | Have | Deliver |  |
 | 158 | Burnt-in information | Have | Deliver |  |
 | 159 | See-through export | Have | Deliver |  |
