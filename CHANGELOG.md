@@ -30,6 +30,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   transitions, text styles, text movements and clip movements were compared one by one.
 - Effects reach every clip of a film, and texts stay in front however many clips a film has.
 - Linked items move together on the first drag.
+- The paused preview shows exactly the wanted frame of a film; about every second step it showed the frame before.
 - Media: a found spoken word opens the file at that moment; cutting at the shots keeps start and end movements at the ends.
 - The programs behind the frame-exact preview are closed with FULATO, and only one runs at a time.
 - Notices in the video editor are dark like the editor.

@@ -119,6 +119,12 @@ const duckAt = (regs: number[][], t: number) => {
 export type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean; eq?: [number, number, number]; comp?: number; rev?: number; echo?: number; lim?: boolean; vclean?: boolean }
 /** A .cube color table the user imported, baked into a copy of the clip on this PC (studio_ai.voice) for the preview and the export. */
 export type Lut = { id: string; amt: number }
+/** Brings a film to a moment. Standing still it goes to exactly that picture: a hair after its start, because at the very edge
+ * the browser still shows the picture before. */
+export function goTo(el: HTMLMediaElement, want: number, run = false) {
+  const to = run ? want : want + 0.001
+  if (Math.abs(el.currentTime - to) > (run ? 0.3 : 0.004)) { try { el.currentTime = to } catch { /* not loaded yet */ } }
+}
 export type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready'; cv?: 0 | unknown[]; /** the file is no longer where it was */ lost?: boolean }
 export type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string; batch?: { i: number; of: number; files: string[]; aspect?: string } }
 export type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null; marks?: Mark[]; master?: { lufs?: number }; fps?: number
@@ -3972,7 +3978,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
       el.playbackRate = c!.speed
       if (el === v.current) { el.volume = Math.min(1, c!.volume * fadeGain(t - start, clipLen(c!), c!.fadeIn, c!.fadeOut)); el.muted = c!.volume === 0 || !show || !!muted || !!c!.off } else el.muted = true
       const run = playing && show
-      if (Math.abs(el.currentTime - want) > (run ? 0.3 : 0.03)) { try { el.currentTime = want } catch { /* not loaded yet */ } }
+      goTo(el, want, run)
       if (run && el === v.current) { meter(el); liveVoice(el, c!.media, c!.voice, !!c!.denoise); deskPlug(el, wires.get(el)?.[1], 'V', c!.sfx) }
       if (run && el.paused) el.play().catch(() => {})
       if (!run && !el.paused) el.pause()
@@ -4090,7 +4096,7 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted, pro
     el.volume = Math.min(1, o.volume); el.muted = o.volume === 0 || !show || !!o.key || !!muted
     const run = playing && show
     if (run) { meter(el); deskPlug(el, wires.get(el)?.[1], 'O', o.sfx) }
-    if (Math.abs(el.currentTime - want) > (run ? 0.3 : 0.03)) { try { el.currentTime = want } catch { /* not loaded yet */ } }
+    goTo(el, want, run)
     if (run && el.paused) el.play().catch(() => {})
     if (!run && !el.paused) el.pause()
   }, [t, playing, show, muted, o.in, o.start, o.volume, o.sfx, src])

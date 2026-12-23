@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useBus } from './studio/menu/bus'
 import { ArrowDownToLine, ArrowRightToLine, Layers, Pause, Play, Replace, RotateCcw, StretchHorizontal, SquareStack, X } from 'lucide-react'
+import { goTo } from './Editor'
 
 export type PlaceHow = 'insert' | 'overwrite' | 'replace' | 'fit' | 'ripple' | 'top' | 'append'
 const WAYS: [PlaceHow, string, string, React.ReactNode][] = [
@@ -23,7 +24,7 @@ export default function SourceView({ src, name, dur, audio, touch, close, place,
   const el = useRef<HTMLVideoElement>(null), bar = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null)
   const [t, setT] = useState(from), [part, setPart] = useState<[number, number]>([Math.max(0, Math.min(from, dur - 0.1)), dur]), [on, setOn] = useState(false), [bad, setBad] = useState(false)
   const [a, b] = part
-  const go = (v: number) => { const x = Math.max(0, Math.min(dur, v)); if (el.current) el.current.currentTime = x; setT(x) }
+  const go = (v: number) => { const x = Math.max(0, Math.min(dur, v)); if (el.current) goTo(el.current, x, !el.current.paused); setT(x) }
   const markIn = (v = t) => setPart(([, y]) => [Math.max(0, Math.min(v, y - 0.1)), y])
   const markOut = (v = t) => setPart(([x]) => [x, Math.min(dur, Math.max(v, x + 0.1))])
   const play = () => { const m = el.current; if (!m) return; if (!m.paused) return m.pause(); if (m.currentTime < a || m.currentTime >= b - 0.05) m.currentTime = a; m.play().catch(() => setBad(true)) }

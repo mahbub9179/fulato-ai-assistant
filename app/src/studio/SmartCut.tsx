@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Captions, Check, ChevronDown, Clapperboard, Loader2, Play, Users, X } from 'lucide-react'
 import { api, mediaUrl, post, toast } from '../api'
-import { fmt } from '../Editor'
+import { fmt, goTo } from '../Editor'
 import { Slider } from '../ui'
 import * as cuts from './cuts'
 import type { Host, Project } from './host'
@@ -42,7 +42,7 @@ export function ScriptCut({ h, close: shut }: { h: Host; close: () => void }) {
 export function Angles({ h, close }: { h: Host; close: () => void }) {
   const { i, st, c } = cuts.at(h.p, h.t), mc = c?.mc, [auto, setAuto] = useState(false), [least, setLeast] = useState(2), [wide, setWide] = useState(-1), [every, setEvery] = useState(12), [snd, setSnd] = useState(-1), [busy, setBusy] = useState(false), refs = useRef<(HTMLVideoElement | null)[]>([])
   const local = c ? c.in + (h.t - st) * c.speed : 0, base = mc ? local + mc.angles[mc.a].off : 0, own = (k: number) => base - (mc?.angles[k].off || 0)
-  useEffect(() => { refs.current.forEach((v, k) => { if (!v || !mc) return; const x = own(k), ok = x >= 0 && x < (h.media[mc.angles[k].media]?.duration || 0); v.style.visibility = ok ? '' : 'hidden'; if (!ok) { v.pause(); return } if (h.playing) { if (v.paused) void v.play().catch(() => {}); if (Math.abs(v.currentTime - x) > 0.25) v.currentTime = x } else { v.pause(); if (Math.abs(v.currentTime - x) > 0.02) v.currentTime = x } }) })
+  useEffect(() => { refs.current.forEach((v, k) => { if (!v || !mc) return; const x = own(k), ok = x >= 0 && x < (h.media[mc.angles[k].media]?.duration || 0); v.style.visibility = ok ? '' : 'hidden'; if (!ok) { v.pause(); return } if (h.playing) { if (v.paused) void v.play().catch(() => {}); if (Math.abs(v.currentTime - x) > 0.25) v.currentTime = x } else { v.pause(); goTo(v, x) } }) })
   if (!c || !mc) return <div className="ct-angles"><div className="st-none"><Clapperboard size={20} /><b>No multicam clip here</b><span>Make one in Media, Multicam, then put the playhead on it.</span><button className="hud-btn" onClick={close}>Close</button></div></div>
   const n = mc.angles.length, cols = Math.ceil(Math.sqrt(n)), put = (r: Project | string) => { if (typeof r === 'string') toast(r, false); else h.commit(r) }
   const go = async () => {

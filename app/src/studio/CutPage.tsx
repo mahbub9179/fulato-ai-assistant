@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDownToLine, Captions, Grid2x2, ArrowLeft, ArrowRight, ArrowRightToLine, Columns2, FastForward, Film, Layers2, Loader2, Pause, Play, Replace, Scan, SlidersVertical, SquareStack, Timer, X, ZoomIn } from 'lucide-react'
 import { mediaUrl, post, toast } from '../api'
-import { clipGeo, clipLen, clipOpts, fmt, starts, tc } from '../Editor'
+import { clipGeo, clipLen, clipOpts, fmt, goTo, starts, tc } from '../Editor'
 import { Slider } from '../ui'
 import * as cuts from './cuts'
 import { still } from './frame'
@@ -24,7 +24,7 @@ export default function CutPage({ h }: { h: Host }) {
   const all = useMemo<Tape[]>(() => { let a = 0; const l = Object.entries(media).filter(([, m]) => m.kind !== 'audio'); l.sort((x, y) => (order === 'name' ? x[1].name.localeCompare(y[1].name, undefined, { numeric: true }) : x[1].duration - y[1].duration)); return l.map(([mid, m]) => { const len = m.kind === 'image' ? 3 : m.duration, o = { mid, m, a, len }; a += len; return o }) }, [media, order])
   const whole = all.length ? all[all.length - 1].a + all[all.length - 1].len : 0, cur = all.find((x) => tp >= x.a && tp < x.a + x.len) || all[0], mine = mark.mid === cur?.mid ? mark : { mid: cur?.mid || '' }, a = mine.a ?? 0, b = mine.b ?? cur?.len ?? 0
   const vid = useRef<HTMLVideoElement>(null), local = cur ? tp - cur.a : 0
-  useEffect(() => { const v = vid.current; if (v && !run && Math.abs(v.currentTime - local) > 0.03) v.currentTime = local }, [local, run, cur?.mid, tape])
+  useEffect(() => { const v = vid.current; if (v && !run) goTo(v, local) }, [local, run, cur?.mid, tape])
   useEffect(() => { if (!run || !cur) return; const v = vid.current; if (cur.m.kind === 'video' && v) { v.currentTime = local; void v.play().catch(() => setRun(false)) } let f = 0, last = performance.now(), im = local; const go = () => { const now = performance.now(); im = cur.m.kind === 'video' && v ? v.currentTime : im + (now - last) / 1000; last = now; const x = cur.a + im; if (im >= cur.len - 0.05) { if (x >= whole - 0.1) return setRun(false); setTp(cur.a + cur.len + 0.001) } else { setTp(x); f = requestAnimationFrame(go) } }; f = requestAnimationFrame(go); return () => { cancelAnimationFrame(f); v?.pause() } }, [run, cur?.mid])
   // I and O mark the part of the source; they only listen while the tape is open
   useEffect(() => { if (!tape || !cur) return; const f = (e: KeyboardEvent) => { if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) || e.ctrlKey || e.altKey) return; const k = e.key.toLowerCase(), v = +local.toFixed(3); if (k === 'i') setMark({ mid: cur.mid, a: v, b: (mine.b ?? 1e9) > v + 0.1 ? mine.b : undefined }); else if (k === 'o') setMark({ mid: cur.mid, b: v, a: (mine.a ?? -1) < v - 0.1 ? mine.a : undefined }); else if (k === ' ') setRun((x) => !x); else return; e.preventDefault(); e.stopImmediatePropagation() }; addEventListener('keydown', f, true); return () => removeEventListener('keydown', f, true) }, [tape, cur?.mid, local, mark])
@@ -100,6 +100,6 @@ function SyncBin({ h, offsets, place }: { h: Host; offsets: (ref: string) => Pro
 }
 function Angle({ m, id, at, moving, on }: { m: Media; id: string; at: number; moving: boolean; on: () => void }) {
   const v = useRef<HTMLVideoElement>(null)
-  useEffect(() => { const e = v.current; if (e && Math.abs(e.currentTime - at) > (moving ? 0.4 : 0.03)) e.currentTime = at }, [at, moving])
+  useEffect(() => { const e = v.current; if (e && (!moving || Math.abs(e.currentTime - at) > 0.4)) goTo(e, at) }, [at, moving])
   return <button onClick={on} title={`Place ${m.name} on top, in sync`}><video ref={v} src={url(id)} muted playsInline preload="auto" /><span>{m.name}</span></button>
 }
