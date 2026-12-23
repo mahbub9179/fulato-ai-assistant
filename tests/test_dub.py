@@ -1,4 +1,5 @@
 """Voice translation in the Studio: captions joined into sentences, and every spoken line at its own moment."""
+import importlib.util
 import json
 import re
 import subprocess
@@ -40,6 +41,7 @@ class Dub(unittest.TestCase):
                 mock.patch.object(workspace, "models", lambda *a, **k: [{"value": "m"}]):
             self.assertEqual(studio_ai.translate_lines(asst, ["one two", "three"], "es", "Spanish")["lines"], ["[one two]", "[three]"])
 
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "needs PyTorch, which only a full install has")
     def test_translation_never_breaks_the_graphics_tools(self):
         # loading CTranslate2 before PyTorch used to end the whole program at the next model on the graphics card
         code = ("import sys\nfrom assistant import translate\nprint(translate._argos_runtime_ready())\n"

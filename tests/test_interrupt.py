@@ -1,4 +1,5 @@
 """Talking over a spoken answer: a person stops it, FULATO's own voice in the microphone does not, and their words are kept."""
+import importlib.util
 import queue
 import threading
 import time
@@ -47,6 +48,7 @@ class Person(unittest.TestCase):
 
 
 class Guard(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "needs PyTorch, which only a full install has")
     def test_person_stops_it_and_the_words_are_kept(self):
         L, stopped = listener(["what about tomorrow", "what about tomorrow then please"]), threading.Event()
         L.mute(guard=(lambda: SAID, stopped.set))

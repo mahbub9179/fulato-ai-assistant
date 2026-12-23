@@ -30,7 +30,8 @@ It runs on your PC, understands **all languages and voices**, talks back and con
 | 🖥️ **PC control** | Opens apps, files and websites, plays music, controls volume and media, types text, takes screenshots, locks the PC. |
 | 👀 **Screen helper** | Looks at your screen and answers questions about it. |
 | ⏰ **Reminders, alarms, notes** | "Remind me at 6 PM to call Sam." Alerts arrive on the PC and the phone, and can go to Telegram. |
-| 🗂️ **Workspaces** | Writing, documents, research, code, design and video studios. Create and edit Excel, PowerPoint, Word and PDF files, with a preview before any edit is saved. |
+| 🗂️ **Workspaces** | Writing, documents, research, code and design studios. Create and edit Excel, PowerPoint, Word and PDF files, with a preview before any edit is saved. |
+| 🎬 **Video Studio** | A full video editor on your own PC: timeline, color nodes, sound mixer, captions from speech, voice translation, screen recording, short clips from long videos and export in every common format. No watermark, no paid service. |
 | 🔎 **Ask your files** | Searches your own documents by meaning, in any language, and answers with the file it came from, or says when the answer is not there. |
 | 🚀 **Autopilot** | Give it a goal: it plans the steps, works through them and checks each one. Risky steps wait for your approval. |
 | 🌐 **Browser helper** | Opens websites in its own separate browser profile, reads pages and fills simple forms. Risky clicks wait for your approval. |

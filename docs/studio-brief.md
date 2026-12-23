@@ -1,6 +1,6 @@
 # Owner brief for the Video Studio (2026-12-22)
 
-Pictures: C:/Users/MAHBUB/Desktop/SS (layout reference only; use FULATO names).
+Pictures: the reference pictures on the owner's PC (layout reference only; use FULATO names).
 Owner rules: every setting must really work, nothing only for show. Check text sizes, text that does not fit its box, and the design of every window. No permission questions. Commit on this PC only, NEVER push or release until the owner says so. When finished, think again about what is missing and do that too. Never claim a feature works without testing it; say honestly what cannot work.
 
 Upgrade Fulato Editor by implementing a complete, production-structured video editing studio combining:

@@ -65,8 +65,8 @@ Touch screens get their own wording in the editor. *Before:*
 One LUT export made from a project on the test engine (signed in, separate data): colours changed as the LUT says. The Studio's first page and editor were clicked through at 1440 and 390 px. Still open: Arabic letters one by one do not join
 A PC export with Hindi letter-by-letter text and a voice effect passed on 2026-12-21, called from code. Not done: the new first page and one LUT export in the signed-in app on the PC. Arabic letters shown one by one do not join; decide whether such text should appear word by word.
 
-### 6. Release 1.5.0: done if the GitHub releases page shows v1.5.0
-For the next release raise the version in `app/package.json`, `app/package-lock.json`, `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`, `app/android/app/build.gradle` (`versionName`, and `versionCode` one higher than 24) and `assistant/updater.py`, and update `CHANGELOG.md`. It needs the owner's yes.
+### 6. Release 1.6.0: done if the GitHub releases page shows v1.6.0
+For the next release raise the version in `app/package.json`, `app/package-lock.json`, `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`, `app/android/app/build.gradle` (`versionName`, and `versionCode` one higher than 25) and `assistant/updater.py`, and update `CHANGELOG.md`. It needs the owner's yes.
 
 ---
 

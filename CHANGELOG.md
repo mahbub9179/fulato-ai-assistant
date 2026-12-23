@@ -4,7 +4,20 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-23
+
 ### Added
+- Auto picks the best model for each message. Models can be compared side by side.
+- Talking over a spoken answer stops it, and what you said is kept.
+- A privacy center: your devices, a copy of your data, backup and restore.
+- Web pages and whole folders in the knowledge base, with Index again.
+- Ctrl+Alt+J opens a small FULATO window over other programs.
+- Reminders and timed tasks have a run history, try again and tell you when they fail; Autopilot goes on where it stopped.
+- Development Studio: Python code runs in a locked room without internet or access to your files, and a file can be run and corrected.
+- The chat removes the background of a photo by itself, on the phone and on the PC.
+- Phone Studio: captions, background removal, sounds, music, stickers, reframe, tracking, retouch, several cameras and smooth slow
+  motion run on the phone itself.
+- Video Studio: voice translation and 12 more templates.
 - Video Studio: eight pages (Media, Photo, Cut, Edit, Fusion, Color, Fairlight, Deliver) with a node engine, color wheels, curves and
   scopes, a mixer with buses, a photo page, script cut, angle switching and camera tracking.
 - Video Studio: a menu bar with 14 menus, own keyboard shortcuts, Project Settings and Preferences, in English and Bengali.
@@ -37,6 +50,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Glass menus, with a switch in Settings, Appearance.
 
 ### Changed
+- System status is measured like Task Manager.
+- New installs use current versions of PyTorch, Transformers and Diffusers.
+- An open page notices an update and offers a refresh.
 - Video Studio: new panels and controls; the main video track always stays in view while the other tracks scroll.
 - The microphone's check for the name FULATO is much lighter: one short try per language for each phrase.
 
@@ -65,6 +81,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Number fields in Deliver and in the settings windows select their value on a click, so typing replaces it.
 - Space plays the video right after a project is opened with the keyboard or the mouse.
 - A render that Windows interrupts for a moment is tried once more.
+- Reminders ring again, and FULATO.exe can be updated safely while it runs.
+- HTML in answers and documents can no longer run scripts.
 - Starting FULATO no longer opens many terminal windows (18 were counted before, none now).
 - Closing FULATO: the window goes at once and the program always ends. It could stay behind and block the next start.
 - What is said near the microphone is no longer written to the log file.

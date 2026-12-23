@@ -40,4 +40,4 @@ Read `docs/studio-brief.md` first. Update this file after every finished piece.
 2. Push and release only when the owner says so.
 
 ## How to test
-Scratchpad `C:/Users/MAHBUB/AppData/Local/Temp/claude/s/436654194689/scratchpad`: `bld.sh` builds to its own `dist`, `eng.py` is the test engine (port 8775), `sx.mjs` drives it. Never build a broken `app/dist`: the owner's engine serves it live.
+Test scripts, not in Git: `bld.sh` builds to its own `dist`, `eng.py` is the test engine (port 8775), `sx.mjs` drives it. Never build a broken `app/dist`: the owner's engine serves it live.
