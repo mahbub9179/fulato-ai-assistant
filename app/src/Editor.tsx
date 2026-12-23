@@ -23,9 +23,11 @@ import { FONTS, fontCss, loadFonts } from './fonts'
 import { FontPick } from './studio/FontPick'
 import MOTION_DATA from '../../assistant/motion.json'
 import TEXTFX_DATA from '../../assistant/textfx.json'
+import { Designed, DesignArt, DESIGNS, DESIGN_CATS } from './textkit/Designed'
 import EFX_DATA from '../../assistant/effects.json'
 import TRANSX_DATA from '../../assistant/transitions.json'
 import { Scan, Working } from './Working'
+import { EDITION } from './edition'
 import { glow, handsOff, idleFor, join, onLive, sameCut } from './studio/together'
 import { ColorPanel, type CTab } from './ColorPanel'
 import { COLOR_PRESETS, FILTERS, Grader, PRESET_CSS, gradeOf, gradeThumb, isGraded, withFilter, type Grade } from './grade'
@@ -112,6 +114,8 @@ export type Txt = {
   tfx?: string
   /** its own style: CSS properties with sizes in em, checked by studio.text_css; used in place of the text effect */
   css?: Record<string, string>
+  /** a whole design (assistant/textdesign.json) with its own letters, shapes and movement; big: the words it makes big, acc: its accent color */
+  dz?: string; big?: string; acc?: string
   /** bend along an arc, -1 (a bowl) .. 1 (a rainbow); 0 = straight */
   arc?: number
   /** anchored by its left or right edge at x (centre when unset) */
@@ -420,7 +424,7 @@ export type Flags = Record<Lane, { lock: boolean; mute: boolean; hide: boolean }
 /** One track of text, overlays or sound: its name, color, collapse and (from the second track on) its own switches. */
 type RowMeta = { name?: string; color?: string; lock?: boolean; hide?: boolean; mute?: boolean; collapse?: boolean }
 type RowLane = 'T' | 'O' | 'A'
-const MAX_ROWS = 50
+const MAX_ROWS = 1000
 const rowOf = (x: { row?: number }) => x.row || 0
 /** A track's switches: the first track of a kind uses the lane switches (as before), the others their own. */
 const rowFlags = (f: Flags, lane: Lane, row: number) => {
@@ -2119,6 +2123,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         <div className="nh-hist hidden md:flex items-center shrink-0">
           <HistoryMenu pid={pid} onRestore={(q) => { commit(q, p); toast(`Went back to that version. ${say('Ctrl+Z', 'Undo')} brings your edit back.`) }} />
         </div>
+        {EDITION.Review && !insideOn && <EDITION.Review pid={pid} t={t} ids={multi.length ? multi : sel ? [sel.id] : []} seek={(v) => { setPlaying(false); seek(v) }} />}
         {mob && <HistoryMenu pid={pid} onRestore={(q) => { commit(q, p); toast(`Went back to that version. ${say('Ctrl+Z', 'Undo')} brings your edit back.`) }} />}
         {exporting
           ? <button className="hud-btn" onClick={() => post(`/api/video/studio/projects/${pid}/cancel`, {}).catch(err)}><XCircle size={15} />Stop export</button>
@@ -2530,7 +2535,7 @@ function ExportMenu({ onPick, t, dur, span, cover, setCover, lufs, setLufs, shor
 // ── smart tools & templates ──────────────────────────────────────────────────
 type AiState = { tool?: string; status?: string; step?: string; result?: any; error?: string } | null
 type CapStyle = string
-const CAP0: Partial<Txt> = { hl: '', hbg: '', said: '', wm: 'pop', out: '', loop: '' }
+const CAP0: Partial<Txt> = { dz: undefined, big: undefined, acc: undefined, hl: '', hbg: '', said: '', wm: 'pop', out: '', loop: '' }
 export const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
   ['clean', 'Clean', { color: '#ffffff', bg: '', font: 'bold', stroke: true, anim: 'pop', size: 64 }],
   ['yellow', 'Highlight', { color: '#ffffff', hl: '#facc15', bg: '', font: 'bold', stroke: true, anim: 'words', size: 76 }],
@@ -2568,6 +2573,7 @@ export const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
   ['cyan', 'Cyan pop', { color: '#ffffff', hl: '#22d3ee', wm: 'pop', bg: '', font: 'bold', stroke: true, anim: 'words', size: 76 }],
   ['news', 'News bar', { color: '#ffffff', bg: '#1d4ed8', font: 'sans', stroke: false, anim: 'fade', size: 52 }],
   ['white-box', 'White box', { color: '#111111', bg: '#ffffff', font: 'bold', stroke: false, anim: 'pop', size: 58 }],
+  ...Object.entries(DESIGNS).filter(([, d]) => d.cat === 'caption').map(([k, d]) => [k, d.name, { color: '#ffffff', bg: '', font: 'bold', stroke: false, anim: 'none', size: 76, dz: k }] as [string, string, Partial<Txt>]),
   ['minimal', 'Minimal', { color: '#ffffff', bg: '', font: 'sans', stroke: false, anim: 'fade', size: 46, tfx: 'soft-shadow' }],
 ] as [CapStyle, string, Partial<Txt>][]).map(([k, l, v]) => [k, l, { ...CAP0, ...v }])
 export const capStyle = (s: CapStyle): Partial<Txt> => ({ css: undefined, ...(CAP_STYLES.find(([k]) => k === s) || CAP_STYLES[0])[2] })
@@ -3126,7 +3132,7 @@ function GraphicArt({ parts }: { parts: GPart[] }) {
       WebkitTextStroke: q.stroke && !q.tfx ? '0.3px #000' : undefined, ...tfxStyle(q.tfx, q.color || '#ffffff') }}>{q.text}</span>))}</span>
 }
 function TextPane({ p, commit, at, setSel }: { p: Project; commit: (p: Project) => void; at: number; setSel: (s: Sel) => void }) {
-  return <Library store="text" cols={2} cats={[...GRAPHICS_CATS.map(([k, l]) => ['g-' + k, l] as [string, string]), ['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels'], ['bold', 'Bold'], ['elegant', 'Elegant'], ['effects', 'Text effects'], ...TFX_CATS.map(([k, l]) => ['fx-' + k, '· ' + l] as [string, string])]}
+  return <Library store="text" cols={2} cats={[['designs', 'Designs'], ...GRAPHICS_CATS.map(([k, l]) => ['g-' + k, l] as [string, string]), ['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels'], ['bold', 'Bold'], ['elegant', 'Elegant'], ['effects', 'Text effects'], ...TFX_CATS.map(([k, l]) => ['fx-' + k, '· ' + l] as [string, string])]}
     top={<button className="btn btn-primary w-full justify-center !h-8 text-[12.5px]" onClick={() => newText(p, commit, at, setSel, {})}><Plus size={14} />Add text</button>}
     items={TEXT_PRESETS.map(([n, ch]) => ({
       id: n, name: n, cats: TEXT_CAT[n] || [], title: `Add “${n}” at the playhead`, apply: () => newText(p, commit, at, setSel, ch),
@@ -3135,6 +3141,10 @@ function TextPane({ p, commit, at, setSel }: { p: Project; commit: (p: Project) 
       id: 'fx-' + k, name: fx.name, cats: ['effects', 'fx-' + fx.cat], title: `Add text with the “${fx.name}” effect`,
       apply: () => newText(p, commit, at, setSel, { tfx: k, stroke: false, color: '#ffffff', size: 110, anim: 'pop' }),
       art: <span className="nle-pic nle-pic-text nle-fxart"><b style={{ fontFamily: fontCss('bold'), fontWeight: 900, color: '#ffffff', ...tfxStyle(k, '#ffd84a') }}>ART</b></span>,
+    }))).concat(Object.entries(DESIGNS).map(([k, d]) => ({
+      id: 'dz-' + k, name: d.name, cats: ['designs', 'dz-' + d.cat], title: `Add text with the “${d.name}” design`,
+      apply: () => newText(p, commit, at, setSel, { dz: k, stroke: false, color: '#ffffff', size: d.cat === 'caption' ? 80 : 120, anim: 'none' }),
+      art: <DesignArt k={k} />,
     }))).concat(GRAPHICS.map(([cat, n, parts]) => ({
       id: 'g-' + n, name: n, cats: ['g-' + cat], title: `Add the “${n}” graphic at the playhead (${parts.length} text${parts.length > 1 ? 's' : ''}; edit each one)`,
       apply: () => newGraphic(p, commit, at, setSel, parts), art: <GraphicArt parts={parts} />,
@@ -4358,8 +4368,8 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
           <div key={x.id} data-txt="" onPointerDown={(e) => drag(e, 'text', x.id, ...posAt(x, t))}
             className={`absolute cursor-move text-center ${sel?.id === x.id ? 'outline outline-2 outline-cyan-400/80 outline-offset-4' : ''}`}
             style={{ left: posAt(x, t)[0] * size.w, top: posAt(x, t)[1] * size.h, transform: x.al === 'l' ? 'translate(0,-50%)' : x.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)',
-              textAlign: x.al === 'l' ? 'left' : x.al === 'r' ? 'right' : 'center', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10, filter: tfxShadow(x, sc) }}>
-            {(() => { const mo = motionStyle(x, t - x.start, x.dur, sc); return (
+              textAlign: x.al === 'l' ? 'left' : x.al === 'r' ? 'right' : 'center', width: 'max-content', maxWidth: x.dz ? undefined : size.w * 0.9, zIndex: 10, filter: x.dz ? undefined : tfxShadow(x, sc) }}>
+            {x.dz && DESIGNS[x.dz] ? <Designed x={x} t={t - x.start} sc={sc} max={size.w * 0.9} /> : (() => { const mo = motionStyle(x, t - x.start, x.dur, sc); return (
               <div data-words style={{ ...textStyle(x), ...mo.outer }}><div style={mo.inner}>{x.anim === 'letters' || x.arc ? letters(x) : x.anim === 'words' ? words(x) : x.text}</div></div>) })()}
           </div>
         ))}
@@ -4716,6 +4726,16 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
       <Slider label="Curve" value={x.arc || 0} def={0} min={-1} max={1} step={0.05} fmt={(v) => (v ? `${v > 0 ? 'Arch' : 'Bowl'} ${Math.round(Math.abs(v) * 100)}` : 'Straight')}
         onChange={(v) => set({ arc: Math.abs(v) < 0.025 ? undefined : +v.toFixed(2) })} onCommit={done} />
       {!!x.arc && <div className="text-[11px] text-[var(--nle-t3)]">Bent text is kept on one line.</div>}
+    </Section>
+    <Section title="Design" onReset={x.dz ? () => set({ dz: undefined, big: undefined, acc: undefined }, true) : undefined}>
+      <NameGrid label="Text designs" value={x.dz || ''} set={(k) => set(k ? { dz: k } : { dz: undefined }, true)} cats={DESIGN_CATS}
+        items={[{ k: '', name: 'None' }, ...Object.entries(DESIGNS).map(([k, d]) => ({ k, name: d.name, cat: d.cat, icon: <DesignArt k={k} text="Aa" /> }))]} />
+      {x.dz && <><label className="flex items-center gap-2 text-[11.5px] text-[var(--nle-t2)]">Big word
+        <input className="flex-1 min-w-0 h-7 px-2 rounded bg-[var(--nle-card)] border border-[var(--nle-line)] text-[12px]" aria-label="Big word" placeholder="Chosen by itself" defaultValue={x.big || ''} key={x.id + (x.big || '')}
+          onBlur={(e) => { if (e.target.value !== (x.big || '')) set({ big: e.target.value.trim() || undefined }, true) }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} /></label>
+        <div className="text-[11.5px] text-[var(--nle-t3)]">Accent color</div>
+        <Swatches value={x.acc || DESIGNS[x.dz]?.a || '#ffe14d'} set={(v, now) => set({ acc: v }, now)} done={done} label="Accent color" />
+        <div className="text-[11px] text-[var(--nle-t3)]">A design brings its own letters, shapes and movement, in any language. The effect and animation below rest while it is on.</div></>}
     </Section>
     <Section title="Text effect" onReset={x.tfx || x.css ? () => set({ tfx: undefined, css: undefined }, true) : undefined}>
       <NameGrid label="Text effects" value={x.css ? 'own' : x.tfx || ''} set={(k) => set({ tfx: k || undefined, css: undefined }, true)} cats={TFX_CATS}

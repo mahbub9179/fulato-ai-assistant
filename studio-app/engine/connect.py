@@ -228,6 +228,7 @@ def state(app) -> dict:
         port = int(cfg["server"]["tls_port"])
         share = {"addresses": [f"https://{ip}:{port}" for ip in [*server.remote_ips(), *server.lan_ips()]], "code": server.pair_code(), "fingerprint": fp}
     return {
+        "rules": str(cfg.get("rules") or ""), "approve": bool(cfg.get("approve")),
         "paused": safety.halted(), "node": bool(_exe("node")), "port": int(cfg["server"]["port"]), "lan": lan, "share": share,
         "clients": [{"id": k, "name": c["name"], "here": c["here"], "connected": _connected(k, c), "how": c["how"], "text": snippet(k, c),
                      "file": "" if c["how"] == "cli" else str(c["file"]).replace(str(Path.home()), "~")} for k, c in clients().items()],
@@ -263,6 +264,9 @@ def do(app, what: str, body: dict) -> dict | None:
     elif what == "code":
         from . import server
         server.pair_code(new=True)
+    elif what == "rules":
+        from . import review
+        review.set_rules(cfg, body)
     elif what == "forget":
         devices.revoke(str(body.get("id") or ""))
     else:

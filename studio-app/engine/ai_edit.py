@@ -25,9 +25,73 @@ CAPTIONS = {  # the caption looks of the editor
     "slam": {"color": "#ffffff", "hl": "#f97316", "wm": "slam", "stroke": True, "anim": "words", "size": 84},
     "bounce": {"color": "#fde047", "wm": "bounce", "stroke": True, "anim": "words", "size": 76},
     "yellow-box": {"color": "#111111", "bg": "#facc15", "stroke": False, "anim": "pop", "size": 60},
+    **{k: {"color": "#ffffff", "bg": "", "font": "bold", "stroke": False, "anim": "none", "size": 76, "dz": k} for k, d in studio.DESIGNS.items() if d["cat"] == "caption"},  # designed captions
 }
 OPS = ("add_clip", "add_text", "add_audio", "add_overlay", "add_adjustment", "add_marker", "split", "cut", "delete", "move", "set", "transition",
        "zoom", "clear_captions", "project", "effect")
+
+
+
+def text_box(x: dict, w: int, h: int) -> tuple[float, float, float, float]:
+    """About how much of the picture a text takes: left, top, right, bottom in pixels."""
+    lines = [" ".join(part.split()) for part in x["text"].split("\n")] or [""]
+    size, d = x["size"], studio.DESIGNS.get(x.get("dz") or "")
+    wide = max(len(re.sub(r"[\u0981-\u0983\u09bc-\u09cd\u0300-\u036f\u093a-\u094f\u064b-\u065f]", "", s)) for s in lines) * size * 0.56
+    if d and d["lay"] != "flow" and len(lines) == 1 and " " in lines[0]:
+        wide, tall = wide * 0.68, size * 2.2
+    else:
+        tall = size * 1.25 * sum(max(1, -(-int(len(s) * size * 0.56) // int(w * 0.9))) for s in lines)
+    wide = min(wide, w * 0.9)
+    cx, cy = x["x"] * w, x["y"] * h
+    left = cx if x.get("al") == "l" else cx - wide if x.get("al") == "r" else cx - wide / 2
+    return left, cy - tall / 2, left + wide, cy + tall / 2
+
+
+def on_top(a: dict, b: dict, w: int, h: int) -> bool:
+    """Whether two texts would be written over each other: at the same time and in the same place."""
+    if a.get("off") or b.get("off") or min(a["start"] + a["dur"], b["start"] + b["dur"]) - max(a["start"], b["start"]) < 0.02:
+        return False
+    p, q = text_box(a, w, h), text_box(b, w, h)
+    across, down = min(p[2], q[2]) - max(p[0], q[0]), min(p[3], q[3]) - max(p[1], q[1])
+    return across > 0.08 * min(p[2] - p[0], q[2] - q[0]) and down > 0.12 * min(p[3] - p[1], q[3] - q[1])
+
+
+def untangle(pr: dict, touched: set) -> list[str]:
+    """No text is ever written over another one. Of two that meet, a copy is taken away, a text that is nearly over ends sooner,
+    and otherwise the newer one moves to a free place. Only texts of this edit are changed for it, or make another one end sooner."""
+    said, w, h = [], pr["w"], pr["h"]
+    for _ in range(3):
+        texts, again = sorted(pr["texts"], key=lambda x: x["start"]), False
+        for i, a in enumerate(texts):
+            for b in texts[i + 1:]:
+                if b["start"] >= a["start"] + a["dur"]:
+                    break
+                if not (a["id"] in touched or b["id"] in touched) or not any(x["id"] == a["id"] for x in pr["texts"]) or not any(x["id"] == b["id"] for x in pr["texts"]) or not on_top(a, b, w, h):
+                    continue
+                again, name = True, f"“{b['text'][:30]}”"
+                if a["text"] == b["text"] and abs(a["start"] - b["start"]) < 0.3:
+                    old = a if b["id"] in touched else b
+                    pr["texts"] = [x for x in pr["texts"] if x["id"] != old["id"]]
+                    said.append(f"{name} was there twice, so one was taken away")
+                elif b["start"] - a["start"] >= 0.3 and ((a.get("cap") and b.get("cap")) or a["start"] + a["dur"] - b["start"] <= 0.6):
+                    a["dur"] = round(b["start"] - a["start"], 3)
+                    said.append(f"“{a['text'][:30]}” now ends when {name} begins")
+                else:
+                    mover, stay = (b, a) if b["id"] in touched else (a, b)
+                    p, q = text_box(mover, w, h), text_box(stay, w, h)
+                    half, was = (p[3] - p[1]) / 2, mover["y"]
+                    others = [x for x in pr["texts"] if x["id"] != mover["id"]]
+                    for y in sorted(((q[3] + half + 0.012 * h) / h, (q[1] - half - 0.012 * h) / h), key=lambda v: abs(v - was)):
+                        mover["y"] = round(y, 4)
+                        if half / h + 0.03 <= y <= 0.97 - half / h and not any(on_top(mover, x, w, h) for x in others):
+                            said.append(f"“{mover['text'][:30]}” moved to y {mover['y']:.2f}, because “{stay['text'][:30]}” is in that place")
+                            break
+                    else:
+                        mover["y"] = was
+                        raise Problem(f"“{mover['text'][:40]}” would lie over “{stay['text'][:40]}” at {max(a['start'], b['start']):.1f} s and there is no free place. Give it another time.")
+        if not again:
+            break
+    return said[:20]
 
 
 def new_id() -> str:
@@ -243,6 +307,7 @@ def _own_style(v) -> dict | None:
         return None
     if not isinstance(v, dict):
         raise Problem("css is an object such as {\"color\": \"#fff\", \"text-shadow\": \"0 .05em .2em #000\"}.")
+    v = {re.sub(r"(?<=[a-z])[A-Z]", lambda m: "-" + m[0].lower(), str(k).strip()) if "-" not in str(k) else k: x for k, x in v.items()}  # backgroundClip is background-clip
     good = studio.text_css(v)
     if bad := [k for k in v if ("background-clip" if k == "-webkit-background-clip" else str(k).strip().lower()) not in good]:
         raise Problem(f"“{bad[0]}: {str(v[bad[0]])[:80]}” can't be used in a text style. Properties: {', '.join(studio.TEXT_CSS)}. No quotes, files, variables or web addresses.")
@@ -251,13 +316,13 @@ def _own_style(v) -> dict | None:
 
 LOOKS = ("filter", "filter_amount", "grade", "grade_amount", "adjust", "details", "blur")
 CLIP = {"in", "out", "speed", "volume", "fit", "motion", "fadeIn", "fadeOut", "denoise", "bgblur", "fx", "fy", "off", "ramp", "voice", "lut"}
-TEXT = {"text", "start", "dur", "x", "y", "size", "color", "bg", "font", "anim", "out", "loop", "stroke", "hl", "hbg", "said", "wm", "tfx", "css", "al", "arc", "row", "off", "rd"}
+TEXT = {"text", "start", "dur", "x", "y", "size", "color", "bg", "font", "anim", "out", "loop", "stroke", "hl", "hbg", "said", "wm", "tfx", "css", "dz", "big", "acc", "al", "arc", "row", "off", "rd"}
 AUDIO = {"start", "in", "out", "volume", "fadeIn", "fadeOut", "duck", "denoise", "row", "off", "voice"}
 OVER = {"start", "dur", "in", "x", "y", "w", "opacity", "round", "anim", "out", "volume", "key", "keyStrength", "row", "off"}
 ADJ = {"start", "dur", "b", "c", "s", "h", "w", "g", "bl", "row", "off"}
 MARK = {"t", "name", "color", "note", "dur"}
 KEYS = {"clips": CLIP, "texts": TEXT, "audio": AUDIO, "overlays": OVER, "adjust": ADJ, "marks": MARK}
-ALIAS = {"duration": "dur", "font_size": "size", "animation_in": "anim", "fade_in": "fadeIn", "fade_out": "fadeOut", "width": "w", "text_effect": "tfx",
+ALIAS = {"duration": "dur", "font_size": "size", "animation_in": "anim", "fade_in": "fadeIn", "fade_out": "fadeOut", "width": "w", "text_effect": "tfx", "design": "dz", "big_word": "big", "accent": "acc",
          "highlight": "hl", "highlight_box": "hbg", "background": "bg", "outline": "stroke", "word_move": "wm", "animation_out": "out", "track": "row"}
 COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
@@ -290,8 +355,15 @@ def values(kind: str, x: dict, o: dict) -> dict:
                 v = _own_style(v)
             elif kind == "texts" and k == "tfx":
                 x.pop("css", None)  # a ready style takes the place of a written one
+            if kind == "texts" and v and k in ("css", "tfx"):
+                x.pop("dz", None)
             if kind == "texts" and v:
-                if k == "tfx":
+                if k == "dz":
+                    v = pick(v, studio.DESIGNS, "text design")
+                    x["stroke"], x["bg"], x["anim"] = False, "", "none"
+                    x.pop("css", None)
+                    x.pop("tfx", None)
+                elif k == "tfx":
                     pick(v, studio.TEXTFX, "text effect")
                 elif k == "anim":
                     pick(v, studio.ANIMS, "text animation")
@@ -340,6 +412,40 @@ def _add_clip(pr: dict, o: dict) -> list[str]:
     return [c["id"]]
 
 
+LANE = {"texts": "T", "audio": "A", "overlays": "O", "adjust": "O"}
+
+
+def _on_track(pr: dict, kind: str, x: dict, want=None) -> None:
+    """Puts an item on a track: by its number, by its name, or on the one its kind of thing belongs on. A name that is not there yet makes
+    a new track, and where a track is taken at that time the next one of the same name is used, so nothing hides another."""
+    lane, end = LANE[kind], x["start"] + item_len(kind, x)
+    if isinstance(want, (int, float)) or str(want or "").isdigit():
+        x["row"] = max(0, min(studio.MAX_ROWS - 1, int(want)))
+        return
+    name = " ".join(str(want or "").split())[:20]
+    if not name:
+        if kind == "audio":
+            name = "Music" if x.get("duck") or end - x["start"] > 20 else "Voice" if "voice" in str(studio.media()[x["media"]]["name"]).lower() else "Sounds"
+        elif kind == "texts":
+            name = "Captions" if x.get("cap") else "Titles"
+        else:
+            name = "Looks" if kind == "adjust" else "Overlays"
+    here = [y for k, l in LANE.items() if l == lane for y in pr.get(k) or [] if y is not x]
+    size = {id(y): item_len(k, y) for k, l in LANE.items() if l == lane for y in pr.get(k) or []}
+    rows = pr.setdefault("tracks", {}).setdefault("rows", {})
+    used = {int(y.get("row") or 0) for y in here}
+    for n in range(1, studio.MAX_ROWS + 1):
+        label = name if n == 1 else f"{name} {n}"
+        r = next((int(k[1:]) - 1 for k, v in rows.items() if k[0] == lane and str(v.get("name") or "").lower() == label.lower()), None)
+        if r is None:
+            r = next((i for i in range(studio.MAX_ROWS) if i not in used and not (rows.get(f"{lane}{i + 1}") or {}).get("name")), studio.MAX_ROWS - 1)
+            rows[f"{lane}{r + 1}"] = {**(rows.get(f"{lane}{r + 1}") or {}), "name": label}
+        elif any(int(y.get("row") or 0) == r and y["start"] < end - 0.01 and y["start"] + size[id(y)] > x["start"] + 0.01 for y in here):
+            continue
+        x["row"] = r
+        return
+
+
 def _add_free(pr: dict, kind: str, o: dict) -> list[str]:
     start = num(o, "start", o.get("at", 0))
     if kind == "texts":
@@ -371,13 +477,9 @@ def _add_free(pr: dict, kind: str, o: dict) -> list[str]:
             if o.get("fill") and it.get("w") and it.get("h"):  # wide enough that no edge of the picture under it shows
                 x.update(w=round(min(4, max(1, it["w"] / it["h"] * pr["h"] / pr["w"])) + 0.002, 3), anim="none")
             o = {k: v for k, v in o.items() if k != "fill"}
-    values(kind, x, {k: v for k, v in o.items() if k not in ("start",)})
-    if kind in ("texts", "overlays", "audio") and "row" not in x:  # the first track that is free there
-        end = start + item_len(kind, x)
-        for r in range(12):
-            if all(y["start"] >= end - 0.01 or y["start"] + item_len(kind, y) <= start + 0.01 for y in pr.get(kind) or [] if int(y.get("row") or 0) == r):
-                x["row"] = r
-                break
+    on = o.get("track", o.get("row"))
+    values(kind, x, {k: v for k, v in o.items() if k not in ("start", "track", "row")})
+    _on_track(pr, kind, x, on)
     pr.setdefault(kind, []).append(x)
     return [x["id"]]
 
@@ -429,7 +531,7 @@ def step(pr: dict, o: dict) -> list[str]:
         else:
             pr[kind][k]["t" if kind == "marks" else "start"] = max(0, num(o, "start", o.get("t")))
             if o.get("track") is not None:
-                pr[kind][k]["row"] = int(num(o, "track"))
+                _on_track(pr, kind, pr[kind][k], o["track"])
         return [i]
     if op == "effect":
         from . import ai_more

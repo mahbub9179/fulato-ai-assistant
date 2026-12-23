@@ -14,7 +14,7 @@ ROOT = HERE.parent
 PY = """studio studio_ai studio_deliver studio_fix studio_flow studio_gfx studio_kit studio_live studio_media studio_mix studio_prod studio_render studio_routes studio_set
 studio_shelf studio_smart studio_tools studio_track video cutout asset_packs xxh64 sfx_gen music_gen secure sandbox devices tls hardware voice_out bn_text compat wan_run""".split()
 DATA = """asset_packs.json deliver.json effects.json filters.json gfx.js gfx.json gfx3d.js mix.cjs motion.json sound.json studio_sounds.json studio_templates.json studioset.json
-textfx.json transitions.json voice_fx.json picture_ask.json""".split()
+textdesign.js textdesign.json textfx.json transitions.json voice_fx.json picture_ask.json""".split()
 LEFT_OUT = {"pictureAsk.ts", "cloudAuth.ts", "Connect.tsx", "localModels.ts"}  # accounts, chat and phone models of FULATO
 TEXT = {".py", ".ts", ".tsx", ".css", ".json", ".mjs", ".js", ".cjs", ".html", ".md", ".txt", ".toml", ".yml", ".ps1", ".sh", ".cmd", ".mdc", ""}
 
@@ -90,6 +90,8 @@ def main() -> None:
         put(f"fulato_studio/{n}.py", ROOT / "assistant" / f"{n}.py")
     for n in DATA:
         put(f"fulato_studio/{n}", ROOT / "assistant" / n)
+    for f in sorted((ROOT / "assistant" / "fonts").iterdir()):
+        put(f"fulato_studio/fonts/{f.name}", f)
     for rel in sorted(pages()):
         if rel in LEFT_OUT:
             raise SystemExit(f"{rel} belongs to FULATO only, but a page of the studio still needs it")

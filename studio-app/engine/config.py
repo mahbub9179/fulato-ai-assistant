@@ -16,6 +16,8 @@ DEFAULTS = {
     "lan": False,        # let a phone or another computer on the same network connect (needs the pair code)
     "ai": True,          # AI apps such as Claude Code may edit
     "ai_blocked": [],    # AI apps the owner switched off
+    "rules": "",         # the owner's own standing rules for every video, given to each AI app
+    "approve": False,    # an AI app may export only after the owner has approved the cut
     "model": "",         # local Ollama model for the few tools that need one ("" = the first that fits)
     "tts": {"bn": {"model": "data/models/tts/chatterbox-bangla"}, "en": {"model": "data/models/tts/kokoro", "voice": "bm_george"}},
     "online": {"voices": False, "bn_voice": "bn-BD-PradeepNeural", "en_voice": "en-GB-RyanNeural"},

@@ -1,4 +1,4 @@
-import { Bot, Check, ChevronRight, Copy, KeyRound, Loader2, MonitorSmartphone, MousePointer2, Pause, Play, RefreshCw, Trash2 } from 'lucide-react'
+import { Bot, Check, ChevronRight, Copy, KeyRound, Loader2, MonitorSmartphone, MousePointer2, Pause, Play, RefreshCw, ThumbsUp, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, post, toast, useStore } from './api'
 import { mouseOn, setMouseOn } from './studio/AiMouse'
@@ -6,7 +6,7 @@ import { onLive } from './studio/together'
 
 type Client = { id: string; name: string; here: boolean; connected: boolean; how: 'cli' | 'json'; text: string; file: string }
 type State = {
-  paused: boolean; node: boolean; port: number; lan: boolean; share: { addresses: string[]; code: string; fingerprint: string } | null; clients: Client[]
+  rules: string; approve: boolean; paused: boolean; node: boolean; port: number; lan: boolean; share: { addresses: string[]; code: string; fingerprint: string } | null; clients: Client[]
   apps: { name: string; blocked: boolean; last?: number; edits?: number; did?: string; where?: string }[]
   keys: { id: string; name: string; created: number; last: number }[]; devices: { id: string; name: string; last?: number; last_ip?: string }[]; key?: string
 }
@@ -52,6 +52,7 @@ export default function ConnectAI() {
       <section><h2>Then ask it, for example</h2><ul className="ca-try">{TRY.map((t) => <li key={t}><p>{t}</p><CopyBtn t={t} /></li>)}</ul></section>
       <section><h2>While they work</h2><label className="ca-switch"><input type="checkbox" checked={mouse} onChange={(e) => { setMouse(e.target.checked); setMouseOn(e.target.checked) }} /><MousePointer2 size={16} />Show the AI's mouse in the editor</label>
         <p className="ca-sub">A second mouse with the app's name goes to everything it changes. It is only a picture: yours stays free.</p></section>
+      <Rules s={s} act={act} busy={busy} />
       <section><h2>What they did</h2><ul className="ca-list">{s.apps.map((a) => <li key={a.name}><div className="ca-row"><Bot size={16} /><b>{a.name}</b><span className="ca-state">{a.edits ? `${a.edits} ${a.edits === 1 ? 'change' : 'changes'}` : 'No changes yet'}, {ago(a.last)}</span>
         <button className={a.blocked ? 'ca-go' : 'ca-mini is-w'} disabled={!!busy} onClick={() => act('block', { name: a.name, on: !a.blocked }, a.name)}>{a.blocked ? 'Allow' : 'Switch off'}</button></div>{a.did && <p className="ca-did">{a.did}</p>}</li>)}
         {!s.apps.length && <li className="ca-empty">Nothing yet. An app shows up here the first time it connects.</li>}</ul></section>
@@ -67,6 +68,15 @@ export default function ConnectAI() {
         {s.devices.length > 0 && <ul className="ca-list">{s.devices.map((d) => <li key={d.id}><div className="ca-row"><MonitorSmartphone size={15} /><b>{d.name}</b><span className="ca-state">{ago(d.last)}</span><button className="ca-mini is-w" onClick={() => act('forget', { id: d.id })}><Trash2 size={13} />Remove</button></div></li>)}</ul>}</section>
     </div>
   </div>
+}
+
+/** What the person always wants: every AI app gets it with every project. */
+function Rules({ s, act, busy }: { s: State; act: (what: string, body: object) => Promise<State | null>; busy: string }) {
+  const [t, setT] = useState(s.rules)
+  return <section><h2>My rules</h2><p className="ca-sub">Written once, followed in every video, whichever AI app you use.</p>
+    <textarea className="field ca-rules" rows={6} maxLength={8000} value={t} onChange={(e) => setT(e.target.value)} aria-label="My rules" placeholder={'Captions in white, two lines at most.\nNothing may cover a face.\nNever zoom in on footage of people.\nQuiet music, -14 LUFS.'} />
+    <button className="ca-mini is-w" disabled={!!busy || t.trim() === s.rules} onClick={() => act('rules', { rules: t }).then((r) => { if (r) { setT(r.rules); toast('Saved. Every AI app follows this from now on.') } })}>{busy === 'rules' ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}Save</button>
+    <label className="ca-switch"><input type="checkbox" checked={s.approve} disabled={!!busy} onChange={(e) => act('rules', { approve: e.target.checked })} /><ThumbsUp size={16} />Ask me before the final export</label></section>
 }
 
 /** On a paired device: only the stop switch. */

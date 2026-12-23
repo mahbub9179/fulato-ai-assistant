@@ -161,6 +161,25 @@ TEXT_CSS = ("color", "text-shadow", "filter", "background", "background-clip", "
 _CSS_FN = {"rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix", "linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient",
            "repeating-radial-gradient", "repeating-conic-gradient", "calc", "min", "max", "clamp", "drop-shadow", "blur", "brightness", "contrast", "saturate", "hue-rotate", "invert", "sepia", "grayscale", ""}
 
+# designed text: whole designs with their own letters, shapes and movement (assistant/textdesign.js draws them, the preview has the same engine)
+DESIGN_CATS = json.loads((Path(__file__).with_name("textdesign.json")).read_text(encoding="utf-8"))["_cats"]
+DESIGNS = {k: v for k, v in json.loads((Path(__file__).with_name("textdesign.json")).read_text(encoding="utf-8")).items() if not k.startswith("_")}
+_BN = "unicode-range:U+0951-0952,U+0964-0965,U+0980-09FE,U+1CD0-1CF9,U+200C-200D,U+20B9,U+25CC"
+DESIGN_FONTS = (("FS Baloo", "baloo-latin", ""), ("FS Baloo", "baloo-bengali", _BN), ("FS Galada", "galada-latin", ""), ("FS Galada", "galada-bengali", _BN),
+                ("FS Serif", "notoserif-latin", ""), ("FS Serif", "notoserif-bengali", _BN), ("FS Inter", "inter-latin", ""), ("FS Inter", "inter-cyrillic", "unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116"),
+                ("FS Inter", "inter-greek", "unicode-range:U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF"), ("FS Sans Bengali", "notosans-bengali", _BN))
+
+
+def _design_kit(folder: Path) -> tuple[str, str]:
+    """Copies the engine and its fonts next to the page; returns the font CSS and the script tag."""
+    here = Path(__file__).parent
+    shutil.copy2(here / "textdesign.js", folder / "assets" / "textdesign.js")
+    for _, f, _r in DESIGN_FONTS:
+        shutil.copy2(here / "fonts" / f"{f}.woff2", folder / "assets" / f"{f}.woff2")
+    faces = "".join(f"@font-face{{font-family:'{n}';font-weight:100 900;src:url(assets/{f}.woff2) format('woff2');{r}}}" for n, f, r in DESIGN_FONTS)
+    system = "".join(f"@font-face{{font-family:'{n}';font-weight:700;src:local('{b}'),local('{n}')}}" for n, b in (("Microsoft YaHei UI", "Microsoft YaHei UI Bold"), ("Microsoft YaHei", "Microsoft YaHei Bold"), ("Yu Gothic UI", "Yu Gothic UI Bold"), ("Yu Gothic", "Yu Gothic Bold"), ("Malgun Gothic", "Malgun Gothic Bold"), ("Leelawadee UI", "Leelawadee UI Bold"), ("Segoe UI Black", "Segoe UI Black"), ("Ebrima", "Ebrima Bold"), ("Gadugi", "Gadugi Bold")))
+    return faces + system, '<script src="assets/textdesign.js"></script>'
+
 
 def text_css(v, size: float = 80) -> dict:
     """The usable part of a text's own style. Nothing in it can load a file, end the declaration or leave the text."""
@@ -204,6 +223,7 @@ OUTS = ("none", *MOTION["out"])
 WORD_MOVES = {"none": (0, "none", {}), "pop": (0.2, "back.out(2)", {"o": 0, "s": 0.6}), "bounce": (0.35, "bounce.out", {"o": 0, "y": -40}),
               "rise": (0.25, "power3.out", {"o": 0, "y": 30}), "fade": (0.2, "power1.out", {"o": 0}), "slam": (0.2, "power4.out", {"o": 0, "s": 2.2})}
 LOOPS = ("none", *MOTION["loop"])
+MAX_ITEMS = 10000  # clips, texts, sounds, overlays: each kind
 # picture effects shared with the preview: CSS filters, SVG filters, layers on top and camera moves
 _EFX_ALL = json.loads((Path(__file__).with_name("effects.json")).read_text(encoding="utf-8"))
 EFX = {k: v for k, v in _EFX_ALL.items() if not k.startswith("_")}
@@ -317,14 +337,41 @@ def _emit(pr: dict, **kw) -> None:
 # ── media ────────────────────────────────────────────────────────────────────
 def probe(path: Path) -> dict:
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
-                          "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,color_range,color_space,color_transfer,color_primaries",
+                          "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,color_range,color_space,color_transfer,color_primaries:stream_side_data=rotation",
                           "-of", "json", str(path)], capture_output=True, text=True, timeout=30,
                          creationflags=NO_WINDOW).stdout
     j = json.loads(out or "{}")
     st = j.get("streams", [])
     v = next((s for s in st if s.get("codec_type") == "video"), {})
-    return {"duration": round(float(j.get("format", {}).get("duration") or 0), 3), "w": v.get("width", 0),
-            "h": v.get("height", 0), "has_audio": any(s.get("codec_type") == "audio" for s in st), "cv": color_gap(v)}
+    w, h = v.get("width", 0), v.get("height", 0)
+    if any(abs(float(d.get("rotation") or 0)) % 180 == 90 for d in v.get("side_data_list") or []):  # a phone held upright
+        w, h = h, w
+    return {"duration": round(float(j.get("format", {}).get("duration") or 0), 3), "w": w, "h": h, "has_audio": any(s.get("codec_type") == "audio" for s in st),
+            "cv": color_gap(v), **({"hdr": 1} if v.get("color_transfer") in HDR else {})}
+
+
+HDR = ("arib-std-b67", "smpte2084")  # iPhone and camera HDR (HLG, PQ)
+
+
+def _from_hdr(src: Path, out: Path) -> bool:
+    """HDR footage as a normal picture (BT.709), its bright parts rolled off instead of cut: browsers, titles and exports then all
+    show the same colors. Up to 1440 lines on the short side. The graphics card does it when it can."""
+    size = "w='if(gt(iw,ih),-2,min(1440,iw))':h='if(gt(iw,ih),min(1440,ih),-2)'"
+    gpu = f"libplacebo={size}:tonemapping=bt.2390:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format=yuv420p"
+    cpu = f"scale={size},zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+    nv, x264 = ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-b:v", "0"], ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17"]
+    for hw, vf, enc in ((["-init_hw_device", "vulkan=vk:0", "-hwaccel", "auto"], gpu, nv), (["-init_hw_device", "vulkan=vk:0"], gpu, x264), ([], cpu, x264)):
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", *hw, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf, *enc, "-g", "60", "-colorspace", "bt709", "-color_primaries", "bt709",
+                            "-color_trc", "bt709", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(out)], capture_output=True, creationflags=NO_WINDOW, timeout=4 * 3600)
+        if r.returncode == 0 and out.is_file() and probe(out)["duration"]:
+            return True
+    out.unlink(missing_ok=True)
+    return False
+
+
+def hdr_wait(mid: str) -> bool:
+    """True while HDR footage is still being turned into normal colors."""
+    return bool((media().get(mid) or {}).get("hdr")) and mid in _proxy_busy
 
 
 def color_gap(v: dict) -> list | int:
@@ -365,7 +412,7 @@ def add_media(path: str | Path, uid: str = "") -> dict:
     with _lock:
         m = media()
         for mid, it in m.items():
-            if it["path"] == str(p) and it.get("owner", "") == uid:  # never hand one account's media to another
+            if str(p) in (it["path"], it.get("orig")) and it.get("owner", "") == uid:  # never hand one account's media to another
                 return {"id": mid, **it}
         info = probe(p) if kind != "image" else {"duration": 0, "has_audio": False, **_image_size(p)}
         if kind == "video" and not info["duration"]:
@@ -374,7 +421,7 @@ def add_media(path: str | Path, uid: str = "") -> dict:
         m[mid] = {"path": str(p), "name": p.name, "kind": kind, **info, "added": time.time(), "owner": uid, **({"raw": True} if is_raw else {})}
         _write(MEDIA, m)
     from . import studio_set
-    if m[mid].get("cv") or (_big(m[mid]) and studio_set.full(uid)["autoproxy"]):
+    if m[mid].get("cv") or m[mid].get("hdr") or (_big(m[mid]) and studio_set.full(uid)["autoproxy"]):
         make_proxy(mid)  # big, or shown in wrong colors by browsers: a copy for editing starts at once, in the background
     return {"id": mid, **m[mid]}
 
@@ -481,7 +528,7 @@ def proxy_state(mid: str, it: dict) -> str:
         return "ready"
     if mid in _proxy_busy:
         return "making"
-    return "none" if _big(it) or it.get("cv") else ""
+    return "none" if _big(it) or it.get("cv") or it.get("hdr") else ""
 
 
 def make_proxy(mid: str, fmt: str = "720", again: bool = False) -> str:
@@ -524,6 +571,18 @@ def _proxy_run(mid: str, fmt: str = "720") -> None:
             hw = ["-hwaccel", "auto"] if studio_set.full((media().get(mid) or {}).get("owner", ""))["hwdec"] else []
             z, crf, gop = PROXY.get(fmt, PROXY["720"])
             it = media().get(mid) or {}
+            if it.get("hdr") and not it.get("orig"):
+                done = DERIVED / "sdr" / f"{mid}.mp4"
+                done.parent.mkdir(parents=True, exist_ok=True)
+                part = done.with_name(f"{mid}.part.mp4")
+                if _from_hdr(src, part):
+                    part.replace(done)
+                    with _lock:
+                        l = media()
+                        if mid in l:
+                            l[mid].update({"orig": l[mid]["path"], "path": str(done), **probe(done), "hdr": 0})
+                            _write(MEDIA, l)
+                    src, it = done, media().get(mid) or {}
             gap, tags = it.get("cv"), ""
             if gap and not _big(it) and _tag_copy(src, tmp, gap):
                 tmp.replace(proxy_file(mid))
@@ -1034,7 +1093,7 @@ def _burn(v) -> list:
 def _clean_clips(raw: list, m: dict) -> list:
     """Every value of every clip checked (the project's clips, and a compound clip's own clips when it is edited)."""
     clips = []
-    for c in raw[:400]:
+    for c in raw[:MAX_ITEMS]:
         it = m.get(str(c.get("media")))
         if not it or it["kind"] == "audio":
             continue
@@ -1156,7 +1215,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
         pr["bg"] = body.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(body.get("bg", ""))) else pr.get("bg", "#000000")
         clips = _clean_clips(list(body.get("clips") or []), m)
         texts = []
-        for t in (body.get("texts") or [])[:500]:
+        for t in (body.get("texts") or [])[:MAX_ITEMS]:
             txt = str(t.get("text") or "").strip()[:300]
             if not txt:
                 continue
@@ -1171,12 +1230,12 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "", **_gone(t.get("lo")),
                           **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
-                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **({"css": own} if (own := text_css(t.get("css"), _num(t.get("size"), 12, 400, 72))) else {}), **_row(t), **_path(t.get("path")),
+                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **({"dz": t["dz"], **({"big": str(t["big"])[:80]} if t.get("big") else {}), **({"acc": t["acc"]} if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("acc", ""))) else {})} if t.get("dz") in DESIGNS else {}), **({"css": own} if (own := text_css(t.get("css"), _num(t.get("size"), 12, 400, 72))) else {}), **_row(t), **_path(t.get("path")),
                           **({"arc": round(_num(t.get("arc"), -1, 1, 0), 2)} if _num(t.get("arc"), -1, 1, 0) else {}),
                           **({"rd": round(_num(t.get("rd"), 0, 1, 0.3), 2)} if t.get("rd") is not None else {}),
                           **({"al": t["al"]} if t.get("al") in ("l", "r") else {}), **_tag(t)})
         audio = []
-        for a in (body.get("audio") or [])[:100]:
+        for a in (body.get("audio") or [])[:MAX_ITEMS]:
             it = m.get(str(a.get("media")))
             if not it or it["kind"] == "image":
                 continue
@@ -1188,7 +1247,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "fadeIn": round(_num(a.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(a.get("fadeOut"), 0, 10, 0), 2), **_row(a),
                           **({"duck": round(_num(a.get("duck"), 3, 30, 12), 1)} if a.get("duck") else {}), **studio_mix.of(a), **_tag(a)})
         overlays = []
-        for o in (body.get("overlays") or [])[:100]:
+        for o in (body.get("overlays") or [])[:MAX_ITEMS]:
             it = m.get(str(o.get("media")))
             if not it or it["kind"] == "audio":
                 continue
@@ -1203,12 +1262,12 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                              "key": o.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("key", ""))) else "",
                              "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look")), **_row(o), **_path(o.get("path")), **studio_gfx.of(o, m), **studio_mix.of(o), **_tag(o)})
         adjust = []
-        for x in (body.get("adjust") or [])[:100]:
+        for x in (body.get("adjust") or [])[:MAX_ITEMS]:
             if isinstance(x, dict):
                 adjust.append({"id": str(x.get("id") or secrets.token_hex(4))[:12], "start": round(_num(x.get("start"), 0, 36000, 0), 3),
                                "dur": round(_num(x.get("dur"), 0.1, 36000, 3), 3), **{k: round(_num(x.get(k), lo, hi, d), 3) for k, (lo, hi, d) in ADJ_LAYER.items()}, **_row(x), **studio_gfx.of(x, m), **_tag(x)})
         marks = []  # timeline markers: a time, a name, a colour and a note (editing only; not in the video)
-        for x in (body.get("marks", pr.get("marks")) or [])[:500]:
+        for x in (body.get("marks", pr.get("marks")) or [])[:MAX_ITEMS]:
             if isinstance(x, dict):
                 marks.append({"id": str(x.get("id") or secrets.token_hex(4))[:12], "t": round(_num(x.get("t"), 0, 36000, 0), 3),
                               "name": str(x.get("name") or "").strip()[:60],
@@ -1850,7 +1909,7 @@ def _row(x: dict) -> dict:
     return {"row": r} if r else {}
 
 
-MAX_ROWS = 50  # tracks per kind (text, overlay, audio)
+MAX_ROWS = 1000  # tracks per kind (text, overlay, audio)
 
 
 def _tracks(v) -> dict:
@@ -1861,7 +1920,7 @@ def _tracks(v) -> dict:
     out = {k: {f: bool((v.get(k) or {}).get(f)) for f in ("lock", "mute", "hide")} for k in ("T", "O", "V", "A")}
     rows = {}
     for k, x in (list(v["rows"].items())[:4 * MAX_ROWS] if isinstance(v.get("rows"), dict) else []):
-        if isinstance(x, dict) and re.fullmatch(r"[TOA]([1-9]|[1-4]\d|50)", str(k)):
+        if isinstance(x, dict) and re.fullmatch(r"[TOA]([1-9]\d{0,2}|1000)", str(k)):
             rows[k] = {"name": str(x.get("name") or "").strip()[:24],
                        "color": x.get("color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(x.get("color", ""))) else "",
                        **{f: bool(x.get(f)) for f in ("lock", "mute", "hide", "collapse")}}
@@ -2103,7 +2162,17 @@ def composition(pr: dict, folder: Path) -> Path:
         tl += _anim_in(f'"#o{i}i"', o["anim"] if o["anim"] != "words" else "pop", o["start"])
         if (o.get("out") or ("fade" if o["anim"] != "none" else "none")) == "fade" and o["dur"] + o.get("li", 0) > 0.8:
             tl += _anim_out(f'"#o{i}i"', "fade", o["start"] + o["dur"])
+    designed = any(x.get("dz") in DESIGNS for x in pr["texts"])
+    dfonts, dscript = _design_kit(folder) if designed else ("", "")
     for i, x in enumerate(pr["texts"]):
+        if x.get("dz") in DESIGNS:  # a whole design: the engine makes the words, shapes and movement
+            els.append(f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" style="max-width:none;left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;'
+                       f'z-index:{tz + i}{ANCHOR.get(x.get("al"), "")}"><div id="t{i}d"></div></div>')
+            tl += _follow(f"#t{i}", x, w, h)
+            spec = {"text": x["text"], "design": DESIGNS[x["dz"]], "dur": x["dur"], "size": x["size"], "max": round(w * 0.9), "color": x["color"], "accent": x.get("acc") or "", "key": x.get("big") or "",
+                    "font": "" if x["font"] in FONTS else x["font"], "align": x.get("al") or ""}
+            tl.append(f'FulatoText.add(tl,"t{i}d",{json.dumps(spec, ensure_ascii=False).replace("</", "<" + chr(92) + "/")},{x["start"]});')
+            continue
         css = _tstyle(x)
         sty = (f"font-family:{font_css(x['font'])};font-size:{x['size']}px;color:{x['color']};"
                + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:{0.25 if x.get('rd') is None else round(x['rd'] * 0.75, 3)}em;" if x["bg"] and not css else "")
@@ -2198,9 +2267,9 @@ def composition(pr: dict, folder: Path) -> Path:
 <meta charset="UTF-8">
 <meta name="viewport" content="width={w}, height={h}">
 <title>{html.escape(pr["name"])}</title>
-<script src="assets/gsap.min.js"></script>
+<script src="assets/gsap.min.js"></script>{dscript}
 <style>
-{FONT_FACES}{studio_kit.font_css(pr, folder)}
+{FONT_FACES}{dfonts}{studio_kit.font_css(pr, folder)}
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg"]}; }}
 #root {{ position: relative; width: 100%; height: 100%; overflow: hidden; background: {pr["bg"]}; }}

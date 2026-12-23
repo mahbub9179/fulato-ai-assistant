@@ -143,36 +143,105 @@ def _alpha(frames):
     return (y[:, 0] * 255).clamp(0, 255).to(torch.uint8)
 
 
-def cut_pil(im):
-    """An RGB picture -> the same picture, see-through (RGBA)."""
+def _boxes(x, r: int):
+    """Mean of every pixel's neighborhood, 2r+1 wide; the edge of the picture counts only what is inside it."""
+    import torch.nn.functional as F
+    return F.avg_pool2d(x, 2 * r + 1, stride=1, padding=r, count_include_pad=False)
+
+
+def _refine(frames, alpha):
+    """Follows the picture's own edges in the unsure rim of the mask (guided filter), so that hair and cloth end where they really end."""
+    import torch
+    g = (frames.float() / 255 * torch.tensor([0.299, 0.587, 0.114], device=frames.device)).sum(-1)[:, None]
+    a = alpha.float()[:, None] / 255
+    r = max(2, round(max(g.shape[2:]) / 320))
+    mg, ma = _boxes(g, r), _boxes(a, r)
+    k = (_boxes(g * a, r) - mg * ma) / (_boxes(g * g, r) - mg * mg + 1e-4)
+    q = (_boxes(k, r) * g + _boxes(ma - k * mg, r)).clamp(0, 1)
+    rim = ((ma > 0.02) & (ma < 0.98)).float()
+    a = a * (1 - rim) + (0.5 * a + 0.5 * q) * rim
+    return (((a - 0.06) / 0.88).clamp(0, 1)[:, 0] * 255).to(torch.uint8)
+
+
+def _colors(frames, alpha):
+    """The person's own colors in the half see-through rim. Without this the old background shines through as a light or colored edge."""
+    import torch
+    f = frames.permute(0, 3, 1, 2).float() / 255
+    a = alpha.float()[:, None] / 255
+    est = f
+    for r in (max(4, round(max(f.shape[2:]) / 45)), max(2, round(max(f.shape[2:]) / 240))):
+        fg = _boxes(est * a, r) / (_boxes(a, r) + 1e-5)
+        bg = _boxes(f * (1 - a), r) / (_boxes(1 - a, r) + 1e-5)
+        est = (fg + a * (f - a * fg - (1 - a) * bg)).clamp(0, 1)
+    est = torch.where(a > 0.995, f, est)
+    return (est * 255).round().to(torch.uint8).permute(0, 2, 3, 1)
+
+
+def _picture(im, only_main: bool = False):
+    """RGB picture -> see-through one. A second, closer look at the person (the model sees 1024 px at a time) keeps fine hair."""
     import numpy as np
     import torch
     from PIL import Image
-    small = im.copy()
-    small.thumbnail((1600, 1600))  # the model looks at 1024 px; sending more to the graphics card only takes time
+    dev = next(_load().parameters()).device
+    x = torch.from_numpy(np.asarray(im).copy()).unsqueeze(0).to(dev)
+    h, w = x.shape[1:3]
+    big = max(h, w) > 2048
+    small = torch.from_numpy(np.asarray(im.resize((round(w * 2048 / max(h, w)), round(h * 2048 / max(h, w))), Image.LANCZOS)).copy()).unsqueeze(0).to(dev) if big else x
+    a = _alpha(small)[0].cpu().numpy()
+    if big:
+        a = np.asarray(Image.fromarray(a).resize((w, h), Image.BICUBIC)).copy()
+    if only_main:
+        a = _main(a)
+    ys, xs = np.nonzero(a > 60)
+    if len(xs):
+        l, r, t, b = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+        m = round(0.06 * max(r - l, b - t))
+        l, t, r, b = max(0, l - m), max(0, t - m), min(w, r + m), min(h, b + m)
+        side = min(r - l, h, w)  # the upper part, as wide as the person: head, hair, shoulders
+        for top, bottom in {(t, min(h, t + side)), (t, b)}:
+            if (r - l) * (bottom - top) > 0.8 * w * h or min(r - l, bottom - top) < 64:
+                continue
+            near = _alpha(x[:, top:bottom, l:r])[0].cpu().numpy()
+            rim = (a[top:bottom, l:r] > 5) & (a[top:bottom, l:r] < 250)
+            inside = a[top:bottom, l:r] >= 250
+            keep = np.where(rim, near, a[top:bottom, l:r])
+            a[top:bottom, l:r] = np.where(inside, a[top:bottom, l:r], keep)
+    al = _refine(x, torch.from_numpy(a.copy()).unsqueeze(0).to(dev))
+    rgb = _colors(x, al)
+    return Image.fromarray(np.dstack([rgb[0].cpu().numpy(), al[0].cpu().numpy()]), "RGBA")
+
+
+def _main(a):
+    """Only the largest person or thing: people in the background who are not joined to it go away."""
+    import cv2
+    import numpy as np
+    core = cv2.erode((a > 128).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=max(1, max(a.shape) // 500))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(core)
+    if n < 3:
+        return a
+    one = (lab == 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)
+    size = 2 * (max(a.shape) // 60) + 1
+    near = cv2.GaussianBlur(cv2.dilate(one, np.ones((size, size), np.uint8)) * 255, (0, 0), size / 6)
+    rest = cv2.dilate(((lab > 0) & (one == 0)).astype(np.uint8), np.ones((size // 2 | 1, size // 2 | 1), np.uint8))
+    return np.where(rest > 0, 0, a * (near / 255.0)).astype(np.uint8)
+
+
+def cut_pil(im):
+    """An RGB picture -> the same picture, see-through (RGBA)."""
     with _run_lock:
-        dev = next(_load().parameters()).device
-        a = _alpha(torch.from_numpy(np.asarray(small).copy()).unsqueeze(0).to(dev))[0].cpu().numpy()
-    out = im.convert("RGBA")
-    out.putalpha(Image.fromarray(a).resize(im.size, Image.BICUBIC))
-    return out
+        return _picture(im.convert("RGB"))
 
 
 def loaded() -> bool:
     return _model is not None
 
 
-def cut_image(src: Path, out: Path) -> Path:
-    import numpy as np
-    import torch
-    from PIL import Image
+def cut_image(src: Path, out: Path, only_main: bool = False) -> Path:
+    from PIL import Image, ImageOps
     with _run_lock:
-        im = Image.open(src).convert("RGB")
-        dev = next(_load().parameters()).device
-        a = _alpha(torch.from_numpy(np.asarray(im).copy()).unsqueeze(0).to(dev))[0].cpu().numpy()
-        rgba = np.dstack([np.asarray(im), a])
+        im = _picture(ImageOps.exif_transpose(Image.open(src)).convert("RGB"), only_main)
         tmp = out.with_name(out.stem + ".part.png")
-        Image.fromarray(rgba, "RGBA").save(tmp)
+        im.save(tmp)
         os.replace(tmp, out)
     return out
 
@@ -214,8 +283,8 @@ def cut_video(src: Path, out: Path, duration: float, has_audio: bool) -> Path:
                 if not buf:
                     break
                 fr = torch.from_numpy(np.stack(buf)).to(dev)
-                a = _alpha(fr)
-                enc.stdin.write(torch.cat([fr, a.unsqueeze(-1)], -1).cpu().numpy().tobytes())
+                a = _refine(fr, _alpha(fr))
+                enc.stdin.write(torch.cat([_colors(fr, a), a.unsqueeze(-1)], -1).cpu().numpy().tobytes())
                 if len(buf) < batch:
                     break
             enc.stdin.close()

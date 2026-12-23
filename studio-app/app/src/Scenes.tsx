@@ -46,7 +46,11 @@ function SceneView({ id, onBack }: { id: string; onBack: () => void }) {
   const [pics, setPics] = useState<{ at: number; src: string }[]>([]), [notes, setNotes] = useState<{ errors?: Note[]; warnings?: Note[] }>({}), [busy, setBusy] = useState(''), [err, setErr] = useState(''), [media, setMedia] = useState(''), [name, setName] = useState('')
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  const load = async () => { const r = await api<Open>(`/api/scenes/${id}`); setS(r); setName(r.name); setCode(r['index.html']); setWas(r['index.html']); setPath('index.html'); setVals({}) }
+  const load = async (at?: string) => {
+    const r = await api<Open>(`/api/scenes/${id}`), p = at && at in r.files ? at : 'scene.tsx' in r.files ? 'scene.tsx' : 'index.html'
+    const text = p === 'index.html' ? r['index.html'] : (await api(`/api/scenes/${id}?path=${encodeURIComponent(p)}`)).text
+    setS(r); setName(r.name); setCode(text); setWas(text); setPath(p); setVals({})
+  }
   const look = async () => { setBusy('look'); try { const r = await post(`/api/scenes/${id}/look`, {}); if (alive.current) setPics(r.frames) } catch (e: any) { toast(String(e.message || e), false) } finally { if (alive.current) setBusy('') } }
   useEffect(() => { load().then(look).catch((e) => setErr(String(e.message || e))) }, [id])
   const changed = Object.keys(vals).length > 0 || code !== was || (s && name.trim() && name !== s.name)
@@ -57,7 +61,7 @@ function SceneView({ id, onBack }: { id: string; onBack: () => void }) {
       if (code !== was || name !== s!.name) setNotes(await post(`/api/scenes/${id}`, { name, ...(code !== was ? { files: { [path]: code } } : {}) }))
       if (Object.keys(rest).length) setNotes(await post(`/api/scenes/${id}`, { values: rest }))
       if (own) setNotes(await post(`/api/scenes/${id}`, { values: own }))
-      setMedia(''); await load(); await look()
+      setMedia(''); await load(path); await look()
       return true
     } catch (e: any) { toast(String(e.message || e), false); return false } finally { if (alive.current) setBusy('') }
   }
@@ -74,7 +78,7 @@ function SceneView({ id, onBack }: { id: string; onBack: () => void }) {
   if (err) return <div className="ca"><p className="ca-note is-bad" role="alert">{err}</p><button className="btn" onClick={onBack}>Back to Scenes</button></div>
   if (!s) return <div className="ca"><p className="ca-note">Loading…</p></div>
   const forms: [string, Value[]][] = [...Object.entries(s.blocks), ...(s.own.length ? [['__own', s.own] as [string, Value[]]] : [])]
-  const files = Object.keys(s.files).filter((f) => /\.(html|css|m?js|json|svg|txt|glsl|wgsl|csv)$/.test(f))
+  const files = Object.keys(s.files).filter((f) => /\.(html|css|m?js|[jt]sx|ts|json|svg|txt|glsl|wgsl|csv)$/.test(f) && !f.endsWith('.levels.js') && !(f === 'scene.js' && 'scene.tsx' in s.files))
   return <div className="ca sc">
     <div className="ca-top"><div className="sc-name"><button className="ca-mini" onClick={onBack}><ArrowLeft size={14} />Scenes</button><input className="field" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} aria-label="Name" /><small>{s.seconds} s, {s.size.replace('x', '×')}</small></div>
       <div className="sc-acts"><button className="ca-mini is-w" onClick={drop} disabled={!!busy}><Trash2 size={13} />Delete</button>

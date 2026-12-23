@@ -246,6 +246,45 @@ def create_app(hub: Hub, studio_app, control=None) -> FastAPI:
         except Exception as e:
             return wsfail(e)
 
+    # ── the person's notes for the AI, and their OK ──────────────────────────
+    from . import review
+
+    async def note_do(request: Request, pid: str, fn):
+        def go():
+            u = request.state.user
+            r = fn(studio.get(pid, u["id"], u["role"] == "admin"))
+            if request.method != "GET":
+                hub.emit("studio_notes", project=pid)
+            return r
+        try:
+            return await asyncio.to_thread(go)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/review/{pid}")
+    async def notes(pid: str, request: Request):
+        return await note_do(request, pid, lambda pr: {**review.page(pr), "ask": bool(studio_app.cfg.get("approve"))})
+
+    @app.post("/api/review/{pid}")
+    async def note_new(pid: str, body: dict, request: Request):
+        return await note_do(request, pid, lambda pr: review.add(pr, body))
+
+    @app.post("/api/review/{pid}/approve")
+    async def note_ok(pid: str, body: dict, request: Request):
+        return await note_do(request, pid, lambda pr: review.approve(pr, bool(body.get("on"))))
+
+    @app.post("/api/review/{pid}/note/{nid}")
+    async def note_change(pid: str, nid: str, body: dict, request: Request):
+        return await note_do(request, pid, lambda pr: review.change(pr, nid, body))
+
+    @app.post("/api/eye/{pid}")
+    def eye(pid: str, body: dict):
+        try:
+            review.eye(pid, body)
+            return {"ok": True}
+        except Exception as e:
+            return wsfail(e)
+
     # ── the Scenes page ──────────────────────────────────────────────────────
     from . import scenes
 

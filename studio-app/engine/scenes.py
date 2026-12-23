@@ -231,7 +231,7 @@ def _use_media(folder: Path, mids: list) -> dict:
         src = Path(studio.media_path(mid))
         dst = folder / "assets" / f"{mid}{src.suffix.lower()}"
         dst.parent.mkdir(parents=True, exist_ok=True)
-        if not dst.exists():
+        if not dst.exists() or dst.stat().st_size != src.stat().st_size or dst.stat().st_mtime < src.stat().st_mtime:  # new, or changed since
             shutil.copyfile(src, dst)  # a copy, so that nothing a scene does can reach the person's own file
             it = studio.media()[mid]
             if it["kind"] == "audio" or it.get("has_audio"):
@@ -368,24 +368,38 @@ def write(a: dict, who: str, sid: str = "") -> dict:
             m = {**(old or {"id": sid, "made": time.time(), "by": who}), "name": " ".join(str(a.get("name") or (old or {}).get("name") or "Scene").split())[:60], **root,
                  "see_through": bool(a.get("see_through", (old or {}).get("see_through", False))), "updated": time.time()}
             (work / "scene.json").write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
-            if not new:
-                back = SCENES / f".{sid}-old"
-                shutil.rmtree(back, ignore_errors=True)
-                _move(folder, back)
-            _move(work, folder)
-            if not new:
+            back = SCENES / f".{sid}-old"
+            shutil.rmtree(back, ignore_errors=True)
+            try:
+                if not new:
+                    _move(folder, back, 4)
+            except Problem:
+                _fill(work, folder)  # a program sits in the folder: its files can still be changed one by one
+            else:
+                _move(work, folder)
                 shutil.rmtree(back, ignore_errors=True)
         finally:
             shutil.rmtree(work, ignore_errors=True)
     return {"scene": sid, "name": m["name"], "size": f"{m['w']}x{m['h']}", "seconds": m["seconds"], **({"blocks": blocks} if blocks else {}), **({"media_files": used} if used else {}), **({"site_files": site} if site else {}), **check(sid)}
 
 
-def _move(a: Path, b: Path) -> None:
-    for i in range(20):  # a virus scanner or the renderer can hold a file for a moment
+def _fill(work: Path, folder: Path) -> None:
+    new = {f.relative_to(work) for f in work.rglob("*") if f.is_file()}
+    for rel in new:
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        if not (folder / rel).is_file() or (folder / rel).stat().st_size != (work / rel).stat().st_size or (folder / rel).read_bytes() != (work / rel).read_bytes():
+            _move(work / rel, folder / rel)
+    for f in [f for f in folder.rglob("*") if f.is_file()]:
+        if f.relative_to(folder) not in new and f.relative_to(folder).parts[0] not in (".hyperframes", "frames"):
+            f.unlink(missing_ok=True)
+
+
+def _move(a: Path, b: Path, tries: int = 20) -> None:
+    for i in range(tries):  # a virus scanner or the renderer can hold a file for a moment
         try:
             return os.replace(a, b)
         except PermissionError:
-            if i == 19:
+            if i == tries - 1:
                 raise Problem("The scene is in use by another program. Try again in a moment.") from None
             time.sleep(0.25)
 
@@ -426,7 +440,8 @@ def check(sid: str) -> dict:
     folder = _folder(sid)
     quiet = QUIET | (QUIET_OVER if get(sid)["see_through"] else set()) | ({"missing_timeline_registry", "non_deterministic_code"} if (folder / REACT).is_file() else set())
     try:
-        r = _json(_hf(folder, "check", "--json", "--budget", "90s"))
+        # started beside the scenes, not inside one: the renderer keeps its browser ready for the next check, and Windows can't move a folder that a program was started in
+        r = _json(_hf(SCENES, "check", str(folder), "--json", "--budget", "90s"))
     except Problem as e:
         return {"check": str(e)}
     errors, warnings = [], []
@@ -453,7 +468,7 @@ def read(sid: str, path: str = "") -> dict:
     return {"scene": sid, "name": m["name"], "size": f"{m['w']}x{m['h']}", "seconds": m["seconds"], "see_through": m["see_through"],
             "files": {k: v for k, v in files.items() if k not in OURS and not k.startswith((".hyperframes", "assets/lib/", "frames/")) and not k.endswith("lock.json")},
             **({"values": {k: [{x: q.get(x) for x in ("id", "type", "default", "options") if q.get(x) is not None} for q in v] for k, v in pages.items()}} if pages else {}),
-            "index.html": (folder / "index.html").read_text(encoding="utf-8")[:60_000]}
+            "index.html": re.sub(r"<meta[^>]+Content-Security-Policy[^>]*>\s*", "", (folder / "index.html").read_text(encoding="utf-8"), flags=re.I)[:60_000]}
 
 
 def for_page(sid: str) -> dict:

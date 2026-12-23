@@ -10,6 +10,9 @@ const one = (entry, name, format, dir) => build({ root: app, configFile: false, 
   build: { lib: { entry: path.join(app, 'src/gfx', entry), formats: [format], name: 'FulatoGfx', fileName: () => name }, outDir: dir, emptyOutDir: false, target: 'es2022' } })
 await one('export.ts', 'gfx.js', 'iife', out)
 if (fs.existsSync(path.join(app, 'src/gfx/scene3d.ts'))) await one('scene3d.export.ts', 'gfx3d.js', 'iife', out)
+// designed text: one engine for the preview and the export page
+await build({ root: app, configFile: false, logLevel: 'error', publicDir: false,
+  build: { lib: { entry: path.join(app, 'src/textkit/export.ts'), formats: ['iife'], name: 'FulatoText', fileName: () => 'textdesign.js' }, outDir: out, emptyOutDir: false, target: 'es2022' } })
 await one('nodes.ts', 'nodes.mjs', 'es', tmp)
 const { KINDS, BLENDS } = await import(pathToFileURL(path.join(tmp, 'nodes.mjs')).href + '?' + Date.now())
 const kinds = Object.fromEntries(KINDS.map((k) => [k.id, { ins: k.ins ?? 1, name: k.name, p: Object.fromEntries(k.p.map((q) => [q.k, { t: q.t, d: q.d, ...(q.min !== undefined ? { lo: q.min, hi: q.max } : {}), ...(q.n ? { n: q.n } : {}), ...(q.free ? { free: true } : {}), ...(q.o ? { o: q.o.map((o) => o[0]) } : {}) }])) }]))
