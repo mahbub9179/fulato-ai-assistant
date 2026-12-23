@@ -265,7 +265,7 @@ class Studio(unittest.TestCase):
         pr = self.s.create("u1", "My video")
         body = {"clips": [{"media": "m1", "in": -5, "out": 99, "speed": 50, "volume": 9},
                           {"media": "nope", "in": 0, "out": 1}],
-                "texts": [{"text": "<b>hi</b>", "start": 1, "dur": 2, "color": "red", "anim": "explode", "font": "x"},
+                "texts": [{"text": "<b>hi</b>", "start": 1, "dur": 2, "color": "red", "anim": "explode", "font": "x<y"},
                           {"text": "   "}],
                 "aspect": "16:9", "bg": "javascript:1"}
         out = self.s.save(pr["id"], body, "u1", False)

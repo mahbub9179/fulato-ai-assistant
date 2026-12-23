@@ -11,6 +11,6 @@ const ALL: Record<string, React.LazyExoticComponent<any>> = { graphic: w(pics, '
   fix: w(fix, 'FixWin'), small: w(fix, 'SmallWin'), files: w(fix, 'FilesWin'), bench: w(fix, 'BenchWin'),
   after: w(auto, 'AfterWin'), watch: w(auto, 'WatchWin'), bulk: w(auto, 'BulkWin'), shapes: w(auto, 'ShapesWin'),
   shader: w(() => import('./Code'), 'ShaderWin'), packs: w(more, 'PacksWin'), links: w(more, 'LinksWin'),
-  palette: w(pal, 'PaletteWin'), macros: w(pal, 'MacroWin'), history: w(() => import('./Hist'), 'HistWin'), phone: w(() => import('./Phone'), 'PhoneWin') }
+  cmds: w(pal, 'PaletteWin'), macros: w(pal, 'MacroWin'), history: w(() => import('./Hist'), 'HistWin'), phone: w(() => import('./Phone'), 'PhoneWin') }
 export const KITS = Object.keys(ALL)
 export default function Kit({ k, ...x }: P & { k: string }) { const C = ALL[k] as any; return <Suspense fallback={null}><C {...x} /></Suspense> }
