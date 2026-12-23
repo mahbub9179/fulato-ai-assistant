@@ -6,7 +6,7 @@
 import { rowAt } from './cam'
 import { CURVE_N, bake, curveTable, hueTable, type Pt } from './curve'
 import { CST_GLSL, gammaIx, gamutMatrix } from './cst'
-import { numAt, pathAt, smoothPts, type GNode, type Graph, type Qual, type Vars, type Win } from './graph'
+import { numAt, pathAt, posed, smoothPts, type GNode, type Graph, type Qual, type Vars, type Win } from './graph'
 import { BLENDS, GLSL, KIND, withDef, type Kind, type Param } from './nodes'
 import { drawText, strokeMask, strokeRuns, type Stroke } from './draw2d'
 import { drawShow, type Spec } from './show'
@@ -435,7 +435,7 @@ export class Engine {
     const pts = k.p.find((q) => q.k === 'pts')
     if (pts) {
       if (k.id === 'poly') { const s = pts64((p.cv ? smoothPts : (x: any) => x)(p.pts || []).map((q: number[]) => [q[0], q[1]])); un.u_poly = s.a; un.u_n = s.n }
-      else { const f = new Float32Array(64); (p.pts || []).slice(0, 16).forEach((q: number[], i: number) => f.set([q[0], q[1], q[2] ?? q[0], q[3] ?? q[1]], i * 4)); un.u_pts = f; un.u_n = Math.min(16, (p.pts || []).length) }
+      else { const f = new Float32Array(64); (k.id === 'warpg' ? posed(p, env.t) : p.pts || []).slice(0, 16).forEach((q: number[], i: number) => f.set([q[0], q[1], q[2] ?? q[0], q[3] ?? q[1]], i * 4)); un.u_pts = f; un.u_n = Math.min(16, (p.pts || []).length) }
     }
     if (k.blur && a && !env.flat) k.blur.forEach((b, i) => {
       const r = (b.r(p, h) * Math.min(w, h)) / 1080

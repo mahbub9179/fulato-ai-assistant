@@ -250,7 +250,8 @@ export function NodeMenu({ m, items, close }: { m: { x: number; y: number }; ite
     : <button key={i} role="menuitem" disabled={x[2]} onClick={() => { close(); x[1]() }}>{x[0]}{x[3] && <kbd>{x[3]}</kbd>}</button>)}</div>
 }
 // ── my own effects (macros), kept in this browser ──
-export type Mine = { name: string; g: Graph }
+/** `tr`: a transition of this many seconds, put over a cut. */
+export type Mine = { name: string; g: Graph; tr?: number }
 export const mine = (): Mine[] => { try { return JSON.parse(localStorage.getItem('studio.myfx') || '[]') } catch { return [] } }
 export const keepMine = (l: Mine[]) => { localStorage.setItem('studio.myfx', JSON.stringify(l)); dispatchEvent(new Event('studio-myfx')) }
 export async function saveMine(g: Graph, name = 'My effect') {

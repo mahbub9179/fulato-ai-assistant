@@ -816,6 +816,8 @@ function retime(t: number, a: Project, b: Project) {
   let j = b.clips.findIndex((n) => n.id === c.id && inside(n))
   if (j < 0) j = b.clips.findIndex(inside)
   if (j >= 0) { const n = b.clips[j]; return bs[j] + (s - n.in) / n.speed }
+  j = b.clips.findIndex((n) => n.id === c.id && n.media !== c.media); if (j >= 0) return bs[j] + (t - as[i]) * clipLen(b.clips[j]) / Math.max(0.01, clipLen(c))  // the same clip with a new file, such as after an AI tool
+  if (Math.abs(aEnd - bEnd) < 0.002) return t  // a slip, a roll or another angle: nothing moved
   j = b.clips.findIndex((n) => n.id === c.id && s < n.in); if (j >= 0) return bs[j]  // only its beginning is gone: go to where it begins now
   for (let k = i + 1; k < a.clips.length; k++) { const q = b.clips.findIndex((n) => n.id === a.clips[k].id); if (q >= 0) return bs[q] }
   return bEnd

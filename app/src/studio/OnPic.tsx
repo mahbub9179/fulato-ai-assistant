@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { pathAt, smoothPts, type GNode, type Win } from '../gfx/graph'
+import { pathAt, posed, smoothPts, type GNode, type Win } from '../gfx/graph'
 import type { Media, Project } from '../Editor'
 import { full, getG, patchNode, setList, setVal, valueOf, type Ed, type Target } from './edit'
 import { getView, setView, useView } from './view'
@@ -61,10 +61,17 @@ export function OnPic({ p, t, dur, ed, optsOf, box, base }: { p: Project; media:
     body = <g className="op-on"><path d={`M${a - 14},${b}H${a + 14}M${a},${b - 14}V${b + 14}`} className="op-line" />{dot('pt', [x, y], (q) => { const o = cur(); put(setList(o, k, q, t, fps)) }, 'is-mid')}</g>
     down = (e) => { const q = P(e); put(setList(cur(), k, q, t, fps)); ed.done() }
   } else if (v.tool === 'pts') {
-    const pts: number[][] = n.p.pts || [], warp = n.k === 'warpg', set = (l: number[][]) => put({ p: { ...cur().p, pts: l } })
+    const warp = n.k === 'warpg', pts: number[][] = warp ? posed(n.p, t) : n.p.pts || []
+    /** Pins with poses: dragging one changes the pose of this moment, or makes one. */
+    const set = (l: number[][]) => {
+      const p0 = cur().p, po = (p0.po || []) as { t: number; q: number[][] }[]; if (!warp || !po.length) return put({ p: { ...p0, pts: l } })
+      const old = p0.pts || [], base = l.map((q, i) => { const o = old[l.length < old.length ? old.findIndex((x: number[]) => (x[2] ?? x[0]) === q[2] && (x[3] ?? x[1]) === q[3]) : i]; return o || [q[2], q[3], q[2], q[3]] }), keep = l.length < old.length ? old.map((x: number[], i: number) => [x, i] as const).filter(([x]: any) => l.some((q) => q[2] === (x[2] ?? x[0]) && q[3] === (x[3] ?? x[1]))).map(([, i]: any) => i as number) : null
+      const l2 = po.map((x) => ({ ...x, q: keep ? keep.map((i: number) => x.q[i] || [old[i][0], old[i][1]]) : x.q })), at = +t.toFixed(3), q = l.map((x) => [+x[0].toFixed(4), +x[1].toFixed(4)])
+      put({ p: { ...p0, pts: base, po: keep ? l2 : [...l2.filter((x) => Math.abs(x.t - at) > 0.5 / fps), { t: at, q }].sort((a, b) => a.t - b.t).slice(0, 200) } })
+    }
     const line = n.k === 'poly' ? (n.p.cv ? smoothPts(pts as [number, number][]) : pts) : []
     body = <g className="op-on">{line.length > 1 && <path d={poly(line, pts.length > 2)} className="op-line is-fill" />}{warp && pts.map((q, i) => { const a = S(q[0], q[1]), b = S(q[2] ?? q[0], q[3] ?? q[1]); return <line key={'l' + i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="op-soft" /> })}
-      {pts.map((q, i) => dot('q' + i, [q[0], q[1]], (a) => set((cur().p.pts || []).map((o: number[], j: number) => (j === i ? (warp ? [a[0], a[1], o[2] ?? o[0], o[3] ?? o[1]] : a) : o))), '', () => { set(pts.filter((_, j) => j !== i)); ed.done() }))}</g>
+      {pts.map((q, i) => dot('q' + i, [q[0], q[1]], (a) => set((warp ? posed(cur().p, t) : cur().p.pts || []).map((o: number[], j: number) => (j === i ? (warp ? [a[0], a[1], o[2] ?? o[0], o[3] ?? o[1]] : a) : o))), '', () => { set(pts.filter((_, j) => j !== i)); ed.done() }))}</g>
     down = (e) => { if (pts.length >= (n.k === 'poly' ? 64 : 16)) return; const a = P(e), next = [...pts, warp ? [a[0], a[1], a[0], a[1]] : a]; set(next); if (warp) drag(e, (b) => set(next.map((o, j) => (j === next.length - 1 ? [b[0], b[1], o[2], o[3]] : o)))); else ed.done() }
     hint = pts.length ? '' : 'Click on the picture'
   } else if (v.tool === 'anchor') {

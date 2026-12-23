@@ -1387,11 +1387,13 @@ def _pack_read(data: bytes) -> tuple[dict, dict]:
         except (KeyError, UnicodeDecodeError):
             raise Problem(f"The pack has no readable file named {n[:80]}.")
     for x in (m.get("items") if isinstance(m.get("items"), list) else [])[:200]:
-        if not isinstance(x, dict) or x.get("type") not in ("shader", "graph", "lut", "text", "sound"):
+        if not isinstance(x, dict) or x.get("type") not in ("shader", "transition", "graph", "lut", "text", "sound"):
             continue
         o = {"id": secrets.token_hex(4), "type": x["type"], "name": _safe(x.get("name"), 60) or x["type"].title()}
-        if x["type"] == "shader":
+        if x["type"] in ("shader", "transition"):
             o["src"] = text(x.get("file"))[:20000]
+            if x["type"] == "transition":  # drawn over a cut: slider A rises to the cut and falls again, slider B runs from 0 to 1
+                o["dur"], o["base"] = _num(x.get("dur"), 0.1, 5, 0.6), x["base"] if re.fullmatch(r"[a-z][a-z-]{1,23}", str(x.get("base") or "")) else "none"
             o["p"] = {k: _num((x.get("p") or {}).get(k), 0, 1, 0.5) for k in "abcd" if isinstance(x.get("p"), dict) and k in x["p"]}
         elif x["type"] == "graph":
             from . import studio_gfx
@@ -1400,7 +1402,7 @@ def _pack_read(data: bytes) -> tuple[dict, dict]:
                 raise Problem(f"The effect {o['name']} cannot be used here.")
             o["graph"] = g
         elif x["type"] == "text":
-            o["style"] = {k: v for k, v in (x.get("style") or {}).items() if k in ("size", "color", "bg", "font", "anim", "out", "loop", "stroke", "tfx", "arc", "al", "hl", "hbg", "cap") and isinstance(v, (str, int, float, bool)) and len(str(v)) < 200} if isinstance(x.get("style"), dict) else {}
+            o["style"] = {k: v for k, v in (x.get("style") or {}).items() if k in ("size", "color", "bg", "font", "anim", "out", "loop", "stroke", "tfx", "arc", "al", "hl", "hbg", "cap", "wm", "rd") and isinstance(v, (str, int, float, bool)) and len(str(v)) < 200} if isinstance(x.get("style"), dict) else {}
         else:
             n = str(x.get("file") or "")
             ext = Path(n).suffix.lower()
@@ -1424,7 +1426,7 @@ def packs(uid: str) -> dict:
     for f in sorted(PACKS.glob("*/pack.json")) if PACKS.is_dir() else []:
         p = studio._read(f) or {}
         if p.get("owner") == uid:
-            l.append({**{k: v for k, v in p.items() if k != "owner"}, "id": f.parent.name})
+            l.append({"on": True, "vers": [], **{k: v for k, v in p.items() if k != "owner"}, "id": f.parent.name})
     return {"l": sorted(l, key=lambda p: -p.get("at", 0))}
 
 
@@ -1432,12 +1434,39 @@ def pack_add(uid: str, data: bytes) -> dict:
     p, files = _pack_read(data)
     old = next((x for x in packs(uid)["l"] if x["name"] == p["name"]), None)
     d = PACKS / (old["id"] if old else secrets.token_hex(5))
-    if old:  # a newer version takes the place of the old one
-        shutil.rmtree(d, ignore_errors=True)
-    d.mkdir(parents=True, exist_ok=True)
+    (d / "v").mkdir(parents=True, exist_ok=True)
+    f = secrets.token_hex(4)
+    (d / "v" / f"{f}.zip").write_bytes(data)
+    vers = [{"f": f, "ver": p["ver"], "at": round(time.time(), 1)}]
+    for v in (old or {}).get("vers", []):  # the last five versions stay, one file for each number
+        if v["ver"] != p["ver"] and len(vers) < 5:
+            vers.append(v)
+        else:
+            (d / "v" / f"{v['f']}.zip").unlink(missing_ok=True)
+    _pack_put(d, p, files, {"owner": uid, "at": vers[0]["at"], "on": True, "vers": vers, "use": f})
+    return packs(uid)
+
+
+def _pack_put(d: Path, p: dict, files: dict[str, bytes], more: dict) -> None:
+    for q in d.iterdir():  # what the version before left; the kept versions are in their own folder
+        if q.is_file() and q.name != "pack.json":
+            q.unlink(missing_ok=True)
     for n, b in files.items():
         (d / n).write_bytes(b)
-    studio._write(d / "pack.json", {**p, "owner": uid, "at": round(time.time(), 1)})
+    studio._write(d / "pack.json", {**p, **more})
+
+
+def pack_set(uid: str, i: str, on, ver: str) -> dict:
+    """Switches a pack on or off, or goes to another version that was kept."""
+    d, p = _pack(uid, i)
+    more = {k: p[k] for k in ("owner", "at", "vers", "use") if k in p}
+    if ver and ver != p.get("use"):
+        if ver not in [v["f"] for v in p.get("vers", [])] or not (d / "v" / f"{ver}.zip").is_file():
+            raise Problem("Not found.")
+        q, files = _pack_read((d / "v" / f"{ver}.zip").read_bytes())
+        _pack_put(d, q, files, {**more, "use": ver, "on": p.get("on", True)})
+    else:
+        studio._write(d / "pack.json", {**p, "on": bool(on)})
     return packs(uid)
 
 
@@ -1477,9 +1506,9 @@ def pack_make(uid: str, v: dict) -> dict:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for n, x in enumerate((v.get("items") or [])[:200]):
             t = x.get("type") if isinstance(x, dict) else ""
-            if t == "shader":
+            if t in ("shader", "transition"):
                 z.writestr(f"shaders/{n}.glsl", str(x.get("src") or "")[:20000])
-                items.append({"type": t, "name": str(x.get("name") or "")[:60], "file": f"shaders/{n}.glsl", "p": x.get("p") or {}})
+                items.append({"type": t, "name": str(x.get("name") or "")[:60], "file": f"shaders/{n}.glsl", "p": x.get("p") or {}, **({"dur": x.get("dur") or 0.6, "base": x.get("base") or "none"} if t == "transition" else {})})
             elif t in ("graph", "text"):
                 items.append({"type": t, "name": str(x.get("name") or "")[:60], ("graph" if t == "graph" else "style"): x.get("graph" if t == "graph" else "style")})
         z.writestr("pack.json", json.dumps({**m, "items": items}, indent=1))
@@ -1781,7 +1810,18 @@ ADAPT = {"lips": {"name": "Lip-sync engine", "what": "Moves the lips to a new vo
          "gaze": {"name": "Eye contact engine", "what": "An outside program instead of the built-in one", "in": "{video} {strength} {out}"},
          "voice": {"name": "Voice keeping engine", "what": "Speaks a translation with the speaker's own voice", "in": "{audio} {text} {lang} {out}"},
          "cloud": {"name": "Upload program", "what": "Sends finished exports to Google Drive, S3, FTP and more, for example rclone", "in": "{file} {to}"},
+         "ofx": {"name": "OpenFX host", "what": "Runs an OpenFX plugin on a clip, for example with a script for a free compositor", "in": "{video} {plugin} {out}"},
          "ndi": {"name": "NDI bridge", "what": "Turns an NDI source into a stream FFmpeg can read", "in": "{source} {url}"}}
+
+
+def ofx() -> list[dict]:
+    """The OpenFX plugins installed on this PC, in the folders every program looks in."""
+    l = [Path(x) for x in os.environ.get("OFX_PLUGIN_PATH", "").split(os.pathsep) if x] + [Path(os.environ.get("CommonProgramFiles", r"C:\Program Files\Common Files")) / "OFX" / "Plugins"]
+    out = {}
+    for d in l:
+        for p in list(d.glob("*.ofx.bundle")) + list(d.glob("*/*.ofx.bundle")) if d.is_dir() else []:
+            out.setdefault(p.name[: -len(".ofx.bundle")], str(p))
+    return [{"name": k, "path": v} for k, v in sorted(out.items())[:300]]
 
 
 def adapters(uid: str, admin: bool) -> dict:
@@ -1833,7 +1873,7 @@ def adapter_run(uid: str, admin: bool, k: str, v: dict) -> dict:
             j["step"], cut = "Preparing the clip", _made("in.mp4")
             _ff(j, ["-ss", str(_num(v.get("a"), 0, 36000, 0)), "-to", str(_num(v.get("b"), 0, 36000, 0)), "-i", src, "-c:v", "libx264", "-preset", "fast", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "aac", str(cut)])
             src = str(cut)
-        cmd = _cmd(line, {"video": src, "audio": (aud or {}).get("path", ""), "strength": _num(v.get("strength"), 0, 1, 0.7), "text": str(v.get("text") or "")[:4000], "lang": re.sub(r"\W", "", str(v.get("lang") or ""))[:8], "out": str(out)})
+        cmd = _cmd(line, {"video": src, "audio": (aud or {}).get("path", ""), "strength": _num(v.get("strength"), 0, 1, 0.7), "text": str(v.get("text") or "")[:4000], "plugin": next((x["path"] for x in ofx() if x["name"] == v.get("plugin")), "") if k == "ofx" else "", "lang": re.sub(r"\W", "", str(v.get("lang") or ""))[:8], "out": str(out)})
         if not cmd:
             raise Problem("The connected program is not there any more.")
         j["step"] = f"{ADAPT[k]['name']} is working"
@@ -1863,7 +1903,7 @@ def do(what: str, body: dict, uid: str, admin: bool, local: bool = True, asst=No
         "vfr": lambda: vfr(ids, uid, admin), "cfr": lambda: cfr(ids, n("fps", 0, 120), uid, admin), "drift": lambda: drift(s("a"), s("b"), uid, admin), "undrift": lambda: undrift(s("media"), n("ppm", -20000, 20000), uid, admin),
         "loop": lambda: loop(s("media"), n("a"), n("b"), n("over", 0.05, 10, 1), uid, admin), "small": lambda: small(body, uid, admin), "check": lambda: check(s("project"), bool(body.get("deep")), uid, admin),
         "show": lambda: show(s("path"), admin, local), "broken": lambda: broken(uid, admin), "mend": lambda: mend(s("id"), uid, admin), "fuzzy": lambda: fuzzy(s("folder"), uid, admin), "relink": lambda: relink(body.get("pairs") if isinstance(body.get("pairs"), dict) else {}, uid, admin),
-        "bench": lambda: bench(uid), "benchlast": lambda: conf(uid).get("bench") or {}, "packs": lambda: packs(uid), "packadd": lambda: pack_add(uid, raw()), "packgone": lambda: pack_remove(uid, s("id")), "packuse": lambda: pack_use(uid, s("id"), s("item")), "packmake": lambda: pack_make(uid, body),
+        "bench": lambda: bench(uid), "benchlast": lambda: conf(uid).get("bench") or {}, "packs": lambda: packs(uid), "packadd": lambda: pack_add(uid, raw()), "packgone": lambda: pack_remove(uid, s("id")), "packset": lambda: pack_set(uid, s("id"), body.get("on", True), s("ver")), "ofx": lambda: {"l": ofx() if admin else []}, "packuse": lambda: pack_use(uid, s("id"), s("item")), "packmake": lambda: pack_make(uid, body),
         "after": lambda: {"after": _after_public(uid), "power": {"what": _power["what"], "secs": max(0, round(_power["at"] - time.time()))} if _power.get("what") else None},
         "afterset": lambda: after_set(uid, admin, body), "hooktest": lambda: hook_test(uid, admin, s("url")), "powerstop": lambda: _power.clear() or {"ok": True},
         "watch": lambda: watch_state(uid), "watchset": lambda: watch_set(uid, admin, body.get("l")), "watchnew": lambda: watch_new(uid), "mouse": lambda: mouse(uid, bool(body.get("on")), admin, local),

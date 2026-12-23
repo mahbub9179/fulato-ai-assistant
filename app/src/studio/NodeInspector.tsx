@@ -4,7 +4,8 @@ import { Section, Seg, Slider } from '../ui'
 import { api } from '../api'
 import { KIND, defaults, type Param } from '../gfx/nodes'
 import { BLENDS } from '../gfx/nodes'
-import { expr, type GNode, type Mod } from '../gfx/graph'
+import { expr, posed, type GNode, type Mod } from '../gfx/graph'
+import { bindings } from '../gfx/custom'
 import { kfKeys, label, nodeName, setList, setVal, valueOf } from './edit'
 import { Kf, PickBtn, Pop, ResetBtn, Scrub, clamp } from './parts'
 import { hexOf } from './frame'
@@ -38,8 +39,9 @@ export const fmtOf = (q: { u?: string; step?: number; max?: number; min?: number
 
 /** One setting of the chosen node, as the right kind of control. */
 export function ParamRow({ w, q, name }: { w: Work; q: Param; name?: string }) {
-  const n = w.node!, view = useView(), t = w.local, val = (k: string) => valueOf(n, k, t), one = (k: string, v: any, now = false) => (now ? w.now : w.live)(setVal(n, k, v, t, w.fps)), l = name || q.l
+  const n = w.node!, view = useView(), asks = n.k === 'glsl' ? bindings((n.p.src || []).join('\n')).l : [], own = asks.find((x) => x.k === q.k)?.name, t = w.local, val = (k: string) => valueOf(n, k, t), one = (k: string, v: any, now = false) => (now ? w.now : w.live)(setVal(n, k, v, t, w.fps)), l = name || own || q.l
   const keys = kfKeys(n, q.k), base = defaults(n.k)[q.k], onPic = view.tool === 'point' && view.param === q.k && view.node?.id === n.id
+  if (asks.length && !own && q.k !== 'src') return null  // a slider this code does not ask for
   if (q.t === 'n' || q.t === 'a') {
     const min = q.min ?? 0, max = q.max ?? 1
     return <Slider label={l} value={val(q.k)} min={min} max={max} step={q.step || 0.01} def={q.d} center={min < 0 && q.d === 0} mul={1} fmt={fmtOf(q)} onChange={(v) => one(q.k, v)} onCommit={w.ed.done} kf={<><Kf w={w} keys={keys} /><ModBtn w={w} k={q.k} span={max - min} /></>} />
@@ -60,6 +62,8 @@ export function ParamRow({ w, q, name }: { w: Work; q: Param; name?: string }) {
   if (q.t === 'm') return <label className="st-row"><span>{l}</span><select className="field flex-1 min-w-0" value={n.p[q.k] || ''} onChange={(e) => w.now({ p: { ...n.p, [q.k]: e.target.value } })}><option value="">Choose…</option>{Object.entries(w.media).filter(([, m]) => m.kind !== 'audio').map(([id, m]) => <option key={id} value={id}>{m.name}</option>)}</select></label>
   if (q.t === 'v') return <div className="st-row"><span>{l}</span>{(base as number[]).map((_, i) => <Scrub key={i} label={(q.n === 2 ? 'AB' : 'RGBY')[i]} value={val(`${q.k}.${i}`)} min={q.min} max={q.max} onLive={(v) => one(`${q.k}.${i}`, v)} onDone={w.ed.done} />)}</div>
   if (q.k === 'pts') return <Points w={w} />
+  if (q.k === 'po') return <Poses w={w} />
+  if (q.k === 'src' && n.k === 'glsl') return <button className="hud-btn w-full justify-center" onClick={() => emit('open', ['shader', { t: w.target, n: n.id }])}>Edit the code...</button>
   if (q.k === 'st') return <Paint w={w} />
   if (q.k === 'ob') return <SceneObjects w={w} />
   if (q.k === 'trk') return <FaceTrack w={w} />
@@ -73,6 +77,14 @@ function Points({ w }: { w: Work }) {
   return <div className="st-box"><div className="flex items-center gap-2"><button className="hud-btn flex-1 justify-center" aria-pressed={on} onClick={() => setView({ tool: on ? '' : 'pts' })}><Move size={13} />{on ? 'Done' : n.k === 'poly' ? 'Draw on the picture' : warp ? 'Drag points on the picture' : 'Click spots on the picture'}</button>
     <button className="nle-icon" title="Remove the last point" disabled={!pts.length} onClick={() => w.now({ p: { ...n.p, pts: pts.slice(0, -1) } })}><Undo2 size={14} /></button><button className="nle-icon" title="Remove all points" disabled={!pts.length} onClick={() => w.now({ p: { ...n.p, pts: [] } })}><Trash2 size={14} /></button></div>
     <p>{pts.length} point{pts.length === 1 ? '' : 's'}. {n.k === 'poly' ? 'Click to add corners, drag to move, double-click a corner to remove it.' : warp ? 'Click to pin a place, then drag it. Pins you leave in place hold the picture still.' : 'Click each spot. Drag to move, double-click to remove.'}</p></div>
+}
+/** The poses of the pins: each one keeps where every pin is at its moment. */
+function Poses({ w }: { w: Work }) {
+  const n = w.node!, po = ((n.p.po || []) as { t: number; q: number[][] }[]), pts = n.p.pts || [], here = po.findIndex((x) => Math.abs(x.t - w.local) < 0.5 / w.fps), set = (l: typeof po) => w.now({ p: { ...n.p, po: l } })
+  const keep = () => { const at = +w.local.toFixed(3); set([...po.filter((x) => Math.abs(x.t - at) > 0.5 / w.fps), { t: at, q: posed(n.p, w.local).map((q) => [+q[0].toFixed(4), +q[1].toFixed(4)]) }].sort((a, b) => a.t - b.t)) }
+  return <div className="st-box"><button className="hud-btn w-full justify-center" disabled={!pts.length || here >= 0} onClick={keep}>{here >= 0 ? `Pose ${here + 1} is here` : 'Keep a pose here'}</button>
+    {po.length > 0 && <div className="flex flex-wrap gap-1">{po.map((x, i) => <span key={x.t} className="inline-flex"><button className="nle-chip tc" aria-pressed={i === here} title="Go to this pose" onClick={() => w.seek(w.start + x.t)}>{x.t.toFixed(2)} s</button><button className="nle-icon" title="Remove this pose" aria-label={`Remove pose ${i + 1}`} onClick={() => set(po.filter((_, k) => k !== i))}><Trash2 size={12} /></button></span>)}</div>}
+    <p>{!pts.length ? 'Pin the picture first.' : po.length ? 'Go to another moment and drag the pins: a new pose is kept by itself.' : 'Keep a pose, go on in time, then drag the pins.'}</p></div>
 }
 const BRUSH: [NonNullable<ReturnType<typeof getView>['brush']>['m'], string, React.ReactNode][] = [['paint', 'Paint', <Brush size={13} key="p" />], ['clone', 'Clone', <Stamp size={13} key="c" />], ['blur', 'Blur', <Droplets size={13} key="b" />], ['erase', 'Cut out', <Eraser size={13} key="e" />], ['restore', 'Restore', <SprayCan size={13} key="r" />]]
 const BR0 = { m: 'paint' as const, s: 0.05, c: '#ffffff', op: 1, soft: 0.4, str: 0.5, whole: true }

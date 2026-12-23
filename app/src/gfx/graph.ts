@@ -130,6 +130,19 @@ export const freshIds = (g: Graph): Graph => {
 const fr = (v: number) => v - Math.floor(v)
 export const rnd = (n: number) => fr(Math.sin(n * 127.1 + 311.7) * 43758.5453)
 /** Smooth noise, about -1..1. */
+/** Pins of the Warper: where they rest is q[2], q[3]; poses move them, at the times they were set, with a spring or a bounce when that was chosen. */
+export function posed(p: Record<string, any>, t: number): number[][] {
+  const pts = (p.pts || []) as number[][], po = ((p.po || []) as { t: number; q: number[][] }[]).filter((x) => x && Array.isArray(x.q)).sort((a, b) => a.t - b.t); if (!po.length) return pts
+  const at = (k: number, i: number) => po[k].q[i] || [pts[i][0], pts[i][1]]; let k = po.length - 1; while (k > 0 && po[k].t > t) k--
+  const nx = po[k + 1], u = nx && t > po[k].t ? Math.min(1, (t - po[k].t) / Math.max(1e-4, nx.t - po[k].t)) : 0, m = p.mv || 'smooth', g = Math.max(0, Math.min(1, p.sg ?? 0.5))
+  let e = u
+  if (m === 'smooth') e = u * u * (3 - 2 * u)
+  else if (m === 'hold') e = 0
+  else if (m === 'spring') e = 1 - Math.exp(-(9 - 5.5 * g) * u) * Math.cos(u * Math.PI * (2 + 5 * g)) * (1 - u * u * u)
+  else if (m === 'bounce') { let b = 0; const n = 7.5625, d = 2.75; if (u < 1 / d) e = n * u * u; else { b = u < 2 / d ? n * (u - 1.5 / d) ** 2 + 0.75 : u < 2.5 / d ? n * (u - 2.25 / d) ** 2 + 0.9375 : n * (u - 2.625 / d) ** 2 + 0.984375; e = 1 - (1 - b) * g * 2 * 0.9 } }
+  if (u >= 1 && m !== 'hold') e = 1
+  return pts.map((q, i) => { const a = at(k, i), b = nx ? at(k + 1, i) : a; return [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e, q[2] ?? q[0], q[3] ?? q[1]] })
+}
 export const wob = (x: number, seed = 0) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return (rnd(i + seed * 57) * (1 - u) + rnd(i + 1 + seed * 57) * u) * 2 - 1 }
 const hashS = (s: string) => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 9973; return h }
 
