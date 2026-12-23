@@ -1,8 +1,9 @@
 /** The mixer in the preview: every playing element goes through one desk (a sound-thread worker) before the speakers. */
 import url from './worklet.ts?worker&url'
+import { create } from 'zustand'
 import { acts, mixActs, type Mix, type Strip } from './types'
 
-export type Look = { s: Record<string, number[]>; m: number[]; l: { m: number; s: number; i: number; lra: number; rms: number; tp: number }; w?: Float32Array }
+export type Look = { s: Record<string, number[]>; m: number[]; l: { m: number; s: number; i: number; lra: number; rms: number; tp: number }; w?: Float32Array; c?: number | null }
 const PORTS = 32
 let ctx: AudioContext | null = null, ends: AudioNode[] = [], node: AudioWorkletNode | null = null, making: Promise<void> | null = null, want = false, mix: Mix = {}, last = { t: 0, rate: 0, at: 0 }, watching = ''
 const ports: ({ el: HTMLMediaElement; from: AudioNode; key: string; ref?: Strip } | undefined)[] = []
@@ -17,12 +18,16 @@ function make() {
   making = ctx.audioWorklet.addModule(new URL(url, location.href).href).then(() => {
     node = new AudioWorkletNode(ctx!, 'fulato-desk', { numberOfInputs: PORTS, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit' })
     node.port.onmessage = (e) => { deskLook = e.data; subs.forEach((f) => f(e.data)) }
-    node.port.postMessage({ mix, watch: watching, ...last }); for (const e of ends) node.connect(e)
+    node.port.postMessage({ mix, watch: watching, one: useMono.getState().on, ...last }); for (const e of ends) node.connect(e)
   }).catch(() => { making = null })
 }
+/** Mono Check: hear the film the way a phone's one speaker plays it. For listening only; the export stays stereo. */
+export const useMono = create<{ on: boolean }>(() => ({ on: false }))
+let args: [Mix | undefined, (Strip | undefined)[], boolean] = [undefined, [], false]
+export function setMono(on: boolean) { useMono.setState({ on }); node?.port.postMessage({ one: on }); setDesk(...args) }
 /** Turn the desk on when something is set (or the Audio page shows its meters). Off = the elements play straight to the speakers. */
 export function setDesk(m: Mix | undefined, items: (Strip | undefined)[], open: boolean) {
-  mix = m || {}; const on = open || mixActs(m) || items.some(acts); node?.port.postMessage({ mix })
+  args = [m, items, open]; mix = m || {}; const on = open || useMono.getState().on || mixActs(m) || items.some(acts); node?.port.postMessage({ mix })
   if (on === want) return; want = on
   if (!on) ports.forEach((p, i) => { if (p) { direct(p.from, true); ports[i] = undefined } })
 }

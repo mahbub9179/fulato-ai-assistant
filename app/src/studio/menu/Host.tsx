@@ -24,7 +24,8 @@ import { useHere } from '../prod/here'
 import { readScc } from '../prod/subs'
 import { startWork } from '../prod/work'
 import { loadPrefs, useOldEngine, pref, setOf, setPrefs, usePrefs, layouts, saveLayouts } from './prefs'
-const Floats = lazy(() => import('../kit/Floats'))
+import { BrandColors, useMissing } from '../kit/fontuse'
+const Floats = lazy(() => import('../kit/Floats')), EvenNote = lazy(async () => ({ default: (await import('../kit/Fix')).EvenNote }))
 
 const P = '/api/video/studio/projects', err = (e: any) => toast(String(e?.message || e), false)
 const old = (e: any) => { const m = String(e?.message || e); toast(/not found|404/i.test(m) ? 'This needs the newest FULATO engine. Close FULATO and open it again.' : m, false) }
@@ -306,7 +307,7 @@ export default function MenuHost({ c }: { c: any }) {
   useEffect(() => { if (c.vw.follow && under && sel?.id !== under) c.setSel({ kind: 'clip', id: under }) }, [under, c.vw.follow])
   // ── a proxy setting or preference that the drawing code reads ──
   useEffect(() => { DRAW.k = { half: 0.5, quarter: 0.25 }[st.proxy as 'half'] || 1; DRAW.long = +st.fures ? Math.round((+st.fures * 16) / 9) : 0; DRAW.cache = st.fucache; clearFrames() }, [st.proxy, st.fures, st.fucache])
-  useBus({ open: (a: [any, any]) => E.ask(a[0], a[1]) })
+  useBus({ open: (a: [any, any]) => E.ask(a[0], a[1]) }); useMissing(E)
   // ── a connected control panel ──
   const knobs = useRef<(a: string, v: number, knob: boolean) => void>(() => {}), later = useRef<any>(0), pf = usePrefs()
   knobs.current = (a, v, knob) => {
@@ -326,7 +327,7 @@ export default function MenuHost({ c }: { c: any }) {
     {c.mob ? c.slot && createPortal(<button className="nle-icon" aria-label={tr('Menu')} title={tr('Menu')} onClick={() => setSheet(true)}><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden><path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg></button>, c.slot)
       : c.big !== 'cinema' && <MenuBar menus={menus} keyOf={keyOf} end={<><Others h={here} reload={c.readAgain} /><Chips p={p} ask={(k, arg) => setAsk({ k, arg })} />{others ? <span className="fm-tl"><small>{tr('Timeline')}</small><select aria-label={tr('Switch Timeline')} value={pid} onChange={(e) => void open(e.target.value)}>{(mates.some((x) => x.id === pid) ? mates : [{ id: pid, name: p.name }, ...mates]).map((x) => <option key={x.id} value={x.id}>{x.id === pid ? p.name : x.name}</option>)}</select></span> : null}</>} />}
     {sheet && <MenuSheet menus={menus} close={() => setSheet(false)} />}
-    {ask && <Dialogs d={ask} E={E} close={() => setAsk(null)} />}{floats && <Suspense fallback={null}><Floats E={E} /></Suspense>}
+    {ask && <Dialogs d={ask} E={E} close={() => setAsk(null)} />}{floats && <Suspense fallback={null}><Floats E={E} /></Suspense>}<BrandColors />{!E.phone && <Suspense fallback={null}><EvenNote E={E} /></Suspense>}
     {box && createPortal(c.stageView(feed === 'dual'), box)}
     {c.vw.mon && <Suspense fallback={null}><Monitor close={() => setVw({ mon: false })} /></Suspense>}
   </>

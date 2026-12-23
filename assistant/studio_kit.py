@@ -644,6 +644,25 @@ def sharp(mid: str, count: int, uid: str, admin: bool) -> dict:
     return {"l": [{"t": round(t, 3), "score": round(min(1, s / 1.6) * 100), "face": bool(f)} for t, s, f, _ in pick]}
 
 
+def cut_person(data: bytes) -> dict:
+    """The person of a picture without the background, as a PNG (for thumbnails)."""
+    import io
+    from PIL import Image
+    from . import cutout
+    if len(data) > 30_000_000:
+        raise Problem("This picture is too large.")
+    if not cutout.installed():
+        raise Problem("The background remover is not on this PC yet. Get it once in AI Tools, Remove background.")
+    try:
+        im = Image.open(io.BytesIO(data)).convert("RGB")
+    except Exception:
+        raise Problem("This picture could not be read.")
+    im.thumbnail((2560, 2560))
+    out = io.BytesIO()
+    cutout.cut_pil(im).save(out, "PNG")
+    return {"png": base64.b64encode(out.getvalue()).decode()}
+
+
 # ── stock libraries ──────────────────────────────────────────────────────────
 STOCK = {
     "openverse": {"name": "Openverse", "kinds": ["image", "audio", "cutout"], "key": False, "site": "openverse.org"},
@@ -1192,6 +1211,49 @@ def check(pid: str, deep: bool, uid: str, admin: bool) -> dict:
     return studio_media._start(uid, "check", work)
 
 
+def show(path: str, admin: bool, local: bool) -> dict:
+    """Opens the folder of a finished file. Only files in the export folder, and only for the owner sitting at this PC."""
+    p, home = Path(path).resolve(), studio.OUT_DIR.resolve()
+    if not (admin and local):
+        raise Problem("The folder can only be opened at the PC itself.")
+    if not p.is_file() or not p.is_relative_to(home):
+        raise Problem("The file is no longer there.")
+    subprocess.Popen(["explorer", "/select,", str(p)], creationflags=NO_WINDOW)
+    return {"ok": True}
+
+
+def broken(uid: str, admin: bool) -> dict:
+    """Projects whose file cannot be read any more (a power cut, a full disk), with the last good version of each."""
+    out = []
+    for f in studio.PROJECTS.glob("*.json"):
+        if studio._read(f):
+            continue
+        good, n, name, owner, at = None, 0, "", "", 0
+        for h in sorted((studio.HISTORY / f.stem).glob("*.json"), reverse=True):
+            v = studio._read(h) or {}
+            q = v.get("project")
+            if isinstance(q, dict) and isinstance(q.get("clips"), list):
+                n += 1
+                if not good:
+                    good, name, owner, at = h, q.get("name", ""), q.get("owner", ""), v.get("at", 0)
+        if admin or owner and owner == uid:
+            out.append({"id": f.stem, "name": name, "at": at, "n": n, "file": str(good or "")})
+    return {"l": out}
+
+
+def mend(pid: str, uid: str, admin: bool) -> dict:
+    """The last good version takes the place of a project file that cannot be read. The damaged file is kept beside it."""
+    x = next((q for q in broken(uid, admin)["l"] if q["id"] == pid), None)
+    if not x or not x["file"]:
+        raise Problem("There is no earlier version of this project.")
+    f = studio.PROJECTS / f"{pid}.json"
+    if f.is_file():
+        shutil.copy2(f, f.with_suffix(".damaged"))
+    q = (studio._read(Path(x["file"])) or {})["project"]
+    studio._write(f, {**q, "id": pid, "export": {}, "updated": time.time()})
+    return {"id": pid, "name": q.get("name", "")}
+
+
 def fuzzy(folder: str, uid: str, admin: bool) -> dict:
     """Files in a folder that look like the missing ones although their name changed: same length, picture size and frame content decide."""
     import difflib
@@ -1253,12 +1315,21 @@ def relink(pairs: dict, uid: str, admin: bool) -> dict:
 _REAL = [("1080p 30", "1920x1080", 30), ("4K 30", "3840x2160", 30)]
 
 
+def _cpu() -> str:
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+            return re.sub(r"\s+", " ", re.sub(r"\((R|TM)\)", "", str(winreg.QueryValueEx(k, "ProcessorNameString")[0]))).strip()[:80]
+    except Exception:
+        import platform
+        return platform.processor()[:80]
+
+
 def bench(uid: str) -> dict:
     """Encodes the same four seconds with every encoder of this PC."""
     from . import studio_render
 
     def work(j):
-        import platform
         import psutil
         can, D, out = studio_render.encoders(), studio_render.D, []
         jobs = [(c, e, r) for c in ("h264", "h265", "av1") for e in can.get(c, []) for r in _REAL if not (c == "av1" and e == "cpu" and r[1] != "1920x1080")]
@@ -1275,7 +1346,7 @@ def bench(uid: str) -> dict:
         if shutil.which("nvidia-smi"):
             gpu = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True, creationflags=NO_WINDOW).stdout.strip().splitlines()[:1]
             gpu = gpu[0] if gpu else ""
-        r = {"l": out, "at": round(time.time()), "pc": {"cpu": platform.processor()[:80], "cores": psutil.cpu_count(False) or 0, "threads": os.cpu_count() or 0, "ram": round(psutil.virtual_memory().total / 1024 ** 3), "gpu": gpu}}
+        r = {"l": out, "at": round(time.time()), "pc": {"cpu": _cpu(), "cores": psutil.cpu_count(False) or 0, "threads": os.cpu_count() or 0, "ram": round(psutil.virtual_memory().total / 1024 ** 3), "gpu": gpu}}
         if not j["stop"]:
             _keep(uid, bench=r)
         return r
@@ -1694,12 +1765,12 @@ def do(what: str, body: dict, uid: str, admin: bool, local: bool = True, asst=No
         "who": lambda: tell_apart(body.get("l") if isinstance(body.get("l"), list) else [], int(n("n", 2, 8, 2)), uid, admin), "dubline": lambda: {"wav": base64.b64encode(studio_tools.say_line(s("lang"), s("text"), bool(body.get("man")))).decode()},
         "focus": lambda: focus(s("media"), n("a"), n("b"), int(n("w", 16, 8192, 1080)), int(n("h", 16, 8192, 1920)), uid, admin), "beep": lambda: beep(n("hz", 200, 4000, 1000), uid),
         "mouth": lambda: mouth(s("media"), n("a"), n("b"), uid, admin), "beats": lambda: _own(s("media"), uid, admin) and hits(s("media")),
-        "private": lambda: private(s("media"), n("a"), n("b"), body.get("want") or [], uid, admin), "breaths": lambda: breaths(s("media"), uid, admin), "sharp": lambda: sharp(s("media"), int(n("n", 1, 24, 8)), uid, admin),
+        "private": lambda: private(s("media"), n("a"), n("b"), body.get("want") or [], uid, admin), "breaths": lambda: breaths(s("media"), uid, admin), "cut": lambda: cut_person(raw()), "sharp": lambda: sharp(s("media"), int(n("n", 1, 24, 8)), uid, admin),
         "stock": lambda: stock(uid, s("who"), s("kind"), s("q"), int(n("page", 1, 50, 1))), "stockstate": lambda: stock_state(uid), "stockkey": lambda: stock_key(uid, s("who"), s("key")), "stockadd": lambda: stock_add(uid, s("id")),
         "fonts": lambda: fonts(uid), "fontadd": lambda: font_add(uid, s("name"), raw()), "fontgone": lambda: font_remove(uid, s("id")), "fontnet": lambda: font_google(uid, s("family")),
         "vfr": lambda: vfr(ids, uid, admin), "cfr": lambda: cfr(ids, n("fps", 0, 120), uid, admin), "drift": lambda: drift(s("a"), s("b"), uid, admin), "undrift": lambda: undrift(s("media"), n("ppm", -20000, 20000), uid, admin),
         "loop": lambda: loop(s("media"), n("a"), n("b"), n("over", 0.05, 10, 1), uid, admin), "small": lambda: small(body, uid, admin), "check": lambda: check(s("project"), bool(body.get("deep")), uid, admin),
-        "fuzzy": lambda: fuzzy(s("folder"), uid, admin), "relink": lambda: relink(body.get("pairs") if isinstance(body.get("pairs"), dict) else {}, uid, admin),
+        "show": lambda: show(s("path"), admin, local), "broken": lambda: broken(uid, admin), "mend": lambda: mend(s("id"), uid, admin), "fuzzy": lambda: fuzzy(s("folder"), uid, admin), "relink": lambda: relink(body.get("pairs") if isinstance(body.get("pairs"), dict) else {}, uid, admin),
         "bench": lambda: bench(uid), "benchlast": lambda: conf(uid).get("bench") or {}, "packs": lambda: packs(uid), "packadd": lambda: pack_add(uid, raw()), "packgone": lambda: pack_remove(uid, s("id")), "packuse": lambda: pack_use(uid, s("id"), s("item")), "packmake": lambda: pack_make(uid, body),
         "after": lambda: {"after": conf(uid).get("after") or {}, "power": {"what": _power["what"], "secs": max(0, round(_power["at"] - time.time()))} if _power.get("what") else None},
         "afterset": lambda: (_owner(admin, "choose this"), _keep(uid, after=after_clean(body)))[1] and {"after": conf(uid)["after"]}, "hooktest": lambda: hook_test(uid, admin, s("url")), "powerstop": lambda: _power.clear() or {"ok": True},

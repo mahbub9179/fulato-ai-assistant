@@ -128,7 +128,38 @@ class Denoise implements Proc {
   }
   run(l: A, r: A, n: number) { for (let i = 0; i < n; i++) { const j = this.p * 2; this.i[j] = l[i]; this.i[j + 1] = r[i]; l[i] = this.o[j]; r[i] = this.o[j + 1]; this.o[j] = this.o[j + 1] = 0; this.p = (this.p + 1) % 1024; if (++this.h === 256) { this.h = 0; this.frame() } } }
 }
-const MAKE: Record<string, (sr: number) => Proc> = { reverb: (s) => new Reverb(s), delay: (s) => new Delay(s), echo: (s) => new Echo(s), chorus: (s) => new Mod(s, false), flanger: (s) => new Mod(s, true), phaser: (s) => new Phaser(s), trem: (s) => new Trem(s, false), autopan: (s) => new Trem(s, true), pitch: (s) => new Pitch(s), dist: (s) => new Dist(s), crush: () => new Crush(), phone: (s) => new Phone(s), width: () => new Width(), excite: (s) => new Excite(s), deess: (s) => new Deess(s), dehum: (s) => new Dehum(s), nr: () => new Denoise(), level: (s) => new Level(s), osc: (s) => new Osc(s) }
+/** The echo of a room is the sound of a moment ago, fading at the speed of the room: a frequency that only does that is turned down, one that holds or grows passes. */
+class Dereverb extends Denoise {
+  d = 0.5; q: Float64Array[] = []; k = 0; e2 = new Float64Array(513); mn = 0.1; am = 0.7; dl = 8; constructor(private sr: number) { super() }
+  set(p: Record<string, number>) { this.am = p.a * 1.5; this.mn = db(-p.m); this.dl = Math.max(2, Math.round((0.045 * this.sr) / 256)); this.d = 10 ** ((-6 * this.dl * 256) / this.sr / Math.max(0.1, p.t)); while (this.q.length < 24) this.q.push(new Float64Array(513)) }
+  frame() {
+    const N = 1024, { re, im } = this; for (let k = 0; k < N; k++) { const j = ((this.p + k) % N) * 2; re[k] = this.i[j] * this.win[k]; im[k] = this.i[j + 1] * this.win[k] } this.f.go(re, im)
+    const now = this.q[this.k % 24], was = this.q[(this.k - this.dl + 240) % 24]; this.k = (this.k + 1) % 240
+    for (let k = 0; k <= 512; k++) { const m = (N - k) % N, e = re[k] * re[k] + im[k] * im[k] + re[m] * re[m] + im[m] * im[m]; now[k] = this.sm[k] = this.sm[k] * 0.6 + e * 0.4; const late = Math.max(was[k] * this.d, this.e2[k]); this.e2[k] = late * this.d ** (1 / this.dl); const z = e * 0.5 + this.sm[k] * 0.5, x = z > 1e-14 ? clamp((late / z - this.d) / (1 - this.d), 0, 1) : 0, w = Math.max(this.mn, 1 - this.am * Math.sqrt(x)); this.g[k] += (w - this.g[k]) * (w > this.g[k] ? 0.75 : 0.45) }
+    for (let k = 0; k <= 512; k++) { const g = (this.g[Math.max(0, k - 1)] + this.g[k] * 2 + this.g[Math.min(512, k + 1)]) / 4, m = (N - k) % N; re[k] *= g; im[k] *= g; if (m !== k) { re[m] *= g; im[m] *= g } }
+    this.f.go(re, im, true); for (let k = 0; k < N; k++) { const j = ((this.p + k) % N) * 2; this.o[j] += re[k] * this.win[k] * 0.5; this.o[j + 1] += im[k] * this.win[k] * 0.5 }
+  }
+}
+/** The lows are compared with their own level a moment ago (a pop) and with the voice above them (wind), and only they are turned down. */
+class Pop implements Proc {
+  h = [new Biquad(), new Biquad()]; w = [new Biquad(), new Biquad()]; lo = 0; av = 1e-4; wi = 1e-5; hi = 0; g = 0; o = { p: 20, th: 9, w: 14 }; gr = 0; constructor(private sr: number) {}
+  set(p: Record<string, number>) { for (const q of this.h) q.set('hp', p.f, 0, Math.SQRT1_2, this.sr); for (const q of this.w) q.set('lp', p.f, 0, Math.SQRT1_2, this.sr); this.o = { p: p.p, th: p.th, w: p.w } }
+  run(l: A, r: A, n: number) {
+    const at = co(0.6, this.sr), re = co(30, this.sr), slow = co(600, this.sr), hk = co(120, this.sr), ga = co(0.5, this.sr), gb = co(70, this.sr), { h, w, o } = this
+    for (let i = 0; i < n; i++) {
+      const a = h[1].tick(h[0].tick(l[i], 0), 0), b = h[1].tick(h[0].tick(r[i], 1), 1), x = w[1].tick(w[0].tick(l[i], 0), 0), y = w[1].tick(w[0].tick(r[i], 1), 1), v = Math.max(Math.abs(x), Math.abs(y)), u = Math.max(Math.abs(a), Math.abs(b))
+      this.lo = v > this.lo ? v + (this.lo - v) * at : v + (this.lo - v) * re; this.hi = u + (this.hi - u) * hk; const L = toDb(this.lo), k = Math.min(this.lo, this.av * 3); this.wi = v + (this.wi - v) * hk; this.av = Math.max(1e-4, k + (this.av - k) * slow)
+      const pop = L > -46 ? clamp((L - toDb(Math.max(this.av, this.hi * 1.57)) - o.th) * 2, 0, o.p) : 0, wind = L > -50 ? clamp((toDb(this.wi) - toDb(this.hi) - 1) * 1.6, 0, o.w) : 0, t = Math.max(pop, wind); this.g = t > this.g ? t + (this.g - t) * ga : t + (this.g - t) * gb
+      const q = db(-this.g); l[i] = a + x * q; r[i] = b + y * q
+    } this.gr = -this.g
+  }
+}
+class MidSide implements Proc {
+  m = [new Biquad(), new Biquad(), new Biquad()]; b = [new Biquad(), new Biquad(), new Biquad()]; c = [new Biquad(), new Biquad()]; w = 1; f = 0; constructor(private sr: number) {}
+  set(p: Record<string, number>) { const s = this.sr; this.m[0].set('ls', 180, p.ml, 0.71, s); this.m[1].set('pk', p.mf, p.mg, 0.9, s); this.m[2].set('hs', 7000, p.mh, 0.71, s); this.b[0].set('ls', 180, p.sl, 0.71, s); this.b[1].set('pk', p.sf, p.sg, 0.9, s); this.b[2].set('hs', 7000, p.sh, 0.71, s); this.w = p.w; this.f = p.b; for (const q of this.c) q.set('hp', Math.max(10, p.b), 0, 0.71, s) }
+  run(l: A, r: A, n: number) { for (let i = 0; i < n; i++) { let m = (l[i] + r[i]) * 0.5, s = (l[i] - r[i]) * 0.5; for (const q of this.m) m = q.tick(m, 0); for (const q of this.b) s = q.tick(s, 0); if (this.f >= 10) for (const q of this.c) s = q.tick(s, 0); s *= this.w; l[i] = m + s; r[i] = m - s } }
+}
+const MAKE: Record<string, (sr: number) => Proc> = { reverb: (s) => new Reverb(s), delay: (s) => new Delay(s), echo: (s) => new Echo(s), chorus: (s) => new Mod(s, false), flanger: (s) => new Mod(s, true), phaser: (s) => new Phaser(s), trem: (s) => new Trem(s, false), autopan: (s) => new Trem(s, true), pitch: (s) => new Pitch(s), dist: (s) => new Dist(s), crush: () => new Crush(), phone: (s) => new Phone(s), width: () => new Width(), excite: (s) => new Excite(s), deess: (s) => new Deess(s), dehum: (s) => new Dehum(s), nr: () => new Denoise(), derev: (s) => new Dereverb(s), pop: (s) => new Pop(s), ms: (s) => new MidSide(s), level: (s) => new Level(s), osc: (s) => new Osc(s) }
 /** Effects that add to the sound; their "mix" keeps the dry sound at full level up to the middle. */
 const SPACE = new Set(['reverb', 'delay', 'echo', 'chorus', 'flanger'])
 export const mix0 = (k: string) => (k === 'reverb' ? 0.25 : SPACE.has(k) ? 0.35 : 1)

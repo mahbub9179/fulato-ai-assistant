@@ -7,7 +7,7 @@ import { post, toast } from '../api'
 import { clipGeo, clipLen, rowFlags, sendFile, setRowFlags, starts, tc, toWav, uid, FLAGS0, type Aud, type Lane } from '../Editor'
 import { Menu, Slider } from '../ui'
 import { line } from '../sound/dsp'
-import { deskReset, onDesk } from '../sound/live'
+import { deskReset, onDesk, setMono, useMono } from '../sound/live'
 import { hitsOf, loudOf, matchEq, toLength, toneOf, warp } from '../sound/measure'
 import { COMP0, FXK, acts, type Mix, type Pt, type Strip } from '../sound/types'
 import { BAND_COL, ChainWin, eqPath, type Edit } from './chain'
@@ -113,10 +113,16 @@ export function thin(l: Pt[], tol: number): Pt[] {
   return m > tol ? [...thin(l.slice(0, k + 1), tol).slice(0, -1), ...thin(l.slice(k), tol)] : [a, b]
 }
 const TARGETS: [number, string][] = [[0, 'No target'], [-14, 'Streaming −14'], [-16, 'Podcast −16'], [-23, 'TV Europe −23'], [-24, 'TV America −24']]
+/** Phase correlation of the main output, and Mono Check. */
+function Phase() {
+  const b = useRef<HTMLElement>(null), n = useRef<HTMLElement>(null), on = useMono((s) => s.on)
+  useEffect(() => onDesk(({ c }) => { const e = b.current, t = n.current; if (!e || !t) return; const v = c ?? 0; e.style.left = `${(v + 1) * 50}%`; e.style.opacity = c == null ? '0.25' : '1'; e.style.background = v < 0 ? '#ff6b5e' : v < 0.3 ? '#f2c14e' : '#5fd08a'; t.textContent = c == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2) }), [])
+  return <div className="mx-phase"><div title="How alike left and right are. Below 0 the sound gets thin or vanishes on a phone or any single speaker."><span>Phase</span><output ref={n as any}>–</output></div><em role="img" aria-label="Phase correlation, −1 to +1"><u /><i ref={b} /></em><small><span>−1</span><span>0</span><span>+1</span></small><button className="nle-chip" aria-pressed={on} data-on={on || undefined} title="Hear both sides as one, like a phone speaker. The export stays stereo." onClick={() => setMono(!on)}>Mono Check</button></div>
+}
 function LoudBox({ h }: { h: Host }) {
   const f = ['m', 's', 'i', 'lra', 'rms', 'tp'] as const, r = f.map(() => useRef<HTMLSpanElement>(null)), bar = [useRef<HTMLElement>(null), useRef<HTMLElement>(null)], want = h.p.master?.lufs || 0
   useEffect(() => onDesk(({ l }) => { f.forEach((k, i) => { const e = r[i].current, v = l[k]; if (e) { e.textContent = v < -70 && k !== 'lra' ? '−∞' : v.toFixed(1); e.style.color = (k === 'tp' && v > -1) || (k === 'i' && want && v > want + 1) ? '#ff8f6b' : '' } });[l.m, l.s].forEach((v, i) => { const e = bar[i].current; if (e) e.style.clipPath = cutTo(clamp((v + 45) / 45, 0, 1)) }) }), [want])
-  return <div className="mx-loud"><header><b>Loudness</b><button className="nle-chip" onClick={deskReset}>Reset</button></header><div className="mx-lbars">{['M', 'S'].map((x, i) => <div key={x}><em><i ref={bar[i]} />{!!want && <u style={{ bottom: `${((want + 45) / 45) * 100}%` }} />}</em><small>{x}</small></div>)}
+  return <div className="mx-loud"><header><b>Loudness</b><button className="nle-chip" onClick={deskReset}>Reset</button></header><Phase /><div className="mx-lbars">{['M', 'S'].map((x, i) => <div key={x}><em><i ref={bar[i]} />{!!want && <u style={{ bottom: `${((want + 45) / 45) * 100}%` }} />}</em><small>{x}</small></div>)}
     <dl>{([['Momentary', 0], ['Short', 1], ['Whole film', 2], ['Range', 3], ['RMS', 4], ['True peak', 5]] as const).map(([n, i]) => <div key={n}><dt>{n}</dt><dd><span ref={r[i]}>−∞</span><small>{i === 3 ? 'LU' : i > 3 ? 'dB' : 'LUFS'}</small></dd></div>)}</dl></div>
     <select className="nle-select" aria-label="Loudness target of the export" title="The export is brought to this loudness" value={TARGETS.some(([v]) => v === want) ? want : 'own'} onChange={(e) => h.commit({ ...h.p, master: { lufs: e.target.value === 'own' ? -18 : +e.target.value || undefined } })}>{TARGETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}<option value="own">Custom</option></select>{!TARGETS.some(([v]) => v === want) && <label className="mx-own"><input type="number" min={-40} max={-5} step={0.5} value={want} aria-label="Custom loudness target" onChange={(e) => { const v = +e.target.value; if (v <= -5 && v >= -40) h.commit({ ...h.p, master: { lufs: v } }) }} />LUFS</label>}</div>
 }

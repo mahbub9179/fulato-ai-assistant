@@ -24,7 +24,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 Problem, _num = studio.Problem, studio._num
 # what the project field `prod` may hold; the texts are only shown, never run
 KEYS = ("stage", "lock", "ver", "snaps", "notes", "miles", "round", "rounds", "secs", "client", "scope", "credits", "roll", "script", "bp", "target",
-        "eye", "aitag", "lang", "roles", "backup", "screener", "ai", "check", "ab", "pal", "rights", "tele", "spk", "tpl")
+        "eye", "aitag", "lang", "roles", "backup", "screener", "ai", "check", "ab", "pal", "rights", "tele", "spk", "tpl", "thumb")
 LOCKS = studio.DATA / "locks.json"
 _open: set[tuple[str, str]] = set()  # (account, project) pairs whose password was typed since FULATO started
 _tries: dict[str, list[float]] = {}
@@ -620,6 +620,10 @@ def archive(pid: str, uid: str, admin: bool, v: dict) -> dict:
         files += [(Path(x), "masters", Path(x).name) for q in pr.get("rq") or [] if q.get("st") == "done" for x in [q.get("out"), *(q.get("files") or [])] if x and Path(x).is_file()]
     papers = [(re.sub(r"[^\w .()-]", "", str(k))[:80], str(t)[:3_000_000]) for k, t in list((v.get("papers") or {}).items())[:20]] if isinstance(v.get("papers"), dict) else []
     fonts = sorted({t.get("font", "sans") for t in pr["texts"]})
+    from . import studio_kit
+    own = studio_kit.font_files(pr)  # a font whose maker forbids passing it on is only named
+    files += [(f, "fonts", f"{v['family']} {v['style']}{f.suffix}") for v, f in own if v.get("embed", True)]
+    named = sorted(studio_kit.fonts_of(pr) - {v["family"] for v, _ in own if v.get("embed", True)})
 
     def work(j):
         out = _new_dir(f"{_safe(pr['name']) or 'video'} archive")
@@ -630,8 +634,8 @@ def archive(pid: str, uid: str, admin: bool, v: dict) -> dict:
         for n, t in papers:
             (out / "papers").mkdir(exist_ok=True)
             (out / "papers" / n).write_text(t, encoding="utf-8")
-        if fonts:
-            (out / "fonts.txt").write_text("Fonts used by the texts:\n" + "\n".join(f"{f}: {studio.FONTS[f]}" for f in fonts if f in studio.FONTS), encoding="utf-8")
+        if fonts or named:
+            (out / "fonts.txt").write_text("Fonts used by the texts:\n" + "\n".join(f"{f}: {studio.FONTS[f]}" for f in fonts if f in studio.FONTS) + ("\nNot in this folder, install them on the other PC:\n" + "\n".join(named) if named else ""), encoding="utf-8")
         for src, d, name in files:
             t, k = out / d / (_safe(name, 140) or src.name), 1
             while str(t).lower() in seen:

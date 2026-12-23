@@ -1,4 +1,5 @@
 /** The menus of the Video Studio, as data. `E` is the open editor (Editor.tsx): every line runs one of its functions or changes its state. */
+import { setMono, useMono } from '../../sound/live'
 import { BEATS, oops, prodOf, swapCuts } from '../prod/data'
 import { toast } from '../../api'
 import type { Mode, Project } from '../host'
@@ -108,7 +109,7 @@ export function buildMenus(E: any): Menu[] {
       K('bypass', 'Bypass Color Grades & Fusion FX', { on: E.bypass }), K('compare', 'Before / After', { on: E.compare }),
     ] },
     { l: 'Playback', items: () => [
-      K('play', 'Play / Stop', { on: E.playing }), K('loop', 'Loop', { on: E.loop }),
+      K('play', 'Play / Stop', { on: E.playing }), K('loop', 'Loop', { on: E.loop }), { l: 'Mono Check', on: useMono.getState().on, run: () => setMono(!useMono.getState().on) },
       { l: 'Play Around / To', sub: () => [K('around', 'Play Around Current Frame'), { l: 'Play Around In', off: !io || io[0] === null, why: 'There is no In point.', run: () => E.playSpan((io![0] || 0) - 2, (io![0] || 0) + 2) }, { l: 'Play Around Out', off: !io || io[1] === null, why: 'There is no Out point.', run: () => E.playSpan((io![1] || 0) - 2, (io![1] || 0) + 2) }, { l: 'Play to In', off: !io || io[0] === null, why: 'There is no In point.', run: () => E.playSpan((io![0] || 0) - 2, io![0] || 0) }, { l: 'Play to Out', off: !io || io[1] === null, why: 'There is no Out point.', run: () => E.playSpan((io![1] || 0) - 2, io![1] || 0) }, K('playIO', 'Play In to Out')] }, '-',
       { l: 'Proxy Handling', sub: () => [{ l: 'Prefer Proxies', on: E.proxyOn, run: () => E.setProxy(true) }, { l: 'Disable All Proxies', on: !E.proxyOn, run: () => E.setProxy(false) }, '-', { l: 'Make Proxies for Every Video', run: () => E.allProxies() }] },
       { l: 'Timeline Proxy Resolution', sub: () => [S('proxy', 'full', 'Full'), S('proxy', 'half', 'Half'), S('proxy', 'quarter', 'Quarter')] },
@@ -156,7 +157,10 @@ export function buildMenus(E: any): Menu[] {
         { l: 'Record', sub: () => [W('record', 'Screen and Camera...'), { l: 'Teleprompter', run: () => float('tele') }, W('room', 'Guest Room...', undefined, pcOnly), W('live', 'Live Input...', undefined, pcOnly)] }, { l: 'Stock Library', run: () => float('stock') }, '-',
         { l: 'Add Graphic', sub: () => [W('graphic', 'Chart from Numbers...', 'chart'), W('graphic', 'Route on a Map...', 'map'), W('graphic', 'Typed Code...', 'code'), W('graphic', 'Sound Bars...', 'spec'), W('graphic', 'Notes and Spotlight...', 'note'), W('graphic', 'Tracked Card...', 'card'), '-', W('device', 'Device Frame...', undefined, { off: !clip, why: needClip })] }, W('graphic', 'Edit Graphic...', 'edit', { off: !shown, why: 'Choose a graphic on the timeline first.' }), '-',
         W('talk', 'Transcript and Filler Words...', undefined, colorOff), W('caps', 'Animated Captions...', undefined, colorOff), W('shorts', 'Short Clips from a Long Video...', undefined, colorOff), W('broll', 'Automatic B-Roll...', undefined, colorOff), W('dub', 'Translate the Voice...', undefined, colorOff), W('bleep', 'Bleep Words...', undefined, colorOff), '-',
-        W('hide', 'Hide Faces and Private Things...', undefined, colorOff), W('eyes', 'Eye Contact...', undefined, colorOff), W('beat', 'Beat-Sync Montage...', undefined, colorOff),
+        W('hide', 'Hide Faces and Private Things...', undefined, colorOff), W('eyes', 'Eye Contact...', undefined, colorOff), W('beat', 'Beat-Sync Montage...', undefined, colorOff), '-',
+        W('brand', 'Brand Kit...'), W('fonts', 'Fonts...'), W('thumb', 'Thumbnail Studio...'), W('small', 'GIF and Animated WebP...'), '-',
+        { l: 'Repair Recordings', sub: () => [W('fix', 'Uneven Frames...', 'even', pcOnly), W('fix', 'Clock Drift...', 'clock', pcOnly), W('fix', 'Seamless Loop...', 'loop', colorOff)] },
+        { l: 'Files and Storage', sub: () => [W('files', 'Check the Files...', 'whole', pcOnly), W('files', 'Storage...', 'space'), W('files', 'Find Renamed Files...', 'lost', pcOnly), W('bench', 'Render Speed of This PC...', undefined, pcOnly)] },
       ]
     } },
     { l: 'Production', items: () => {
