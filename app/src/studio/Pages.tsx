@@ -23,7 +23,7 @@ function NodePages({ h }: { h: Host }) {
   const w = useWork(h)
   useEffect(() => { void loadLive() }, [])
   return <><Suspense fallback={<Busy el={h.slots.B} />}>{h.page === 'color' ? <ColorPage h={h} w={w} /> : <EffectsPage h={h} w={w} />}</Suspense>
-    {h.slots.O && createPortal(<><Wipe w={w} box={h.stage} /><OnPic p={h.p} media={h.media} t={w.local} dur={w.dur} ed={w.ed} optsOf={w.optsOf} box={h.stage} /></>, h.slots.O)}</>
+    {h.slots.O && createPortal(<><Wipe w={w} box={h.stage} /><OnPic p={h.p} media={h.media} t={w.local} dur={w.dur} ed={w.ed} optsOf={w.optsOf} box={h.stage} base={w} /></>, h.slots.O)}</>
 }
 export default function Pages(h: Host) {
   const dock = h.slots.M && (h.page === 'edit' || h.page === 'cut') ? <Suspense fallback={null}><AudioPage h={h} dock /></Suspense> : null

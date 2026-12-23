@@ -193,7 +193,7 @@ export class Engine {
     }
     // an unset sampler must not read the picture being drawn
     for (const k of ['tA', 'tB', 'tC', 'tD', 'tL', 'tL2', 'tS', 'tS2']) if (k in pr.u && !tx[k]) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, this.blank()); gl.uniform1i(pr.u[k], i); i++ }
-    const all: Record<string, any> = { R: [w, h], PX: Math.min(w, h) / 1080, T: env.t, DUR: env.dur, SEED: seed, HASA: tx.tA ? 1 : 0, HASB: tx.tB ? 1 : 0, HASC: tx.tC ? 1 : 0, HASD: tx.tD ? 1 : 0, ...un }
+    const all: Record<string, any> = { R: [w, h], PX: Math.min(w, h) / 1080, T: env.t, DUR: env.dur, SEED: seed, HASA: tx.tA ? 1 : 0, HASB: tx.tB ? 1 : 0, HASC: tx.tC ? 1 : 0, HASD: tx.tD ? 1 : 0, CURVES: 0, WARP: 0, ...un }  // a program keeps its last values: say 0, or a node without curves would use the last node's
     for (const [k, v] of Object.entries(all)) {
       const l = pr.u[k]; if (l == null) continue
       if (typeof v === 'number') gl.uniform1f(l, v)

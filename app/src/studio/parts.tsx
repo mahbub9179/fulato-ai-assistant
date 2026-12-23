@@ -103,7 +103,7 @@ export function RangeStrip({ v, onLive, onDone, bg, wrap, label }: { v: number[]
   return <div ref={ref} className="st-range" aria-label={label} role="group"><div style={{ background: bg }} />
     {bars.map(([a, b], i) => <span key={i} className="st-range-on" style={{ left: `${a * 100}%`, width: `${(b - a) * 100}%`, boxShadow: `0 0 0 ${Math.round(s * 60)}px rgba(255,255,255,.14)` }} onPointerDown={(e) => go(e, 'mv')} />)}
     <i style={{ left: pc(lo) }} title="Low end" onPointerDown={(e) => go(e, 'lo')} /><i style={{ left: pc(hi) }} title="High end" onPointerDown={(e) => go(e, 'hi')} />
-    <b style={{ left: pc(hi + s) }} title="Softness" onPointerDown={(e) => go(e, 'soft')} /></div>
+    <b style={{ left: pc(wrap ? hi + s : Math.min(1, hi + s)) }} title="Softness" onPointerDown={(e) => go(e, 'soft')} /></div>
 }
 /** A panel that opens under a button and closes on a click outside. */
 export function Pop({ at, close, children, w = 260 }: { at: DOMRect; close: () => void; children: React.ReactNode; w?: number }) {

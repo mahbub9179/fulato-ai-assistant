@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { pathAt, smoothPts, type GNode, type Win } from '../gfx/graph'
 import type { Media, Project } from '../Editor'
-import { full, getG, patchNode, setList, setVal, valueOf, type Ed } from './edit'
+import { full, getG, patchNode, setList, setVal, valueOf, type Ed, type Target } from './edit'
 import { getView, setView, useView } from './view'
 import { colorAt, picEl, shoot } from './frame'
 import type { LiveOpts } from '../gfx/live'
@@ -10,9 +10,9 @@ import { camAt, project } from '../gfx/cam'
 
 type M = { a: number; b: number; c: number; d: number; e: number; f: number }
 /** Handles drawn over the viewer: windows, points, brush strokes and the color picker. An unseen <svg data-pic> inside the clip tells where the picture is, turned and scaled as it may be. */
-export function OnPic({ p, t, dur, ed, optsOf, box }: { p: Project; media: Record<string, Media>; t: number; dur: number; ed: Ed; optsOf: () => LiveOpts | null; box: React.RefObject<HTMLElement | null> }) {
+export function OnPic({ p, t, dur, ed, optsOf, box, base }: { p: Project; media: Record<string, Media>; t: number; dur: number; ed: Ed; optsOf: () => LiveOpts | null; box: React.RefObject<HTMLElement | null>; base?: { pic: string; target: Target } }) {
   const v = useView(), svg = useRef<SVGSVGElement>(null), [m, setM] = useState<M | null>(null), [cursor, setCursor] = useState<[number, number] | null>(null), [drop, setDrop] = useState<string>('')
-  const fps = (p as any).fps || 30, nv = v.node, g = nv ? getG(p, nv.target) : null, raw = g?.n.find((x) => x.id === nv!.id), n = raw && full(p, raw)
+  const fps = (p as any).fps || 30, nv = v.node || (v.tool === 'pick' && base?.pic ? { pic: base.pic, id: '', m: 'out' as const, target: base.target } : undefined), g = nv ? getG(p, nv.target) : null, raw = g?.n.find((x) => x.id === nv!.id), n = (raw && full(p, raw)) as GNode  // the color picker also works before there is any node
   useLayoutEffect(() => {
     if (!v.tool || !nv) return setM(null)
     const pic = box.current?.querySelector<SVGSVGElement>(`svg[data-pic="${nv.pic}"]`), me = svg.current; if (!pic || !me) return setM(null)
@@ -20,7 +20,7 @@ export function OnPic({ p, t, dur, ed, optsOf, box }: { p: Project; media: Recor
     const x = { a: q.a * r, b: q.b * r, c: q.c * h, d: q.d * h, e: q.e - o.left, f: q.f - o.top }
     setM((k) => (k && (Object.keys(x) as (keyof M)[]).every((i) => Math.abs(k[i] - x[i]) < 0.01) ? k : x))
   })
-  if (!v.tool || !nv || !n) return null
+  if (!v.tool || !nv || (!n && v.tool !== 'pick')) return null
   const S = (x: number, y: number): [number, number] => (m ? [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f] : [0, 0])
   const P = (e: { clientX: number; clientY: number }): [number, number] => { if (!m) return [0, 0]; const o = svg.current!.getBoundingClientRect(), X = e.clientX - o.left - m.e, Y = e.clientY - o.top - m.f, k = m.a * m.d - m.b * m.c || 1; return [(m.d * X - m.c * Y) / k, (-m.b * X + m.a * Y) / k] }
   const ar = m ? Math.hypot(m.a, m.b) / Math.max(1, Math.hypot(m.c, m.d)) : p.w / p.h, tall = m ? Math.hypot(m.c, m.d) : 1
@@ -85,7 +85,7 @@ export function OnPic({ p, t, dur, ed, optsOf, box }: { p: Project; media: Recor
     hint = b.m === 'clone' && b.dx === undefined ? (cloneFrom ? 'Now paint where it should appear' : 'Click the place to copy from') : ''
   } else if (v.tool === 'pick') {
     const c = cursor && S(...cursor)
-    const read = async (q: [number, number]) => { const o = optsOf(), e = g!.l.find((l) => l.b === n.id && l.i === 0)?.a; if (!o) return null; const cv = await shoot(nv.pic, e && e !== 'in' ? o : { ...o, steps: [] }, 480, ar, e && e !== 'in' ? { view: { id: e, m: 'out' } } : {}); return cv && colorAt(cv, Math.max(0, Math.min(1, q[0])), Math.max(0, Math.min(1, q[1]))) }
+    const read = async (q: [number, number]) => { const o = optsOf(), e = g!.l.find((l) => l.b === (n?.id || 'out') && l.i === 0)?.a; if (!o) return null; const cv = await shoot(nv.pic, e && e !== 'in' ? o : { ...o, steps: [] }, 480, ar, e && e !== 'in' ? { view: { id: e, m: 'out' } } : {}); return cv && colorAt(cv, Math.max(0, Math.min(1, q[0])), Math.max(0, Math.min(1, q[1]))) }
     body = c && <g><circle cx={c[0]} cy={c[1]} r={13} fill="none" stroke={drop || '#fff'} strokeWidth={5} /><circle cx={c[0]} cy={c[1]} r={16} className="op-brush" /></g>
     down = (e) => { const add = e.shiftKey ? 'add' : e.altKey ? 'sub' : 'set', q = P(e), ex = getView().picked; void read(q).then((k) => { if (k) { setDrop(`rgb(${k.map((z) => Math.round(z * 255)).join(',')})`); ex?.(k, add, q) } }) }
   }

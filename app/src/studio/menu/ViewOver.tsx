@@ -4,6 +4,7 @@ import { aspectOf, clipLen, clipOpts, starts, tc, tfOf } from '../../Editor'
 import type { Clip, Media, Project } from '../host'
 import { kfAt, type KPt } from '../../gfx/graph'
 import { colorAt, hexOf, shoot } from '../frame'
+import { useView } from '../view'
 import { tr } from './i18n'
 import type { Vw } from './menus'
 
@@ -20,7 +21,7 @@ function setTf(c: Clip, local: number, v: Partial<Record<K, number>>): Clip {
 }
 type P = { p: Project; media: Record<string, Media>; t: number; playing: boolean; sel: any; vw: Vw; W: number; H: number; setP: (p: Project) => void; commit: (p: Project, before?: Project) => void }
 export default function ViewOver({ p, media, t, playing, sel, vw, W, H, setP, commit }: P) {
-  const st = starts(p), i = p.clips.findIndex((c, k) => t >= st[k] - 0.001 && t < st[k] + clipLen(c)), c = i >= 0 ? p.clips[i] : null, as = aspectOf(p), local = c ? t - st[i] : 0
+  const st = starts(p), i = p.clips.findIndex((c, k) => t >= st[k] - 0.001 && t < st[k] + clipLen(c)), c = i >= 0 ? p.clips[i] : null, as = aspectOf(p), local = c ? t - st[i] : 0, tool = !!useView().tool  // a picker, window or brush takes the picture then
   const mine = !!c && vw.over && !playing && sel?.kind === 'clip' && sel.id === c.id && media[c.media]?.kind !== 'audio'
   return <>
     {(vw.title || vw.action || vw.app) && <div className="fv-safe" aria-hidden>
@@ -31,7 +32,7 @@ export default function ViewOver({ p, media, t, playing, sel, vw, W, H, setP, co
     {vw.rulers && <Rulers p={p} W={W} H={H} />}
     {!!(p as any).burn?.length && vw.burn && <Data p={p} media={media} t={t} H={Math.min(W, H)} c={c} />}
     {vw.shadow && c && <div className="fv-shadow" aria-hidden><i style={{ width: `${(local / Math.max(0.01, clipLen(c))) * 100}%` }} /><span>{tc(local)}</span></div>}
-    {mine && (vw.mode === 'zoom' ? <Zoom p={p} c={c!} W={W} H={H} setP={setP} commit={commit} /> : <Box key={vw.mode} p={p} c={c!} m={media[c!.media]} local={local} W={W} H={H} crop={vw.mode === 'crop'} setP={setP} commit={commit} />)}
+    {mine && !tool && (vw.mode === 'zoom' ? <Zoom p={p} c={c!} W={W} H={H} setP={setP} commit={commit} /> : <Box key={vw.mode} p={p} c={c!} m={media[c!.media]} local={local} W={W} H={H} crop={vw.mode === 'crop'} setP={setP} commit={commit} />)}
     {vw.rgb && c && <Rgb p={p} media={media} c={c} start={st[i]} t={t} W={W} H={H} />}
   </>
 }

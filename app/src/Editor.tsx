@@ -22,6 +22,7 @@ import { ColorPanel, type CTab } from './ColorPanel'
 import { COLOR_PRESETS, FILTERS, Grader, PRESET_CSS, gradeOf, gradeThumb, isGraded, withFilter, type Grade } from './grade'
 import { VEC_TARGETS, renderScope, vecPoint, type ScopeKind } from './scopes'
 import { Progress, Section, Seg, Slider } from './ui'
+import { ToolGate, useTools } from './studio/AiGate'
 import { alive as gfxAlive, bez, cutGraph, kfAt, kfEase, type GNode, type Graph, type KPt } from './gfx/graph'
 import { setView } from './studio/view'
 import { swap, trim as trimCut } from './studio/cuts'
@@ -3276,32 +3277,6 @@ function FxPane({ p, sel, commit, setPeek, at, setSel, media, onCut }: { p: Proj
 }
 /** AI Tools launcher (left). Per-clip settings for these tools live in the inspector's Cutout tab. */
 type AiOp = 'separate' | 'upscale' | 'speak' | 'remove' | 'expand'
-type ToolSt = { installed: boolean; downloading?: boolean; done?: number; size?: number; error?: string; about: string }
-/** Status of the on-device AI tools (models download once, when asked). */
-function useTools() {
-  const [st, setSt] = useState<{ separate?: ToolSt; upscale?: ToolSt; remove?: ToolSt; expand?: ToolSt; video?: ToolSt; voices: { id: string; name: string }[] } | null>(null)
-  const [msg, setMsg] = useState('')
-  const busy = !!(st?.separate?.downloading || st?.upscale?.downloading || st?.remove?.downloading || st?.expand?.downloading || st?.video?.downloading)
-  useEffect(() => {
-    let live = true, timer = 0
-    const poll = async () => { try { const s = await api('/api/video/studio/tools'); if (!live) return; setSt(s); if (s.separate?.downloading || s.upscale?.downloading || s.remove?.downloading || s.expand?.downloading || s.video?.downloading) timer = window.setTimeout(poll, 1000) } catch { /* engine offline */ } }
-    poll(); return () => { live = false; clearTimeout(timer) }
-  }, [busy])
-  const get = async (k: string) => {
-    setMsg('')
-    try { const r = await post(`/api/video/studio/tools/${k}/install`, {}); if (r?.error) setMsg(r.error); else setSt((x) => ({ ...(x as any), ...r })) } catch (e: any) { setMsg(e?.message || 'Could not start the download.') }
-  }
-  return { st, msg, get }
-}
-function ToolGate({ t, k, get, children }: { t?: ToolSt; k: string; get: (k: string) => void; children: React.ReactNode }) {
-  if (!t) return null
-  if (t.installed) return <>{children}</>
-  const mb = Math.round((t.size || 0) / 1048576)
-  return t.downloading ? <Progress title="Downloading AI model" pct={t.size ? ((t.done || 0) / t.size) * 100 : 0} note={`${Math.round((t.done || 0) / 1048576)} of ${mb} MB`} />
-    : <><button className="hud-btn justify-center !h-8" onClick={() => get(k)}><Download size={14} />Download free model ({mb} MB)</button>
-      <div className="text-[11px] text-[var(--nle-t3)] leading-snug">{t.about}. Runs on {here()}; nothing is uploaded.</div>
-      {t.error && <div className="text-[11px] text-rose-300">{t.error}</div>}</>
-}
 function AiStudio({ busy, onAi, media, only, p, sel, at, setMedia, onAdd }: { busy: string; onAi: (op: AiOp, o?: any) => void; media: Record<string, Media>; only?: string; p?: Project; sel?: Sel; at?: number
   setMedia?: (f: (m: Record<string, Media>) => Record<string, Media>) => void; onAdd?: (mid: string, m: Media) => void }) {
   const { st, msg, get } = useTools()
@@ -3992,7 +3967,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
         {c && m?.kind === 'image' && <img ref={im} src={tfOf(c).key ? keyedUrl(c.media, tfOf(c).key, tfOf(c).keyStrength) : soundUrl(c.media, false, undefined, c.lut)} alt="" className="absolute inset-0 w-full h-full" style={{ objectFit: c.fit, objectPosition: op, filter: own ? undefined : filter, opacity: own ? 0 : 1 }} />}
         {gl && <canvas ref={cv} data-grade="" aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" style={{ filter: filter || undefined }} />}
         {nodes && c && (m?.kind === 'video' || m?.kind === 'image') && <GfxCanvas on={show} src={() => (m.kind === 'video' ? v.current : im.current)} opts={{ ...clipOpts(proj!, media || {}, c, start, t, playing && show), split, view: view.node?.pic === c.id && view.node.m !== 'out' ? view.node : undefined }} />}
-        {!!view.tool && !!c && show && view.node?.pic === c.id && <svg data-pic={c.id} aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" />}
+        {!!view.tool && !!c && show && (view.node ? view.node.pic === c.id : view.tool === 'pick') && <svg data-pic={c.id} aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" />}
        </div>
        </EfxLayers>
       </div>
@@ -4101,7 +4076,7 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted, pro
           ? <video ref={v} key={src} src={src} playsInline preload="auto" className="block w-full h-auto" style={{ borderRadius: r, opacity: nodes ? 0 : 1 }} />
           : <img ref={im} src={src} alt="" draggable={false} className="block w-full h-auto" style={{ borderRadius: r, opacity: nodes ? 0 : 1 }} />}
         {nodes && <GfxCanvas on={show} style={{ borderRadius: r }} src={() => (m?.kind === 'video' ? v.current : im.current)} opts={{ ...ovlOpts(proj, media, o, t, playing && show), view: view.node?.pic === o.id && view.node.m !== 'out' ? view.node : undefined }} />}
-        {!!view.tool && show && view.node?.pic === o.id && <svg data-pic={o.id} aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" />}
+        {!!view.tool && show && (view.node ? view.node.pic === o.id : view.tool === 'pick') && <svg data-pic={o.id} aria-hidden className="absolute inset-0 w-full h-full pointer-events-none" />}
         {o.key && phoneOnly() && <KeyedView color={o.key} strength={o.keyStrength} on={show} r={r} />}
       </div>
       {o.key && !phoneOnly() && key !== `${o.key}|${o.keyStrength}` && <span className="absolute -top-5 left-0 text-[10px] text-violet-200 bg-black/70 rounded px-1 whitespace-nowrap">removing background…</span>}
