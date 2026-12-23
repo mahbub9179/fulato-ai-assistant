@@ -628,6 +628,8 @@ def clear_cache(uid: str, admin: bool, pid: str = "", proxies: bool = False) -> 
             raise Problem("Wait for the export to finish first.")
         files = [f for x in mids for f in _media_cache(x, proxies)]
         freed = sum(_size(RENDERS / p) for p in pids) + sum(_size(f) for f in files)
+        if any(RENDERS / p in _previews for p in pids):
+            stop_previews()
         for p in pids:
             shutil.rmtree(RENDERS / p, ignore_errors=True)
         for f in files:
@@ -1212,6 +1214,8 @@ def delete(pid: str, uid: str, admin: bool) -> None:
     get(pid, uid, admin)
     if pid in _renders:
         raise Problem("Wait for the export to finish first.")
+    if RENDERS / pid in _previews:
+        stop_previews()  # it can no longer be stopped once its folder is gone
     _pp(pid).unlink(missing_ok=True)
     shutil.rmtree(RENDERS / pid, ignore_errors=True)
     shutil.rmtree(HISTORY / pid, ignore_errors=True)
@@ -2786,12 +2790,17 @@ def cancel(pid: str, uid: str, admin: bool) -> None:
         subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
 
 
+_previews: set[Path] = set()  # folders whose preview server this engine started
+
+
 def stop_previews(keep: Path | None = None) -> None:
     """Closes the preview servers FULATO started (each is a program of its own that would run on for ever)."""
-    for f in RENDERS.glob("*/.hyperframes/preview") if HF_BIN.exists() else []:
-        folder = f.parent.parent
-        if folder == keep or not any(f.iterdir()):
+    if not HF_BIN.exists():
+        return
+    for folder in _previews | {f.parent.parent for f in RENDERS.glob("*/.hyperframes/preview") if any(f.iterdir())}:
+        if folder == keep or not folder.is_dir():
             continue
+        _previews.discard(folder)
         try:
             subprocess.run([str(HF_BIN), "preview", "--stop"], cwd=folder, capture_output=True, timeout=30, env=_hf_env(), creationflags=NO_WINDOW)
         except (OSError, subprocess.SubprocessError):
@@ -2808,10 +2817,18 @@ def preview(pid: str, uid: str, admin: bool) -> str:
         preview.tidy = True
         atexit.register(stop_previews)
     port = 3002 + int(pid[:4], 16) % 200
-    r = subprocess.run([str(HF_BIN), "preview", "--background", "--no-open", "--port", str(port)], cwd=folder,
-                       capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=90,
-                       env=_hf_env(), creationflags=NO_WINDOW)
-    m = re.search(r"https?://(?:localhost|127\.0\.0\.1):\d+\S*", r.stdout + r.stderr)
+    _previews.add(folder)
+    p = subprocess.Popen([str(HF_BIN), "preview", "--background", "--no-open", "--port", str(port)], cwd=folder,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="ignore",
+                         env=_hf_env(), creationflags=NO_WINDOW)
+    from . import sandbox
+    sandbox.end_with_us(p)  # the desktop app ends the engine by force, so tidying up at the end is not enough
+    try:
+        said = p.communicate(timeout=90)[0]
+    except subprocess.TimeoutExpired:
+        p.kill()
+        raise Problem("The HyperFrames preview did not start in time.") from None
+    m = re.search(r"https?://(?:localhost|127\.0\.0\.1):\d+\S*", said)
     if not m:
-        raise Problem("The HyperFrames preview did not start. " + (r.stdout + r.stderr).strip()[-200:])
+        raise Problem("The HyperFrames preview did not start. " + said.strip()[-200:])
     return m.group(0).rstrip(".,)")

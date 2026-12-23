@@ -262,6 +262,34 @@ class Cut(unittest.TestCase):
         self.assertEqual([(x["t0"], x["dur"], x.get("gone", 0)) for x in st], [(2.5, 3.5, 0), (4, 2, 1.5)])
 
 
+class Previews(unittest.TestCase):
+    def test_ends_with_the_engine_when_it_is_ended_by_force(self):
+        import subprocess
+        import sys
+        import time
+
+        from assistant import sandbox
+        if not sandbox.available():
+            self.skipTest("Windows only")
+        code = ("import subprocess,sys,time\nfrom assistant import sandbox\n"
+                "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'],stdout=subprocess.DEVNULL)\n"
+                "print(p.pid if sandbox.end_with_us(p) else 0,flush=True);time.sleep(60)")
+        boss = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        try:
+            pid = int(boss.stdout.readline())
+            self.assertTrue(pid)
+        finally:
+            boss.kill()  # only the engine itself, no tidying up
+            boss.wait()
+            boss.stdout.close()
+        import psutil
+        for _ in range(50):
+            if not psutil.pid_exists(pid):
+                break
+            time.sleep(0.1)
+        self.assertFalse(psutil.pid_exists(pid))
+
+
 class Lost(unittest.TestCase):
     """Files that were moved or deleted: they are named, and found again in a folder."""
 

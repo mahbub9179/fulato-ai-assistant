@@ -32,7 +32,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Linked items move together on the first drag.
 - The paused preview shows exactly the wanted frame of a film; about every second step it showed the frame before.
 - Media: a found spoken word opens the file at that moment; cutting at the shots keeps start and end movements at the ends.
-- The programs behind the frame-exact preview are closed with FULATO, and only one runs at a time.
+- The program behind the frame-exact preview ends with FULATO (also when FULATO is ended by force) and with its project, and only one
+  runs at a time.
+- A new bin, album or sound channel takes the typed name instead of adding it to the old one.
 - Notices in the video editor are dark like the editor.
 - Cutting a clip, text, overlay, sound or adjustment layer no longer changes the picture or the sound: repeating movements, noise,
   particles, keyframe curves, start and end animations and fades go on across the cut. Joining the pieces gives back the original,

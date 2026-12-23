@@ -103,6 +103,24 @@ def _need(ok, what: str):
         raise OSError(f"{what} failed (Windows error {ctypes.get_last_error()})")
 
 
+_own = None  # kept open for as long as FULATO runs
+
+
+def end_with_us(p) -> bool:
+    """The program (and what it starts from now on) ends when FULATO ends, also when FULATO is ended by force."""
+    global _own
+    if not available():
+        return False
+    k = _api()[0]
+    if _own is None:
+        job, lim = k.CreateJobObjectW(None, None), _EXT()
+        lim.basic.LimitFlags = 0x2000  # end with the job, which ends with its last handle
+        if not job or not k.SetInformationJobObject(job, 9, ctypes.byref(lim), ctypes.sizeof(lim)):
+            return False
+        _own = job
+    return bool(k.AssignProcessToJobObject(_own, int(p._handle)))
+
+
 def _sid(u, a, k):
     """The room's own identity. Files are opened to it by name; nobody else has it."""
     sid = ctypes.c_void_p()
