@@ -39,7 +39,8 @@ Written 2026-12-23 after the owner's remark that text, motion and effects made w
 
 ## 6. Already promised
 - [ ] The owner's remarks on the rendered vlog
-- [ ] The editor locks while an AI edits, with Pause and Take over
+- [ ] The page locks completely while an AI works, until all of its work is done (owner, 2026-12-23): no playing, no preview, no other page or option. Only this project's page on localhost, never the PC. It shows what the AI is doing. One safe way out stays: Stop the AI. It unlocks by itself when the AI is done or its connection is gone
+- [ ] "Show in folder" on the "Your video is ready" message must open the folder with the file selected, in front of the browser (cause found: the folder does open, but behind the browser; `reveal` in `assistant/studio.py`, `studio_render.py` and `studio_routes.py` must raise that window)
 - [ ] Add Fulato Studio to Claude Code
 - [ ] Update of FULATO for the project name hole in 1.6.0 (when the owner agrees)
 - [ ] Intro video and repository page
