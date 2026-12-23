@@ -27,6 +27,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   transitions, text styles, text movements and clip movements were compared one by one.
 - Effects reach every clip of a film, and texts stay in front however many clips a film has.
 - Linked items move together on the first drag.
+- Cutting a clip, text, overlay, sound or adjustment layer no longer changes the picture or the sound: repeating movements, noise,
+  particles, keyframe curves, start and end animations and fades go on across the cut. Joining the pieces gives back the original,
+  also for pictures on an overlay track.
+- A color node after a node with curves no longer turns black.
+- The color picker works on a picture that has no node yet, windows can be dragged by their middle, and the clone brush paints.
 - Number fields in Deliver and in the settings windows select their value on a click, so typing replaces it.
 - Space plays the video right after a project is opened with the keyboard or the mouse.
 - A render that Windows interrupts for a moment is tried once more.

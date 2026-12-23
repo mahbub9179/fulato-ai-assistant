@@ -4,8 +4,8 @@ import type { Grade } from '../grade'
 
 /** What the picture engine reads from a project. The PC export gets the same list from studio_gfx.steps. */
 export type Group = { id: string; name: string; col?: string; pre?: Graph; post?: Graph }
-export type GfxClip = { id: string; gfx?: Graph; grp?: string; media?: string; look?: Grade }
-export type GfxProject = { groups?: Group[]; gshare?: Record<string, Partial<GNode>>; gtl?: Graph | null; adjust?: { start: number; dur: number; gfx?: Graph; row?: number; off?: boolean }[]; set?: Record<string, any> }
+export type GfxClip = { id: string; gfx?: Graph; grp?: string; lt?: number; media?: string; look?: Grade }
+export type GfxProject = { groups?: Group[]; gshare?: Record<string, Partial<GNode>>; gtl?: Graph | null; adjust?: { start: number; dur: number; lt?: number; gfx?: Graph; row?: number; off?: boolean }[]; set?: Record<string, any> }
 /** The media that came from camera RAW files; the editor keeps this up to date. */
 export const RAWS = new Set<string>()
 const one = (k: string, p: Record<string, any>): Graph => ({ n: [{ id: 'set', k, x: 0, y: 0, p }], l: [{ a: 'in', b: 'set', i: 0 }, { a: 'set', b: 'out', i: 0 }] })
@@ -24,11 +24,12 @@ export function setLook(s?: Record<string, any>): { raw?: Graph; end?: Graph } {
 }
 /** Every graph that changes a clip at moment t of the film, in the order they work: group before, clip, group after, adjustment layers, timeline. */
 export function stepsAt(p: GfxProject, c: GfxClip, start: number, len: number, t: number, total: number): Step[] {
-  const out: Step[] = [], add = (g: Graph | null | undefined, t0: number, dur: number) => { if (alive(g)) out.push({ g: g!, t: Math.max(0, t - t0), dur }) }
+  const out: Step[] = [], add = (g: Graph | null | undefined, t0: number, dur: number, gone?: number) => { if (alive(g)) out.push({ g: g!, t: Math.max(0, t - t0), dur, gone }) }
   const gr = c.grp ? p.groups?.find((x) => x.id === c.grp) : undefined, own = setLook(p.set)
   if (own.raw && c.media && RAWS.has(c.media)) add(own.raw, start, len)
-  add(gr?.pre, start, len); add(c.gfx, start, len); add(gr?.post, start, len)
-  for (const a of p.adjust || []) if (a.gfx && !a.off && t >= a.start && t < a.start + a.dur) add(a.gfx, a.start, a.dur)
+  const lt = c.lt || 0  // a group has one set of keyframes for all its clips: a cut piece reads them where it was
+  add(gr?.pre, start - lt, len + lt); add(c.gfx, start, len, lt); add(gr?.post, start - lt, len + lt)
+  for (const a of p.adjust || []) if (a.gfx && !a.off && t >= a.start && t < a.start + a.dur) add(a.gfx, a.start, a.dur, a.lt)
   add(p.gtl, 0, total); add(own.end, 0, total)
   return out
 }

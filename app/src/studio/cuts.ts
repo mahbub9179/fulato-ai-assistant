@@ -1,5 +1,5 @@
 /** Edits of the Cut page: each takes a project and gives back the changed one (or a sentence that says why not). */
-import { clipLen, cutAt, kfCut, newFit, starts, total, uid } from '../Editor'
+import { clipLen, cutAt, kfCut, newFit, starts, total, trimAt, uid } from '../Editor'
 import type { Clip, Media, Ovl, Project } from './host'
 
 const isP = (x: Project | string): x is Project => typeof x !== 'string'
@@ -43,7 +43,7 @@ export function trim(p: Project, media: Record<string, Media>, i: number, side: 
   const la = (v: number) => Math.max(MIN - clipLen(A), Math.min((top(A) - A.out) / A.speed, v)), still = media[B.media]?.kind !== 'video', lb = (v: number) => Math.max(still ? -3600 : -B.in / B.speed, Math.min(clipLen(B) - MIN, v))
   const v = side === 'a' ? la(d) : side === 'b' ? lb(d) : la(lb(d)), clips = [...p.clips]
   if (side !== 'b') clips[i - 1] = { ...A, out: +(A.out + v * A.speed).toFixed(4) }
-  if (side !== 'a') clips[i] = still ? { ...B, out: +(B.out - v).toFixed(4) } : { ...B, in: +(B.in + v * B.speed).toFixed(4), ...(v > 0 ? cutAt(B, v, false) : {}) }
+  if (side !== 'a') clips[i] = still ? { ...B, out: +(B.out - v).toFixed(4) } : { ...B, in: +(B.in + v * B.speed).toFixed(4), ...(v > 0 ? trimAt(B, v, false) : {}) }
   return { ...p, clips }
 }
 /** Clips from..to of one multicam, shown as planned: [seconds from the first of them, angle]. With `snd`, that angle's sound runs under all. */
@@ -65,7 +65,7 @@ export function angle(p: Project, media: Record<string, Media>, i: number, local
   const c = p.clips[i], mc = c?.mc, g = mc?.angles[b]; if (!mc || !g) return 'Put the playhead on a multicam clip.'
   const cut = c.in + local * c.speed, d = mc.angles[mc.a].off - g.off, s = cut + d, e = Math.min(c.out + d, media[g.media]?.duration ?? 0)
   if (s < 0 || e - s < 0.1) return `Angle ${b + 1} has no picture at this point.`
-  const right = { ...c, id: uid(), media: g.media, in: +s.toFixed(3), out: +e.toFixed(3), mc: { ...mc, a: b }, kf: undefined, orig: undefined, ramp: undefined, trans: undefined } as Clip
+  const right = { ...c, ...(local < 0.05 ? {} : cutAt(c, local, false)), id: uid(), media: g.media, in: +s.toFixed(3), out: +e.toFixed(3), mc: { ...mc, a: b }, kf: undefined, orig: undefined, ramp: undefined, trans: undefined } as Clip
   return local < 0.05 ? put(p, i, 1, { ...right, id: c.id, trans: c.trans }) : c.out - cut < 0.1 ? p : put(p, i, 1, { ...c, out: +cut.toFixed(3), ...cutAt(c, local, true) }, right)
 }
 /** Clips that stay too long on one picture, and cuts that come too fast. */

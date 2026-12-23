@@ -76,7 +76,7 @@ export function OnPic({ p, t, dur, ed, optsOf, box, base }: { p: Project; media:
     body = <>{c && <circle cx={c[0]} cy={c[1]} r={Math.max(1.5, (b.s * tall) / 2)} className="op-brush" />}{c && b.m === 'clone' && b.dx !== undefined && (() => { const q = S(cursor![0] + b.dx!, cursor![1] + b.dy!); return <path d={`M${q[0] - 7},${q[1]}H${q[0] + 7}M${q[0]},${q[1] - 7}V${q[1] + 7}`} className="op-line" /> })()}</>
     down = (e) => {
       const a = P(e)
-      if (b.m === 'clone' && (e.altKey || b.dx === undefined)) { setView({ brush: { ...b, dx: undefined } }); cloneFrom = a; return }
+      if (b.m === 'clone' && (e.altKey || (b.dx === undefined && !cloneFrom))) { setView({ brush: { ...b, dx: undefined } }); cloneFrom = a; return }
       let q = b; if (b.m === 'clone' && cloneFrom) { q = { ...b, dx: cloneFrom[0] - a[0], dy: cloneFrom[1] - a[1] }; cloneFrom = null; setView({ brush: q }) }
       const pts: number[][] = [a.map((z) => +z.toFixed(4))], base = cur().p.st || [], st = { m: q.m, s: +q.s.toFixed(4), op: q.op, soft: q.soft, ...(q.m === 'paint' ? { c: q.c } : {}), ...(q.m === 'blur' ? { str: q.str } : {}), ...(q.m === 'clone' ? { dx: q.dx, dy: q.dy } : {}), ...(q.whole ? {} : { a: +t.toFixed(3), b: +(t + 1 / fps).toFixed(3) }) }
       const show = () => put({ p: { ...cur().p, st: [...base, { ...st, pts: [...pts] }] } }); show()

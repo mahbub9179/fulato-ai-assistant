@@ -12,7 +12,7 @@ import { drawText, strokeMask, strokeRuns, type Stroke } from './draw2d'
 
 export type Src = TexImageSource & { videoWidth?: number; naturalWidth?: number; width?: any }
 /** one graph with its own clock: a clip's graph counts from the clip's start, the timeline's from 0 */
-export type Step = { g: Graph; t: number; dur: number }
+export type Step = { g: Graph; t: number; dur: number; gone?: number }
 export type Env = Vars & {
   /** nodes shared between clips: their settings live here */
   share?: Record<string, Partial<GNode>>
@@ -183,7 +183,7 @@ export class Engine {
   private preProg(k: Kind, i: number) {
     return this.prog(`p:${k.id}${i}`, VS, () => HEAD + params(k) + 'vec2 uvP;' + GLSL + SHORT + k.blur![i].pre + '\nvoid main(){uvP=v;outc=pre(A(v));}')
   }
-  private run(pr: Prog, to: Tex | null, tx: Record<string, WebGLTexture | null | undefined>, un: Record<string, any>, env: { t: number; dur: number }, seed = 0, wh?: [number, number]) {
+  private run(pr: Prog, to: Tex | null, tx: Record<string, WebGLTexture | null | undefined>, un: Record<string, any>, env: { t: number; dur: number; gone?: number }, seed = 0, wh?: [number, number]) {
     const gl = this.gl, [w, h] = to ? [to.w, to.h] : wh || [this.canvas.width, this.canvas.height]
     gl.useProgram(pr.p); gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.f : null); gl.viewport(0, 0, w, h)
     let i = 0
@@ -193,7 +193,7 @@ export class Engine {
     }
     // an unset sampler must not read the picture being drawn
     for (const k of ['tA', 'tB', 'tC', 'tD', 'tL', 'tL2', 'tS', 'tS2']) if (k in pr.u && !tx[k]) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, this.blank()); gl.uniform1i(pr.u[k], i); i++ }
-    const all: Record<string, any> = { R: [w, h], PX: Math.min(w, h) / 1080, T: env.t, DUR: env.dur, SEED: seed, HASA: tx.tA ? 1 : 0, HASB: tx.tB ? 1 : 0, HASC: tx.tC ? 1 : 0, HASD: tx.tD ? 1 : 0, CURVES: 0, WARP: 0, ...un }  // a program keeps its last values: say 0, or a node without curves would use the last node's
+    const all: Record<string, any> = { R: [w, h], PX: Math.min(w, h) / 1080, T: env.t + (env.gone || 0), DUR: env.dur, SEED: seed, HASA: tx.tA ? 1 : 0, HASB: tx.tB ? 1 : 0, HASC: tx.tC ? 1 : 0, HASD: tx.tD ? 1 : 0, CURVES: 0, WARP: 0, ...un }  // a program keeps its last values: say 0, or a node without curves would use the last node's
     for (const [k, v] of Object.entries(all)) {
       const l = pr.u[k]; if (l == null) continue
       if (typeof v === 'number') gl.uniform1f(l, v)
@@ -440,7 +440,7 @@ export class Engine {
     this.run(this.small('fit', FIT), o, { tA: a?.t }, { u_f: [1, 1, 0, 0] }, env)
     const pr = this.prog('parts', PARTS_VS, () => PARTS_FS)
     gl.useProgram(pr.p)
-    for (const [k, v] of Object.entries({ ...un, T: env.t, SEED: seed, R: [o.w, o.h] } as Record<string, any>)) { const l = pr.u[k]; if (l == null) continue; if (typeof v === 'number') gl.uniform1f(l, v); else if (v.length === 2) gl.uniform2f(l, v[0], v[1]); else gl.uniform3f(l, v[0], v[1], v[2]) }
+    for (const [k, v] of Object.entries({ ...un, T: env.t + (env.gone || 0), SEED: seed, R: [o.w, o.h] } as Record<string, any>)) { const l = pr.u[k]; if (l == null) continue; if (typeof v === 'number') gl.uniform1f(l, v); else if (v.length === 2) gl.uniform2f(l, v[0], v[1]); else gl.uniform3f(l, v[0], v[1], v[2]) }
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(Math.max(0, Math.min(6000, p.n)))); gl.disable(gl.BLEND)
   }
   private cans = new Map<string, HTMLCanvasElement>()
@@ -478,7 +478,7 @@ export class Engine {
       const k = (fit?.fit === 'contain' ? Math.min : Math.max)(w / sw, h / sh), [x, y] = !fit || fit.fit === 'stretch' ? [1, 1] : [(sw * k) / w, (sh * k) / h]
       cur = this.tex(w, h); this.run(this.small('fit', FIT), cur, { tA: t }, { u_f: [x, y, (1 - x) * (fit?.fx ?? 0.5), (1 - y) * (fit?.fy ?? 0.5)] }, env)
     } else cur = this.clear(w, h)
-    for (const { g, t, dur } of graphs) if (!g.off) { const r = this.graph(g, cur, { ...env, t, dur, audio: env.audio && ((x) => env.audio!(x + env.t - t)) }); if (r !== cur) { this.free(cur); cur = r; cur.busy = true } }
+    for (const { g, t, dur, gone } of graphs) if (!g.off) { const r = this.graph(g, cur, { ...env, t, dur, gone, audio: env.audio && ((x) => env.audio!(x + env.t - t)) }); if (r !== cur) { this.free(cur); cur = r; cur.busy = true } }
     return cur
   }
   /** Bakes the color part of a graph into a table of n³ colors (for a .cube file). */

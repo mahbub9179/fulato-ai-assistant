@@ -13,6 +13,8 @@ Read `docs/studio-brief.md` first. Update this file after every finished piece.
 - Bengali for menus, windows, page bars and Deliver (1220 texts), checked at 1280 and 1600 for cut texts. The settings were measured by what they change. HDR files are 10 bit and carry the brightness of the master; loudness, names, frame handles, pixel shape and the queue by mouse were measured in real files. A render that Windows cuts off is tried once more.
 
 - Preview against export, picture by picture (PC and phone): looks, film styles, effects, transitions, texts and their styles, word-by-word moves, clip moves, node effects, overlays, blend modes. All match apart from scaling sharpness. Known difference: a chroma key on a still picture is measured by chroma on the phone and by RGB distance on the PC.
+- A cut changes nothing: a clip with a start, end and repeating animation, two effects and particles, a text and an overlay with noise were cut twice; before and after the cut the export is the same frame by frame. `lt` = seconds a piece had already run, `lo` = the same for its repeating animation. Shortest clip: 0.05 s.
+- Paint, blur, clone, windows, pickers and the planar tracker by hand; the photo page with remove, upscale and expand.
 - Recording takes, sound sync, fader automation, single frames, naming windows, linked dragging.
 
 ## Next, in this order

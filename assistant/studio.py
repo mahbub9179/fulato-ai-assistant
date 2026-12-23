@@ -927,7 +927,15 @@ def _tag(x: dict) -> dict:
         out["lk"] = x["lk"]
     if x.get("off"):  # switched off: stays on the timeline, is neither shown nor heard
         out["off"] = True
+    if _num(x.get("lt"), 0, 36000, 0):  # cut from a longer piece: seconds that ran before this part
+        out["lt"] = round(_num(x.get("lt"), 0, 36000, 0), 4)
     return out
+
+
+def _gone(v) -> dict:
+    """How long a repeating animation had run when its item was cut, so it goes on where it was."""
+    n = round(_num(v, -10, 36000, 0), 4)  # below 0: it starts that much later
+    return {"lo": n} if n else {}
 
 
 def _burn(v) -> list:
@@ -961,7 +969,8 @@ def _clean_clips(raw: list, m: dict) -> list:
                       "fadeIn": round(_num(c.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(c.get("fadeOut"), 0, 10, 0), 2),
                       "ca": {k: v for k, v in (("in", (c.get("ca") or {}).get("in")), ("out", (c.get("ca") or {}).get("out")),
                                                    ("loop", (c.get("ca") or {}).get("loop")))
-                             if v and v in {"in": MOTION["in"], "out": MOTION["out"], "loop": MOTION["loop"]}[k]} if isinstance(c.get("ca"), dict) else {},
+                             if v and v in {"in": MOTION["in"], "out": MOTION["out"], "loop": MOTION["loop"]}[k]} | (_gone(c["ca"].get("lo")) if c["ca"].get("loop") in MOTION["loop"] else {})
+                      if isinstance(c.get("ca"), dict) else {},
                       "mk": _mk(c.get("mk")),
                       "sub": _sub(c.get("sub")), **_mc(c.get("mc"), m),
                       "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
@@ -1075,7 +1084,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "font": t.get("font") if t.get("font") in FONTS else "sans",
                           "anim": t.get("anim") if t.get("anim") in ANIMS else "fade", "stroke": bool(t.get("stroke")),
                           "cap": bool(t.get("cap")), **({"tr": True} if t.get("tr") else {}),
-                          "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "",
+                          "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "", **_gone(t.get("lo")),
                           **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
                           "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t), **_path(t.get("path")),
@@ -1105,7 +1114,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                              "in": round(_num(o.get("in"), 0, max(0, top - 0.1), 0), 3),
                              "x": _num(o.get("x"), 0, 1, 0.5), "y": _num(o.get("y"), 0, 1, 0.5), "w": _num(o.get("w"), 0.05, 1.5, 0.4),
                              "opacity": _num(o.get("opacity"), 0, 1, 1), "round": bool(o.get("round")),
-                             "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", "volume": _num(o.get("volume"), 0, 2, 0),
+                             "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", **({"out": o["out"]} if o.get("out") in ("none", "fade") else {}), "volume": _num(o.get("volume"), 0, 2, 0),
                              "key": o.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("key", ""))) else "",
                              "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look")), **_row(o), **_path(o.get("path")), **studio_gfx.of(o, m), **studio_mix.of(o), **_tag(o)})
         adjust = []
@@ -1469,14 +1478,14 @@ def _efx_filter(e: dict, a: float) -> str:
     return " ".join(f)
 
 
-def _loop(sel: str, a: dict, b: dict, lp: dict, start: float, dur: float, yoyo: bool) -> str:
-    """A move that repeats until its clip ends, cut off exactly there (loopK in Editor.tsx draws the same)."""
+def _loop(sel: str, a: dict, b: dict, lp: dict, start: float, dur: float, yoyo: bool, gone: float = 0) -> str:
+    """A move that repeats until its clip ends, cut off exactly there (loopK in Editor.tsx draws the same). gone: how long it had run before a cut."""
     if dur <= 0:
         return ""
     y = ",yoyo:true" if yoyo else ""
-    n = math.ceil(dur / lp["d"])
+    n = math.ceil((dur + gone) / lp["d"])
     return (f'tl.fromTo(gsap.fromTo("{sel}",{json.dumps(a)},{{...{json.dumps(b)},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{n}{y},paused:true,immediateRender:false}}),'
-            f'{{totalTime:0}},{{totalTime:{round(dur, 4)},duration:{round(dur, 4)},ease:"none",immediateRender:false}},{start});')
+            f'{{totalTime:{round(gone, 4)}}},{{totalTime:{round(dur + gone, 4)},duration:{round(dur, 4)},ease:"none",immediateRender:false}},{start});')
 
 
 def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]:
@@ -1495,12 +1504,11 @@ def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]
         one = ("s", "sx", "sy")
         if lp and lp.get("at") in ("in", "out"):  # once at the start or the end of the clip
             to = {k: (v - (1 if k in one else 0)) * a + (1 if k in one else 0) for k, v in lp["to"].items()}
-            dd = round(min(lp["d"], d), 4)
             a0, a1 = (_gs(to), _rest(to)) if lp["at"] == "in" else (_rest(to), _gs(to))
-            tl.append(f'tl.fromTo("#k{i}_{n}",{json.dumps(a0)},{{...{json.dumps(a1)},duration:{dd},ease:"{lp["ease"]}"}},{t0 if lp["at"] == "in" else round(t0 + d - dd, 4)});')
+            tl.append(_once(f"#k{i}_{n}", a0, a1, lp, t0, d, c.get("lt", 0)))
         elif lp:
             to = {k: (v - (1 if k in one else 0)) * a + (1 if k in one else 0) for k, v in lp["to"].items()}
-            tl.append(_loop(f"#k{i}_{n}", _rest(to), _gs(to), lp, t0, d, lp.get("yoyo", True)))
+            tl.append(_loop(f"#k{i}_{n}", _rest(to), _gs(to), lp, t0, d, lp.get("yoyo", True), c.get("lt", 0)))
     lay = ""
     for n, x in enumerate(c.get("efx") or []):
         e, a = EFX[x["id"]], x["amt"]
@@ -1527,10 +1535,9 @@ def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]
                 if not a0:
                     continue
                 if once:
-                    dd = round(min(lp["d"], d), 4)
-                    tl.append(f'tl.fromTo("#{sid}",{json.dumps(a0)},{{...{json.dumps(a1)},duration:{dd},ease:"{lp["ease"]}"}},{t0 if lp["at"] == "in" else round(t0 + d - dd, 4)});')
+                    tl.append(_once(f"#{sid}", a0, a1, lp, t0, d, c.get("lt", 0)))
                 else:
-                    tl.append(_loop(f"#{sid}", a0, a1, lp, t0, d, lp.get("yoyo", True)))
+                    tl.append(_loop(f"#{sid}", a0, a1, lp, t0, d, lp.get("yoyo", True), c.get("lt", 0)))
     return op, lay + cl
 
 
@@ -1716,9 +1723,22 @@ def _anim_out(sel: str, k: str, end: float) -> list[str]:
     return [f'tl.fromTo({sel},{json.dumps(_rest(a["to"]))},{{...{json.dumps(_gs(a["to"]))},duration:{a["d"]},ease:"{a["ease"]}",immediateRender:false}},{round(max(0, end - a["d"] - 0.02), 3)});']
 
 
-def _anim_loop(sel: str, k: str, start: float, dur: float) -> list[str]:
-    a = MOTION["loop"].get(k)
-    return [_loop(sel.strip('"'), _rest(a["to"]), _gs(a["to"]), a, start, dur, bool(a.get("yoyo")))] if a and dur > 0 else []
+def _once(sel: str, a: dict, b: dict, lp: dict, t0: float, d: float, gone: float) -> str:
+    """An effect's move at the start or the end of a clip (efxK in Editor.tsx). After a cut (gone) a start move only plays what was left of it."""
+    dd = round(min(lp["d"], d + (gone if lp["at"] == "in" else 0)), 4)
+    if lp["at"] == "out" or not gone:
+        return f'tl.fromTo("{sel}",{json.dumps(a)},{{...{json.dumps(b)},duration:{dd},ease:"{lp["ease"]}"}},{t0 if lp["at"] == "in" else round(t0 + d - dd, 4)});'
+    left = round(dd - gone, 4)
+    if left <= 0:
+        return f'tl.set("{sel}",{json.dumps(b)},{t0});'
+    return (f'tl.fromTo(gsap.fromTo("{sel}",{json.dumps(a)},{{...{json.dumps(b)},duration:{dd},ease:"{lp["ease"]}",paused:true,immediateRender:false}}),'
+            f'{{time:{round(gone, 4)}}},{{time:{dd},duration:{left},ease:"none",immediateRender:false}},{t0});')
+
+
+def _anim_loop(sel: str, k: str, start: float, dur: float, gone: float = 0) -> list[str]:
+    a, late = MOTION["loop"].get(k), max(0, -gone)
+    start, dur, gone = round(start + late, 4), dur - late, max(0, gone)
+    return [_loop(sel.strip('"'), _rest(a["to"]), _gs(a["to"]), a, start, dur, bool(a.get("yoyo")), gone)] if a and dur > 0 else []
 
 
 # adjustment layer settings: key -> (min, max, neutral). Drawn with a CSS backdrop-filter, the same in the preview and the export.
@@ -1900,11 +1920,11 @@ def composition(pr: dict, folder: Path) -> Path:
         # clip animation: in at the start, out at the end, loop in between (same values as the preview)
         if ca.get("in"):
             tl.extend(_anim_in(f'"#an{i}"', ca["in"], t0))
-        if ca.get("out") and d > 0.8:
+        if ca.get("out") and d + c.get("lt", 0) > 0.8:
             tl.extend(_anim_out(f'"#an{i}"', ca["out"], t0 + d))
         if ca.get("loop"):
             s0 = MOTION["in"][ca["in"]]["d"] if ca.get("in") else 0
-            tl.extend(_anim_loop(f'"#an{i}"', ca["loop"], round(t0 + s0, 3), d - s0))
+            tl.extend(_anim_loop(f'"#an{i}"', ca["loop"], round(t0 + s0, 3), d - s0, ca.get("lo", 0)))
         # slow camera move over the whole clip
         mo = c.get("motion", "none")
         if mo == "zoom-in":
@@ -1966,7 +1986,7 @@ def composition(pr: dict, folder: Path) -> Path:
         src = asset(o["media"]) if not o.get("key") else asset(o["media"], _keyed(Path(it["path"]), o["media"], o["key"], o["keyStrength"], it["kind"]))
         timing = f'data-start="{o["start"]}" data-duration="{o["dur"]}" data-track-index="{40 + i}"'
         rnd = "border-radius:24px;" if o.get("round") else ""
-        og = [{"g": o["gfx"], "t0": o["start"], "dur": o["dur"]}] if studio_gfx.alive(o.get("gfx")) else []
+        og = [{"g": o["gfx"], "t0": o["start"], "dur": o["dur"], "gone": o.get("lt", 0)}] if studio_gfx.alive(o.get("gfx")) else []
         oeng = bool(og) or bool(_look(o.get("look")))
         if it["kind"] == "image":
             el = f'<img id="o{i}" class="clip" src="{src}" {timing} alt="" style="{rnd}">'
@@ -1984,8 +2004,8 @@ def composition(pr: dict, folder: Path) -> Path:
                    f'z-index:{oz + i};opacity:{o["opacity"]}"><div id="o{i}i" class="ovi">{el}</div></div>')
         tl += _follow(f"#ov{i}", o, w, h)
         tl += _anim_in(f'"#o{i}i"', o["anim"] if o["anim"] != "words" else "pop", o["start"])
-        if o["anim"] != "none" and o["dur"] > 0.8:
-            tl.append(f'tl.to("#o{i}i",{{opacity:0,duration:0.2,ease:"power1.in"}},{round(o["start"] + o["dur"] - 0.22, 3)});')
+        if (o.get("out") or ("fade" if o["anim"] != "none" else "none")) == "fade" and o["dur"] + o.get("lt", 0) > 0.8:
+            tl += _anim_out(f'"#o{i}i"', "fade", o["start"] + o["dur"])
     for i, x in enumerate(pr["texts"]):
         sty = (f"font-family:{FONTS[x['font']]};font-size:{x['size']}px;color:{x['color']};"
                + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:0.25em;" if x["bg"] and not x.get("tfx") else "")
@@ -2067,11 +2087,11 @@ def composition(pr: dict, folder: Path) -> Path:
         else:
             tl += _anim_in(f'"#t{i}i"', k, s0)
         out = x.get("out") or ("fade" if k != "none" else "none")
-        if out != "none" and x["dur"] > 0.8:
+        if out != "none" and x["dur"] + x.get("lt", 0) > 0.8:
             tl += _anim_out(f'"#t{i}i"', out, e)
         if x.get("loop") and x["loop"] != "none":
             a_in = MOTION["in"].get(k, {"d": 0})["d"] if k not in ("words", "letters") else 0
-            tl += _anim_loop(f'"#t{i}l"', x["loop"], round(s0 + a_in, 3), x["dur"] - a_in)
+            tl += _anim_loop(f'"#t{i}l"', x["loop"], round(s0 + a_in, 3), x["dur"] - a_in, x.get("lo", 0))
 
     page = f"""<!doctype html>
 <html lang="en">

@@ -228,5 +228,37 @@ class Fonts(unittest.TestCase):
         self.assertEqual(want - have, set())
 
 
+class Cut(unittest.TestCase):
+    """A clip cut in two looks the same as before: what repeats goes on where it was."""
+    def test_a_repeating_move_goes_on(self):
+        lp = {"d": 0.4, "ease": "none"}
+        whole, rest = studio._loop("#a", {}, {}, lp, 0, 2, True), studio._loop("#a", {}, {}, lp, 0.7, 1.3, True, 0.7)
+        self.assertIn("{totalTime:0},{totalTime:2,", whole)
+        self.assertIn("{totalTime:0.7},{totalTime:2.0,", rest)
+        self.assertIn("repeat:5,", rest)
+
+    def test_a_move_that_has_not_begun_starts_later(self):
+        k = next(iter(studio.MOTION["loop"]))
+        self.assertTrue(studio._anim_loop('"#a"', k, 1, 2, -0.05)[0].endswith(",1.05);"))
+
+    def test_a_start_effect_plays_only_what_was_left(self):
+        lp = {"d": 0.5, "ease": "none", "at": "in"}
+        self.assertIn("{time:0.2},{time:0.5,duration:0.3,", studio._once("#a", {}, {}, lp, 1, 2, 0.2))
+        self.assertTrue(studio._once("#a", {}, {"opacity": 0}, lp, 1, 2, 0.6).startswith('tl.set('))
+        self.assertIn(",1);", studio._once("#a", {}, {}, lp, 1, 2, 0))
+
+    def test_only_sane_values_are_kept(self):
+        self.assertEqual(studio._tag({"lt": "x"}), {})
+        self.assertEqual(studio._tag({"lt": 1.23456}), {"lt": 1.2346})
+        self.assertEqual(studio._tag({"lt": -4}), {})
+        self.assertEqual(studio._gone(-0.05), {"lo": -0.05})
+
+    def test_the_graph_of_a_group_keeps_its_clock(self):
+        from assistant import studio_gfx
+        g = {"n": [{"id": "a", "k": "noise", "x": 0, "y": 0, "p": {}}], "l": [{"a": "in", "b": "a", "i": 0}, {"a": "a", "b": "out", "i": 0}]}
+        st = studio_gfx.steps({"groups": [{"id": "gg", "pre": g}]}, {"gfx": g, "grp": "gg", "lt": 1.5}, 4, 2, 6)
+        self.assertEqual([(x["t0"], x["dur"], x.get("gone", 0)) for x in st], [(2.5, 3.5, 0), (4, 2, 1.5)])
+
+
 if __name__ == "__main__":
     unittest.main()

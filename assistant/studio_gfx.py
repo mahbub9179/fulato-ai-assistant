@@ -263,20 +263,21 @@ def steps(pr: dict, c: dict, t0: float, d: float, total: float, raw: bool = Fals
     """Every graph that works on a clip, in order (the same list as app/src/gfx/steps.ts)."""
     out = []
 
-    def add(g, a, n):
+    def add(g, a, n, gone=0):
         if alive(g):
-            out.append({"g": g, "t0": round(a, 4), "dur": round(n, 4)})
+            out.append({"g": g, "t0": round(a, 4), "dur": round(n, 4), **({"gone": gone} if gone else {})})
     from . import studio_set
     own = studio_set.look(pr)
     gr = next((x for x in pr.get("groups") or [] if x["id"] == c.get("grp")), {}) if c.get("grp") else {}
     if raw:
         add(own.get("raw"), t0, d)
-    add(gr.get("pre"), t0, d)
-    add(c.get("gfx"), t0, d)
-    add(gr.get("post"), t0, d)
+    lt = c.get("lt", 0)  # a group has one set of keyframes for all its clips: a cut piece reads them where it was
+    add(gr.get("pre"), t0 - lt, d + lt)
+    add(c.get("gfx"), t0, d, lt)
+    add(gr.get("post"), t0 - lt, d + lt)
     for a in pr.get("adjust") or []:
         if a.get("gfx") and a["start"] < t0 + d and a["start"] + a["dur"] > t0:
-            add(a["gfx"], a["start"], a["dur"])
+            add(a["gfx"], a["start"], a["dur"], a.get("lt", 0))
     add(pr.get("gtl"), 0, total)
     add(own.get("end"), 0, total)
     return out

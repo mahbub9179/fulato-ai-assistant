@@ -182,7 +182,7 @@ export default function MenuHost({ c }: { c: any }) {
   const enable = () => { const l = chosen(true); if (!l.size) return none(); const x = all(p).filter((i) => l.has(i.x.id)), to = !x.every((i) => i.x.off); c.commit(change(p, l, (y) => ({ ...y, off: to || undefined }))); toast(to ? 'Disabled: not shown and not heard' : 'Enabled') }
   const trans = (what: 'both' | 'video' | 'audio') => { const i = cutNear(p, now(), sel); if (i < 1) return none('A transition needs two clips next to each other.'); const k = transitionNames().some(([x]) => x === pref('tkind')) ? pref('tkind') : 'fade'; c.commit(transition(p, i, what, k, pref('tdur'))); if (what !== 'audio') c.setSel({ kind: 'trans', id: p.clips[i].id }); toast(what === 'audio' ? 'The sound fades across the cut' : `Transition added: ${transitionNames().find(([x]) => x === k)?.[1]}`) }
   const place = (how: string) => { if (!emit('source', how)) { emit('source-gone'); toast(tr('Open a file in the source viewer first: double-click it in the Media Pool, then mark the part you want.'), false) } }
-  const selJoin = () => { const l = all(p).filter((i) => ids.has(i.x.id)).sort((a, b) => a.start - b.start), n = l[0] ? join(p, l[0].x.id) : 'Select the first of the two clips.'; if (typeof n === 'string') toast(n, false); else { c.commit(n); toast('Joined') } }
+  const selJoin = () => { const l = all(p).filter((i) => ids.has(i.x.id)).sort((a, b) => a.start - b.start), n = l[0] ? join(p, l[0].x.id, c.media) : 'Select the first of the two clips.'; if (typeof n === 'string') toast(n, false); else { c.commit(n); toast('Joined') } }
 
   // ── the second window ──
   const openFeed = (k: '' | 'dual' | 'clean') => {

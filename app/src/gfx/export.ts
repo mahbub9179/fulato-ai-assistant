@@ -8,7 +8,7 @@ import type { GNode, Graph } from './graph'
 import { Grader, gradeOf, readCube, type Grade } from '../grade'
 import { lookStep } from './steps'
 
-type Item = { el: string; cv: string; a: number; b: number; w: number; h: number; aud?: boolean; fit: 'cover' | 'contain' | 'stretch'; fx: number; fy: number; look?: Grade; steps: { g: Graph; t0: number; dur: number }[]; media: Record<string, string> }
+type Item = { el: string; cv: string; a: number; b: number; w: number; h: number; aud?: boolean; fit: 'cover' | 'contain' | 'stretch'; fx: number; fy: number; look?: Grade; steps: { g: Graph; t0: number; dur: number; gone?: number }[]; media: Record<string, string> }
 type Data = { fps: number; share: Record<string, Partial<GNode>>; luts: Record<string, string>; items: Item[]; aud?: number[] | null }
 declare global { interface Window { __gfxData?: Data; __gfx3d?: Env['scene']; __gfxErr?: string } }
 
@@ -51,7 +51,7 @@ async function pass() {
       if (grader.canvas.width !== cv.width || grader.canvas.height !== cv.height) { grader.canvas.width = cv.width; grader.canvas.height = cv.height }
       if (grader.draw(src as HTMLImageElement, look, { fit: it.fit === 'contain' ? 'contain' : 'cover', fx: it.fx, fy: it.fy, seed: Math.floor(t * 24) % 997 })) { src = grader.canvas; fit = 'stretch' }
     }
-    const steps: Step[] = [...lookStep(it.look, t - it.a, it.b - it.a), ...it.steps.filter((s) => t >= s.t0 - 1e-4 && t < s.t0 + s.dur + 1e-4).map((s) => ({ g: s.g, t: Math.max(0, t - s.t0), dur: s.dur }))]
+    const steps: Step[] = [...lookStep(it.look, t - it.a, it.b - it.a), ...it.steps.filter((s) => t >= s.t0 - 1e-4 && t < s.t0 + s.dur + 1e-4).map((s) => ({ g: s.g, t: Math.max(0, t - s.t0), dur: s.dur, gone: s.gone }))]
     const env: Env = {
       t, dur: it.b - it.a, fps: d.fps, share: d.share, scene: window.__gfx3d,
       audio: it.aud && d.aud ? (x) => d.aud![Math.min(d.aud!.length - 1, Math.max(0, Math.round(x * 60)))] || 0 : undefined,

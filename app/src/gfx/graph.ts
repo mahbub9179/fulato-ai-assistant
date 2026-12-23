@@ -30,6 +30,24 @@ export function kfAt(pts: KPt[] | undefined, t: number, d: number) {
   return pts[pts.length - 1][1]
 }
 
+/** Keyframes cut `at` seconds in: the part before and the part after. The curve between two keyframes keeps its shape (de Casteljau). */
+export function cutKeys(pts: KPt[], at: number): [KPt[], KPt[]] {
+  const v = +kfAt(pts, at, pts[0]?.[1] ?? 0).toFixed(5), l = pts.filter((q) => q[0] < at), r = pts.filter((q) => q[0] > at).map((q) => [+(q[0] - at).toFixed(4), ...q.slice(1)] as KPt)
+  const q = l[l.length - 1], z = pts.find((k) => k[0] > at), exact = pts.find((k) => k[0] === at)
+  let a = q, b: KPt = exact ? [0, ...exact.slice(1)] as KPt : [0, v]
+  if (!exact && q && z) {
+    if (q.length === 3 && q[2] === -1) b = [0, v, -1]
+    else if (q.length >= 6) {
+      const u = (at - q[0]) / (z[0] - q[0]), [x1, y1, x2, y2] = q.slice(2) as number[], X = (s: number) => 3 * x1 * s * (1 - s) ** 2 + 3 * x2 * s * s * (1 - s) + s ** 3
+      let lo = 0, hi = 1; for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (X(m) < u) lo = m; else hi = m }
+      const s = (lo + hi) / 2, mid = (p: number[], o: number[]) => [p[0] + (o[0] - p[0]) * s, p[1] + (o[1] - p[1]) * s], A = mid([0, 0], [x1, y1]), B = mid([x1, y1], [x2, y2]), C = mid([x2, y2], [1, 1]), D = mid(A, B), E = mid(B, C), P = mid(D, E), f = (n: number) => +n.toFixed(5)
+      if (Math.abs(P[1]) > 1e-4) a = [q[0], q[1], f(A[0] / P[0]), f(A[1] / P[1]), f(D[0] / P[0]), f(D[1] / P[1])] as unknown as KPt
+      if (Math.abs(1 - P[1]) > 1e-4) b = [0, v, f((E[0] - P[0]) / (1 - P[0])), f((E[1] - P[1]) / (1 - P[1])), f((C[0] - P[0]) / (1 - P[0])), f((C[1] - P[1]) / (1 - P[1]))] as unknown as KPt
+    }
+  }
+  return [[...l.slice(0, -1), ...(a ? [a] : []), [+at.toFixed(4), v] as KPt], [b, ...r]]
+}
+
 /** A modifier drives a number by itself: shake, perturb, wave, bounce, audio or a written expression. */
 export type Mod = { m: 'shake' | 'perturb' | 'wave' | 'bounce' | 'audio' | 'expr'; a?: number; f?: number; ph?: number; x?: string }
 /** A power window: which part of the picture a node works on. Positions are shares of the frame, sizes shares of its height. */
@@ -114,7 +132,8 @@ export const rnd = (n: number) => fr(Math.sin(n * 127.1 + 311.7) * 43758.5453)
 export const wob = (x: number, seed = 0) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return (rnd(i + seed * 57) * (1 - u) + rnd(i + 1 + seed * 57) * u) * 2 - 1 }
 const hashS = (s: string) => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 9973; return h }
 
-export type Vars = { t: number; dur: number; fps: number; audio?: (t: number) => number }
+/** gone: seconds that ran before this piece when a clip was cut, so what moves by itself goes on where it was */
+export type Vars = { t: number; gone?: number; dur: number; fps: number; audio?: (t: number) => number }
 /** Works out a written expression: + - * / % ^, brackets, t, dur, frame, value, audio and sin cos abs floor ceil sqrt min max random noise clamp mix step.
  *  It has its own reader (no eval), so a project file can never run code. */
 export function expr(src: string, vars: Record<string, number>, seed = 0): number {
@@ -147,13 +166,13 @@ export function expr(src: string, vars: Record<string, number>, seed = 0): numbe
   return Number.isFinite(v) ? v : 0
 }
 export function modAt(m: Mod, key: string, v: number, r: Vars): number {
-  const a = m.a ?? 0.1, f = m.f ?? 1, s = hashS(key) + (m.ph || 0)
-  if (m.m === 'shake') return v + a * (wob(r.t * f * 6, s) * 0.7 + wob(r.t * f * 13, s + 3) * 0.3)
-  if (m.m === 'perturb') return v + a * wob(r.t * f, s)
-  if (m.m === 'wave') return v + a * Math.sin((r.t * f + (m.ph || 0)) * Math.PI * 2)
-  if (m.m === 'bounce') return v + a * Math.abs(Math.sin(r.t * f * Math.PI)) * Math.exp(-(m.ph || 0) * r.t)
+  const a = m.a ?? 0.1, f = m.f ?? 1, s = hashS(key) + (m.ph || 0), T = r.t + (r.gone || 0)
+  if (m.m === 'shake') return v + a * (wob(T * f * 6, s) * 0.7 + wob(T * f * 13, s + 3) * 0.3)
+  if (m.m === 'perturb') return v + a * wob(T * f, s)
+  if (m.m === 'wave') return v + a * Math.sin((T * f + (m.ph || 0)) * Math.PI * 2)
+  if (m.m === 'bounce') return v + a * Math.abs(Math.sin(T * f * Math.PI)) * Math.exp(-(m.ph || 0) * T)
   if (m.m === 'audio') return v + a * (r.audio?.(r.t) || 0)
-  try { return expr(m.x || 'value', { t: r.t, time: r.t, dur: r.dur, frame: Math.round(r.t * r.fps), fps: r.fps, value: v, v, audio: r.audio?.(r.t) || 0 }, s) } catch { return v }
+  try { return expr(m.x || 'value', { t: T, time: T, dur: r.dur + (r.gone || 0), frame: Math.round(T * r.fps), fps: r.fps, value: v, v, audio: r.audio?.(r.t) || 0 }, s) } catch { return v }
 }
 /** A number setting of a node right now: its keyframes, then its modifier. `key` may point into a list setting ("gain.0"). */
 export function numAt(n: GNode, key: string, base: number, r: Vars): number {
@@ -187,7 +206,7 @@ export function cutGraph(g: Graph | undefined, at: number, first: boolean): Grap
   const sh = (t: number) => +(t - at).toFixed(4)
   const one = (n: GNode): GNode => {
     const o: GNode = { ...n }
-    if (n.kf) o.kf = Object.fromEntries(Object.entries(n.kf).map(([k, pts]) => { const after = pts.filter((q) => q[0] > at), last = [...pts].reverse().find((q) => q[0] <= at); return [k, [...(last || !after.length ? [[0, +kfAt(pts, at, pts[0][1]).toFixed(5), ...(last && last[2] === -1 ? [-1] : [])] as KPt] : []), ...after.map((q) => [sh(q[0]), ...q.slice(1)] as KPt)]] }))
+    if (n.kf) o.kf = Object.fromEntries(Object.entries(n.kf).map(([k, pts]) => [k, pts.length ? cutKeys(pts, at)[1] : pts]))
     if (n.win) o.win = n.win.map((w) => (w.path ? { ...w, path: w.path.map((q) => [sh(q[0]), q[1], q[2], q[3], q[4]] as [number, number, number, number, number]) } : w))
     const p = n.p as any
     if (p?.st?.length) o.p = { ...n.p, st: p.st.map((x: any) => (x.a === undefined && x.b === undefined ? x : { ...x, ...(x.a === undefined ? {} : { a: sh(x.a) }), ...(x.b === undefined ? {} : { b: sh(x.b) }) })).filter((x: any) => x.b === undefined || x.b > 0) }

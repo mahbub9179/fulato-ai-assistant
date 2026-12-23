@@ -23,8 +23,9 @@ import { COLOR_PRESETS, FILTERS, Grader, PRESET_CSS, gradeOf, gradeThumb, isGrad
 import { VEC_TARGETS, renderScope, vecPoint, type ScopeKind } from './scopes'
 import { Progress, Section, Seg, Slider } from './ui'
 import { ToolGate, useTools } from './studio/AiGate'
-import { alive as gfxAlive, bez, cutGraph, kfAt, kfEase, type GNode, type Graph, type KPt } from './gfx/graph'
+import { alive as gfxAlive, bez, cutGraph, cutKeys, kfAt, kfEase, type GNode, type Graph, type KPt } from './gfx/graph'
 import { setView } from './studio/view'
+import { rowsFrom } from './gfx/cam'
 import { swap, trim as trimCut } from './studio/cuts'
 import { deskOut, deskPlug, deskTime, setDesk } from './sound/live'
 import type { Mix, Strip } from './sound/types'
@@ -53,7 +54,9 @@ export type Look = Grade
 export type Trans = { kind: string; dur: number }
 export type Clip = {
   id: string; media: string; in: number; out: number; speed: number; volume: number; fit: 'cover' | 'contain' | 'fill'
-  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut; efx?: Efx[]; mk?: Mk; ca?: { in?: string; out?: string; loop?: string }
+  look?: Look; motion?: string; bgblur?: boolean; trans?: Trans; fx?: number; fy?: number; denoise?: boolean; voice?: Voice; lut?: Lut; efx?: Efx[]; mk?: Mk; ca?: { in?: string; out?: string; loop?: string; lo?: number }
+  /** cut from a longer piece: seconds that ran before this part, so what repeats or moves by itself goes on where it was (ca.lo: the same for the repeating animation) */
+  lt?: number
   tf?: TF; kf?: KF; orig?: string; off?: boolean; fadeIn?: number; fadeOut?: number; sfx?: Strip
   ramp?: { name: string; in: number; out: number } | null
   /** compound clip: the clips it was made from (Break apart puts them back) */
@@ -79,14 +82,14 @@ export type Ovl = {
   round: boolean; anim: string; volume: number; key: string; keyStrength: number; look?: Look; row?: number; sfx?: Strip
   /** motion tracking: [seconds after its start, x, y] (share of the frame) */
   path?: [number, number, number][]
-  gfx?: Graph
+  gfx?: Graph; lt?: number; out?: string
   col?: string; flag?: string; lk?: string; off?: boolean
 }
 export type Txt = {
   id: string; text: string; start: number; dur: number; x: number; y: number; size: number; color: string; bg: string
   /** motion tracking: [seconds after its start, x, y] (share of the frame) */
   path?: [number, number, number][]
-  font: string; anim: string; stroke: boolean; cap?: boolean; out?: string; loop?: string
+  font: string; anim: string; stroke: boolean; cap?: boolean; out?: string; loop?: string; lo?: number
   /** a caption's second, translated line (bilingual captions) */
   tr?: boolean
   /** word by word: spoken-word color, its box, color once said, how each word comes in */
@@ -97,7 +100,7 @@ export type Txt = {
   arc?: number
   /** anchored by its left or right edge at x (centre when unset) */
   al?: 'l' | 'r'
-  row?: number
+  row?: number; lt?: number
   col?: string; flag?: string; lk?: string; off?: boolean
 }
 /** duck: dB this sound (music) is lowered while other sound (speech) plays; studio.speech_regions / _ducked do the same in the export */
@@ -153,13 +156,28 @@ function kfCut(kf: KF | undefined, at: number, first: boolean): KF | undefined {
   if (!kf) return kf
   const o: KF = {}
   for (const k of Object.keys(kf) as KP[]) {
-    const pts = kf[k]!, v = kfAt(pts, at, pts[0][1])
-    o[k] = first ? [...pts.filter(([t]) => t < at), [at, v]] : [[0, v], ...pts.filter(([t]) => t > at).map(([t, ...r]) => [t - at, ...r] as KPt)]
+    if (kf[k]!.length) o[k] = cutKeys(kf[k]!, at)[first ? 0 : 1]
   }
   return o
 }
-/** Keyframes and effects for one half of a clip (or an overlay) cut at `at` seconds. */
-export const cutAt = <X extends { kf?: KF; gfx?: Graph }>(c: X, at: number, first: boolean) => ({ ...(c.kf ? { kf: kfCut(c.kf, at, first) } : {}), ...(c.gfx ? { gfx: cutGraph(c.gfx, at, first) } : {}) })
+type Cuttable = { kf?: KF; gfx?: Graph; lt?: number; vers?: Clip['vers']; path?: [number, number, number][] }
+/** What moves inside an item whose start (first: end) was cut off `at` seconds in: every keyframe, tracked path and moving effect keeps its moment. */
+export const trimAt = <X extends Cuttable>(c: X, at: number, first: boolean): Partial<X> => ({
+  ...(c.kf ? { kf: kfCut(c.kf, at, first) } : {}), ...(c.gfx ? { gfx: cutGraph(c.gfx, at, first) } : {}),
+  ...(first || at < 1e-3 ? {} : { lt: +((c.lt || 0) + at).toFixed(4), ...(c.vers ? { vers: c.vers.map((v) => (v.gfx ? { ...v, gfx: cutGraph(v.gfx, at, false) } : v)) } : {}), ...(c.path?.length ? { path: rowsFrom(c.path, at) } : {}) }) }) as Partial<X>
+/** One half of an item cut in two. A cut alone changes nothing: the start animation and fade-in stay with the first part, the end animation and fade-out with the last, and what repeats goes on. */
+export const cutAt = <X extends Cuttable & { ca?: Clip['ca']; anim?: string; out?: string | number; loop?: string; lo?: number; fadeIn?: number; fadeOut?: number; efx?: Efx[]; text?: string; words?: unknown }>(c: X, at: number, first: boolean): Partial<X> => {
+  const o: any = trimAt(c, at, first), whole = 'speed' in c ? clipLen(c as unknown as Clip) : 'dur' in c ? (c as any).dur : (c as any).out - (c as any).in; if (first ? at > whole - 1e-3 : at < 1e-3) return o
+  if (first ? c.fadeOut : c.fadeIn) o[first ? 'fadeOut' : 'fadeIn'] = 0
+  if (c.efx?.length) { const gone = first ? 'out' : 'in', l = c.efx.filter((x) => { const e = EFX[x.id]; return !e || ![e.loop, ...(e.ov || []).map((v) => v.loop)].some((v) => v?.at === gone && (first || (c.lt || 0) + at >= v.d)) }); if (l.length !== c.efx.length) o.efx = l }
+  const lo = (had: string | undefined, before = 0) => +(before + at - (before ? 0 : MOTION.in[had || '']?.d || 0)).toFixed(4)
+  if (c.ca) { const { in: i, out, loop } = c.ca; o.ca = first ? { ...c.ca, out: undefined } : { ...(out ? { out } : {}), ...(loop ? { loop, lo: lo(i, c.ca.lo) } : {}) } }
+  if (typeof c.anim === 'string' && c.anim !== 'words' && c.anim !== 'letters') {
+    if (first) o.out = 'none'
+    else { o.anim = 'none'; o.out = c.out || (c.anim !== 'none' ? 'fade' : 'none'); if (c.loop && c.loop !== 'none') o.lo = lo(c.anim, c.lo) }
+  }
+  return o
+}
 // ── shape masks: the same SVG picture as studio.mask_svg (white = shown) ──
 type Mk = { s: 'line' | 'mirror' | 'circle' | 'rect' | 'star' | 'heart'; x: number; y: number; w: number; h: number; r: number; f: number; inv: boolean }
 const MASK_KINDS: [Mk['s'], string, Partial<Mk>][] = [['line', 'Line', {}], ['mirror', 'Mirror', { h: 0.35 }], ['circle', 'Circle', { w: 0.6, h: 0.6 }],
@@ -843,7 +861,7 @@ function tfxStyle(k: string | undefined, color: string): React.CSSProperties {
   }
   return o as React.CSSProperties
 }
-const clipMo = (c: Clip) => ({ anim: c.ca?.in || 'none', out: c.ca?.out || 'none', loop: c.ca?.loop })
+const clipMo = (c: Clip) => ({ anim: c.ca?.in || 'none', out: c.ca?.out || 'none', loop: c.ca?.loop, lo: c.ca?.lo, lt: c.lt })
 const easeCache: Record<string, (t: number) => number> = {}
 /** GSAP's eases by name (power1-4, sine, expo, back, elastic, bounce; in / out / inOut). */
 function easeOf(n: string): (t: number) => number {
@@ -880,14 +898,14 @@ function stateCss(c: Required<MState>, sc: number): React.CSSProperties {
   return { opacity: Math.max(0, Math.min(1, c.o)), transform: tr, filter: [c.b > 0.05 ? `blur(${c.b * sc}px)` : '', Math.abs(c.br - 1) > 0.005 ? `brightness(${c.br})` : ''].filter(Boolean).join(' ') || undefined, clipPath: c.clip.some(Boolean) ? `inset(${c.clip.map((v) => `${v}%`).join(' ')})` : undefined }
 }
 /** In and out on the outer box, loop on the inner one: the same split as the export (#t{i}i / #t{i}l). */
-function motionStyle(m: { anim: string; out?: string; loop?: string }, local: number, dur: number, sc = 1): { outer: React.CSSProperties; inner: React.CSSProperties } {
+function motionStyle(m: { anim: string; out?: string; loop?: string; lo?: number; lt?: number }, local: number, dur: number, sc = 1): { outer: React.CSSProperties; inner: React.CSSProperties } {
   const outer = { ...REST, clip: [0, 0, 0, 0] }, inner = { ...REST, clip: [0, 0, 0, 0] }
   const a = MOTION.in[m.anim]
   if (a) push(outer, a.from, 1 - easeOf(a.ease)(Math.min(1, Math.max(0, local / a.d))))
   const ok = m.out || (m.anim !== 'none' ? 'fade' : 'none'), o = MOTION.out[ok]
-  if (o && dur > 0.8) push(outer, o.to, easeOf(o.ease)(Math.min(1, Math.max(0, (local - (dur - o.d - 0.02)) / o.d))))
+  if (o && dur + (m.lt || 0) > 0.8) push(outer, o.to, easeOf(o.ease)(Math.min(1, Math.max(0, (local - (dur - o.d - 0.02)) / o.d))))
   const l = m.loop ? MOTION.loop[m.loop] : undefined, s0 = a && m.anim !== 'words' ? a.d : 0
-  if (l && local > s0) push(inner, l.to, loopK(l.d, l.ease, !!l.yoyo, local - s0, dur - s0))
+  if (l && local > s0) push(inner, l.to, loopK(l.d, l.ease, !!l.yoyo, local - s0, dur - s0, m.lo))
   return { outer: stateCss(outer, sc), inner: l ? stateCss(inner, sc) : {} }
 }
 // ── picture effects from assistant/effects.json (the export draws the same: studio._efx_html) ──
@@ -907,15 +925,15 @@ function ensureFxSvg() {
   d.innerHTML = `<svg width="0" height="0"><defs>${EFX_ALL._svg}</defs></svg>`; document.body.appendChild(d)
 }
 /** Where a repeating move is at `local` seconds. It goes on until the clip ends (studio._loop does the same in the export). */
-function loopK(d: number, ease: string, yoyo: boolean, local: number, dur: number) {
-  if (local < 0) return 0
-  const u = Math.min(local, dur) / d, it = Math.floor(u), fr = u - it, e = easeOf(ease)
+function loopK(d: number, ease: string, yoyo: boolean, local: number, dur: number, gone = 0) {
+  const u = (Math.min(local, dur) + gone) / d; if (local < 0 || u < 0) return 0
+  const it = Math.floor(u), fr = u - it, e = easeOf(ease)
   return yoyo && it % 2 === 1 ? e(1 - fr) : e(fr)
 }
 /** Where an effect's move is: repeating, or once at the clip's start (at: in) or end (at: out), 0..1. */
-function efxK(lp: EfxLoop, local: number, dur: number) {
-  if (!lp.at) return loopK(lp.d, lp.ease, lp.yoyo !== false, local, dur)
-  const d = Math.min(lp.d, dur), u = lp.at === 'in' ? local / d : (local - (dur - d)) / d
+function efxK(lp: EfxLoop, local: number, dur: number, gone = 0) {
+  if (!lp.at) return loopK(lp.d, lp.ease, lp.yoyo !== false, local, dur, gone)
+  const d = Math.min(lp.d, dur + gone), u = lp.at === 'in' ? (local + gone) / d : (local - (dur - d)) / d
   return easeOf(lp.ease)(Math.max(0, Math.min(1, u)))
 }
 const ONE_KEYS = ['s', 'sx', 'sy']
@@ -927,13 +945,13 @@ function efxFilter(e: EfxDef, a: number, sc: number) {
   return f.join(' ') || undefined
 }
 /** A clip's effects around its picture: one box per effect (filter + move), layers on top inside. */
-function EfxLayers({ efx, local, dur, sc, children }: { efx?: Efx[]; local: number; dur: number; sc: number; children: React.ReactNode }) {
+function EfxLayers({ efx, local, dur, gone, sc, children }: { efx?: Efx[]; local: number; dur: number; gone?: number; sc: number; children: React.ReactNode }) {
   if (!efx?.length) return <>{children}</>
   ensureFxSvg()
   const ovs = efx.flatMap((x) => {
     const e = EFX[x.id]; if (!e) return []
     return (e.ov || []).map((o, j) => {
-      const lp = o.loop, k = lp ? efxK(lp, local, dur) : 0
+      const lp = o.loop, k = lp ? efxK(lp, local, dur, gone) : 0
       const base = (o.o ?? 1) * x.amt
       const st: React.CSSProperties = { background: pxs(o.bg, sc), opacity: lp?.o ? base * (lp.o[0] + (lp.o[1] - lp.o[0]) * k) : base, ...(o.size ? { backgroundSize: pxs(o.size, sc) } : {}),
         mixBlendMode: (o.blend as any) || undefined, backdropFilter: o.bf ? pxs(o.bf, sc) : undefined, WebkitBackdropFilter: o.bf ? pxs(o.bf, sc) : undefined,
@@ -949,7 +967,7 @@ function EfxLayers({ efx, local, dur, sc, children }: { efx?: Efx[]; local: numb
     if (e.loop?.to) {
       const cur = { ...REST, clip: [0, 0, 0, 0] }, to: MState = {}
       for (const [k, v] of Object.entries(e.loop.to)) (to as any)[k] = ONE_KEYS.includes(k) ? 1 + ((v as number) - 1) * x.amt : (v as number) * x.amt
-      const k = efxK(e.loop, local, dur)
+      const k = efxK(e.loop, local, dur, gone)
       push(cur, to, e.loop.at === 'in' ? 1 - k : k); transform = stateCss(cur, sc).transform as string
     }
     node = <div className="absolute inset-0" style={{ filter: efxFilter(e, x.amt, sc), transform }}>{node}</div>
@@ -1012,7 +1030,7 @@ const WORD_MOVES: Record<string, { d: number; ease: string; from: MState }> = {
   rise: { d: 0.25, ease: 'power3.out', from: { o: 0, y: 30 } }, fade: { d: 0.2, ease: 'power1.out', from: { o: 0 } }, slam: { d: 0.2, ease: 'power4.out', from: { o: 0, s: 2.2 } },
 }
 /** In and out of a picture or sticker on top (the export uses the same values). */
-function animStyle(kind: string, local: number, dur: number, sc = 1): React.CSSProperties { return motionStyle({ anim: kind }, local, dur, sc).outer }
+const ovlStyle = (o: Ovl, t: number, sc = 1): React.CSSProperties => motionStyle({ anim: o.anim === 'words' ? 'pop' : o.anim, out: o.out, lt: o.lt }, t - o.start, o.dur, sc).outer
 
 // ── editor ───────────────────────────────────────────────────────────────────
 /** What the menus hide on each page (L left, R right, B bottom, T timeline, K its toolbar, V meters), and the page bar. */
@@ -1181,21 +1199,21 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     }
     if (s?.kind === 'text') {
       const x = p.texts.find((y) => y.id === s.id); if (!x || now <= x.start + 0.1 || now >= x.start + x.dur - 0.1) return
-      return commit({ ...p, texts: p.texts.flatMap((y) => y.id !== x.id ? [y] : [{ ...y, dur: now - y.start }, { ...y, id: uid(), start: now, dur: y.start + y.dur - now }]) })
+      return commit({ ...p, texts: p.texts.flatMap((y) => y.id !== x.id ? [y] : [{ ...y, dur: now - y.start, ...cutAt(y, now - y.start, true) }, { ...y, id: uid(), start: now, dur: y.start + y.dur - now, ...cutAt(y, now - y.start, false) }]) })
     }
     if (s?.kind === 'audio') {
       const a = p.audio.find((y) => y.id === s.id); if (!a) return
       const cut = a.in + (now - a.start); if (cut <= a.in + 0.1 || cut >= a.out - 0.1) return
-      return commit({ ...p, audio: p.audio.flatMap((y) => y.id !== a.id ? [y] : [{ ...y, out: cut }, { ...y, id: uid(), start: now, in: cut }]) })
+      return commit({ ...p, audio: p.audio.flatMap((y) => y.id !== a.id ? [y] : [{ ...y, out: cut, ...cutAt(y, cut - a.in, true) }, { ...y, id: uid(), start: now, in: cut, ...cutAt(y, cut - a.in, false) }]) })
     }
     if (s?.kind === 'adjust') {
       const j = (p.adjust || []).find((y) => y.id === s.id); if (!j || now <= j.start + 0.1 || now >= j.start + j.dur - 0.1) return
-      return commit({ ...p, adjust: (p.adjust || []).flatMap((y) => y.id !== j.id ? [y] : [{ ...y, dur: now - j.start }, { ...y, id: uid(), start: now, dur: j.start + j.dur - now, ...cutAt(y as { gfx?: Graph }, now - j.start, false) }]) })
+      return commit({ ...p, adjust: (p.adjust || []).flatMap((y) => y.id !== j.id ? [y] : [{ ...y, dur: now - j.start }, { ...y, id: uid(), start: now, dur: j.start + j.dur - now, ...cutAt(y as { gfx?: Graph; dur: number }, now - j.start, false) }]) })
     }
     if (s?.kind === 'overlay') {
       const o = p.overlays.find((y) => y.id === s.id); if (!o || now <= o.start + 0.1 || now >= o.start + o.dur - 0.1) return
       const isV = media[o.media]?.kind === 'video', d = now - o.start
-      return commit({ ...p, overlays: p.overlays.flatMap((y) => y.id !== o.id ? [y] : [{ ...y, dur: d }, { ...y, id: uid(), start: now, dur: o.dur - d, in: isV ? o.in + d : o.in }]) })
+      return commit({ ...p, overlays: p.overlays.flatMap((y) => y.id !== o.id ? [y] : [{ ...y, dur: d, ...cutAt(y, d, true) }, { ...y, id: uid(), start: now, dur: o.dur - d, in: isV ? o.in + d : o.in, ...cutAt(y, d, false) }]) })
     }
     const st = starts(p)
     const i = p.clips.findIndex((c, k) => now > st[k] + 0.05 && now < st[k] + clipLen(c) - 0.05)
@@ -1383,7 +1401,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     const local = tRef.current - hit.st, cut = c.in + local * c.speed
     const shift = mc.angles[mc.a].off - A.off, nin = cut + shift, nout = Math.min(c.out + shift, media[A.media]?.duration ?? 0)
     if (nin < 0 || nout - nin < 0.1) return toast(`Angle ${b + 1} has no picture at this point.`, false)
-    const right: Clip = { ...c, id: uid(), media: A.media, in: +nin.toFixed(3), out: +nout.toFixed(3), mc: { ...mc, a: b }, kf: undefined, orig: undefined, ramp: undefined, trans: undefined }
+    const right: Clip = { ...c, ...(local < 0.05 ? {} : cutAt(c, local, false)), id: uid(), media: A.media, in: +nin.toFixed(3), out: +nout.toFixed(3), mc: { ...mc, a: b }, kf: undefined, orig: undefined, ramp: undefined, trans: undefined }
     const clips = [...cur.clips]
     if (local < 0.05) clips.splice(hit.i, 1, { ...right, id: c.id, trans: c.trans, kf: c.kf })
     else if (c.out - cut < 0.1) return
@@ -1789,7 +1807,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     const st = starts(p), i = p.clips.findIndex((c, k) => now > st[k] + 0.02 && now < st[k] + clipLen(c) - 0.02)
     if (i < 0) return toast('Move the playhead inside a clip first.', false)
     const c = p.clips[i], local = now - st[i], cut = c.in + local * c.speed
-    commit({ ...p, clips: p.clips.map((y) => (y.id !== c.id ? y : side === 'l' ? { ...y, in: cut, ...cutAt(y, local, false) } : { ...y, out: cut, ...cutAt(y, local, true) })) })
+    commit({ ...p, clips: p.clips.map((y) => (y.id !== c.id ? y : side === 'l' ? { ...y, in: cut, ...trimAt(y, local, false) } : { ...y, out: cut, ...trimAt(y, local, true) })) })
     if (side === 'l') seek(st[i])
     setSel({ kind: 'clip', id: c.id })
   }
@@ -2275,17 +2293,17 @@ function splitAll(p: Project, now: number, media: Record<string, Media>): Projec
   })
   const texts = p.texts.flatMap((x) => {
     if (now <= x.start + 0.1 || now >= x.start + x.dur - 0.1) return [x]
-    changed = true; return [{ ...x, dur: now - x.start }, { ...x, id: uid(), start: now, dur: x.start + x.dur - now }]
+    changed = true; return [{ ...x, dur: now - x.start, ...cutAt(x, now - x.start, true) }, { ...x, id: uid(), start: now, dur: x.start + x.dur - now, ...cutAt(x, now - x.start, false) }]
   })
   const overlays = p.overlays.flatMap((o) => {
     if (now <= o.start + 0.1 || now >= o.start + o.dur - 0.1) return [o]
     changed = true; const d = now - o.start, isV = media[o.media]?.kind === 'video'
-    return [{ ...o, dur: d }, { ...o, id: uid(), start: now, dur: o.dur - d, in: isV ? o.in + d : o.in, ...cutAt(o as { gfx?: Graph }, d, false) }]
+    return [{ ...o, dur: d, ...cutAt(o, d, true) }, { ...o, id: uid(), start: now, dur: o.dur - d, in: isV ? o.in + d : o.in, ...cutAt(o, d, false) }]
   })
   const audio = p.audio.flatMap((a) => {
     const cut = a.in + now - a.start
     if (cut <= a.in + 0.1 || cut >= a.out - 0.1) return [a]
-    changed = true; return [{ ...a, out: cut }, { ...a, id: uid(), start: now, in: cut }]
+    changed = true; return [{ ...a, out: cut, ...cutAt(a, cut - a.in, true) }, { ...a, id: uid(), start: now, in: cut, ...cutAt(a, cut - a.in, false) }]
   })
   return changed ? { ...p, clips, texts, overlays, audio } : p
 }
@@ -3895,7 +3913,7 @@ export const clipOpts = (proj: Project, media: Record<string, Media>, c: Clip, s
 /** Overlays with nodes or any look are drawn by the picture engine, as in the export. */
 export const ovlDrawn = (o: { gfx?: Graph; look?: Grade }) => gfxAlive(o.gfx) || drawn(o.look) || !!gradeOf(o.look)
 export const ovlOpts = (proj: Project, media: Record<string, Media>, o: Ovl, t: number, playing: boolean): LiveOpts => ({
-  look: o.look, steps: gfxAlive(o.gfx) ? [{ g: o.gfx!, t: t - o.start, dur: o.dur }] : [], share: proj.gshare, t, dur: o.dur, fps: proj.fps || FPS, fit: 'stretch', fx: 0.5, fy: 0.5, playing,
+  look: o.look, steps: gfxAlive(o.gfx) ? [{ g: o.gfx!, t: t - o.start, dur: o.dur, gone: o.lt }] : [], share: proj.gshare, t, dur: o.dur, fps: proj.fps || FPS, fit: 'stretch', fx: 0.5, fy: 0.5, playing,
   key: phoneOnly() ? o.key || '' : '', keyStrength: o.keyStrength, audio: (x) => loudAt(proj, media, x), kind: (id) => media[id]?.kind || 'image', url: pic })
 export { rowFlags, setRowFlags, FLAGS0, sendFile, toWav, clipLen, kfCut, clipGeo, fmt, tc, starts, total, uid, tfOf, pic, aspectOf, stagePixels, startMeter, soundUrl, TF0, MARK_COLORS, TRANS, VuMeter }
 
@@ -3958,7 +3976,7 @@ function ClipLayer({ c, m, start, t, playing, sc, show, style, z, muted, split =
     <div data-clip-layer="" className="absolute inset-0" style={{ visibility: show ? 'visible' : 'hidden', zIndex: z, mixBlendMode: c && tfOf(c).blend !== 'normal' ? (tfOf(c).blend as any) : undefined, ...style }}>
       <ClipAnim c={c || undefined} local={t - start} sc={sc}>
       <div className="absolute inset-0" style={{ transform: c ? motionOf(c, u) : undefined, transformOrigin: '50% 40%' }}>
-       <EfxLayers efx={c?.efx} local={t - start} dur={c ? clipLen(c) : 0} sc={sc}>
+       <EfxLayers efx={c?.efx} local={t - start} dur={c ? clipLen(c) : 0} gone={c?.lt} sc={sc}>
        <div className="absolute inset-0" style={c ? tfCss(c, t - start, aspect) : undefined}>
         {blur && (isVid
           ? <video ref={b} playsInline muted preload="auto" className="absolute inset-0 w-full h-full" style={{ objectFit: 'cover', filter: `blur(${Math.max(8, 60 * sc)}px) brightness(.8)`, transform: 'scale(1.15)' }} />
@@ -4014,7 +4032,7 @@ function OutClip({ c, m, start, t, sc, style, z, aspect, proj }: { proj: Project
     <div className="absolute inset-0" style={{ zIndex: z, mixBlendMode: tfOf(c).blend !== 'normal' ? (tfOf(c).blend as any) : undefined, ...style }}>
       <ClipAnim c={c} local={t - start} sc={sc}>
       <div className="absolute inset-0" style={{ transform: motionOf(c, u), transformOrigin: '50% 40%' }}>
-       <EfxLayers efx={c.efx} local={t - start} dur={clipLen(c)} sc={sc}>
+       <EfxLayers efx={c.efx} local={t - start} dur={clipLen(c)} gone={c.lt} sc={sc}>
        <div className="absolute inset-0" style={tfCss(c, t - start, aspect)}>
         {!!c.bgblur && c.fit === 'contain' && <Hole x={'clip:' + c.id} blur={Math.max(8, 60 * sc)} className={full} style={{ objectFit: 'cover', transform: 'scale(1.15)' }} />}
         {m.kind !== 'audio' && <Hole x={'clip:' + c.id} className={full} style={{ objectFit: c.fit, objectPosition: op, filter: (nodes ? '' : lookCss(c.look, sc, g)) || undefined }} />}
@@ -4029,7 +4047,7 @@ function OutOverlay({ o, m, t, sc, W, H }: { o: Ovl; m: Media; t: number; sc: nu
   const [x, y] = posAt(o, t)
   return (
     <div className="absolute" style={{ left: x * W, top: y * H, width: o.w * W, transform: 'translate(-50%,-50%)', opacity: o.opacity, zIndex: 6 }}>
-      <div style={{ ...animStyle(o.anim === 'words' ? 'pop' : o.anim, t - o.start, o.dur, sc) }}>
+      <div style={ovlStyle(o, t, sc)}>
         <Hole x={'ovl:' + o.id} className="block w-full" style={{ aspectRatio: `${m.w || 1} / ${m.h || 1}`, borderRadius: o.round ? 24 * sc : 0, objectFit: 'cover' }} />
       </div>
     </div>)
@@ -4071,7 +4089,7 @@ function OverlayLayer({ o, m, t, playing, sc, W, H, selected, onDown, muted, pro
   return (
     <div onPointerDown={onDown} className={`absolute cursor-move ${selected ? 'outline outline-2 outline-violet-400/80 outline-offset-2' : ''}`}
       style={{ left: posAt(o, t)[0] * W, top: posAt(o, t)[1] * H, width: o.w * W, transform: 'translate(-50%,-50%)', opacity: o.opacity, zIndex: 6, visibility: show ? 'visible' : 'hidden' }}>
-      <div style={{ ...animStyle(o.anim === 'words' ? 'pop' : o.anim, t - o.start, o.dur, sc) }}>
+      <div style={ovlStyle(o, t, sc)}>
         {m?.kind === 'video'
           ? <video ref={v} key={src} src={src} playsInline preload="auto" className="block w-full h-auto" style={{ borderRadius: r, opacity: nodes ? 0 : 1 }} />
           : <img ref={im} src={src} alt="" draggable={false} className="block w-full h-auto" style={{ borderRadius: r, opacity: nodes ? 0 : 1 }} />}
@@ -5016,7 +5034,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       <label className="flex items-center gap-2 text-[12px] text-[var(--nle-t2)]"><input type="checkbox" checked={o.round} onChange={(e) => upd('overlays', o.id, { round: e.target.checked }, true)} />Rounded corners</label>
       <H>Animation</H>
       <div className="flex flex-wrap gap-1">{['none', ...IN_KEYS].map((k) => (
-        <button key={k} onClick={() => upd('overlays', o.id, { anim: k }, true)} className="nle-chip" aria-pressed={o.anim === k}>{MOTION.in[k]?.name || 'None'}</button>))}</div>
+        <button key={k} onClick={() => upd('overlays', o.id, { anim: k, out: undefined }, true)} className="nle-chip" aria-pressed={o.anim === k}>{MOTION.in[k]?.name || 'None'}</button>))}</div>
       <H>Remove background (green screen)</H>
       <div className="flex gap-1">{([['Off', ''], ['Green', '#00ff00'], ['Blue', '#0000ff']] as [string, string][]).map(([l, k]) => (
         <button key={l} className="nle-chip flex-1" aria-pressed={o.key.toLowerCase() === k} onClick={() => upd('overlays', o.id, { key: k }, true)}>{l}</button>))}

@@ -87,7 +87,7 @@ export function duplicate(p: Project, ids: Set<string>): [Project, string[]] {
   return [n, out]
 }
 /** Joins an item with the next one when they were one piece before (the same file, going on where the first one stops). */
-export function join(p: Project, id: string): Project | string {
+export function join(p: Project, id: string, media: Record<string, Media>): Project | string {
   const i = find(p, id); if (!i) return 'Select the first of the two clips.'
   const no = 'These two do not belong together: only clips that were split from one piece can be joined.'
   if (i.kind === 'clip') {
@@ -95,13 +95,13 @@ export function join(p: Project, id: string): Project | string {
     if (!b) return 'There is no clip after this one.'
     if (a.media !== b.media || a.speed !== b.speed || Math.abs(a.out - b.in) > 0.05) return no
     const kf = a.kf || b.kf ? Object.fromEntries([...new Set([...Object.keys(a.kf || {}), ...Object.keys(b.kf || {})])].map((n) => { const x = (a.kf as any)?.[n] || [], y = ((b.kf as any)?.[n] || []).map((q: any) => [r3(q[0] + clipLen(a)), ...q.slice(1)]); return [n, [...x, ...y.filter((q: any) => !x.some((z: any) => Math.abs(z[0] - q[0]) < 0.01))]] })) as any : undefined
-    return { ...p, clips: [...p.clips.slice(0, k), { ...a, out: b.out, kf, fadeOut: (b as any).fadeOut }, ...p.clips.slice(k + 2)] }
+    return { ...p, clips: [...p.clips.slice(0, k), { ...a, out: b.out, kf, fadeOut: b.fadeOut, ...(a.ca || b.ca ? { ca: { ...a.ca, out: b.ca?.out } } : {}), ...(a.efx || b.efx ? { efx: [...(a.efx || []), ...(b.efx || []).filter((e) => !a.efx?.some((f) => f.id === e.id))] } : {}) }, ...p.clips.slice(k + 2)] }
   }
   const nx = all(p).filter((y) => y.kind === i.kind && y.row === i.row && y.x.id !== id && Math.abs(y.start - i.end) < 0.05)[0]
   if (!nx) return 'There is nothing right after this one on its track.'
   const a = i.x, b = nx.x
-  if (i.kind === 'text' ? a.text !== b.text : i.kind === 'adjust' ? false : a.media !== b.media || Math.abs((i.kind === 'audio' ? a.out : a.in + a.dur) - b.in) > 0.05) return no
-  return change(without(p, new Set([b.id])), new Set([id]), (x) => (i.kind === 'audio' ? { ...x, out: b.out, fadeOut: b.fadeOut } : { ...x, dur: r3(x.dur + lenOf(i.kind, b)) }))
+  if (i.kind === 'text' ? a.text !== b.text : i.kind === 'adjust' ? false : a.media !== b.media || Math.abs((i.kind === 'audio' ? a.out : media[a.media]?.kind === 'image' ? a.in : a.in + a.dur) - b.in) > 0.05) return no
+  return change(without(p, new Set([b.id])), new Set([id]), (x) => (i.kind === 'audio' ? { ...x, out: b.out, fadeOut: b.fadeOut } : { ...x, dur: r3(x.dur + lenOf(i.kind, b)), ...(i.kind === 'text' || i.kind === 'overlay' ? { out: x.anim !== 'none' && b.out === 'fade' ? undefined : b.out } : {}) }))
 }
 /** Sets how long an item is. A clip keeps its speed, so it shows more or less of its file. */
 export function setLen(p: Project, id: string, want: number, media: Record<string, Media>): Project | string {

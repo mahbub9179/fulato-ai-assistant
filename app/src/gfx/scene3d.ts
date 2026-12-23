@@ -97,7 +97,7 @@ export const drawScene: NonNullable<Env['scene']> = (_e, n, p, pics, w, h, env) 
     const mdl = o.t === 'model' && o.file ? typeof models.get(o.file) : '', key = JSON.stringify([o.t, o.m, o.c, o.ro, o.me, o.em, o.op, o.tx, o.dp, o.file, o.n, o.gap, mdl, ar.toFixed(3)]), old = H.objs.get(o.id)
     let g = old?.g
     if (!old || old.key !== key) { if (old) { H.scene.remove(old.g); old.g.traverse((x) => { if (x instanceof T.Mesh && o.t !== 'model') { x.geometry.dispose() } }) } g = build(o, H.tex, ar); H.scene.add(g); H.objs.set(o.id, { g, key }) }
-    g!.position.set(o.x || 0, o.y || 0, o.z || 0); g!.rotation.set(rad(o.rx), rad((o.ry || 0) + (o.sp || 0) * env.t), rad(o.rz)); const s = o.s ?? 1; g!.scale.set(s * (o.sx ?? 1), s * (o.sy ?? 1), s * (o.sz ?? 1))
+    g!.position.set(o.x || 0, o.y || 0, o.z || 0); g!.rotation.set(rad(o.rx), rad((o.ry || 0) + (o.sp || 0) * (env.t + (env.gone || 0))), rad(o.rz)); const s = o.s ?? 1; g!.scale.set(s * (o.sx ?? 1), s * (o.sy ?? 1), s * (o.sz ?? 1))
   }
   H.objs.forEach((o, id) => { if (!seen.has(id)) { H!.scene.remove(o.g); H!.objs.delete(id) } })
   // camera: a place, a point it looks at, and an orbit around that point
