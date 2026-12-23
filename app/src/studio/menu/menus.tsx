@@ -163,6 +163,7 @@ export function buildMenus(E: any): Menu[] {
         W('hide', 'Hide Faces and Private Things...', undefined, colorOff), W('eyes', 'Eye Contact...', undefined, colorOff), W('beat', 'Beat-Sync Montage...', undefined, colorOff), '-',
         W('brand', 'Brand Kit...'), W('fonts', 'Fonts...'), W('thumb', 'Thumbnail Studio...'), W('small', 'GIF and Animated WebP...'), '-',
         { l: 'Repair Recordings', sub: () => [W('fix', 'Uneven Frames...', 'even', pcOnly), W('fix', 'Clock Drift...', 'clock', pcOnly), W('fix', 'Seamless Loop...', 'loop', colorOff)] },
+        { l: 'Automation', sub: () => [W('shapes', 'Every Shape at Once...', undefined, E.phone ? pcOnly : colorOff), W('bulk', 'Films from a Table...', undefined, E.phone ? pcOnly : colorOff), '-', W('watch', 'Watch Folders...', undefined, pcOnly), W('after', 'After an Export...', undefined, pcOnly)] },
         { l: 'Files and Storage', sub: () => [W('files', 'Check the Files...', 'whole', pcOnly), W('files', 'Storage...', 'space'), W('files', 'Find Renamed Files...', 'lost', pcOnly), W('bench', 'Render Speed of This PC...', undefined, pcOnly)] },
       ]
     } },

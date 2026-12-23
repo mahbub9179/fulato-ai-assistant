@@ -610,7 +610,7 @@ def storage(pid: str, uid: str, admin: bool) -> dict:
     mids = [x for x in _used(pr) if x in m]
     made = sum(_size(Path(m[x]["path"])) for x in mids if Path(m[x]["path"]).is_relative_to(DERIVED))
     orig = sum(_size(Path(m[x]["path"])) for x in mids if not Path(m[x]["path"]).is_relative_to(DERIVED))
-    cache = _size(RENDERS / pid) + sum(_size(f) for x in mids for f in _media_cache(x, True))
+    cache = _size(RENDERS / pid) + _size(DATA / "chunks" / pid) + sum(_size(f) for x in mids for f in _media_cache(x, True))
     out = Path((pr.get("export") or {}).get("output") or "")
     return {"edit": _size(_pp(pid)) + _size(HISTORY / pid), "cache": cache, "made": made, "originals": orig,
             "export": _size(out) if str(out) not in ("", ".") else 0}
@@ -620,7 +620,7 @@ def storage_all(uid: str, admin: bool) -> dict:
     """Every project of this account (trash included), and the cache this account can clear."""
     per = {p["id"]: storage(p["id"], uid, admin) for p in projects(uid, admin) + projects(uid, admin, True)}
     files = {f for x in _own_media(uid, admin) for f in _media_cache(x, False)}  # a file two projects share counts once
-    return {"projects": per, "cache": sum(_size(RENDERS / p) for p in per) + sum(_size(f) for f in files),
+    return {"projects": per, "cache": sum(_size(RENDERS / p) + _size(DATA / "chunks" / p) for p in per) + sum(_size(f) for f in files),
             "proxies": sum(_size(proxy_file(x)) for x in _own_media(uid, admin)), "packs": _size(DATA / "packs") if admin else 0}
 
 
@@ -645,11 +645,12 @@ def clear_cache(uid: str, admin: bool, pid: str = "", proxies: bool = False) -> 
         if any(p in _renders for p in pids):
             raise Problem("Wait for the export to finish first.")
         files = [f for x in mids for f in _media_cache(x, proxies)]
-        freed = sum(_size(RENDERS / p) for p in pids) + sum(_size(f) for f in files)
+        freed = sum(_size(RENDERS / p) + _size(DATA / "chunks" / p) for p in pids) + sum(_size(f) for f in files)
         if any(RENDERS / p in _previews for p in pids):
             stop_previews()
         for p in pids:
             shutil.rmtree(RENDERS / p, ignore_errors=True)
+            shutil.rmtree(DATA / "chunks" / p, ignore_errors=True)
         for f in files:
             try:
                 f.unlink()
@@ -1250,6 +1251,7 @@ def delete(pid: str, uid: str, admin: bool) -> None:
         stop_previews()  # it can no longer be stopped once its folder is gone
     _pp(pid).unlink(missing_ok=True)
     shutil.rmtree(RENDERS / pid, ignore_errors=True)
+    shutil.rmtree(DATA / "chunks" / pid, ignore_errors=True)
     shutil.rmtree(HISTORY / pid, ignore_errors=True)
     from . import studio_prod
     studio_prod.forget(pid)

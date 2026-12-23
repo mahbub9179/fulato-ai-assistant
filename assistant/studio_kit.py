@@ -1031,7 +1031,7 @@ def _lag(x, y, sr: int, most: float) -> tuple[float, float]:
     X, Y = np.fft.rfft(x, n), np.fft.rfft(y, n)
     g = Y * np.conj(X)
     c = np.fft.irfft(g / (np.abs(g) + 1e-9), n)
-    m = int(most * sr)
+    m = min(int(most * sr), n // 2 - 1, max(len(x), len(y)))  # further than that the two do not touch
     c = np.r_[c[-m:], c[:m + 1]]
     k = int(np.argmax(c))
     p = 0.0
@@ -1492,17 +1492,58 @@ def pack_make(uid: str, v: dict) -> dict:
 # ── what happens when an export is ready ─────────────────────────────────────
 def after_clean(v) -> dict:
     v = v if isinstance(v, dict) else {}
-    o = {"open": bool(v.get("open")), "copy": str(v.get("copy") or "").strip().strip('"')[:400], "hook": str(v.get("hook") or "").strip()[:500], "power": v.get("power") if v.get("power") in ("sleep", "off") else "", "small": bool(v.get("small"))}
+    o = {"open": bool(v.get("open")), "copy": str(v.get("copy") or "").strip().strip('"')[:400], "hook": str(v.get("hook") or "").strip()[:500], "up": " ".join(str(v.get("up") or "").split())[:300], "power": v.get("power") if v.get("power") in ("sleep", "off") else ""}
     if o["hook"] and not re.fullmatch(r"https?://[^\s\"'<>]+", o["hook"]):
         raise Problem("The address must start with https:// or http://.")
     if o["copy"] and not (Path(o["copy"]).is_absolute() and Path(o["copy"]).is_dir()):
         raise Problem("The folder for the copy was not found.")
+    if o["up"] and (o["up"].startswith("-") or ":" not in o["up"]):
+        raise Problem("Write the place as name:folder, for example drive:Exports.")
     return o
+
+
+def _mask(url: str) -> str:
+    """An address without its secret part: a bot token or a webhook key is never sent back to a screen."""
+    return re.sub(r"(?<=/)(?:bot\d+:)?[\w-]{20,}(?=/|$|\?)", lambda m: m[0][:6] + "••••", url)
+
+
+def _after_public(uid: str) -> dict:
+    a = dict(conf(uid).get("after") or {})
+    return {**a, "hook": _mask(a["hook"])} if a.get("hook") else a
+
+
+def _hook_of(uid: str, url: str) -> str:
+    """The address as it was typed, or the kept one when only its masked form comes back."""
+    old = str((conf(uid).get("after") or {}).get("hook") or "")
+    return old if "•" in url and url.strip() == _mask(old) else url
+
+
+def after_set(uid: str, admin: bool, v: dict) -> dict:
+    _owner(admin, "choose this")
+    _keep(uid, after=after_clean({**v, "hook": _hook_of(uid, str(v.get("hook") or ""))}))
+    return {"after": _after_public(uid)}
+
+
+def _said(url: str, data: dict) -> tuple[str, dict]:
+    """The same news in the words each service understands."""
+    from urllib.parse import parse_qs, urlsplit
+    u, text = urlsplit(url), data["text"]
+    if u.hostname == "api.telegram.org":
+        chat = (parse_qs(u.query).get("chat_id") or [""])[0]
+        if not chat:
+            raise Problem("Add ?chat_id= and the number of your chat to the Telegram address.")
+        return url.split("?")[0], {"chat_id": chat, "text": text}
+    if u.hostname in ("discord.com", "discordapp.com"):
+        return url, {"content": text[:1900]}
+    if u.hostname == "hooks.slack.com":
+        return url, {"text": text}
+    return url, data
 
 
 def _hook(url: str, data: dict) -> str:
     import requests
     try:
+        url, data = _said(url, data)
         r = requests.post(url, json=data, headers={"User-Agent": AGENT}, timeout=15, allow_redirects=False)
         return "" if r.status_code < 400 else f"The webhook answered {r.status_code}."
     except requests.RequestException:
@@ -1511,7 +1552,10 @@ def _hook(url: str, data: dict) -> str:
 
 def hook_test(uid: str, admin: bool, url: str) -> dict:
     _owner(admin, "send webhooks from it")
+    url = _hook_of(uid, url)
     after_clean({"hook": url})
+    if not url:
+        raise Problem("Write the address first.")
     bad = _hook(url, {"event": "test", "text": "FULATO can reach this address."})
     if bad:
         raise Problem(bad)
@@ -1526,8 +1570,9 @@ def after(uid: str, admin: bool, job: dict, last: bool, name: str) -> str:
     c, said = conf(uid).get("after") or {}, []
     if not admin or not c:
         return ""
-    out = Path(job.get("out") or "")
-    if c.get("copy") and out.exists():
+    out, bad = Path(job.get("out") or "-"), str(job.get("err") or "")
+    there = not bad and out.exists()
+    if c.get("copy") and there:
         try:
             d = Path(c["copy"])
             if out.is_dir():
@@ -1536,11 +1581,24 @@ def after(uid: str, admin: bool, job: dict, last: bool, name: str) -> str:
                 shutil.copy2(out, studio_render_unique(d, out.stem, out.suffix))
         except OSError:
             said.append("The copy could not be made.")
+    if c.get("up") and there:
+        cmd = _cmd((conf(uid).get("adapt") or {}).get("cloud") or CLOUD, {"file": str(out), "to": c["up"]})
+        if not cmd:
+            said.append("The upload program was not found.")
+        else:
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore", stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, timeout=3 * 3600)
+                if r.returncode:
+                    said.append("The upload failed: " + ((r.stderr or "").strip().splitlines() or ["no reason was given"])[-1][:160])
+            except (OSError, subprocess.TimeoutExpired):
+                said.append("The upload failed.")
     if c.get("hook"):
-        bad = _hook(c["hook"], {"event": "export.done", "project": name, "file": out.name, "bytes": job.get("size", 0), "seconds": round(job.get("secs", 0), 1)})
-        if bad:
-            said.append(bad)
-    if last and c.get("open") and out.exists() and os.name == "nt":
+        size = f"{job.get('size', 0) / 1e6:.1f} MB"
+        no = _hook(c["hook"], {"event": "export.failed", "project": name, "error": bad, "text": f"The export of {name} failed: {bad}"} if bad else
+                   {"event": "export.done", "project": name, "file": out.name, "bytes": job.get("size", 0), "seconds": round(job.get("secs", 0), 1), "text": f"{out.name} is ready ({size}), from the project {name}."})
+        if no:
+            said.append(no)
+    if last and c.get("open") and there and os.name == "nt":
         subprocess.Popen(["explorer", "/select,", str(out)] if out.is_file() else ["explorer", str(out)])
     if last and c.get("power"):
         _power.update(what=c["power"], at=time.time() + 60)
@@ -1577,7 +1635,8 @@ def watch_set(uid: str, admin: bool, l) -> dict:
         pid = str(x.get("project") or "")
         if pid:
             studio.get(pid, uid, admin)
-        out.append({"id": x["id"] if _ID.fullmatch(str(x.get("id") or "")) else secrets.token_hex(5), "dir": str(d), "on": bool(x.get("on", True)), "project": pid, "sub": bool(x.get("sub")), "since": _num(x.get("since"), 0, 1e11, 0) or round(time.time(), 1), "even": bool(x.get("even"))})
+        out.append({"id": x["id"] if _ID.fullmatch(str(x.get("id") or "")) else secrets.token_hex(5), "dir": str(d), "on": bool(x.get("on", True)), "project": pid, "sub": bool(x.get("sub")), "since": _num(x.get("since"), 0, 1e11, 0) or round(time.time(), 1), "place": bool(x.get("place")),
+                    "proxy": bool(x.get("proxy")), "words": bool(x.get("words")), "sync": bool(x.get("sync")), "lut": x["lut"] if re.fullmatch(r"[0-9a-f]{6,40}", str(x.get("lut") or "")) else ""})
     _keep(uid, watch=out)
     watch_run()
     return watch_state(uid)
@@ -1592,8 +1651,39 @@ def watch_new(uid: str) -> dict:
     out = []
     for w in conf(uid).get("watch") or []:
         s = _seen.get(w["id"]) or {}
-        out += [{**x, "project": w["project"]} for x in s.pop("new", [])]
+        out += [{**x, "project": w["project"], "dir": Path(w["dir"]).name, "place": w.get("place", False), "lut": w.get("lut", "")} for x in s.pop("new", [])]
     return {"l": out}
+
+
+def _prepare(uid: str, w: dict, m: dict, s: dict) -> dict:
+    """What a new file gets before anyone looks at it. Each step may fail alone."""
+    snd = m["kind"] == "audio" or bool(m.get("has_audio"))
+    try:
+        if w.get("proxy") and m["kind"] == "video":
+            studio.make_proxy(m["id"])
+    except Problem:
+        pass
+    if w.get("words") and snd:
+        from . import studio_ai
+        studio_ai.listen(m["id"])
+    if not (w.get("sync") and snd and m["kind"] in ("video", "audio")):
+        return {}
+    had, best = s.setdefault("snd", []), None
+    try:
+        y = _pcm(studio.media_path(m["id"]), 8000, 0, 900)
+        for o in had[-12:]:
+            if o["kind"] != m["kind"]:  # a camera and a recorder
+                off, sure = _lag(*((o["y"], y) if o["kind"] == "video" else (y, o["y"])), 8000, 600)
+                if sure > 12 and sure > (best or (0,))[0]:
+                    best = (sure, off, o["id"])
+        had.append({"id": m["id"], "kind": m["kind"], "y": y})
+        del had[:-12]
+    except Exception:
+        return {}
+    if not best:
+        return {}
+    cam, rec = (m["id"], best[2]) if m["kind"] == "video" else (best[2], m["id"])
+    return {"pair": {"video": cam, "audio": rec, "off": round(float(best[1]), 4)}}
 
 
 def _watch_once(uid: str, w: dict) -> None:
@@ -1617,7 +1707,7 @@ def _watch_once(uid: str, w: dict) -> None:
                 continue
             s["done"].add(str(p))
             m = studio_prod._pub(studio.add_media(p, uid))
-            row = {"media": m, "name": p.name, "at": round(now)}
+            row = {"media": m, "name": p.name, "at": round(now), **_prepare(uid, w, m, s)}
             s["got"].append({"name": p.name, "at": row["at"]})
             s.setdefault("new", []).append(row)
         except Problem as e:
@@ -1686,15 +1776,17 @@ def mouse(uid: str, on: bool, admin: bool, local: bool) -> dict:
 
 
 # ── programs a person has that do what FULATO cannot ─────────────────────────
+CLOUD = "rclone copy {file} {to}"  # used when no other line is written; its own setup keeps the passwords
 ADAPT = {"lips": {"name": "Lip-sync engine", "what": "Moves the lips to a new voice", "in": "{video} {audio} {out}"},
          "gaze": {"name": "Eye contact engine", "what": "An outside program instead of the built-in one", "in": "{video} {strength} {out}"},
          "voice": {"name": "Voice keeping engine", "what": "Speaks a translation with the speaker's own voice", "in": "{audio} {text} {lang} {out}"},
+         "cloud": {"name": "Upload program", "what": "Sends finished exports to Google Drive, S3, FTP and more, for example rclone", "in": "{file} {to}"},
          "ndi": {"name": "NDI bridge", "what": "Turns an NDI source into a stream FFmpeg can read", "in": "{source} {url}"}}
 
 
 def adapters(uid: str, admin: bool) -> dict:
     c = conf(uid).get("adapt") or {}
-    return {"l": [{"id": k, **{q: v[q] for q in ("name", "what", "in")}, "cmd": c.get(k, "") if admin else "", "ready": bool(admin and c.get(k) and _cmd(c[k], {}))} for k, v in ADAPT.items()]}
+    return {"l": [{"id": k, **{q: v[q] for q in ("name", "what", "in")}, "cmd": (c.get(k) or (CLOUD if k == "cloud" else "")) if admin else "", "ready": bool(admin and (c.get(k) or k == "cloud") and _cmd(c.get(k) or CLOUD, {}))} for k, v in ADAPT.items()]}
 
 
 def _cmd(line: str, fill: dict) -> list[str]:
@@ -1716,7 +1808,7 @@ def adapter_set(uid: str, admin: bool, local: bool, k: str, line: str) -> dict:
     if line:
         if not _cmd(line, {}):
             raise Problem("The program in this line was not found on this PC.")
-        miss = [x for x in re.findall(r"\{\w+\}", ADAPT[k]["in"]) if x in ("{out}", "{video}", "{url}") and x not in line]
+        miss = [x for x in re.findall(r"\{\w+\}", ADAPT[k]["in"]) if x in ("{out}", "{video}", "{url}", "{file}", "{to}") and x not in line]
         if miss:
             raise Problem(f"The line needs {' and '.join(miss)}, so FULATO can put the files there.")
     c = dict(conf(uid).get("adapt") or {})
@@ -1772,8 +1864,8 @@ def do(what: str, body: dict, uid: str, admin: bool, local: bool = True, asst=No
         "loop": lambda: loop(s("media"), n("a"), n("b"), n("over", 0.05, 10, 1), uid, admin), "small": lambda: small(body, uid, admin), "check": lambda: check(s("project"), bool(body.get("deep")), uid, admin),
         "show": lambda: show(s("path"), admin, local), "broken": lambda: broken(uid, admin), "mend": lambda: mend(s("id"), uid, admin), "fuzzy": lambda: fuzzy(s("folder"), uid, admin), "relink": lambda: relink(body.get("pairs") if isinstance(body.get("pairs"), dict) else {}, uid, admin),
         "bench": lambda: bench(uid), "benchlast": lambda: conf(uid).get("bench") or {}, "packs": lambda: packs(uid), "packadd": lambda: pack_add(uid, raw()), "packgone": lambda: pack_remove(uid, s("id")), "packuse": lambda: pack_use(uid, s("id"), s("item")), "packmake": lambda: pack_make(uid, body),
-        "after": lambda: {"after": conf(uid).get("after") or {}, "power": {"what": _power["what"], "secs": max(0, round(_power["at"] - time.time()))} if _power.get("what") else None},
-        "afterset": lambda: (_owner(admin, "choose this"), _keep(uid, after=after_clean(body)))[1] and {"after": conf(uid)["after"]}, "hooktest": lambda: hook_test(uid, admin, s("url")), "powerstop": lambda: _power.clear() or {"ok": True},
+        "after": lambda: {"after": _after_public(uid), "power": {"what": _power["what"], "secs": max(0, round(_power["at"] - time.time()))} if _power.get("what") else None},
+        "afterset": lambda: after_set(uid, admin, body), "hooktest": lambda: hook_test(uid, admin, s("url")), "powerstop": lambda: _power.clear() or {"ok": True},
         "watch": lambda: watch_state(uid), "watchset": lambda: watch_set(uid, admin, body.get("l")), "watchnew": lambda: watch_new(uid), "mouse": lambda: mouse(uid, bool(body.get("on")), admin, local),
         "adapters": lambda: adapters(uid, admin), "adapterset": lambda: adapter_set(uid, admin, local, s("id"), s("line")), "adapt": lambda: adapter_run(uid, admin, s("id") if s("id") in ADAPT else "lips", body),
         **{k: (lambda k=k: studio_live.do(k, body, uid, admin)) for k in studio_live.WHAT},

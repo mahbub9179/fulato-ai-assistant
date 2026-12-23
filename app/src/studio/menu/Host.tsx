@@ -31,7 +31,7 @@ import { float, unfloat, useKept } from '../kit/store'
 import { touchZoom } from '../kit/touch'
 import Trainer, { ColorVision } from '../kit/Trainer'
 const kitPal = () => import('../kit/Palette'), MacroBar = lazy(async () => ({ default: (await kitPal()).MacroBar })), PhonePush = lazy(async () => ({ default: (await import('../kit/Phone')).PhonePush }))
-const Floats = lazy(() => import('../kit/Floats')), EvenNote = lazy(async () => ({ default: (await import('../kit/Fix')).EvenNote }))
+const Floats = lazy(() => import('../kit/Floats')), EvenNote = lazy(async () => ({ default: (await import('../kit/Fix')).EvenNote })), AutoEar = lazy(async () => ({ default: (await import('../kit/Auto')).AutoEar }))
 
 const P = '/api/video/studio/projects', err = (e: any) => toast(String(e?.message || e), false)
 const old = (e: any) => { const m = String(e?.message || e); toast(/not found|404/i.test(m) ? 'This needs the newest FULATO engine. Close FULATO and open it again.' : m, false) }
@@ -58,7 +58,7 @@ export default function MenuHost({ c }: { c: any }) {
   usePrefs(); useLang()
   const [ask, setAsk] = useState<Ask | null>(null), [sheet, setSheet] = useState(false), [list, setList] = useState<any[]>([]), [feed, setFeed] = useState<'' | 'dual' | 'clean'>(''), [box, setBox] = useState<HTMLElement | null>(null), win = useRef<Window | null>(null), [fullWin, setFullWin] = useState(!!document.fullscreenElement), [, bump] = useState(0), opened = useRef<Project | null>(null)
   if (!opened.current) opened.current = p
-  const macros = useKept<Macro[]>('macros', [])[0], rec = useMacro((s) => s.rec), [hover, setHover] = useKept('hover', true), [trainer, setTrainer] = useKept('trainer', false), floating = useFloats((s) => s.l).map((x) => x.k), links = useShare((s) => s.links)
+  const macros = useKept<Macro[]>('macros', [])[0], rec = useMacro((s) => s.rec), [watched, setWatched] = useState(0), [hover, setHover] = useKept('hover', true), [trainer, setTrainer] = useKept('trainer', false), floating = useFloats((s) => s.l).map((x) => x.k), links = useShare((s) => s.links)
   const floats = useFloats((s) => s.l.length > 0); useEffect(() => { void loadPrefs() }, []); const oldEngine = useOldEngine(), [seen, setSeen] = useState(false)
   const fam = (p as any).fam || p.id, loadList = () => api<any>(P).then((r) => setList(r.projects)).catch(() => {})
   useEffect(() => { void loadList() }, [pid])
@@ -228,6 +228,7 @@ export default function MenuHost({ c }: { c: any }) {
     backTo: (k: number) => { const l = [...c.past.current, cur(), ...[...c.future.current].reverse()] as Project[]; if (!l[k] || k === c.past.current.length) return; c.past.current = l.slice(0, k); c.future.current = l.slice(k + 1).reverse(); const x = { ...l[k], dlv: cur().dlv }; c.setP(x); c.persist(x) },
     revert: () => { c.commit({ ...opened.current!, export: p.export }); c.setSel(null); toast('Back to how it was when you opened it') },
     openSource: c.openSource, pickCut: () => { const i = cutNear(p, now(), null); if (i < 1) return none('There is no cut between two clips yet.'); c.setSel({ kind: 'trans', id: p.clips[i].id }); c.seek(starts(p)[i]) },
+    setMedia: c.setMedia, watching: () => setWatched((x) => x + 1),
     addMedia: ({ id, ...m }: any) => c.setMedia((x: any) => ({ ...x, [id]: m })), pickOvl: (id: string) => c.setSel({ kind: 'overlay', id }), pickAdj: (id: string) => c.setSel({ kind: 'adjust', id }), makeTl, setSel: c.setSel, wait: c.setBusy, dropAt: c.dropMedia, reload: loadList, beat: (name: string, color: string) => { const q = cur(), t = +now().toFixed(4), l = (q.marks || []).filter((m) => Math.abs(m.t - t) >= 0.6 / fps); c.commit({ ...q, marks: [...l, { id: uid(), t, name: tr(name), color }].sort((a, b) => a.t - b.t) }); toast(tr(name)) },
     dupTimeline: () => make({ kind: 'timeline', name: `${p.name} copy`.slice(0, 40), empty: false }).then(() => toast('Timeline copied: this is the copy')).catch(err), make, open, clone: async (id: string) => { const r = await api<any>(`${P}/${id}`); await copyTo(r.project, { fam: undefined }, `${r.project.name} copy`.slice(0, 40)); toast('Project duplicated'); void loadList() }, nextTimeline: () => `Timeline ${mates.length + 1}`,
     timelines: (): Item[] => { const l: Item[] = mates.map((x) => ({ l: x.id === pid ? p.name : x.name, raw: true, on: x.id === pid, run: () => { if (x.id !== pid) void open(x.id) } })); return [...(l.length ? l : [{ l: p.name, raw: true, on: true }] as Item[]), '-', { l: 'Create New Timeline...', id: 'newTl', run: () => run.newTl() }] },
@@ -351,7 +352,7 @@ export default function MenuHost({ c }: { c: any }) {
     {c.mob ? c.slot && createPortal(<button className="nle-icon" aria-label={tr('Menu')} title={tr('Menu')} onClick={() => setSheet(true)}><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden><path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg></button>, c.slot)
       : c.big !== 'cinema' && <MenuBar menus={menus} keyOf={keyOf} end={<><Others h={here} reload={c.readAgain} /><Chips p={p} ask={(k, arg) => setAsk({ k, arg })} />{others ? <span className="fm-tl"><small>{tr('Timeline')}</small><select aria-label={tr('Switch Timeline')} value={pid} onChange={(e) => void open(e.target.value)}>{(mates.some((x) => x.id === pid) ? mates : [{ id: pid, name: p.name }, ...mates]).map((x) => <option key={x.id} value={x.id}>{x.id === pid ? p.name : x.name}</option>)}</select></span> : null}</>} />}
     {sheet && <MenuSheet menus={menus} close={() => setSheet(false)} />}
-    {ask && <Dialogs d={ask} E={E} close={() => setAsk(null)} />}{floats && <Suspense fallback={null}><Floats E={E} /></Suspense>}<BrandColors /><ColorVision /><Trainer E={E} />{rec && <Suspense fallback={null}><MacroBar E={E} /></Suspense>}{!E.phone && links && <Suspense fallback={null}><PhonePush E={E} /></Suspense>}{!E.phone && <Suspense fallback={null}><EvenNote E={E} /></Suspense>}
+    {ask && <Dialogs d={ask} E={E} close={() => setAsk(null)} />}{floats && <Suspense fallback={null}><Floats E={E} /></Suspense>}<BrandColors /><ColorVision /><Trainer E={E} />{rec && <Suspense fallback={null}><MacroBar E={E} /></Suspense>}{!E.phone && links && <Suspense fallback={null}><PhonePush E={E} /></Suspense>}{!E.phone && <Suspense fallback={null}><EvenNote E={E} /><AutoEar E={E} watch={watched} /></Suspense>}
     {box && createPortal(c.stageView(feed === 'dual'), box)}
     {c.vw.mon && <Suspense fallback={null}><Monitor close={() => setVw({ mon: false })} /></Suspense>}
   </>

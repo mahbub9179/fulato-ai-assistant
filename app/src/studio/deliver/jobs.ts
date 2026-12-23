@@ -21,7 +21,11 @@ export type Job = {
   name: string; src: boolean; uniq: '' | 'prefix' | 'suffix'; dir: string; sub: string; srt: string; ch: string; hnd: number; each: boolean; whole: boolean; site: string; meta: Meta; shapes?: string[]; cov?: boolean; burn?: { k: string; at: string; text?: string }[]; size?: number; part?: [number, number]
   /** broadcast and film: exact American speed, drop-frame timecode, fields, shutter, rate control, premultiplied alpha, no titles, speakers, roles of the tracks, the reviewer of a screener */
   ntsc?: boolean; df?: boolean; scan?: '' | 'tff' | 'bff' | 'pull'; shut?: number; rc?: '' | 'cbr' | '2p'; premul?: boolean; txl?: boolean; chn?: number; roles?: Record<string, string>; scr?: { name: string; mail: string; code: string } | null
+  /** the file may not be larger than so many MB; the film is drawn in parts of so many seconds, and finished parts are kept when an export stops; one row of a table: words and media */
+  mb?: number; chunk?: number; fill?: Record<string, string>; swap?: Record<string, string>
 }
+/** Codecs whose size can be chosen. */
+export const sized = (j: Job) => j.on && !['prores', 'dnxhr', 'gif', 'png', 'dpx', 'tiff', 'exr', 'jpg'].includes(j.codec) && j.fmt !== 'seq'
 /** Codecs that can hold two half pictures in a frame. */
 export const SCANS = ['h264', 'prores']
 export const SHAPES: [string, string][] = [['16:9', 'Wide'], ['9:16', 'Tall'], ['1:1', 'Square'], ['4:5', 'Portrait']]
@@ -34,7 +38,7 @@ export function fresh(p: Project): Job {
   const s = setOf(p)
   return { pre: 'custom', on: true, aon: true, fmt: 'mp4', codec: 'h264', prof: '', enc: 'auto', w: 0, h: 0, vert: false, fps: 0, kbps: 0, gop: 0, cs: '', gm: '', lv: '', net: true, alpha: false, scale: s.ofit || 'fill', q: 'looks', proxy: false,
     ac: 'aac', akbps: 320, sr: +s.sr || 48000, bits: 24, trk: 'main', mono: false, disc: false, norm: null, std: s.std || 'youtube', aim: { i: +s.lufs, tp: +s.tp },
-    name: '', src: false, uniq: '', dir: '', sub: '', srt: hasCaps(p) ? s.subfmt || 'burn' : '', ch: '', hnd: 0, each: false, whole: false, site: '', meta: {} }
+    name: '', src: false, uniq: '', dir: '', sub: '', srt: hasCaps(p) ? s.subfmt || 'burn' : '', ch: '', chunk: 60, hnd: 0, each: false, whole: false, site: '', meta: {} }
 }
 /** Settings that do not go together are changed to what does (the engine does the same). */
 export function fit(j: Job): Job {
@@ -49,6 +53,7 @@ export function fit(j: Job): Job {
   if (n.enc !== 'auto' && !D.encoders[n.codec]?.[n.enc]) n.enc = 'auto'
   if (n.srt === 'embed' && !(n.on && c.subs)) n.srt = 'srt'
   if (!n.on && n.srt === 'burn') n.srt = ''
+  if (n.mb && !sized(n)) n.mb = 0
   if (n.scan && !SCANS.includes(n.codec)) n.scan = ''
   if (n.ac === 'mp3' && (n.chn || 2) > 2) n.chn = 2
   return n
@@ -56,7 +61,7 @@ export function fit(j: Job): Job {
 const big = (p: Project) => Math.min(...ownSize(p)) >= 2160
 export function withPreset(p: Project, id: string, was: Job): Job {
   const x = D.presets.find((q) => q.id === id); if (!x) return was
-  const keep = { name: was.name, dir: was.dir, sub: was.sub, shapes: was.shapes, cov: was.cov, burn: was.burn, size: was.size, src: was.src, uniq: was.uniq, each: was.each, whole: was.whole, hnd: was.hnd, srt: was.srt, ch: was.ch }
+  const keep = { name: was.name, dir: was.dir, sub: was.sub, shapes: was.shapes, cov: was.cov, burn: was.burn, size: was.size, src: was.src, uniq: was.uniq, each: was.each, whole: was.whole, hnd: was.hnd, srt: was.srt, ch: was.ch, chunk: was.chunk }
   if (id === 'custom') return { ...was, pre: 'custom', site: '' }
   const [w, h] = ownSize(p), n: Job = { ...fresh(p), ...keep, ...x.job, pre: id }
   if (x.shape === 'wide' && Math.abs(w / h - 16 / 9) > 0.01) [n.w, n.h] = big(p) ? [3840, 2160] : [1920, 1080]
@@ -81,7 +86,7 @@ export function guess(p: Project, j: Job, secs: number): number {
   if (j.on) { let [w, h] = sizeOf(p, j), r = f; if (j.fmt === 'gif') { const k = 640 / Math.max(w, h); w *= k; h *= k; r = Math.min(15, f) }
     const v = D.bpp[j.codec], q = { draft: 0.55, looks: 1, delivery: 1.6 }[j.q]; b += j.kbps && !['prores', 'dnxhr', 'gif'].includes(j.codec) && j.fmt !== 'seq' ? j.kbps * 1000 : (typeof v === 'number' ? v * (j.fmt === 'seq' || j.fmt === 'gif' ? 1 : q) : v[j.prof] || 3.5) * w * h * r }
   if (j.aon && (!j.on || D.containers[j.fmt].audio.length)) b += j.ac === 'pcm' ? j.sr * j.bits * (j.chn || 2) : j.ac === 'flac' ? j.sr * j.bits * 1.2 : j.akbps * 1000
-  return (b * secs) / 8
+  return j.mb && sized(j) ? Math.min(j.mb * 1e6, (b * secs) / 8) : (b * secs) / 8
 }
 /** The part of the film that is exported: In to Out when they are set, else everything. */
 export const partOf = (p: Project, j: Job, dur: number): [number, number] => { const io = j.whole ? null : ioOf(p); return io ? [Math.max(0, io[0]), Math.min(dur, io[1])] : [0, dur] }

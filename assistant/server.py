@@ -631,6 +631,13 @@ def create_app(hub: Hub, asst) -> FastAPI:
     async def _startup():
         hub.loop = asyncio.get_running_loop()
 
+        def later():  # folders somebody asked to be watched, once the rest is up
+            from . import studio_kit
+            studio_kit.watch_run()
+        t = threading.Timer(6, later)
+        t.daemon = True
+        t.start()
+
     @app.get("/api/ping")
     def ping():
         return {"app": "offline-assistant", "name": hub.name}

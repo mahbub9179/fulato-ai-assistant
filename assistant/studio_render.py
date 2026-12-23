@@ -24,6 +24,9 @@ _enc: dict = {}
 _work: dict = {}  # project id -> the thread that renders its queue
 _halt: set = set()
 _ql = threading.RLock()
+PARTS = studio.DATA / "chunks"  # the drawn parts of long films, so a stopped export goes on where it was
+LOSSY = {"h264": (0.045, "cpu"), "h265": (0.03, "cpu"), "av1": (0.028, ""), "vp9": (0.03, "")}  # bits a pixel below which a smaller picture looks better
+HOLE = re.compile(r"\{\{\s*([^{}]{1,60}?)\s*\}\}")
 ROLES = {"dx": "Dialogue", "mx": "Music", "fx": "Effects", "ad": "Audio description"}
 
 
@@ -61,7 +64,10 @@ def spec(v) -> dict:
          "rc": pick("rc", ("cbr", "2p"), "") if v.get("kbps") else "", "premul": bool(v.get("premul")), "txl": bool(v.get("txl")), "note": re.sub(r"[\x00-\x1f]+", " ", str(v.get("note") or ""))[:300], "chn": pick("chn", (1, 6, 8), 2) if ac != "mp3" or v.get("chn") == 1 else 2,
          "roles": {str(k): r for k, r in list((v.get("roles") if isinstance(v.get("roles"), dict) else {}).items())[:80] if r in ROLES and re.fullmatch(r"[VOAB]\d{0,2}", str(k))},
          "scr": {k: str((v.get("scr") if isinstance(v.get("scr"), dict) else {}).get(k) or "").strip()[:80] for k in ("name", "mail", "code")} if isinstance(v.get("scr"), dict) and v["scr"].get("name") else None,
-         "nits": int(_num(v.get("nits"), 400, 4000, 1000)) if v.get("nits") else 0, "white": int(_num(v.get("white"), 100, 400, 203)) if v.get("white") else 0}
+         "nits": int(_num(v.get("nits"), 400, 4000, 1000)) if v.get("nits") else 0, "white": int(_num(v.get("white"), 100, 400, 203)) if v.get("white") else 0,
+         "mb": round(_num(v.get("mb"), 0.2, 20000, 16), 1) if v.get("mb") and on and codec in LOSSY and fmt != "gif" else 0, "chunk": pick("chunk", (15, 30, 60, 120, 300), 0),
+         "fill": {str(k).strip()[:60]: str(x)[:1000] for k, x in list(v["fill"].items())[:60]} if isinstance(v.get("fill"), dict) else {},
+         "swap": {str(k): str(x) for k, x in list(v["swap"].items())[:60] if re.fullmatch(r"[\w-]{1,40}", str(k)) and re.fullmatch(r"[0-9a-f]{8,40}", str(x))} if isinstance(v.get("swap"), dict) else {}}
     if s["srt"] == "embed" and not (on and c["subs"]):
         s["srt"] = "srt"
     if bool(s["w"]) != bool(s["h"]):
@@ -85,6 +91,61 @@ def spec(v) -> dict:
         s["meta"].update({k: bool(m.get(k)) for k in ("upload", "comments")})
     s.update({k: x for k, x in studio_deliver.opts({**v, "fmt": "mp4"}).items() if k in ("burn", "size", "tc0")})
     return s
+
+
+def filled(pr: dict, s: dict, uid: str, admin: bool) -> dict:
+    """The project with one row of a table in it: {{price}} in any text or graphic becomes the row's price, and marked clips show the row's own picture."""
+    row, m = {k.lower(): x for k, x in s["fill"].items()}, studio.media()
+    if not row and not s["swap"]:
+        return pr
+    put = lambda t: HOLE.sub(lambda q: row.get(q[1].lower(), q[0]), t)  # noqa: E731
+
+    def deep(x):
+        return put(x) if isinstance(x, str) else [deep(y) for y in x] if isinstance(x, list) else {k: deep(y) for k, y in x.items()} if isinstance(x, dict) else x
+
+    def item(c):
+        new = m.get(s["swap"].get(c["id"], ""))
+        if new and (admin or new.get("owner") == uid) and new["kind"] != "audio":
+            long = c["dur"] if "dur" in c else (c["out"] - c["in"]) / c["speed"]  # the place on the timeline stays as long as it is
+            c = {**c, "media": s["swap"][c["id"]], "in": 0}
+            if "dur" not in c:
+                got = long if new["kind"] == "image" else min(long, new.get("duration") or long)
+                c.update(out=round(got, 4), speed=round(got / long, 5))
+        return {**c, "gfx": deep(c["gfx"])} if c.get("gfx") else c
+    texts = [{**{k: x for k, x in t.items() if k != "said"}, "text": put(t["text"])[:300]} if HOLE.search(t["text"]) else t for t in pr["texts"]]
+    return {**pr, "texts": [t for t in texts if t["text"].strip()], "clips": [item(c) for c in pr["clips"]], "overlays": [item(o) for o in pr["overlays"]], "adjust": [item(a) for a in pr.get("adjust") or []]}
+
+
+def squeezed(s: dict, secs: float, w: int, h: int, fps: float, sounds: int, mb: float = 0) -> tuple[dict, int, int]:
+    """Bit rates (and a smaller picture when they are low) that keep a file under so many megabytes."""
+    all_ = (mb or s["mb"]) * 1e6 * 8 * 0.985 / 1000 / max(0.1, secs) - 2
+    ak = next(k for lo, k in ((2500, 320), (1200, 160), (700, 128), (350, 96), (180, 64), (0, 40)) if all_ >= lo) if sounds else 0
+    ak = min(ak, s["akbps"]) if ak else 0
+    v, (low, _) = all_ - ak * sounds, LOSSY[s["codec"]]
+    if v < 40:
+        raise studio.Problem(f"This film is too long for {s['mb']:g} MB. Choose a larger size or a shorter part.")
+    short, k = min(w, h), 1.0
+    if v * 1000 / (w * h * fps) < low:
+        want = short * (v * 1000 / (w * h * fps) / low) ** 0.5
+        k = min(1.0, next((q for q in (2160, 1440, 1080, 900, 720, 540, 480, 360, 240) if q <= want), 240) / short)
+    W, H = round(w * k / 2) * 2, round(h * k / 2) * 2
+    v = min(v, max(400, W * H * fps * 0.16 / 1000))  # more would not look better
+    return {**s, "kbps": max(40, int(v)), "rc": "2p", "akbps": ak or s["akbps"], "ac": s["ac"] if s["ac"] in ("aac", "opus", "mp3") else "aac"}, W, H
+
+
+def _key(folder: Path, args: list) -> str:
+    """A name for exactly this picture: parts drawn before are used again only when nothing at all has changed."""
+    import hashlib
+    q = hashlib.sha1(json.dumps(args).encode())
+    for f in sorted(x for x in folder.rglob("*") if x.is_file() and x.suffix != ".log" and "out" not in x.relative_to(folder).parts[:1]):
+        z = f.stat().st_size
+        q.update(f"{f.relative_to(folder)} {z}".encode())
+        with f.open("rb") as r:
+            q.update(r.read() if z < 4 << 20 else r.read(1 << 16))
+            if z >= 4 << 20:
+                r.seek(-(1 << 16), 2)
+                q.update(r.read())
+    return q.hexdigest()[:20]
 
 
 def resolved(s: dict, pr: dict) -> dict:
@@ -283,6 +344,7 @@ def _loop(pid: str, uid: str, admin: bool) -> None:
                 r = _render(pid, uid, admin, j)
                 _job(pid, j["id"], st="done", pct=100, step="Done", t1=time.time(), **r)
                 studio._update(pid, status="done", pct=100, step="Done", output=r["out"], finished=time.time())
+                _after(pid, uid, admin, j["id"], {**r, "secs": time.time() - t0})
             except _Stop:
                 _job(pid, j["id"], st="cancelled", t1=time.time(), step="")
                 studio._update(pid, status="cancelled", step="Stopped", error="")
@@ -290,12 +352,26 @@ def _loop(pid: str, uid: str, admin: bool) -> None:
                 m = str(e)[:300] or "The export failed."
                 _job(pid, j["id"], st="failed", t1=time.time(), err=m, step="")
                 studio._update(pid, status="error", step="Stopped", error=m)
+                _after(pid, uid, admin, j["id"], {"err": m})
             finally:
                 studio._renders.pop(pid, None)
                 studio._stopped.discard(pid)
     finally:
         _work.pop(pid, None)
         _halt.discard(pid)
+
+
+def _after(pid: str, uid: str, admin: bool, jid: str, r: dict) -> None:
+    """The things a person wants done when an export is ready. They can never make the export itself fail."""
+    try:
+        from . import studio_kit
+        pr = studio._read(studio._pp(pid)) or {}
+        last = pid not in _halt and (len(_work) <= 1 and not any(x["st"] == "waiting" for x in pr.get("rq") or []))
+        said = studio_kit.after(uid, admin, r, last, str(pr.get("name") or ""))
+        if said:
+            _job(pid, jid, note=" ".join(x for x in (r.get("note"), said) if x)[:400])
+    except Exception:
+        pass
 
 
 # ── one job ──
@@ -534,8 +610,9 @@ def _unique(d: Path, base: str, ext: str) -> Path:
 
 
 def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
-    pr = studio.get(pid, uid, admin)
-    s = resolved(j["s"], pr)
+    s = spec(j["s"]) if "chunk" not in j["s"] else j["s"]  # a job from before this version
+    pr = filled(studio.get(pid, uid, admin), s, uid, admin)
+    s = resolved(s, pr)
     if not pr["clips"] and not pr["texts"] and not pr["overlays"] and not (pr["audio"] and not s["on"]):
         raise studio.Problem("Add a clip or some text first.")
     fps = s["fps"] or pr.get("fps") or 30  # "Same as Project" follows Project Settings
@@ -609,36 +686,60 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
         big = min(w, h) > min(view["w"], view["h"]) and studio._res_preset(view["w"], view["h"], "2160" if min(w, h) > 1440 else "1440")
         args = ["--fps", str(fps), "--quality", "draft" if s["q"] == "draft" else "delivery" if kind == "mp4" else "looks", *(["--gpu"] if can.get("h264", []) != ["cpu"] else []), *studio_set.workers(uid), *(["--resolution", big] if big else []),
                 *(["--format", kind] if kind != "mp4" else []), *(["--prores-profile", "4444" if s["alpha"] else "hq"] if kind == "mov" else [])]
-        if a > 0.001 or b < total - 0.001:
-            args += ["--start", str(round(a, 3)), "--end", str(round(b, 3))]
-        if pid in _halt:
-            raise _Stop
         log = folder / "render.log"
-        for again in (False, True):
-            with log.open("w", encoding="utf-8", errors="ignore") as f:
-                p = subprocess.Popen([str(studio.HF_BIN), "render", "-o", str(master), *args], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                     encoding="utf-8", errors="ignore", env=studio._hf_env(), creationflags=NO_WINDOW)
-                studio._renders[pid] = p
-                last = 0.0
-                for line in p.stdout:
-                    f.write(line)
-                    if line.startswith("@hf-progress") and time.time() - last > 0.5:
-                        last = time.time()
-                        try:
-                            x = json.loads(line.split(" ", 1)[1])
-                            tell(x.get("pct", 0) * 0.9, {"capture": "Drawing frames", "encode": "Encoding"}.get(x.get("code"), "Getting ready"))
-                        except (ValueError, KeyError):
-                            pass
-                code = p.wait()
-            if pid in _halt or pid in studio._stopped:
-                raise _Stop
-            if not code and master.exists():
-                break
-            said = log.read_text(encoding="utf-8", errors="ignore").strip()
-            if not again and _BRIEF.search(said):  # Windows was out of connections for a moment, or the drawing window was closed: once more
-                time.sleep(3)
-                continue
-            raise RuntimeError(("The PC was too busy to draw the picture. Press Retry. " if _BRIEF.search(said) else "") + (" ".join(said.splitlines()[-3:])[-280:] or "The picture could not be rendered."))
+
+        def draw(dst, x0, x1, lo, hi, cut):
+            for again in (False, True):
+                if pid in _halt:
+                    raise _Stop
+                with log.open("w", encoding="utf-8", errors="ignore") as f:
+                    p = subprocess.Popen([str(studio.HF_BIN), "render", "-o", str(dst), *args, *(["--start", str(round(x0, 3)), "--end", str(round(x1, 3))] if cut else [])], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                         encoding="utf-8", errors="ignore", env=studio._hf_env(), creationflags=NO_WINDOW)
+                    studio._renders[pid] = p
+                    last = 0.0
+                    for line in p.stdout:
+                        f.write(line)
+                        if line.startswith("@hf-progress") and time.time() - last > 0.5:
+                            last = time.time()
+                            try:
+                                x = json.loads(line.split(" ", 1)[1])
+                                tell((lo + (hi - lo) * x.get("pct", 0) / 100) * 90, {"capture": "Drawing frames", "encode": "Encoding"}.get(x.get("code"), "Getting ready"))
+                            except (ValueError, KeyError):
+                                pass
+                    code = p.wait()
+                if pid in _halt or pid in studio._stopped:
+                    raise _Stop
+                if not code and dst.exists():
+                    return
+                said = log.read_text(encoding="utf-8", errors="ignore").strip()
+                if not again and _BRIEF.search(said):  # Windows was out of connections for a moment, or the drawing window was closed: once more
+                    time.sleep(3)
+                    continue
+                raise RuntimeError(("The PC was too busy to draw the picture. Press Retry. " if _BRIEF.search(said) else "") + (" ".join(said.splitlines()[-3:])[-280:] or "The picture could not be rendered."))
+        whole = not (a > 0.001 or b < total - 0.001)
+        if not s["chunk"] or seq or secs < s["chunk"] * 1.5:
+            draw(master, a, b, 0, 1, not whole)
+        else:  # part after part; the ones a stopped export left behind are taken as they are
+            n = max(2, int(secs / s["chunk"] + 0.5))
+            at = [a + i * s["chunk"] for i in range(n)] + [b]
+            keep = PARTS / pid / _key(folder, [*args, round(a, 3), round(b, 3), s["chunk"]])
+            keep.mkdir(parents=True, exist_ok=True)
+            os.utime(keep)
+            had = 0
+            for i in range(n):
+                f = keep / f"{i:04}.{kind}"
+                lo, hi = (at[i] - a) / secs, (at[i + 1] - a) / secs
+                if f.is_file():
+                    had += 1
+                    tell(hi * 90, "Drawing frames")
+                    continue
+                new = keep / f"new.{kind}"
+                new.unlink(missing_ok=True)
+                draw(new, at[i], at[i + 1], lo, hi, True)
+                new.replace(f)
+            (keep / "all.txt").write_text("".join(f"file '{i:04}.{kind}'\n" for i in range(n)), encoding="utf-8")
+            _run(pid, ["-f", "concat", "-safe", "0", "-i", str(keep / "all.txt"), "-map", "0:v:0", "-c", "copy", str(master)])
+            note = f"{had} of {n} parts were kept from the export that was stopped." if had else ""
     # the sound
     wavs, loud = [], {}
     if s["aon"]:
@@ -727,6 +828,10 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
                     _run(pid, ["-i", str(f), *(["-af", f"pan=mono|c0=c{0 if c == 'left' else 1}"] if c else []), *_acodec(s), str(o)])
                     made.append(str(o))
             return {"out": made[0], "files": made[1:], "loud": loud, "size": sum(Path(x).stat().st_size for x in made)}
+        full = s
+        if s["mb"]:
+            s, w2, h2 = squeezed(full, secs, w, h, fps, len(wavs) * (2 if s["mono"] else 1))
+            vf = [*vf, *([f"scale={w2}:{h2}:flags=lanczos"] if (w2, h2) != (w, h) else [])]
         ac = [*_acodec(s)] if wavs else ["-an"]
         if s["note"]:  # which AI tools helped: a remark inside the file
             tail += ["-metadata", f"comment={s['note']}"]
@@ -735,7 +840,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
             pri, trc, mat = _tags(s)
             rng = "pc" if s["lv"] == "full" else "tv"
             alt = can.get(s["codec"], [])
-            if s["scan"] or (s["rc"] == "2p" and s["codec"] == "h265"):  # only the CPU encoders can
+            if s["scan"] or (s["rc"] == "2p" and s["codec"] == "h265") or (s["mb"] and LOSSY[s["codec"]][1]):  # only the CPU encoders can
                 alt = [e for e in alt if e == "cpu"] or alt
             if s["enc"] == "auto" and _hdr10(s):  # the brightness of the master goes into the file
                 alt = [*(e for e in alt if e == "cpu"), *(e for e in alt if e != "cpu")]
@@ -743,7 +848,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
             soft = s["codec"] == "h264" and s["prof"] in ("high10",)
             tries = [None] if s["codec"] not in D["encoders"] else ["cpu"] if soft else [*(x for x in want if x in alt), *(x for x in alt if x not in want)]
             bad = ""
-            for i, e in enumerate(tries or ["cpu"]):
+            for i, e in enumerate([x for x in tries or ["cpu"] for _ in range(4 if s["mb"] else 1)]):
                 va, pix = _vcodec(s, e or "cpu")
                 f = [*vf, *(["premultiply=inplace=1"] if s["alpha"] and s["premul"] else []), *_shutter(s, fps, slow), *_convert(s, pri, trc, mat, rng, pix), f"setsar={round(s['par'] * 10000)}/10000", f"setparams=color_primaries={pri}:color_trc={trc}:colorspace={mat}:range={rng}", *_fields(s)]
                 tag = ["-color_primaries", pri, "-color_trc", trc, "-colorspace", mat, "-color_range", rng]
@@ -754,7 +859,15 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
                     if two:  # the first pass only measures the picture
                         _run(pid, [*ins, "-map", "0:v:0", "-vf", ",".join(f), *_pass(va, s, 1), "-an", "-f", "null", "-"], secs, lambda x: tell(92 + x * 3, "Measuring"), cwd=tmp)
                     _run(pid, [*ins, *maps, "-vf", ",".join(f), *(_pass(va, s, 2) if two else va), *tag, *ac, *tail, *fast, *(["-t", f"{secs:.4f}"] if s["shut"] else []), "-max_muxing_queue_size", "1024", str(part)], secs, lambda x: tell(92 + x * 7, "Encoding"), cwd=tmp if two else None)
-                    if s["enc"] not in ("auto", e) and e:
+                    if s["mb"]:
+                        z = part.stat().st_size
+                        if z > s["mb"] * 1e6 and i % 4 < 3:  # over by a little: once more with that much less
+                            s = {**s, "kbps": max(30, int(s["kbps"] * min(0.96, s["mb"] * 1e6 / z * 0.97)))}
+                            continue
+                        if z > s["mb"] * 1e6:
+                            raise studio.Problem(f"This film does not fit into {s['mb']:g} MB. Choose a larger size or a shorter part.")
+                        note = " ".join(x for x in (note, f"{w2} x {h2} at {s['kbps']} Kb/s, to stay under {s['mb']:g} MB.") if x)
+                    if s["enc"] not in ("auto", e) and e and not s["mb"]:
                         note = f"{D['encoderNames'][s['enc']]} cannot make this file here; {D['encoderNames'][e]} was used."
                     bad = ""
                     break
@@ -773,6 +886,11 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
     if s["cov"] and s["on"] and not out.is_dir() and pr.get("cover") is not None:
         made += _still(out, min(max(0, pr["cover"] - a), max(0, secs - 0.1)), min(w, h))
     shutil.rmtree(tmp, ignore_errors=True)
+    if s["on"] and s["chunk"] and not seq:
+        shutil.rmtree(keep, ignore_errors=True) if secs >= s["chunk"] * 1.5 else None
+        for old in PARTS.glob("*/*"):  # what nobody went on with for a week
+            if old.is_dir() and time.time() - old.stat().st_mtime > 7 * 86400:
+                shutil.rmtree(old, ignore_errors=True)
     size = sum(x.stat().st_size for x in out.rglob("*") if x.is_file()) if out.is_dir() else out.stat().st_size
     return {"out": str(out), "files": made, "loud": loud, "size": size, **({"note": note} if note else {})}
 
