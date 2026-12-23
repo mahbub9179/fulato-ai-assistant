@@ -201,10 +201,16 @@ export async function captions(p: PProject, b: any, tell: (s: string) => void): 
     for (const w of words) { const l = g.at(-1); if (!l || l.length >= n || w[0] - l.at(-1)![1] > 0.6 || /[.!?;]$/.test(l.at(-1)![2].trimEnd())) g.push([w]); else l.push(w) }
     return { captions: g.map((l, k) => ({ text: l.map((x) => x[2]).join(' ').trim(), start: +l[0][0].toFixed(3), dur: +Math.max(0.4, Math.min(g[k + 1]?.[0][0] ?? l.at(-1)![1] + 1, l.at(-1)![1] + 0.8) - l[0][0]).toFixed(3) })), count: words.length }
   }
-  const st = clipStarts(p.clips), talk = p.clips.map((c, i) => ({ c, s: st[i] })).filter(({ c }) => getMedia(c.media)?.kind === 'video' && getMedia(c.media)?.sound && c.volume > 0)
-  if (!talk.length) throw new Error('No clip with sound to make captions from.')
-  for (const [i, { c, s }] of talk.entries())
-    for (const w of await wordsOf(c.media, lang, (x) => tell(talk.length > 1 ? `Clip ${i + 1} of ${talk.length}: ${x}` : x), c.in, c.out)) if (w.s >= c.in && w.s < c.out) words.push([s + (w.s - c.in) / c.speed, s + (Math.min(w.e, c.out) - c.in) / c.speed, w.w])
+  type Part = { m: string; a: number; b: number; v: number; t: number }
+  const st = clipStarts(p.clips), on = (x: any) => !x.off && (x.volume ?? 1) > 0, film = (id: string) => getMedia(id)?.kind === 'video' && !!getMedia(id)?.sound
+  const video: Part[] = [...p.clips.flatMap((c, i) => (film(c.media) && on(c) ? [{ m: c.media, a: c.in, b: c.out, v: c.speed, t: st[i] }] : [])), ...(p.overlays || []).flatMap((o: any) => (film(o.media) && on(o) ? [{ m: o.media, a: o.in, b: o.in + o.dur, v: 1, t: o.start }] : []))]
+  const tracks: Part[] = p.audio.flatMap((a) => (getMedia(a.media) && on(a) ? [{ m: a.media, a: a.in, b: a.out, v: 1, t: a.start }] : []))
+  const want = (b.source === 'video' ? [video] : b.source === 'tracks' ? [tracks] : b.source === 'all' ? [[...video, ...tracks]] : [video, tracks]).filter((l) => l.length)  // a voice-over is heard when the video itself says nothing
+  if (!want.length) throw new Error('No clip with sound to make captions from.')
+  for (const l of want) {
+    for (const [i, x] of l.entries()) for (const w of await wordsOf(x.m, lang, (y) => tell(l.length > 1 ? `Clip ${i + 1} of ${l.length}: ${y}` : y), x.a, x.b)) if (w.s >= x.a && w.s < x.b) words.push([x.t + (w.s - x.a) / x.v, x.t + (Math.min(w.e, x.b) - x.a) / x.v, w.w])
+    if (words.length) break
+  }
   words.sort(by)
   return { captions: group(words, Math.max(1, Math.min(8, +b.words || 3))), count: words.length }
 }

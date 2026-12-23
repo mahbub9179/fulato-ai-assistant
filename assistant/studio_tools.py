@@ -62,7 +62,7 @@ def status() -> dict:
     for k in FOLDERS:
         out[k] = {**_fstate[k], "installed": _fhave(k), "size": _fsize(k), "done": _fdone(k) if _fstate[k]["downloading"] else 0,
                   "about": FOLDERS[k][4]}
-    out["speak"] = {"installed": True, "about": "Kokoro and the on-device Bangla voice (already on this PC)"}
+    out["speak"] = {"installed": True, "about": "Kokoro and the on-device Bengali voice (already on this PC)"}
     return out
 
 
@@ -301,7 +301,7 @@ VOICES = {  # id: (name, Kokoro voice, Kokoro language) ; "bn" and "clone" use t
     "am_adam": ("Adam (US, male)", "am_adam", "en-us"), "am_fenrir": ("Fenrir (US, deep)", "am_fenrir", "en-us"),
     "bf_emma": ("Emma (UK, female)", "bf_emma", "en-gb"), "bf_isabella": ("Isabella (UK, female)", "bf_isabella", "en-gb"),
     "bm_george": ("George (UK, male)", "bm_george", "en-gb"), "bm_lewis": ("Lewis (UK, male)", "bm_lewis", "en-gb"),
-    "bn": ("Bangla voice", "", ""), "clone": ("Copy a voice from a clip", "", ""),
+    "bn": ("Bengali voice", "", ""), "clone": ("Copy a voice from a clip", "", ""),
 }
 _speaker = None
 

@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom'
 import SourceView, { type PlaceHow } from './SourceView'
+import { usedIn } from './studio/lib'
 import { PageBar, Strip as PageStrip, type StripCtx } from './studio/Strip'
 import { HomeButton, BackTo } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -118,7 +119,7 @@ const duckAt = (regs: number[][], t: number) => {
 export type Voice = { fx?: string; ch?: 'left' | 'right' | 'mono'; loud?: boolean; eq?: [number, number, number]; comp?: number; rev?: number; echo?: number; lim?: boolean; vclean?: boolean }
 /** A .cube color table the user imported, baked into a copy of the clip on this PC (studio_ai.voice) for the preview and the export. */
 export type Lut = { id: string; amt: number }
-export type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready'; cv?: 0 | unknown[] }
+export type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready'; cv?: 0 | unknown[]; /** the file is no longer where it was */ lost?: boolean }
 export type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string; batch?: { i: number; of: number; files: string[]; aspect?: string } }
 export type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null; marks?: Mark[]; master?: { lufs?: number }; fps?: number
   /** nodes shared by several clips, clip groups, and the graph that works on the whole timeline */
@@ -1144,7 +1145,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   FPS = p?.fps || 30
 
   useEffect(() => {
-    api(`/api/video/studio/projects/${pid}`).then((r) => { setP(packRows({ ...r.project, overlays: r.project.overlays || [] })); setMedia(r.media) }).catch((e) => { err(e); onClose() })
+    api(`/api/video/studio/projects/${pid}`).then((r) => { setP(packRows({ ...r.project, overlays: r.project.overlays || [] })); setMedia(r.media); const n = [...usedIn(r.project)].filter((k) => r.media[k]?.lost).length; if (n) toast(`${n === 1 ? 'A file' : `${n} files`} of this project ${n === 1 ? 'is' : 'are'} missing. The Media page can find ${n === 1 ? 'it' : 'them'} again.`, false) }).catch((e) => { err(e); onClose() })
   }, [pid])
   useEffect(() => { if (evt && evt.project === pid) setP((x) => x && { ...x, export: evt.export }) }, [evt])
   // progress also by asking, while an export runs: live events go only to the project's owner and can drop with the connection
@@ -1501,6 +1502,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
       opacity: 1, round: false, anim: 'pop', volume: 0, key: '', keyStrength: 0.15 }
     commit({ ...p, overlays: [...p.overlays, o] }); setSel({ kind: 'overlay', id: o.id })
   }
+  const [srcFrom, setSrcFrom] = useState(0), openSource = (id: string, at = 0) => { setPlaying(false); setSrcFrom(at); setSource(id) }
   const [source, setSource] = useState('')  // the file open in the source viewer
   /** Put a marked part of a file into the timeline, in one of seven ways. */
   const placePart = (mid: string, a: number, b: number, how: PlaceHow): boolean => {
@@ -2009,13 +2011,13 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
             value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} onBlur={() => commit(p)} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
           <div className={`text-[11px] ${saved === 'unsaved' ? 'text-amber-300' : 'text-[var(--nle-t3)]'}`}>{saved === 'saved' ? 'Saved' : saved === 'saving' ? 'Saving…' : 'Unsaved changes'}</div>
         </div>
-  const sourceView = (dock = false) => <SourceView key={source} dock={dock} src={mediaUrl(`/api/video/studio/media/${source}/file`)} name={media[source].name} dur={media[source].duration} audio={media[source].kind === 'audio'} touch={TOUCH} close={() => setSource('')} place={(a, b, how) => placePart(source, a, b, how)} />
+  const sourceView = (dock = false) => <SourceView key={`${source}@${srcFrom}`} from={srcFrom} dock={dock} src={mediaUrl(`/api/video/studio/media/${source}/file`)} name={media[source].name} dur={media[source].duration} audio={media[source].kind === 'audio'} touch={TOUCH} close={() => setSource('')} place={(a, b, how) => placePart(source, a, b, how)} />
 
   return (
     <motion.div className="nle fixed inset-0 z-[60] flex flex-col pt-safe pb-safe select-none" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
       <MenuHost c={{ p, pid, mode, ids, sel, media, t, tRef, pRef, past, future, pickClip, setSel, setMulti, commit, setP, persist, whole, saveNow, onOpen: onOpen || (() => {}), onClose, onHome, setMedia, setBusy, busy, vw, setVw, flags, setFlags, compound, breakApart, openCompound, insideOn, ATTR_GROUPS, stageView, pickMode, hides, hide: hides[mode] || {}, setHides,
         scopes, setScopes: (v: boolean) => { localStorage.setItem('nle.scopes', v ? '1' : '0'); setScopes(v) }, big, setBig, tlH, setTlH: setTlHs, pageH, setPageH: (v: Record<string, number>) => { setPageH(v); localStorage.setItem('fulato.pageH', JSON.stringify(v)) }, pz, setPz, keyMap, setKeyMap, keysOpen, setKeysOpen, seek: (v: number) => { setPlaying(false); seek(v) }, runAi, tool, setTool, dyn, toggleDyn, snap, setSnap, posLock, togglePosLock: () => { posFrom.current = null; setPosLock(!posLock) }, loop, setLoop, playing, setPlaying, playToggle, shuttleGo,
-        stopAt: () => { until.current = null; setShuttle(1) }, playSpan, grid, setGrid, bypass, setBypass, compare, setCompare, undo, redo, openCut, openSource: (id: string) => { setPlaying(false); setSource(id) }, reverse, freeze, setLtab, setSheet, setItab, openMarks, jumpMark, proxyOn, setProxy: (v: boolean) => { localStorage.setItem('nle.proxy', v ? '1' : '0'); setProxyOn(v) }, hfPreview, phone: phoneOnly(), remove, trimTo, more, split, swapSel, addText, stageBox, box, setBox, setZoom, live0: before0, zoomBy, zoomFit, switchAngle, mcAt, mob, slot: burger, mixer: mixOn, setMixer: (v: boolean) => setPanel('MX', v), dual: dualOn, setDual: (v: boolean) => setPanel('DV', v), dur, exporting, doExport }} />
+        stopAt: () => { until.current = null; setShuttle(1) }, playSpan, grid, setGrid, bypass, setBypass, compare, setCompare, undo, redo, openCut, openSource, reverse, freeze, setLtab, setSheet, setItab, openMarks, jumpMark, proxyOn, setProxy: (v: boolean) => { localStorage.setItem('nle.proxy', v ? '1' : '0'); setProxyOn(v) }, hfPreview, phone: phoneOnly(), remove, trimTo, more, split, swapSel, addText, stageBox, box, setBox, setZoom, live0: before0, zoomBy, zoomFit, switchAngle, mcAt, mob, slot: burger, mixer: mixOn, setMixer: (v: boolean) => setPanel('MX', v), dual: dualOn, setDual: (v: boolean) => setPanel('DV', v), dur, exporting, doExport }} />
       {/* top bar */}
       {!cinema && <header className="nle-head relative z-[700] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-2 h-12 bg-[var(--nle-panel)] border-b border-[var(--nle-line)] shrink-0">
         <div className="flex items-center gap-3 min-w-0">
@@ -2085,7 +2087,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         {!mob && (mode === 'effects' || mode === 'color' || mode === 'media' || mode === 'deliver') && <div ref={slotRef.L} className="st-side" hidden={hide.L} data-page={mode} />}
         {mode === 'photo' && <div ref={slotRef.F} className="flex-1 min-w-0 min-h-0" />}
         {(classic || mode === 'audio') && (mob || !hide.L) && <MobSheet mob={mob} open={sheet === 'left'} close={() => setSheet('')} title={(RAIL.find(([k]) => k === ltab)?.[1] as string) || 'AI Tools'}>
-        <LeftPanel bare={mob} tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onSource={(id) => { setPlaying(false); setSource(id) }} onText={addText} pid={pid} onNest={nestProject} onMulticam={makeMulticam} setPeek={setPeek}
+        <LeftPanel bare={mob} tab={ltab} setTab={setLtab} sel={sel} setSel={setSel} at={t} busy={busy} onCut={cutBg} onOpenCut={openCut} onAi={aiTool} onFix={fixClip} onMatch={matchColor} media={media} setMedia={setMedia} onAdd={addMedia} onOverlay={addOverlay} onSource={(id) => openSource(id)} onText={addText} pid={pid} onNest={nestProject} onMulticam={makeMulticam} setPeek={setPeek}
           p={p} ai={ai} run={runAi} commit={commit} beats={beats} latest={() => pRef.current!} seek={(v) => { setPlaying(false); seek(v) }} />
         </MobSheet>}
         {dualOn && <section className="nle-panel v1" aria-label={mode === 'edit' ? 'Source viewer' : 'Viewer 1'}>{mode === 'effects' ? <div ref={slotRef.S} className="v1-in" /> : source && media[source] ? sourceView(true)
@@ -2148,7 +2150,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         <div ref={slotRef.B} className="flex-1 min-h-0 min-w-0 flex" /></div>}
       {!own && mode !== 'edit' && mode !== 'photo' && <div ref={slotRef.X} className="shrink-0" hidden={cinema} />}
       {(mode !== 'edit' || mixOn) && <Suspense fallback={null}><Pages arm={arm} setArm={setArm} recording={recOn} mixer={mixOn} setMixer={(v) => setPanel('MX', v)} setDual={(v) => setPanel('DV', v)} page={mode} slots={slot} p={p} media={media} setMedia={setMedia} pid={pid} t={t} dur={dur} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} pRef={pRef} tRef={tRef} mob={mob} stage={stageBox}
-        seek={(v) => { setPlaying(false); seek(v) }} busy={busy} setBusy={setBusy} derive={derive} addMedia={addMedia} addOverlay={addOverlay} split={() => split()} doExport={doExport} placePart={placePart} setMode={pickMode} play={playToggle} rate={(r) => { startMeter(); setShuttle(r); setPlaying(true) }} openSource={(id) => { setPlaying(false); setSource(id) }} exporting={exporting} zoomFit={zoomFit} saveNow={saveNow} /></Suspense>}
+        seek={(v) => { setPlaying(false); seek(v) }} busy={busy} setBusy={setBusy} derive={derive} addMedia={addMedia} addOverlay={addOverlay} split={() => split()} doExport={doExport} placePart={placePart} setMode={pickMode} play={playToggle} rate={(r) => { startMeter(); setShuttle(r); setPlaying(true) }} openSource={openSource} exporting={exporting} zoomFit={zoomFit} saveNow={saveNow} /></Suspense>}
 
       {/* timeline */}
       {!own && mode !== 'photo' && <div hidden={hide.T || (mode === 'deliver' && !mob)} className="border-t border-[var(--nle-line)] shrink-0 bg-[var(--nle-panel)] relative">
@@ -2601,6 +2603,7 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick, setMed
     } catch (e) { err(e) } finally { setDbusy(false) }
   }
   const talk = p.clips.filter((c) => media[c.media]?.kind === 'video' && media[c.media]?.has_audio)
+  const heardAny = talk.length > 0 || p.audio.some((a) => media[a.media]) || p.overlays.some((o) => media[o.media]?.kind === 'video' && media[o.media]?.has_audio)
   const cleaned = talk.filter((c) => c.denoise).length
   const tracks = Array.from(new Set(p.audio.map((a) => a.media)))
   const mus = music && tracks.includes(music) ? music : tracks[0] || ''
@@ -2620,7 +2623,7 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick, setMed
     <CatPanel label="Captions" cat={ccat} setCat={setCcat} cats={[['auto', 'Auto captions'], ['lyrics', 'Lyrics'], ['bi', 'Bilingual', trs.length || undefined], ...(phoneOnly() ? [] : [['dub', 'Voice translation', dubbed.length || undefined] as [string, string, number?]]), ['styles', 'Styles', CAP_STYLES.length], ['edit', 'Edit words', caps.length]]}>
       {busy && ai?.tool === 'captions' && <div className="mb-2.5"><Working compact title="Making captions" step={ai?.step} /></div>}
       {ccat === 'auto' && <Tool icon={<Captions size={16} />} title="Auto captions" note="Listens to the speech and writes timed captions in any language." busy={now('captions')}>
-        <div className="flex gap-1">{[['auto', 'Detect language'], ['en', 'English']].map(([k, l]) => <button key={k} className={`${pill(lang === k)} flex-1`} onClick={() => setLang(k)}>{l}</button>)}</div>
+        <div className="flex gap-1">{[['auto', 'Detect'], ['en', 'English']].map(([k, l]) => <button key={k} className={`${pill(lang === k)} flex-1`} onClick={() => setLang(k)}>{l}</button>)}</div>
         <button className="w-full flex items-center gap-2 h-11 px-2 rounded-md bg-[#2a2a30] border border-[var(--nle-line)] hover:border-[var(--nle-acc-hi)] text-left" onClick={() => setCcat('styles')} title="Pick a caption style">
           <span className="flex-1 min-w-0 truncate">{capArt(capStyle(style), true)}</span>
           <span className="text-[11px] text-[var(--nle-t2)] shrink-0">{CAP_STYLES.find(([k]) => k === style)?.[1]} · Change</span></button>
@@ -2628,13 +2631,13 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick, setMed
           Words<div className="flex gap-0.5 ml-1">{[1, 2, 3, 4].map((k) => <button key={k} className={`${pill(n === k)} w-7`} onClick={() => setN(k)}>{k}</button>)}</div>
           <div className="flex-1" />{[['Low', 0.78], ['Mid', 0.6]].map(([l, y]) => <button key={l} className={pill(pos === y)} onClick={() => setPos(y as number)}>{l}</button>)}
         </div>
-        <button className={runBtn} disabled={busy || !talk.length} onClick={() => run('captions', { lang, words: n, style, pos })}>
+        <button className={runBtn} disabled={busy || !heardAny} onClick={() => run('captions', { lang, words: n, style, pos })}>
           <Sparkles size={13} />{caps.length ? 'Make captions again' : 'Generate captions'}</button>
-        {!talk.length && <div className="text-[10px] text-[var(--nle-t2)]">Add a video with sound first.</div>}
+        {!heardAny && <div className="text-[10px] text-[var(--nle-t2)]">Add a video or a voice first.</div>}
         {caps.length > 0 && <button className="text-[11px] text-[var(--nle-acc-hi)] hover:underline" onClick={() => setCcat('edit')}>{caps.length} captions made · edit the words</button>}
       </Tool>}
       {ccat === 'lyrics' && <Tool icon={<Music size={16} />} title="Song lyrics" note="Listens to the song on the audio track and writes its words line by line, in time with the singing." busy={now('captions')}>
-        <div className="flex gap-1">{[['auto', 'Detect language'], ['en', 'English']].map(([k, l]) => <button key={k} className={`${pill(lang === k)} flex-1`} onClick={() => setLang(k)}>{l}</button>)}</div>
+        <div className="flex gap-1">{[['auto', 'Detect'], ['en', 'English']].map(([k, l]) => <button key={k} className={`${pill(lang === k)} flex-1`} onClick={() => setLang(k)}>{l}</button>)}</div>
         <button className={runBtn} disabled={busy || !songs.length} onClick={() => run('captions', { source: 'music', lang, words: 9, style: style === 'words' ? 'lyric' : style, pos })}>
           <Sparkles size={13} />Write the lyrics</button>
         <div className="text-[10px] text-[var(--nle-t2)] leading-snug">{songs.length ? `From ${media[songs[0].media]?.name}${songs.length > 1 ? ` and ${songs.length - 1} more` : ''}. Replaces the captions that are there now. Clear singing works best.` : 'Add a song in Audio first.'}</div>
@@ -2649,7 +2652,7 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick, setMed
       {ccat === 'dub' && <Tool icon={<Speech size={16} />} title="Voice translation" note={`Translates what is said and speaks it in the new language at the same moments. Everything happens on ${here()}.`} busy={dbusy}>
         <select className="field !h-8 !text-xs w-full" value={dlang} onChange={(e) => setDlang(e.target.value)} aria-label="New language">
           {LANGS.filter(([k]) => DUB_LANGS.includes(k)).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        {!['bn', 'fr'].includes(dlang) && <div className="flex gap-1" role="group" aria-label="Voice">{[[false, "Woman's voice"], [true, "Man's voice"]].map(([k, l]) => <button key={String(k)} aria-pressed={man === k} className={`${pill(man === k)} flex-1`} onClick={() => setMan(k as boolean)}>{l}</button>)}</div>}
+        {!['bn', 'fr'].includes(dlang) && <div className="flex gap-1" role="group" aria-label="Voice">{[[false, 'Woman'], [true, 'Man']].map(([k, l]) => <button key={String(k)} aria-pressed={man === k} className={`${pill(man === k)} flex-1`} onClick={() => setMan(k as boolean)}>{l}</button>)}</div>}
         <label className="flex items-center gap-2 text-[11px] text-[var(--nle-t1)]"><input type="checkbox" checked={quiet} onChange={(e) => setQuiet(e.target.checked)} />Keep the original sound quietly underneath</label>
         <button className={runBtn} disabled={dbusy || !mains.length} onClick={dub}>{dbusy ? <Loader2 size={13} className="animate-spin" /> : <Speech size={13} />}{dbusy ? 'Translating and speaking…' : dubbed.length ? 'Translate the voice again' : 'Translate the voice'}</button>
         <div className="text-[10px] text-[var(--nle-t2)] leading-snug">{mains.length ? 'It follows the captions, so correct them first in Edit words. The voice is not the speaker\'s own.' : 'Make captions first: they say what is spoken and when.'}</div>
@@ -5463,7 +5466,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
             {ovs.filter((o) => rowOf(o) === r).map((o) => {
               const m = media[o.media], top = m?.kind === 'video' ? m.duration : 36000
               return (
-                <div key={o.id} data-id={o.id} className={`absolute top-0.5 bottom-0.5 nle-item is-over ${ring(o.id)} ${o.off ? 'is-off' : ''}`}
+                <div key={o.id} data-id={o.id} data-lost={media[o.media]?.lost || undefined} title={media[o.media]?.lost ? `${media[o.media].name} is missing. The Media page can find it again.` : undefined} className={`absolute top-0.5 bottom-0.5 nle-item is-over ${ring(o.id)} ${o.off ? 'is-off' : ''}`}
                   style={{ left: 8 + o.start * zoom, width: Math.max(6, o.dur * zoom), ...tint('O', r) }}
                   onPointerDown={(e) => dragging(e, { kind: 'overlay', id: o.id }, (b, dt, _x, py) => mapO(b, o.id, (y) => ({ ...y, start: moved(o.start, o.dur, dt), row: rowTo('O', py, r) })), true)}>
                   <Handle side="l" on={(e) => dragging(e, { kind: 'overlay', id: o.id }, (b, dt) => mapO(b, o.id, (y) => {
@@ -5492,7 +5495,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
               const m = media[c.media]
               const fx = !!(c.look?.preset || (c.motion && c.motion !== 'none') || Object.values(c.look?.adjust || {}).some(Boolean) || Object.values(c.look?.effects || {}).some(Boolean))
               return (
-                <div key={c.id} data-id={c.id} title={c.off ? 'Deactivated: not shown or heard' : undefined} className={`absolute top-0 bottom-0 nle-vclip ${ring(c.id)} ${c.off ? 'opacity-40 grayscale' : ''}`}
+                <div key={c.id} data-id={c.id} title={m?.lost ? `${m.name} is missing. The Media page can find it again.` : c.off ? 'Deactivated: not shown or heard' : undefined} data-lost={m?.lost || undefined} className={`absolute top-0 bottom-0 nle-vclip ${ring(c.id)} ${c.off ? 'opacity-40 grayscale' : ''}`}
                   style={{ left: 8 + st[i] * zoom, width: Math.max(6, clipLen(c) * zoom), zIndex: i, backgroundImage: vw.thumbs !== 'none' && m && m.kind !== 'audio' ? `url(${thumb(c.media)})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: vw.thumbs === 'ends' ? 'no-repeat' : 'repeat-x', backgroundPosition: '0 16px' }}
                   onPointerDown={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'r')) : tool === 'slip' || (tool === 'trim' && upper(e)) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => {
                     const d = Math.max(-c.in, Math.min(maxOut(c) - c.out, dt * c.speed))  // the same length, another part of the source
@@ -5543,7 +5546,7 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
             {p.audio.filter((a) => rowOf(a) === r).map((a) => {
               const w = Math.max(6, (a.out - a.in) * zoom)
               return (
-                <div key={a.id} data-id={a.id} className={`absolute top-0.5 bottom-0.5 nle-item is-sound ${ring(a.id)} ${a.off ? 'is-off' : ''}`}
+                <div key={a.id} data-id={a.id} data-lost={media[a.media]?.lost || undefined} title={media[a.media]?.lost ? `${media[a.media].name} is missing. The Media page can find it again.` : undefined} className={`absolute top-0.5 bottom-0.5 nle-item is-sound ${ring(a.id)} ${a.off ? 'is-off' : ''}`}
                   style={{ left: 8 + a.start * zoom, width: w, ...tint('A', r) }}
                   onPointerDown={(e) => dragging(e, { kind: 'audio', id: a.id }, (b, dt, _x, py) => mapA(b, a.id, (y) => ({ ...y, start: moved(a.start, a.out - a.in, dt), row: rowTo('A', py, r) })), true)}>
                   {vw.wave && media[a.media]?.kind === 'audio' && <Waveform mid={a.media} from={a.in} to={a.out} width={w} />}

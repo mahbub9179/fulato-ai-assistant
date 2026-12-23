@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
 import secrets
 import shutil
@@ -317,6 +318,52 @@ def _sum(p: Path, j: dict, new=hashlib.md5) -> str:
                 raise Problem("Stopped.")
             h.update(b)
     return h.hexdigest()
+
+
+def find(folder: str, uid: str, admin: bool) -> dict:
+    """Looks in a folder, and everything in it, for the files that went missing. A file counts as the same one when its
+    name and its length (or its picture size) are the same. Nothing is copied or moved."""
+    if not admin:
+        raise Problem("Only the owner of this PC can look through its folders.")
+    root = Path(str(folder).strip().strip('"'))
+    if not (root.is_absolute() and root.is_dir()):
+        raise Problem("The folder was not found.")
+    allm = media()
+    want: dict = {}
+    for k in studio.lost(allm):
+        want.setdefault(Path(allm[k]["path"]).name.lower(), set()).add(k)
+    missing, got, end, full = sum(map(len, want.values())), {}, time.time() + 60, True
+    for at, _, files in os.walk(root):
+        if time.time() > end:
+            full = False
+            break
+        for name in files:
+            ids = want.get(name.lower())
+            if not ids:
+                continue
+            p = Path(at) / name
+            try:
+                now = studio._image_size(p) if allm[next(iter(ids))]["kind"] == "image" else studio.probe(p)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
+            for k in list(ids):
+                it = allm[k]
+                same = (now["w"], now["h"]) == (it.get("w"), it.get("h")) if it["kind"] == "image" else abs(now["duration"] - (it.get("duration") or 0)) < 0.1
+                if same:
+                    got[k] = str(p)
+                    ids.discard(k)
+            if not ids:
+                want.pop(name.lower(), None)
+        if not want:
+            break
+    if got:
+        with studio._lock:
+            m = media()
+            for k, p in got.items():
+                if k in m:
+                    m[k]["path"] = p
+            _write(studio.MEDIA, m)
+    return {"found": sorted(got), "missing": missing - len(got), "all": full}
 
 
 def clone(src: str, dst: str, uid: str, admin: bool, add: bool, kind: str = "md5") -> dict:

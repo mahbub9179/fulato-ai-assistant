@@ -714,6 +714,7 @@ const D: Record<string, string> = {
   "Hindi": "হিন্দি",
   "Arabic": "আরবি",
   "Urdu": "উর্দু",
+  "Listen to": "কোনটা শুনবে",
   "Characters per line": "প্রতি লাইনে অক্ষর",
   "Lines": "লাইন",
   "Single": "এক",

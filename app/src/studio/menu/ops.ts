@@ -1,5 +1,5 @@
 /** Changes to a project made by the menus: plain functions from one project to the next, for one item or many at once. */
-import { clipLen, starts, total, uid } from '../../Editor'
+import { clipLen, cutAt, starts, total, uid } from '../../Editor'
 import type { Clip, Media, Project, Sel } from '../host'
 
 export type Kind = 'clip' | 'text' | 'audio' | 'overlay' | 'adjust'
@@ -77,7 +77,7 @@ function openAt(p: Project, now: number): { clips: Clip[]; at: number } {
   const st = starts(p), i = p.clips.findIndex((c, k) => now > st[k] + 0.05 && now < st[k] + clipLen(c) - 0.05)
   if (i < 0) { const k = p.clips.findIndex((_, j) => st[j] >= now - 0.05); return { clips: p.clips, at: k < 0 ? p.clips.length : k } }
   const c = p.clips[i], cut = c.in + (now - st[i]) * c.speed
-  return { clips: [...p.clips.slice(0, i), { ...c, out: cut }, { ...c, id: uid(), in: cut, trans: undefined }, ...p.clips.slice(i + 1)], at: i + 1 }
+  return { clips: [...p.clips.slice(0, i), { ...c, out: cut, ...cutAt(c, (cut - c.in) / c.speed, true) }, { ...c, id: uid(), in: cut, trans: undefined, ...cutAt(c, (cut - c.in) / c.speed, false) }, ...p.clips.slice(i + 1)], at: i + 1 }
 }
 export function duplicate(p: Project, ids: Set<string>): [Project, string[]] {
   const l = all(p).filter((i) => ids.has(i.x.id)), n: any = { ...p }, out: string[] = []

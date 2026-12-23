@@ -8,6 +8,7 @@ in Videos\\Edited.
 """
 from __future__ import annotations
 
+import atexit
 import html
 import json
 import math
@@ -369,7 +370,21 @@ def media_for(uid: str, admin: bool, pr: dict | None = None) -> dict:
     own = {k: it for k, it in media().items() if admin or it.get("owner") == uid or k in used}
     if new := [k for k, it in own.items() if it.get("kind") == "video" and "cv" not in it]:
         _learn(new)
-    return {k: {**{x: v for x, v in it.items() if x != "path"}, **({"proxy": st} if (st := proxy_state(k, it)) else {})} for k, it in own.items()}
+    gone = lost(own)
+    return {k: {**{x: v for x, v in it.items() if x != "path"}, **({"proxy": st} if (st := proxy_state(k, it)) else {}), **({"lost": True} if k in gone else {})} for k, it in own.items()}
+
+
+def lost(items: dict) -> set:
+    """The files that are no longer where they were. A drive that is not there is asked only once."""
+    roots: dict = {}
+    out = set()
+    for k, it in items.items():
+        p = Path(it.get("path") or "")
+        if p.anchor not in roots:
+            roots[p.anchor] = os.path.exists(p.anchor)
+        if not roots[p.anchor] or not os.path.isfile(p):
+            out.add(k)
+    return out
 
 
 # ── proxies: a 720p copy of a big video, made in the background, used only while editing ──
@@ -505,14 +520,18 @@ def may_use(mid: str, uid: str, admin: bool) -> bool:
 
 def media_path(mid: str) -> Path:
     it = media().get(mid)
-    if not it or not Path(it["path"]).is_file():
+    if not it:
         raise Problem("Media not found.")
+    if not Path(it["path"]).is_file():
+        raise Problem(f"The file {it['name']} is missing. Find it again on the Media page.")
     return Path(it["path"])
 
 
 def thumb(mid: str) -> Path:
-    src, it = media_path(mid), media()[mid]
     t = THUMBS / f"{mid}.jpg"
+    if mid in media() and t.exists():  # stays, also while the file itself is missing
+        return t
+    src, it = media_path(mid), media()[mid]
     if not t.exists() and it["kind"] != "audio":
         THUMBS.mkdir(parents=True, exist_ok=True)
         at = min(1.0, it.get("duration", 0) / 3) if it["kind"] == "video" else 0
@@ -1822,6 +1841,10 @@ def composition(pr: dict, folder: Path) -> Path:
     m = media()
     if pr.get("useProxy"):  # Use Proxy Media: quicker, less sharp
         m = {k: {**it, "path": str(proxy_file(k))} if it.get("kind") == "video" and proxy_file(k).is_file() else it for k, it in m.items()}
+    used = {c["media"] for c in pr["clips"] if not c.get("off")} | {x["media"] for x in pr["overlays"] + pr["audio"]}
+    if away := lost({k: m[k] for k in used if k in m}):
+        names = sorted(m[k]["name"] for k in away)
+        raise Problem(f"{names[0]}{f' and {len(names) - 1} more' if len(names) > 1 else ''} {'are' if len(names) > 1 else 'is'} missing. The Media page can find it again.")
     w, h = pr["w"], pr["h"]
     total = max(duration(pr), 0.5)
 
@@ -2763,11 +2786,27 @@ def cancel(pid: str, uid: str, admin: bool) -> None:
         subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
 
 
+def stop_previews(keep: Path | None = None) -> None:
+    """Closes the preview servers FULATO started (each is a program of its own that would run on for ever)."""
+    for f in RENDERS.glob("*/.hyperframes/preview") if HF_BIN.exists() else []:
+        folder = f.parent.parent
+        if folder == keep or not any(f.iterdir()):
+            continue
+        try:
+            subprocess.run([str(HF_BIN), "preview", "--stop"], cwd=folder, capture_output=True, timeout=30, env=_hf_env(), creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
 def preview(pid: str, uid: str, admin: bool) -> str:
     """Open the project in the HyperFrames preview on localhost (frame-exact, the same engine as the export)."""
     pr = get(pid, uid, admin)
     folder = RENDERS / pid
     composition(pr, folder)
+    stop_previews(folder)  # one at a time
+    if not getattr(preview, "tidy", False):
+        preview.tidy = True
+        atexit.register(stop_previews)
     port = 3002 + int(pid[:4], 16) % 200
     r = subprocess.run([str(HF_BIN), "preview", "--background", "--no-open", "--port", str(port)], cwd=folder,
                        capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=90,

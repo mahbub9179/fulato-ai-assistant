@@ -200,27 +200,51 @@ def translate_lines(asst, lines: list, target: str, target_name: str = "") -> di
     return {"lines": out, "by": use}
 
 
+def spoken_parts(pr: dict) -> tuple[list, list]:
+    """Everything that can be heard: the pictures with sound, and the audio tracks. Each part is (file, in, out, speed, start)."""
+    m = studio.media()
+    clips = [c for c in pr["clips"] if c["media"] in m]
+    on = lambda x: not x.get("off") and x.get("volume", 1) > 0 and m.get(x["media"], {}).get("has_audio" if m.get(x["media"], {}).get("kind") == "video" else "duration")  # noqa: E731
+    video = [(c["media"], c["in"], c["out"], c["speed"], t) for c, t in zip(clips, studio.clip_starts(clips)) if m[c["media"]]["kind"] == "video" and on(c)]
+    video += [(o["media"], o["in"], o["in"] + o["dur"], 1, o["start"]) for o in pr.get("overlays") or [] if m.get(o["media"], {}).get("kind") == "video" and on(o)]
+    return video, [(a["media"], a["in"], a["out"], 1, a["start"]) for a in pr.get("audio") or [] if on(a)]
+
+
+def placed(parts: list, heard: dict) -> list:
+    """The words of every part at their moment on the timeline. The same word twice at once (a sound and its copy) counts once."""
+    out: list = []
+    for mid, a, b, speed, t in parts:
+        out += [(t + (w["s"] - a) / speed, t + (min(w["e"], b) - a) / speed, w["w"]) for w in heard.get(mid, []) if a <= w["s"] < b]
+    out.sort()
+    last: dict = {}
+    keep = []
+    for w in out:
+        if w[0] - last.get(w[2].lower(), -9) >= 0.12:
+            keep.append(w)
+        last[w[2].lower()] = w[0]
+    return keep
+
+
 def _captions(pid: str, pr: dict, body: dict) -> dict:
     if body.get("source") == "music":
         return _lyrics(pid, pr, body)
-    m = studio.media()
-    clips = [c for c in pr["clips"] if c["media"] in m]
-    st = studio.clip_starts(clips)
-    talk = [c["media"] for c in clips if m[c["media"]]["kind"] == "video" and m[c["media"]].get("has_audio") and c["volume"] > 0]
-    if not talk:
+    video, tracks = spoken_parts(pr)
+    want = {"video": [video], "tracks": [tracks], "all": [video + tracks]}.get(str(body.get("source") or ""), [video, tracks])  # a voice-over is heard when the video itself says nothing
+    want = [x for x in want if x]
+    if not want:
         raise Problem("No clip with sound to make captions from.")
-    lang = str(body.get("lang") or "auto")
-    cache: dict[str, list] = {}
-    for k, mid in enumerate(dict.fromkeys(talk)):
-        _step(pid, f"Listening to {m[mid]['name']} ({k + 1}/{len(set(talk))})…")
-        cache[mid] = words_of(mid, lang, str(body.get("engine") or "auto"))
+    lang, m = str(body.get("lang") or "auto"), studio.media()
+    words: list = []
+    for parts in want:
+        mids = list(dict.fromkeys(x[0] for x in parts))
+        cache = {}
+        for k, mid in enumerate(mids):
+            _step(pid, f"Listening to {m[mid]['name']} ({k + 1}/{len(mids)})…")
+            cache[mid] = words_of(mid, lang, str(body.get("engine") or "auto"))
+        words = placed(parts, cache)
+        if words:
+            break
     _step(pid, "Placing captions…")
-    words = []
-    for i, c in enumerate(clips):
-        for w in cache.get(c["media"], []):
-            if c["in"] <= w["s"] < c["out"]:
-                words.append((st[i] + (w["s"] - c["in"]) / c["speed"], st[i] + (min(w["e"], c["out"]) - c["in"]) / c["speed"], w["w"]))
-    words.sort()
     if body.get("chars"):  # subtitles made by the limits of Project Settings > Subtitles
         return {"captions": lines(words, body), "count": len(words)}
     n = max(1, min(8, int(body.get("words") or 3)))

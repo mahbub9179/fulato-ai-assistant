@@ -15,6 +15,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   overwrite, replace, replace with the full part, fit to fill, on top, at the end.
 - Video Studio: a record button on every sound track with several takes, a separate microphone file lined up by its sound, one frame
   saved as a picture, and an own window for names.
+- Video Studio: files that were moved or deleted are marked, and the Media page finds them again in a folder or puts another file in
+  their place. The export names the missing file.
+- Subtitles can listen to the video, the audio tracks or both; a voice-over is heard by itself when the video says nothing.
 - A Home button in the same place in every section.
 - Glass menus, with a switch in Settings, Appearance.
 
@@ -27,6 +30,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   transitions, text styles, text movements and clip movements were compared one by one.
 - Effects reach every clip of a film, and texts stay in front however many clips a film has.
 - Linked items move together on the first drag.
+- Media: a found spoken word opens the file at that moment; cutting at the shots keeps start and end movements at the ends.
+- The programs behind the frame-exact preview are closed with FULATO, and only one runs at a time.
+- Notices in the video editor are dark like the editor.
 - Cutting a clip, text, overlay, sound or adjustment layer no longer changes the picture or the sound: repeating movements, noise,
   particles, keyframe curves, start and end animations and fades go on across the cut. Joining the pieces gives back the original,
   also for pictures on an overlay track.

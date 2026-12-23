@@ -1356,6 +1356,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 return {"ok": True}
             if what == "clone":
                 return {"job": M.clone(str(body.get("from") or ""), str(body.get("to") or ""), uid, admin, bool(body.get("add")), str(body.get("sum") or "md5"))}
+            if what == "find":
+                return M.find(str(body.get("folder") or ""), uid, admin)
             if what == "watch":
                 return M.watch(str(body.get("folder") or ""), studio._num(body.get("after"), 0, 1e11, 0), uid, admin)
             if what == "manage":

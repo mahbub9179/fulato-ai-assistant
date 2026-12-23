@@ -262,5 +262,69 @@ class Cut(unittest.TestCase):
         self.assertEqual([(x["t0"], x["dur"], x.get("gone", 0)) for x in st], [(2.5, 3.5, 0), (4, 2, 1.5)])
 
 
+class Lost(unittest.TestCase):
+    """Files that were moved or deleted: they are named, and found again in a folder."""
+
+    def setUp(self):
+        import tempfile
+        from unittest import mock
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.dir, True)
+        from PIL import Image
+        (self.dir / "new" / "deep").mkdir(parents=True)
+        Image.new("RGB", (40, 30)).save(self.dir / "new" / "deep" / "A.png")
+        Image.new("RGB", (41, 30)).save(self.dir / "new" / "b.png")
+        old = self.dir / "old"
+        self.items = {"m1": {"path": str(old / "a.png"), "name": "a.png", "kind": "image", "w": 40, "h": 30, "owner": "u"},
+                      "m2": {"path": str(old / "b.png"), "name": "b.png", "kind": "image", "w": 40, "h": 30, "owner": "u"},
+                      "m3": {"path": str(self.dir / "new" / "b.png"), "name": "b.png", "kind": "image", "w": 41, "h": 30, "owner": "u"}}
+        f = self.dir / "media.json"
+        f.write_text(json.dumps(self.items), encoding="utf-8")
+        for t, v in ((studio, f),):
+            m = mock.patch.object(t, "MEDIA", v)
+            m.start()
+            self.addCleanup(m.stop)
+
+    def test_missing_files_are_known(self):
+        self.assertEqual(studio.lost(self.items), {"m1", "m2"})
+        with self.assertRaisesRegex(studio.Problem, "a.png is missing"):
+            studio.media_path("m1")
+
+    def test_only_the_same_file_is_taken(self):
+        from assistant import studio_media
+        r = studio_media.find(str(self.dir), "u", True)
+        self.assertEqual((r["found"], r["missing"]), (["m1"], 1))  # b.png there has another size
+        self.assertTrue(studio.media_path("m1").is_file())
+        self.assertEqual(studio.lost(studio.media()), {"m2"})
+
+    def test_only_the_owner_may_look(self):
+        from assistant import studio_media
+        with self.assertRaises(studio.Problem):
+            studio_media.find(str(self.dir), "u", False)
+
+
+class Heard(unittest.TestCase):
+    """Which sound captions listen to."""
+    M = {"v": {"kind": "video", "has_audio": True, "duration": 9, "name": "v"}, "p": {"kind": "image", "duration": 0, "name": "p"}, "a": {"kind": "audio", "duration": 9, "has_audio": True, "name": "a"}}
+    PR = {"clips": [{"media": "p", "in": 0, "out": 2, "speed": 1, "volume": 1}, {"media": "v", "in": 1, "out": 5, "speed": 2, "volume": 1}], "overlays": [], "audio": [{"media": "a", "in": 1, "out": 4, "start": 3, "volume": 1}]}
+
+    def run_with(self, said, source=""):
+        with mock.patch.object(studio, "media", lambda: self.M), mock.patch.object(studio_ai, "_step", lambda *a: None), \
+                mock.patch.object(studio_ai, "words_of", lambda mid, *a: said.get(mid, [])):
+            return studio_ai._captions("x", self.PR, {"source": source, "words": 8})["captions"]
+
+    def test_the_video_first_then_the_voice_over(self):
+        v, a = [{"s": 2, "e": 3, "w": "film"}], [{"s": 0.2, "e": 0.5, "w": "cut"}, {"s": 1.5, "e": 2, "w": "voice"}]
+        self.assertEqual([(c["text"], c["start"]) for c in self.run_with({"v": v, "a": a})], [("film", 2.5)])
+        self.assertEqual([(c["text"], c["start"]) for c in self.run_with({"a": a})], [("voice", 3.5)])
+        self.assertEqual([c["text"] for c in self.run_with({"v": v, "a": a}, "tracks")], ["voice"])
+        self.assertEqual([c["text"] for c in self.run_with({"v": v, "a": a}, "all")], ["film voice"])
+
+    def test_a_switched_off_voice_is_not_heard(self):
+        pr = {**self.PR, "clips": [], "audio": [{**self.PR["audio"][0], "off": True}]}
+        with mock.patch.object(studio, "media", lambda: self.M):
+            self.assertEqual(studio_ai.spoken_parts(pr), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main()

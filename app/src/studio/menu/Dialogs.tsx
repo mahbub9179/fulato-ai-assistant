@@ -102,10 +102,11 @@ function Fades({ E, close }: P) {
     <Row l="Fade in"><Num label="Fade in" v={a} set={setA} min={0} max={10} step={0.1} u="s" /></Row><Row l="Fade out"><Num label="Fade out" v={b} set={setB} min={0} max={10} step={0.1} u="s" /></Row></Win>
 }
 function Subs({ E, close }: P) {
-  const s = E.set, [chars, setChars] = useState<number>(s.subchars), [lines, setLines] = useState<number>(s.sublines), [lang, setLang] = useState<string>(s.trlang), have = E.p.texts.some((x: any) => x.cap)
-  const go = () => { close(); E.setPs({ subchars: chars, sublines: lines, trlang: lang }); E.runAi('captions', { style: 'plain', lang: lang === 'auto' ? '' : lang, limits: true }) }
+  const s = E.set, [chars, setChars] = useState<number>(s.subchars), [lines, setLines] = useState<number>(s.sublines), [lang, setLang] = useState<string>(s.trlang), [src, setSrc] = useState(''), have = E.p.texts.some((x: any) => x.cap)
+  const go = () => { close(); E.setPs({ subchars: chars, sublines: lines, trlang: lang }); E.runAi('captions', { style: 'plain', lang: lang === 'auto' ? '' : lang, limits: true, ...(src ? { source: src } : {}) }) }
   return <Win title="Create Subtitles from Audio" close={close} size="is-s" onEnter={go} foot={<><Btn l="Subtitle style…" on={() => { close(); E.ask('pset', 'subs') }} /><span className="flex-1" /><Btn l="Cancel" on={close} /><Btn l="Create" main off={!(chars >= 12)} on={go} /></>}>
     <Row l="Language"><select aria-label={tr('Language')} value={lang} onChange={(e) => setLang(e.target.value)}>{[['auto', 'Detect'], ['en', 'English'], ['bn', 'Bengali'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['ur', 'Urdu']].map(([k, l]) => <option key={k} value={k}>{tr(l)}</option>)}</select></Row>
+    <Row l="Listen to"><select aria-label={tr('Listen to')} value={src} onChange={(e) => setSrc(e.target.value)}>{[['', 'Automatic'], ['video', 'Video sound'], ['tracks', 'Audio tracks'], ['all', 'Everything']].map(([k, l]) => <option key={k} value={k}>{tr(l)}</option>)}</select></Row>
     <Row l="Characters per line"><Num label="Characters per line" v={chars} set={setChars} min={12} max={80} /></Row><Row l="Lines"><Pick label="Lines" v={lines} set={setLines} l={[[1, 'Single'], [2, 'Double']]} /></Row>
     {have && <p className="fm-p">{tr('The subtitles that are there now are replaced.')}</p>}</Win>
 }

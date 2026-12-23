@@ -15,18 +15,19 @@ const WAYS: [PlaceHow, string, string, React.ReactNode][] = [
 const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`
 
 /** Look at one video or sound on its own, mark the part to use, then choose how it goes into the timeline. */
-export default function SourceView({ src, name, dur, audio, touch, close, place, dock }: {
+export default function SourceView({ src, name, dur, audio, touch, close, place, dock, from = 0 }: {
+  /** the moment to open at, in seconds */ from?: number
   /** beside the timeline's viewer instead of in a window over the editor */ dock?: boolean
   src: string; name: string; dur: number; audio: boolean; touch: boolean; close: () => void; place: (a: number, b: number, how: PlaceHow) => boolean
 }) {
   const el = useRef<HTMLVideoElement>(null), bar = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null)
-  const [t, setT] = useState(0), [part, setPart] = useState<[number, number]>([0, dur]), [on, setOn] = useState(false), [bad, setBad] = useState(false)
+  const [t, setT] = useState(from), [part, setPart] = useState<[number, number]>([Math.max(0, Math.min(from, dur - 0.1)), dur]), [on, setOn] = useState(false), [bad, setBad] = useState(false)
   const [a, b] = part
   const go = (v: number) => { const x = Math.max(0, Math.min(dur, v)); if (el.current) el.current.currentTime = x; setT(x) }
   const markIn = (v = t) => setPart(([, y]) => [Math.max(0, Math.min(v, y - 0.1)), y])
   const markOut = (v = t) => setPart(([x]) => [x, Math.min(dur, Math.max(v, x + 0.1))])
   const play = () => { const m = el.current; if (!m) return; if (!m.paused) return m.pause(); if (m.currentTime < a || m.currentTime >= b - 0.05) m.currentTime = a; m.play().catch(() => setBad(true)) }
-  useEffect(() => { box.current?.focus() }, [])
+  useEffect(() => { box.current?.focus(); if (from) go(from) }, [])
   useEffect(() => {  // stops at the end of the marked part
     if (!on) return
     let f = 0
