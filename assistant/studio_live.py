@@ -72,6 +72,10 @@ def live_start(uid: str, kind: str, v: dict) -> dict:
     if bridge:
         time.sleep(0.5)
         b = subprocess.Popen(bridge, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    from . import sandbox
+    for q in (p, b):  # nothing records on when FULATO is closed or ended by force; the .mkv written so far can be played
+        if q:
+            sandbox.end_with_us(q)
     s = _live[uid] = {"on": True, "kind": kind, "p": p, "b": b, "rec": rec, "pic": pic, "t0": time.time(), "say": "", "show": show, "secs": 0.0}
 
     def read():

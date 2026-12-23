@@ -17,6 +17,6 @@ export function HoverPic({ id, m }: { id: string; m: Media }) {
     el.addEventListener('pointermove', mv); el.addEventListener('pointerleave', off); return () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerleave', off) }
   }, [can])
   return <span className="kt-hover" ref={me}>
-    <img src={mediaUrl(`/api/video/studio/media/${id}/thumb`)} alt="" loading="lazy" draggable={false} />
+    <img key={m.lost ? 'lost' : 'here'} src={mediaUrl(`/api/video/studio/media/${id}/thumb`)} alt="" loading="lazy" draggable={false} onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} />
     {u >= 0 && <><video ref={v} src={mediaUrl(`/api/video/studio/media/${id}/${m.proxy === 'ready' ? 'proxy' : 'file'}`)} muted playsInline preload="auto" onLoadedMetadata={go} onSeeked={() => { busy.current = false; go() }} /><i style={{ left: `${u * 100}%` }} /><b>{Math.floor((u * m.duration) / 60)}:{String(Math.floor((u * m.duration) % 60)).padStart(2, '0')}</b></>}</span>
 }

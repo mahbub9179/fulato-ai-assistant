@@ -93,7 +93,7 @@ export function ShortsWin({ E, close }: P) {
         if (o.caps) { const st = CAP_STYLES.find(([k]) => k === o.style)?.[2] || {}; q = { ...q, texts: [...q.texts.filter((t) => !t.cap), ...capsFrom(bits.filter((b) => b.a >= x.a - 0.01 && b.b <= x.b + 0.05).map((b) => ({ ...b, a: b.a - x.a, b: b.b - x.a })), 3, st, hh > w ? 0.72 : 0.82)] } }
         const { id: _i, name: _n, ...body } = q; await E.makeTl(nm, { ...body, aspect: o.shape, export: { ...q.export }, marks: [], cover: null, io: null }, true); done++
       } catch (e) { oops(e); break } }
-    setBusy(''); E.reload?.(); if (done) { toast(`${tr('Clips made')}: ${done}. ${tr('Open them from the list of timelines.')}`); close() }
+    setBusy(''); if (done) { toast(`${tr('Clips made')}: ${done}. ${tr('Open them from the list of timelines.')}`); close() }
   }
   return <Win title="Short Clips from a Long Video" size="is-xl" close={close} foot={busy ? <><span className="pr-sum" role="status">{busy}</span><Btn l="Stop" on={() => { stop.current = true }} /></> : foot(h, h.ready && <><span className="pr-sum">{tr('Each clip becomes a timeline of its own. This film stays as it is.')}</span><Btn l={`${tr('Make the Clips')} (${use.length})`} main off={!use.length} on={() => void make()} /></>)}>
     {!h.ready ? <Hear h={h} what="Finds the parts of a long talk that stand on their own, and makes a short clip of each." /> : <>
