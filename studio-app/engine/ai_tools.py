@@ -1,0 +1,615 @@
+"""What an AI app can do in Fulato Studio: its tools, their descriptions and what they answer."""
+from __future__ import annotations
+
+import base64
+import difflib
+import io
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from . import ai_edit, connect, safety, studio, studio_ai
+from .accounts import Problem
+
+UID, ADMIN = "owner", True
+KNOWN = (Problem, studio.Problem, ValueError)  # their text is meant to be read; anything else is a fault of ours
+NO_WINDOW = studio.NO_WINDOW
+WAIT = 45.0  # seconds a call may take before it answers with a job number instead (many AI apps give up after 60)
+ORIGIN = ["http://localhost:8770"]  # this copy's address, set when the server starts
+_lock = threading.RLock()
+
+GUIDE = """Fulato Studio is a video editor that runs on this computer. You edit by calling its tools; the person watches the timeline change live at the link that show_to_user gives.
+
+How to work:
+1. list_projects or create_project. import_media adds the person's files (absolute paths). Never invent a file.
+2. Look before cutting: view_media shows frames of a file, transcript gives what is said with times.
+3. edit_project takes a list of steps and applies them together as one change with one Undo. Read the answer: it holds the new timeline with ids and times.
+4. Check your own work with view_project: it shows real frames of the edited film. Fix what is cut off, covered or unreadable, then look again.
+5. show_to_user early, so the person can follow, and again at the end. export_video only when the person wants the finished file.
+
+Good to know:
+- All times are seconds on the timeline. In and out of a clip are seconds in its own file.
+- The main track has no gaps: clips play one after another. Titles, sounds and overlays are placed freely by start.
+- cut takes a stretch out of everything and closes the gap. Give several ranges in one step; they all use the times from before the step.
+- Position x and y go from 0 to 1 (0.5 is the middle). Vertical video: keep text between y 0.12 and 0.8, away from the edges.
+- Text size is in pixels of the project (1080 wide): titles 80 to 130, captions 60 to 84.
+- Names of effects, filters, transitions and animations come from the options tool. Use few of them, and the same transition throughout.
+- Music under speech: duck 12 to 15 lowers it by that many decibels while someone talks.
+- The person's own files are never changed or deleted. Exports are new files."""
+
+_S = {"type": "string"}
+_N = {"type": "number"}
+_P = {"type": "string", "description": "Project id from list_projects or create_project"}
+
+
+def _tool(name: str, title: str, text: str, props: dict, need: tuple = (), read: bool = False):
+    return {"name": name, "title": title, "description": text, "inputSchema": {"type": "object", "properties": props, "required": list(need), "additionalProperties": False},
+            "annotations": {"title": title, "readOnlyHint": read, "destructiveHint": False, "openWorldHint": False}}
+
+
+STEPS = """Steps, applied in order. Each is an object with "op":
+- add_clip {media, in?, out?, duration? (pictures), at? | index?, ...clip values}: on the main track, at the end when no place is given
+- add_text {text, start, duration, x, y, size, color, bg, font (sans, bold, serif, mono or an installed font), anim, animation_out, loop, text_effect, highlight, style?}
+- add_audio {media, start, in?, out?, volume, fade_in, fade_out, duck}: without out it ends with the last clip, so add clips first
+- add_overlay {media, start, duration, x, y, width (share of the frame), opacity, round, anim}: picture-in-picture, logo, B-roll (width 1 covers the frame)
+- add_adjustment {start, duration, b brightness 0-2, c contrast 0-2, s saturation 0-3, h hue, w warmth 0-1, g gray 0-1, bl blur 0-40}
+- add_marker {t, name, note?}
+- split {at, ids?}   - cut {start, end} or {ranges: [[start, end], ...]}
+- delete {ids, ripple? (default true)}   - move {id, start} or {id, index} (clips)
+- set {ids: [...] | "clips" | "captions", ...values}
+- transition {ids: [...] | "all", kind, duration}: the id is the clip that comes in
+- zoom {at, duration, to (1.25), x, y}: pushes in on a point and back
+- clear_captions {}   - project {name?, aspect? (9:16, 16:9, 1:1, 4:5), background?, loudness? (LUFS, -14 for social)}
+Clip values: speed 0.25-4, volume 0-2, fit (cover, contain, fill), fadeIn, fadeOut, motion (zoom-in, zoom-out, pan-left, pan-right), filter + filter_amount, grade + grade_amount, adjust {exposure, contrast, highlights, shadows, temperature, tint, vibrance, saturation, whites, blacks}, details {vignette, grain}, effects [{name, amount}], animation {in, out, loop}, transform {scale, x, y, rotate, opacity, flip_h, crop {l, r, t, b}}, keyframes {scale: [[t, value], ...], x, y, rotate, opacity}, denoise."""
+
+TOOLS = [
+    _tool("guide", "Read the guide", "How to edit video with Fulato Studio. Read it once before the first edit.", {}, read=True),
+    _tool("options", "Look up names", "Names you can use: transitions, effects, filters, grades, text effects, animations, caption styles, voices, music moods and sound effects. Give a search word to shorten the list.",
+          {"kind": {"type": "string", "enum": ["transitions", "effects", "filters", "grades", "text_effects", "animations", "caption_styles", "voices", "music", "sounds", "fonts"]}, "search": _S}, ("kind",), True),
+    _tool("list_projects", "List projects", "The video projects on this computer, newest first.", {}, read=True),
+    _tool("create_project", "Create a project", "Start a new video project, with files from Media placed one after another if given.",
+          {"name": _S, "aspect": {"type": "string", "enum": list(studio.SIZES), "description": "9:16 for Reels, Shorts and TikTok; 16:9 for YouTube"},
+           "media": {"type": "array", "items": _S, "description": "Media ids or file names, in order"}}, ("name", "aspect")),
+    _tool("get_project", "Read a project", "The timeline: every clip, text, sound, overlay and marker with its id and time.",
+          {"project": _P, "detail": {"type": "string", "enum": ["short", "full"], "description": "full also lists every caption and keyframe"}}, ("project",), True),
+    _tool("list_media", "List media", "Files already in Media: id, name, kind, length and size.", {"search": _S}, read=True),
+    _tool("import_media", "Import files", "Add video, sound or picture files from this computer to Media. The files stay where they are and are never changed.",
+          {"paths": {"type": "array", "items": _S, "description": "Absolute paths of files, or a folder to take all its media from"}}, ("paths",)),
+    _tool("view_media", "Look at a file", "Frames of one media file as pictures, so you can see what is in it and where.",
+          {"media": _S, "times": {"type": "array", "items": _N, "description": "Seconds in the file. Without it: frames spread over the whole file"}, "count": {"type": "integer", "minimum": 1, "maximum": 16}}, ("media",), True),
+    _tool("transcript", "Read what is said", "Speech to text with times, made on this computer. For a project the times are on its timeline; for a media file they are in the file.",
+          {"project": _P, "media": _S, "language": {"type": "string", "description": "auto, or a code: en, bn, hi, ar, ur"}, "words": {"type": "boolean", "description": "Every word with its own time, for exact cuts"}}, (), True),
+    _tool("edit_project", "Edit the timeline", STEPS,
+          {"project": _P, "summary": {"type": "string", "description": "What this change does, in a few plain words. The person sees it, and can undo it by this name."},
+           "steps": {"type": "array", "items": {"type": "object", "properties": {"op": {"type": "string", "enum": list(ai_edit.OPS)}}, "required": ["op"]}, "minItems": 1, "maxItems": 200}}, ("project", "summary", "steps")),
+    _tool("remove_silence", "Cut the pauses", "Finds the pauses between spoken words and cuts them out of the whole film.",
+          {"project": _P, "longer_than": {"type": "number", "description": "Pauses longer than this many seconds are cut (0.7)"}, "keep": {"type": "number", "description": "Seconds left on each side of a cut (0.12)"}, "language": _S}, ("project",)),
+    _tool("add_captions", "Add captions", "Listens to the film and puts captions on it, in the place of earlier captions.",
+          {"project": _P, "style": {"type": "string", "enum": list(ai_edit.CAPTIONS)}, "words": {"type": "integer", "minimum": 1, "maximum": 8, "description": "Most words at once (3)"},
+           "y": {"type": "number", "description": "Height, 0 top to 1 bottom (0.78)"}, "language": _S}, ("project",)),
+    _tool("keep_subject_in_frame", "Reframe", "Finds the person or subject in every clip and keeps it in the picture, for example after changing 16:9 to 9:16.", {"project": _P}, ("project",)),
+    _tool("find_beats", "Find the beat", "The tempo and beat times of a music file, for cutting on the beat. Times are in the file.", {"media": _S}, ("media",), True),
+    _tool("make_voice", "Speak a text", "Makes a voice-over from text on this computer and adds it to Media.",
+          {"text": _S, "voice": {"type": "string", "description": "A name from options kind=voices (auto picks by language)"}, "speed": _N}, ("text",)),
+    _tool("make_music", "Make music", "Composes an original music track on this computer, free to use, and adds it to Media.",
+          {"mood": {"type": "string", "description": "From options kind=music"}, "track": {"type": "string", "description": "A track name of that mood; without it the first"}, "seconds": {"type": "number", "minimum": 5, "maximum": 600}}, ("mood",)),
+    _tool("make_sound", "Make a sound effect", "Makes one sound effect (whoosh, click, impact and hundreds more), free to use, and adds it to Media.", {"name": {"type": "string", "description": "From options kind=sounds"}}, ("name",)),
+    _tool("view_project", "Look at the film", "Real frames of the edited film at the given times, with all titles, captions, effects and overlays. Use it to check your work.",
+          {"project": _P, "times": {"type": "array", "items": _N, "maxItems": 12, "description": "Seconds on the timeline"}, "count": {"type": "integer", "minimum": 1, "maximum": 12}}, ("project",), True),
+    _tool("undo", "Undo your last change", "Takes back the last change an AI app made to this project.", {"project": _P}, ("project",)),
+    _tool("show_to_user", "Show it to the person", "Opens the project in the editor on this computer and gives its link. With finished=true it opens the exported video.",
+          {"project": _P, "finished": {"type": "boolean"}, "message": {"type": "string", "description": "A short note shown in the editor"}}, ("project",)),
+    _tool("export_video", "Export", "Renders the finished video file into the Videos folder. Answers when done, or with a job to wait for.",
+          {"project": _P, "quality": {"type": "string", "enum": ["draft", "looks", "delivery"], "description": "draft is fast, delivery is the best"}, "resolution": {"type": "string", "enum": ["project", "720", "1440", "2160"]},
+           "format": {"type": "string", "enum": ["mp4", "hevc", "webm", "gif", "audio"]}, "fps": {"type": "integer", "enum": list(studio.EXPORT_FPS)}}, ("project",)),
+    _tool("wait_for", "Wait for a job", "Waits for a job that was still working, and gives its result.", {"job": _S}, ("job",), True),
+]
+NAMES = {t["name"]: t for t in TOOLS}
+READ = {t["name"] for t in TOOLS if t["annotations"]["readOnlyHint"]}
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+def _text(v) -> dict:
+    return {"type": "text", "text": v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, separators=(",", ":"))}
+
+
+def _jpeg(im, side: int = 720) -> dict:
+    im = im.convert("RGB")
+    im.thumbnail((side, side))
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=80)
+    return {"type": "image", "data": base64.b64encode(b.getvalue()).decode(), "mimeType": "image/jpeg"}
+
+
+def _sheet(pics: list, times: list) -> dict:
+    """Several frames on one picture, each with its time: far fewer tokens than one picture each."""
+    from PIL import Image, ImageDraw, ImageFont
+    w, h = pics[0].size
+    cols = min(len(pics), 4 if h >= w else 3)
+    tw = 1440 // max(cols, 3)
+    th = round(tw * h / w)
+    rows = (len(pics) + cols - 1) // cols
+    out = Image.new("RGB", (cols * tw + (cols - 1) * 8, rows * (th + 30)), "#14161b")
+    d = ImageDraw.Draw(out)
+    font = ImageFont.load_default(18)
+    for i, (p, t) in enumerate(zip(pics, times)):
+        x, y = (i % cols) * (tw + 8), (i // cols) * (th + 30)
+        out.paste(p.convert("RGB").resize((tw, th)), (x, y + 26))
+        d.text((x + 4, y + 2), f"{t:.2f} s", fill="#ffffff", font=font)
+    return _jpeg(out, 1440)
+
+
+def _spread(total: float, n: int) -> list[float]:
+    return [round(total * (i + 0.5) / n, 2) for i in range(n)]
+
+
+def _project(a: dict) -> dict:
+    pid = str(a.get("project") or "")
+    if not re.fullmatch(r"[0-9a-f]{6,16}", pid):
+        raise Problem("That is not a project id. Use list_projects.")
+    return studio.get(pid, UID, ADMIN)
+
+
+def _link(pid: str, watch: bool = False) -> str:
+    return f"{ORIGIN[0]}/?{'watch' if watch else 'project'}={pid}"
+
+
+# ── changing a project, so that the person sees it and can take it back ───────
+def _change(app, who: dict, pid: str, label: str, fn) -> tuple[dict, list]:
+    label = " ".join(str(label or "").split())[:80] or "Edit"
+    with _lock, studio._lock:
+        cur = studio.get(pid, UID, ADMIN)
+        if pid in studio._renders:
+            raise Problem("This video is exporting. Wait until that is done, or ask the person to stop it.")
+        if (cur.get("prod") or {}).get("lock"):
+            raise Problem("The person has locked the picture of this project (Production > Cut Stages and Versions). Ask them to unlock it.")
+        new = json.loads(json.dumps(cur))
+        ids = fn(new) or []
+        _keep(cur, who["app"], label)
+        if not any(new.get(k) for k in ("clips", "texts", "audio", "overlays")) and any(cur.get(k) for k in ("clips", "texts", "audio", "overlays")):
+            raise Problem("That would empty the whole project, so nothing was changed.")
+        pr = _stamp(studio.save(pid, new, UID, ADMIN))
+    connect.seen(who["app"], who["where"], f"{pr['name']}: {label}")
+    app.hub.emit("studio_edit", project=pid, by=who["app"], label=label, ids=ids[:200], at=pr["ai_at"], dur=studio.duration(pr))
+    return pr, ids
+
+
+def _stamp(pr: dict) -> dict:
+    """Marks an AI change: an open editor that does not have it yet can't save over it (studio_routes)."""
+    pr["ai_at"] = round(time.time(), 3)
+    studio._write(studio._pp(pr["id"]), pr)
+    return pr
+
+
+def _keep(pr: dict, name: str, label: str) -> None:
+    """A version before every AI change. The first one of a sitting is pinned, so the person's own cut never falls off the list."""
+    folder = studio.HISTORY / pr["id"]
+    old = [(f, studio._read(f) or {}) for f in sorted(folder.glob("*.json"))] if folder.is_dir() else []
+    mine = [(f, h) for f, h in old if h.get("ai")]
+    first = not mine or time.time() - mine[-1][1].get("at", 0) > 1800
+    had = {f for f, _ in old}
+    studio._snapshot(pr, f"Before {name}: {label}", force=True, pin=first)
+    for f in set(folder.glob("*.json")) - had if folder.is_dir() else ():
+        studio._write(f, {**(studio._read(f) or {}), "ai": name, "first": first})
+    for f, h in [x for x in mine if x[1].get("first")][:-3] if first else []:  # the newest four sittings stay pinned
+        studio._write(f, {k: v for k, v in h.items() if k != "pin"})
+
+
+def undo(app, who: dict, pid: str) -> dict:
+    with _lock:
+        studio.get(pid, UID, ADMIN)
+        hit = next(((f, h) for f in sorted((studio.HISTORY / pid).glob("*.json"), reverse=True) if (h := studio._read(f) or {}).get("ai") and not h.get("undone")), None)
+        if not hit:
+            raise Problem("There is no AI change to take back.")
+        f, h = hit
+        label = h["label"].split(": ", 1)[-1]
+        back = studio.history_get(pid, f.stem, UID, ADMIN)
+        pr = _stamp(studio.save(pid, back, UID, ADMIN))
+        studio._write(f, {**h, "undone": True})
+    app.hub.emit("studio_edit", project=pid, by=who["app"], label=f"Undone: {label}", ids=[], at=pr["ai_at"], dur=studio.duration(pr))
+    return {"undone": label, "timeline": ai_edit.view(pr)}
+
+
+# ── jobs ──────────────────────────────────────────────────────────────────────
+_jobs: dict[str, dict] = {}
+
+
+def _job(fn, name: str) -> dict:
+    jid = uuid.uuid4().hex[:8]
+    j = _jobs[jid] = {"id": jid, "name": name, "done": threading.Event(), "at": time.time()}
+    for k in [k for k, x in _jobs.items() if x["done"].is_set() and time.time() - x["at"] > 7200]:
+        _jobs.pop(k, None)
+
+    def run():
+        try:
+            j["out"] = fn()
+        except Exception as e:  # handed to whoever waits
+            j["err"] = e
+        finally:
+            j["done"].set()
+    threading.Thread(target=run, daemon=True, name=f"ai-{name}").start()
+    return j
+
+
+def _await(j: dict):
+    if not j["done"].wait(WAIT):
+        return [_text({"still_working": j["name"], "job": j["id"], "seconds": round(time.time() - j["at"]), "next": "Call wait_for with this job."})]
+    if "err" in j:
+        raise j["err"]
+    return j["out"]
+
+
+# ── the tools ─────────────────────────────────────────────────────────────────
+def _options(a: dict) -> dict:
+    kind, q = a.get("kind"), str(a.get("search") or "").lower().strip()
+    if kind == "voices":
+        from .studio_tools import VOICES
+        got = {k: v[0] for k, v in VOICES.items() if k != "clone"}
+    elif kind == "music":
+        from .music_gen import MOODS
+        got = {k: [n for n, _ in v[1]] for k, v in MOODS.items()}
+        if not q:
+            got = {k: v[:4] for k, v in got.items()}
+    elif kind == "sounds":
+        from .asset_packs import SFX
+        from .sfx_gen import CATS
+        got = {"Basics": list(SFX), **{label: list(x) for label, x in CATS.values()}}
+        if q:
+            got = {k: [n for n in v if q in n.lower() or q in k.lower()] for k, v in got.items()}
+            return {k: v for k, v in got.items() if v} or {"found": "nothing", "try": "whoosh, click, pop, impact, riser, bell"}
+        return {k: f"{len(v)} sounds, such as {', '.join(v[:4])}" for k, v in got.items()} | {"next": "Search for a word or a group to see the names."}
+    elif kind == "animations":
+        return {"text and overlay in": list(studio.ANIMS), "text out (animation_out)": list(studio.OUTS), "repeating (loop)": list(studio.LOOPS), "word moves (captions, word_move)": list(studio.WORD_MOVES),
+                "clip animation": {k: list(v) for k, v in studio.MOTION.items() if k in ("in", "out", "loop")}, "camera moves (motion)": list(studio.MOTIONS)}
+    else:
+        got = {"transitions": studio.TRANS, "effects": studio.EFX, "filters": studio.FILTERS, "grades": studio.PRESETS, "text_effects": studio.TEXTFX, "caption_styles": ai_edit.CAPTIONS, "fonts": studio.FONTS}.get(kind)
+        if got is None:
+            raise Problem("Unknown kind.")
+        names = [k for k in got if not q or q in k]
+        return {kind: names or difflib.get_close_matches(q, list(got), 10, 0.3)}
+    if q:
+        got = {k: v for k, v in got.items() if q in k.lower() or q in str(v).lower()} or got
+    return {kind: got}
+
+
+def _media(k: str, it: dict) -> dict:
+    return {"id": k, "name": it["name"], "kind": it["kind"], **({"seconds": round(it["duration"], 2)} if it["kind"] != "image" else {}),
+            **({"size": f"{it['w']}x{it['h']}"} if it.get("w") else {}), **({"sound": bool(it.get("has_audio"))} if it["kind"] == "video" else {})}
+
+
+def _import(a: dict, who: dict) -> dict:
+    if who["where"] != "This computer":
+        raise Problem("Only an AI app on this computer can open files here. Ask the person to add them in the editor.")
+    files, bad = [], []
+    ok = studio.VIDEO_EXT | studio.AUDIO_EXT | studio.IMAGE_EXT if isinstance(studio.VIDEO_EXT, (set, frozenset)) else {*studio.VIDEO_EXT, *studio.AUDIO_EXT, *studio.IMAGE_EXT}
+    for p in (a.get("paths") or [])[:200]:
+        f = Path(str(p)).expanduser()
+        if not f.is_absolute():
+            bad.append({"path": str(p), "why": "Give the whole path."})
+        elif f.is_dir():
+            files += sorted(x for x in f.iterdir() if x.suffix.lower() in ok)[:200]
+        else:
+            files.append(f)
+    out = []
+    for f in files[:300]:
+        try:
+            m = studio.add_media(f, UID)
+            out.append(_media(m["id"], m))
+        except (*KNOWN, OSError) as e:
+            bad.append({"path": str(f), "why": str(e)})
+    return {"media": out, **({"not_added": bad} if bad else {})}
+
+
+def _view_media(a: dict) -> list:
+    from PIL import Image
+    mid = ai_edit.media_id(a.get("media"))
+    it = studio.media()[mid]
+    if it["kind"] == "audio":
+        raise Problem("This is a sound. Use transcript or find_beats.")
+    if it["kind"] == "image":
+        with Image.open(studio.media_path(mid)) as im:
+            return [_text(_media(mid, it)), _jpeg(im, 1200)]
+    n = max(1, min(16, int(a.get("count") or 9)))
+    ts = [max(0.0, min(float(t), it["duration"] - 0.05)) for t in (a.get("times") or [])[:16]] or _spread(it["duration"], n)
+    pics = []
+    for t in ts:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", str(studio.media_path(mid)), "-frames:v", "1", "-vf", "scale='min(720,iw)':-2", "-f", "image2pipe", "-c:v", "png", "-"],
+                           capture_output=True, creationflags=NO_WINDOW, timeout=60)
+        if r.stdout:
+            pics.append(Image.open(io.BytesIO(r.stdout)))
+    if not pics:
+        raise Problem("No picture could be read from this file.")
+    return [_text({**_media(mid, it), "frames_at": ts}), _sheet(pics, ts)]
+
+
+def _words(a: dict) -> list:
+    lang = str(a.get("language") or "auto")
+    if a.get("media"):
+        mid = ai_edit.media_id(a["media"])
+        return [(w["s"], w["e"], w["w"]) for w in studio_ai.words_of(mid, lang)]
+    pr = _project(a)
+    video, tracks = studio_ai.spoken_parts(pr)
+    for parts in (video, tracks):  # the pictures' own sound first; a voice-over when nobody talks in them
+        got = studio_ai.placed(parts, {m: studio_ai.words_of(m, lang) for m in dict.fromkeys(x[0] for x in parts)})
+        if got:
+            return got
+    return []
+
+
+def _transcript(a: dict) -> dict:
+    if not a.get("media") and not a.get("project"):
+        raise Problem("Give a project or a media file.")
+    ws = _words(a)
+    if not ws:
+        return {"text": "", "note": "No speech was heard."}
+    if a.get("words"):
+        return {"words": [[round(s, 2), round(e, 2), w] for s, e, w in ws]}
+    return {"lines": [f"[{x['start']:.2f} - {x['start'] + x['dur']:.2f}] {x['text']}" for x in studio_ai.lines(ws, {"chars": 80, "lines": 2, "least": 0.3})]}
+
+
+def _silence(app, who, a: dict) -> dict:
+    pr = _project(a)
+    least, keep = max(0.25, float(a.get("longer_than") or 0.7)), max(0.0, min(0.5, float(a.get("keep") if a.get("keep") is not None else 0.12)))
+    ws = _words(a)
+    if not ws:
+        raise Problem("No speech was heard, so there are no pauses to cut.")
+    st = studio.clip_starts(pr["clips"])
+    end = max([s + ai_edit.length(c) for s, c in zip(st, pr["clips"])] or [studio.duration(pr)])
+    gaps, last = [], 0.0
+    for s, e, _ in [*ws, (end, end, "")]:
+        if s - last > least and s - last - 2 * keep > 0.05:
+            gaps.append([round(last + (keep if last else 0), 3), round(s - (keep if s < end else 0), 3)])
+        last = max(last, e)
+    if not gaps:
+        return {"cut": 0, "note": f"There is no pause longer than {least:g} s."}
+    pr, _ = _change(app, who, pr["id"], f"Cut {len(gaps)} pauses", lambda q: ai_edit.step(q, {"op": "cut", "ranges": gaps}))
+    return {"cut": len(gaps), "seconds_removed": round(sum(b - a for a, b in gaps), 2), "timeline": ai_edit.view(pr)}
+
+
+def _captions(app, who, a: dict) -> dict:
+    ws = _words(a)
+    if not ws:
+        raise Problem("No speech was heard, so there is nothing to caption.")
+    style = ai_edit.CAPTIONS[ai_edit.pick(a.get("style") or "highlight", ai_edit.CAPTIONS, "caption style")]
+    n, caps, part = max(1, min(8, int(a.get("words") or 3))), [], []
+    for i, w in enumerate(ws):  # a caption never runs from one sentence into the next
+        part.append(w)
+        if i == len(ws) - 1 or re.search(r"[.?!।…]$", w[2].strip()):
+            caps += studio_ai.group(part, n)
+            part = []
+    caps = [{**c, "dur": round(min(c["dur"], caps[i + 1]["start"] - c["start"]), 3) if i + 1 < len(caps) else c["dur"]} for i, c in enumerate(caps)]  # one after the other, never two at once
+    y = float(a.get("y") or 0.78)
+
+    def go(q):
+        size = style["size"] * q["w"] / 1080 if q["w"] < q["h"] else style["size"]
+        new = [{"id": ai_edit.new_id(), "text": c["text"], "start": c["start"], "dur": c["dur"], "x": 0.5, "y": y, "bg": "", "font": "bold", **style, "size": size, "cap": True} for c in caps]
+        q["texts"] = [x for x in q["texts"] if not x.get("cap")] + new
+        return [x["id"] for x in new]
+    pr, _ = _change(app, who, _project(a)["id"], f"Added {len(caps)} captions", go)
+    return {"captions": len(caps), "lines": [f"[{c['start']:.2f}] {c['text']}" for c in caps][:400], "duration": studio.duration(pr),
+            "next": "Check the spelling here, and fix a wrong word with edit_project: set {ids: [caption id], text}. get_project detail=full lists the ids."}
+
+
+def _reframe(app, who, a: dict) -> dict:
+    pr = _project(a)
+    focus = studio_ai._reframe(pr["id"], pr, {})["focus"]
+
+    def go(q):
+        for c in q["clips"]:
+            c.update(focus.get(c["id"]) or {})
+        return list(focus)
+    _change(app, who, pr["id"], "Kept the subject in the picture", go)
+    return {"clips": len(focus), "next": "Look at the result with view_project."}
+
+
+def _voice(a: dict) -> dict:
+    from . import studio_tools
+    v = str(a.get("voice") or "auto")
+    if v == "clone":
+        raise Problem("Copying a real person's voice is only possible by hand, in the editor.")
+    m = studio_tools.speak(a.get("text"), ai_edit.pick(v, studio_tools.VOICES, "voice"), "", float(a.get("speed") or 1), UID, ADMIN)
+    return {"media": _media(m["id"], m), "next": "Place it with edit_project: add_audio."}
+
+
+def _encode(src: list, name: str, af: str) -> dict:
+    folder = studio.DERIVED / "made"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"{re.sub(r'[^A-Za-z0-9 _-]+', '', name)[:60]}.m4a"
+    if not out.exists():
+        tmp = out.with_suffix(f".{uuid.uuid4().hex[:6]}.part")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", *src, "-af", af, "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "192k", "-f", "mp4", str(tmp)], capture_output=True, creationflags=NO_WINDOW, timeout=300)
+        if r.returncode or not tmp.exists():
+            tmp.unlink(missing_ok=True)
+            raise Problem("The sound could not be made.")
+        tmp.replace(out)
+    m = studio.add_media(out, UID)
+    return {"media": _media(m["id"], m), "next": "Place it with edit_project: add_audio."}
+
+
+def _music(a: dict) -> dict:
+    from . import music_gen
+    mood = ai_edit.pick(a.get("mood"), music_gen.MOODS, "music mood")
+    tracks = dict(music_gen.MOODS[mood][1])
+    name = ai_edit.pick(a["track"], tracks, "track of this mood") if a.get("track") else next(iter(tracks))
+    secs = max(5.0, min(600.0, float(a.get("seconds") or 45)))
+    with tempfile.TemporaryDirectory() as d:
+        wav = Path(d) / "m.wav"
+        music_gen.render(tracks[name], wav, secs)
+        return _encode(["-i", str(wav)], f"{name} {round(secs)}s", f"atrim=0:{secs:.2f},afade=t=out:st={max(0, secs - 1.5):.2f}:d=1.5,loudnorm=I=-16:TP=-1.5:LRA=11")
+
+
+def _sound(a: dict) -> dict:
+    from .asset_packs import SFX
+    from .sfx_gen import CATS
+    every = {**{n: v for _, x in CATS.values() for n, v in x.items()}, **SFX}
+    want = str(a.get("name") or "")
+    name = next((n for n in every if n.lower() == want.lower()), None) or ai_edit.pick(want, every, "sound effect")
+    dur, expr = every[name]
+    return _encode(["-f", "lavfi", "-t", str(dur), "-i", expr], name, "alimiter=limit=0.9")
+
+
+_look_lock = threading.Lock()
+_STILL = """<script>(()=>{if(!window.__gfxDraw)return;const was=window.__hf_page_composite_prepare;
+window.__hf_page_composite_prepare=async()=>{await was?.();await window.__gfxDraw()};window.__hf_page_composite_resolve??=()=>{}})()</script>"""
+
+
+def _view_project(a: dict) -> list:
+    from PIL import Image
+    pr = _project(a)
+    total = studio.duration(pr)
+    if total <= 0:
+        raise Problem("The timeline is empty.")
+    if not studio.HF_BIN.exists():
+        raise Problem("The renderer is not installed yet. Run the setup again.")
+    n = max(1, min(12, int(a.get("count") or 6)))
+    ts = sorted({round(max(0.0, min(float(t), total - 0.04)), 2) for t in (a.get("times") or [])[:12]}) or _spread(total, n)
+    folder = studio.RENDERS / f"{pr['id']}-look"
+    with _look_lock:
+        shutil.rmtree(folder, ignore_errors=True)
+        studio.composition(pr, folder)
+        # an export draws graded clips before every picture; a still puts its video frame in later and then calls this, so they are drawn here
+        page = folder / "index.html"
+        page.write_text(page.read_text(encoding="utf-8").replace("</body>", _STILL + "</body>", 1), encoding="utf-8")
+        out = folder / "frames"
+        r = subprocess.run([str(studio.HF_BIN), "snapshot", "--at", ",".join(f"{t:g}" for t in ts), "--no-end", "--keep", "-o", str(out)], cwd=folder, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", env=studio._hf_env(), creationflags=NO_WINDOW, timeout=600)
+        pics, at = [], []
+        for t in ts:
+            f = out / f"at-{t:g}s.png"
+            if f.exists():
+                with Image.open(f) as im:
+                    pics.append(im.convert("RGB"))
+                at.append(t)
+        shutil.rmtree(folder, ignore_errors=True)
+    if not pics:
+        raise Problem("The frames could not be made: " + ((r.stderr or r.stdout).strip()[-200:] or "no answer from the renderer"))
+    return [_text({"project": pr["name"], "size": f"{pr['w']}x{pr['h']}", "duration": total, "frames_at": at}), _sheet(pics, at) if len(pics) > 1 else _jpeg(pics[0], 1100)]
+
+
+def _show(app, who, a: dict) -> dict:
+    pr = _project(a)
+    done = bool(a.get("finished"))
+    if done and not result(pr["id"]):
+        raise Problem("This project has no finished video yet. Use export_video first.")
+    url = _link(pr["id"], done)
+    if app.hub.clients:  # an open editor follows by itself
+        app.hub.emit("studio_open", project=pr["id"], name=pr["name"], by=who["app"], finished=done, note=" ".join(str(a.get("message") or "").split())[:200])
+        opened = True
+    elif who["where"] == "This computer":
+        import webbrowser
+        opened = webbrowser.open(url)
+    else:
+        opened = False
+    return {"link": url, "opened": opened, "tell_the_person": f"It is open at {url}. They can change anything by hand, and undo any step."}
+
+
+def result(pid: str) -> Path | None:
+    """The finished file of a project's last export."""
+    ex = (studio._read(studio._pp(pid)) or {}).get("export") or {} if re.fullmatch(r"[0-9a-f]{6,16}", pid) else {}
+    f = Path(ex.get("output") or "-")
+    return f if ex.get("status") == "done" and f.is_file() else None
+
+
+def _export(app, a: dict) -> dict:
+    pr = _project(a)
+    pid = pr["id"]
+    studio.export(pid, UID, ADMIN, a.get("quality") or "looks", None, {"fmt": a.get("format") or "mp4", "res": a.get("resolution") or "project", "fps": a.get("fps") or pr.get("fps", 30)})
+    while True:
+        time.sleep(1)
+        ex = (studio._read(studio._pp(pid)) or {}).get("export") or {}
+        if ex.get("status") != "running":
+            break
+    if ex.get("status") != "done":
+        raise Problem("The export stopped: " + str(ex.get("error") or ex.get("status")))
+    f = Path(ex["output"])
+    return {"file": str(f), "megabytes": round(f.stat().st_size / 1e6, 1), "watch": _link(pid, True), "next": "show_to_user with finished=true opens it."}
+
+
+BUSY = {"view_media": "is looking at a file", "transcript": "is listening", "view_project": "is checking the film", "remove_silence": "is finding the pauses", "add_captions": "is writing captions",
+        "keep_subject_in_frame": "is finding the subject", "find_beats": "is finding the beat", "make_voice": "is making a voice", "make_music": "is composing music", "make_sound": "is making a sound",
+        "export_video": "is exporting", "import_media": "is adding files"}
+
+
+def call(app, who: dict, name: str, a: dict) -> list:
+    """Runs one tool and gives MCP content. Errors meant for the AI are Problem."""
+    if name not in NAMES:
+        raise Problem(f"Unknown tool “{str(name)[:40]}”.")
+    if not isinstance(a, dict):
+        raise Problem("The arguments must be an object.")
+    if name == "guide":
+        return [_text(GUIDE)]
+    if safety.halted():
+        raise Problem("The person has paused AI access in Fulato Studio. Do nothing more, and tell them they can switch it on again on the Connect AI page.")
+    if not connect.allowed(app.cfg, who["app"]):
+        raise Problem("The person has switched off this app's access in Fulato Studio (Connect AI page).")
+    extra = set(a) - set(NAMES[name]["inputSchema"]["properties"])
+    missing = [k for k in NAMES[name]["inputSchema"]["required"] if a.get(k) in (None, "")]
+    if extra or missing:
+        raise Problem(" ".join([f"Missing: {', '.join(missing)}."] * bool(missing) + [f"Unknown: {', '.join(sorted(extra))}. This tool takes: {', '.join(NAMES[name]['inputSchema']['properties'])}."] * bool(extra)))
+    if name == "wait_for":
+        j = _jobs.get(str(a["job"]))
+        if not j:
+            raise Problem("That job is not known any more.")
+        return _await(j)
+    quick = {
+        "options": lambda: _options(a),
+        "list_projects": lambda: {"projects": [{k: p.get(k) for k in ("id", "name", "w", "h", "updated")} | {"seconds": round(p.get("duration") or p.get("dur") or 0, 1)} for p in studio.projects(UID, ADMIN)][:100]},
+        "create_project": lambda: _create(app, who, a),
+        "get_project": lambda: ai_edit.view(_project(a), a.get("detail") == "full"),
+        "list_media": lambda: {"media": [_media(k, it) for k, it in reversed(studio.media().items()) if str(a.get("search") or "").lower() in it["name"].lower()][:200]},
+        "edit_project": lambda: _edit(app, who, a),
+        "undo": lambda: undo(app, who, _project(a)["id"]),
+        "show_to_user": lambda: _show(app, who, a),
+    }
+    if name in quick:
+        return [_text(quick[name]())]
+    slow = {
+        "import_media": lambda: _import(a, who), "view_media": lambda: _view_media(a), "transcript": lambda: _transcript(a), "remove_silence": lambda: _silence(app, who, a),
+        "add_captions": lambda: _captions(app, who, a), "keep_subject_in_frame": lambda: _reframe(app, who, a), "find_beats": lambda: studio_ai.beats_of(ai_edit.media_id(a["media"])),
+        "make_voice": lambda: _voice(a), "make_music": lambda: _music(a), "make_sound": lambda: _sound(a), "view_project": lambda: _view_project(a), "export_video": lambda: _export(app, a),
+    }
+
+    def run():
+        app.hub.emit("studio_busy", project=str(a.get("project") or ""), by=who["app"], text=BUSY[name], on=True)
+        try:
+            r = slow[name]()
+            return r if isinstance(r, list) else [_text(r)]
+        finally:
+            app.hub.emit("studio_busy", project=str(a.get("project") or ""), by=who["app"], text="", on=False)
+    return _await(_job(run, name))
+
+
+def _create(app, who, a: dict) -> dict:
+    mids = [ai_edit.media_id(x) for x in a.get("media") or []]
+    pr = studio.create(UID, str(a.get("name") or ""), ai_edit.pick(a.get("aspect"), studio.SIZES, "shape"), mids)
+    connect.seen(who["app"], who["where"], f"{pr['name']}: Created")
+    app.hub.emit("studio_new", project=pr["id"], by=who["app"])
+    return {"link": _link(pr["id"]), "timeline": ai_edit.view(pr)}
+
+
+def _edit(app, who, a: dict) -> dict:
+    steps = a["steps"]
+    if not isinstance(steps, list) or not 0 < len(steps) <= 200:
+        raise Problem("steps is a list of 1 to 200 steps.")
+    log = []
+
+    def go(q):
+        ids = []
+        for i, s in enumerate(steps):
+            try:
+                got = ai_edit.step(q, s)
+            except (Problem, studio.Problem) as e:
+                raise Problem(f"Step {i + 1} ({(s or {}).get('op') if isinstance(s, dict) else '?'}): {e} Nothing was changed.") from None
+            except (TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
+                raise Problem(f"Step {i + 1} has a value that does not fit ({type(e).__name__}: {str(e)[:80]}). Nothing was changed.") from None
+            log.append(got[:20])
+            ids += got
+        return ids
+    pr, _ = _change(app, who, _project(a)["id"], a["summary"], go)
+    return {"ok": True, "ids_by_step": log, "timeline": ai_edit.view(pr)}

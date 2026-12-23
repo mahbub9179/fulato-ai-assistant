@@ -1,0 +1,534 @@
+"""The editing steps an AI app can ask for, applied to a copy of the project. studio.save() then checks every value again.
+
+Everything is non-destructive: the person's video files are never changed, only the project that says how to play them."""
+from __future__ import annotations
+
+import copy
+import difflib
+import re
+import secrets
+
+from . import studio
+from .accounts import Problem
+
+LISTS = ("clips", "texts", "audio", "overlays", "adjust", "marks")
+CAPTIONS = {  # the caption looks of the editor
+    "clean": {"color": "#ffffff", "stroke": True, "anim": "pop", "size": 64},
+    "highlight": {"color": "#ffffff", "hl": "#facc15", "stroke": True, "anim": "words", "size": 76},
+    "words": {"color": "#ffffff", "stroke": True, "anim": "words", "size": 72},
+    "boxed": {"color": "#ffffff", "bg": "#000000", "font": "sans", "stroke": False, "anim": "fade", "size": 56},
+    "karaoke": {"color": "#ffffff", "hl": "#22d3ee", "wm": "none", "stroke": True, "anim": "words", "size": 70},
+    "spotlight": {"color": "#9ca3af", "hl": "#ffffff", "said": "#ffffff", "wm": "none", "stroke": True, "anim": "words", "size": 70},
+    "red-box": {"color": "#ffffff", "hl": "#ffffff", "hbg": "#ef4444", "wm": "none", "stroke": True, "anim": "words", "size": 68},
+    "purple-box": {"color": "#ffffff", "hl": "#ffffff", "hbg": "#7c3aed", "wm": "rise", "stroke": True, "anim": "words", "size": 68},
+    "green-pop": {"color": "#ffffff", "hl": "#4ade80", "wm": "pop", "stroke": True, "anim": "words", "size": 78},
+    "slam": {"color": "#ffffff", "hl": "#f97316", "wm": "slam", "stroke": True, "anim": "words", "size": 84},
+    "bounce": {"color": "#fde047", "wm": "bounce", "stroke": True, "anim": "words", "size": 76},
+    "yellow-box": {"color": "#111111", "bg": "#facc15", "stroke": False, "anim": "pop", "size": 60},
+}
+OPS = ("add_clip", "add_text", "add_audio", "add_overlay", "add_adjustment", "add_marker", "split", "cut", "delete", "move", "set", "transition",
+       "zoom", "clear_captions", "project")
+
+
+def new_id() -> str:
+    return secrets.token_hex(4)
+
+
+def pick(v, names, what: str) -> str:
+    """A name from a list, or an error that says which names are close."""
+    if v in names:
+        return v
+    near = difflib.get_close_matches(str(v), list(names), 6, 0.45)
+    raise Problem(f"There is no {what} called “{str(v)[:40]}”." + (f" Close names: {', '.join(near)}." if near else "") + " The options tool lists them all.")
+
+
+def num(o: dict, k: str, d=None) -> float:
+    v = o.get(k, d)
+    if v is None:
+        raise Problem(f"“{k}” is missing.")
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        raise Problem(f"“{k}” must be a number.") from None
+    if v != v or abs(v) > 1e6:
+        raise Problem(f"“{k}” is not a usable number.")
+    return v
+
+
+def length(c: dict) -> float:
+    return (c["out"] - c["in"]) / (c.get("speed") or 1)
+
+
+def item_len(kind: str, x: dict) -> float:
+    return length(x) if kind == "clips" else x["out"] - x["in"] if kind == "audio" else x.get("dur") or 0
+
+
+def find(pr: dict, iid) -> tuple[str, int]:
+    for k in LISTS:
+        for i, x in enumerate(pr.get(k) or []):
+            if x["id"] == iid:
+                return k, i
+    raise Problem(f"There is no item with the id “{str(iid)[:20]}”. Read the project again to see the ids.")
+
+
+def media_id(v) -> str:
+    """A media id, or the exact name of a file that is in Media."""
+    m = studio.media()
+    if v in m:
+        return v
+    hit = [k for k, it in m.items() if it["name"] == v]
+    if hit:
+        return hit[-1]
+    raise Problem(f"“{str(v)[:60]}” is not in Media. Add it with import_media first.")
+
+
+# ── cutting ───────────────────────────────────────────────────────────────────
+def _kf_cut(kf: dict, at: float, first: bool) -> dict:
+    out = {}
+    for k, pts in (kf or {}).items():
+        pts = [list(p) for p in pts]
+        before, after = [p for p in pts if p[0] < at], [p for p in pts if p[0] >= at]
+        if not before or not after:
+            v = (after[0] if after else before[-1])[1]
+        else:
+            a, b = before[-1], after[0]
+            v = a[1] + (b[1] - a[1]) * (at - a[0]) / max(1e-6, b[0] - a[0])
+        out[k] = [*before, [at, v]] if first else [[0, v], *([p[0] - at, *p[1:]] for p in after if p[0] > at)]
+    return out
+
+
+def _parts(c: dict, at: float) -> tuple[dict, dict]:
+    """A clip cut in two at `at` seconds after its start."""
+    if c.get("ramp"):
+        raise Problem("This clip has a speed curve. Remove it (set ramp to null) before cutting the clip.")
+    cut = c["in"] + at * (c.get("speed") or 1)
+    a, b = {**copy.deepcopy(c), "out": cut, "fadeOut": 0}, {**copy.deepcopy(c), "id": new_id(), "in": cut, "fadeIn": 0, "trans": None}
+    if c.get("kf"):
+        a["kf"], b["kf"] = _kf_cut(c["kf"], at, True), _kf_cut(c["kf"], at, False)
+    ca = c.get("ca") or {}
+    a["ca"], b["ca"] = {k: v for k, v in ca.items() if k != "out"}, {k: v for k, v in ca.items() if k not in ("in", "lo")}
+    return a, b
+
+
+def _free_parts(kind: str, x: dict, at: float) -> tuple[dict, dict]:
+    a, b = copy.deepcopy(x), {**copy.deepcopy(x), "id": new_id(), "start": x["start"] + at}
+    if kind == "audio":
+        a["out"] = b["in"] = x["in"] + at
+        a["fadeOut"] = b["fadeIn"] = 0
+    else:
+        a["dur"], b["dur"] = at, x["dur"] - at
+        if kind == "overlays" and (studio.media().get(x["media"]) or {}).get("kind") == "video":
+            b["in"] = (x.get("in") or 0) + at
+        if kind in ("texts", "overlays"):
+            a["out"], b["anim"] = "none", "none"
+    return a, b
+
+
+def split(pr: dict, at: float, ids: list | None = None) -> list[str]:
+    made = []
+    for kind in (("clips",) if not ids else LISTS[:5]):
+        st = studio.clip_starts(pr["clips"]) if kind == "clips" else []
+        for i in reversed(range(len(pr.get(kind) or []))):
+            x = pr[kind][i]
+            s = st[i] if st else x["start"]
+            if (ids and x["id"] not in ids) or not s + 0.04 < at < s + item_len(kind, x) - 0.04:
+                continue
+            a, b = _parts(x, at - s) if kind == "clips" else _free_parts(kind, x, at - s)
+            pr[kind][i:i + 1] = [a, b]
+            made.append(b["id"])
+    if not made:
+        raise Problem(f"Nothing can be split at {at:g} s: it is not inside a clip.")
+    return made
+
+
+def cut(pr: dict, a: float, b: float) -> None:
+    """Takes a stretch of time out of the whole film: clips, titles, sounds and markers close up."""
+    if b - a < 0.02:
+        raise Problem("The part to cut must have an end after its start.")
+    old = studio.clip_starts(pr["clips"])
+    ends = [s + length(c) for s, c in zip(old, pr["clips"])]
+    out, marks = [], []  # marks: (old time, new time) at the edges of what stays
+    for c, s, e in zip(pr["clips"], old, ends):
+        lo, hi = max(a, s), min(b, e)
+        if hi - lo < 0.02:
+            out.append(c)
+            marks.append((c["id"], s, e, 0.0))
+            continue
+        left, right = lo - s, e - hi
+        if left >= 0.04 and right >= 0.04:
+            x, rest = _parts(c, left)
+            _, y = _parts(rest, hi - lo)
+            out += [x, y]
+            marks += [(x["id"], s, lo, 0.0), (y["id"], hi, e, 0.0)]
+        elif left >= 0.04:
+            out.append(_parts(c, left)[0])
+            marks.append((c["id"], s, lo, 0.0))
+        elif right >= 0.04:
+            y = {**_parts(c, hi - s)[1], "id": c["id"], "trans": c.get("trans")}
+            out.append(y)
+            marks.append((c["id"], hi, e, 0.0))
+    had = bool(pr["clips"])
+    pr["clips"] = out
+    gone = b - a
+    move = lambda t: t if t <= a else a if t < b else t - gone  # noqa: E731
+    if had and a >= max(ends):  # after the main track: only free items are there
+        pass
+    for k in ("texts", "overlays", "adjust", "audio"):
+        keep = []
+        for x in pr.get(k) or []:
+            s, e = x["start"], x["start"] + item_len(k, x)
+            if k == "audio" and x.get("duck") is not None and s <= a and e >= b:  # music goes on: only its end comes earlier
+                x["out"] = max(x["in"] + 0.1, x["out"] - gone)
+                keep.append(x)
+            elif s >= a - 0.01 and e <= b + 0.01:
+                continue
+            elif e <= a or s >= b:
+                keep.append({**x, "start": move(s)})
+            elif k == "audio" or (k == "overlays" and (studio.media().get(x["media"]) or {}).get("kind") == "video"):
+                if s < a - 0.04:
+                    keep.append(_free_parts(k, x, a - s)[0])
+                if e > b + 0.04:
+                    y = _free_parts(k, x, b - s)[1]
+                    keep.append({**y, "start": a, **({"id": x["id"]} if s >= a - 0.04 else {})})
+            else:
+                keep.append({**x, "start": move(s), "dur": max(0.2, move(e) - move(s))})
+        pr[k] = keep
+    pr["marks"] = [{**x, "t": move(x["t"])} for x in pr.get("marks") or [] if not a < x["t"] < b]
+
+
+def _film(pr: dict) -> float:
+    """Where the last clip ends (0 without clips)."""
+    return studio.clip_starts(pr["clips"])[-1] + length(pr["clips"][-1]) if pr["clips"] else 0.0
+
+
+def _open(pr: dict, at: float, by: float) -> None:
+    """Makes room: whatever starts at or after `at` moves `by` seconds later (or earlier, when `by` is below 0)."""
+    for k in ("texts", "overlays", "adjust", "audio"):
+        for x in pr.get(k) or []:
+            if x["start"] >= at - 0.01:
+                x["start"] += by
+    for x in pr.get("marks") or []:
+        if x["t"] >= at - 0.01:
+            x["t"] += by
+
+
+# ── values ────────────────────────────────────────────────────────────────────
+def _animation(v) -> dict:
+    v = v if isinstance(v, dict) else {}
+    M = studio.MOTION
+    return {k: pick(v[k], M[k], f"{k} animation") for k in ("in", "out", "loop") if v.get(k) and v[k] != "none"}
+
+
+def _look(old: dict, o: dict) -> dict:
+    look = copy.deepcopy(old or {})
+    if "filter" in o:
+        look.pop("filter", None)
+        look.pop("famt", None)
+        if o["filter"] and o["filter"] != "none":
+            look.update(filter=pick(o["filter"], studio.FILTERS, "filter"), famt=num(o, "filter_amount", 1))
+    elif "filter_amount" in o and look.get("filter"):
+        look["famt"] = num(o, "filter_amount")
+    if "grade" in o:
+        look["preset"] = pick(o["grade"] or "neutral", studio.PRESETS, "color grade")
+        look["intensity"] = num(o, "grade_amount", 1)
+    for group, names in (("adjust", studio.ADJUST), ("details", studio.DETAILS), ("blur", studio.EFFECTS)):
+        if isinstance(o.get(group), dict):
+            key = "effects" if group == "blur" else group
+            look[key] = {**(look.get(key) or {}), **{pick(k, names, f"{group} control"): v for k, v in o[group].items()}}
+    return look
+
+
+LOOKS = ("filter", "filter_amount", "grade", "grade_amount", "adjust", "details", "blur")
+CLIP = {"in", "out", "speed", "volume", "fit", "motion", "fadeIn", "fadeOut", "denoise", "bgblur", "fx", "fy", "off", "ramp", "voice", "lut"}
+TEXT = {"text", "start", "dur", "x", "y", "size", "color", "bg", "font", "anim", "out", "loop", "stroke", "hl", "hbg", "said", "wm", "tfx", "al", "arc", "row", "off", "rd"}
+AUDIO = {"start", "in", "out", "volume", "fadeIn", "fadeOut", "duck", "denoise", "row", "off", "voice"}
+OVER = {"start", "dur", "in", "x", "y", "w", "opacity", "round", "anim", "out", "volume", "key", "keyStrength", "row", "off"}
+ADJ = {"start", "dur", "b", "c", "s", "h", "w", "g", "bl", "row", "off"}
+MARK = {"t", "name", "color", "note", "dur"}
+KEYS = {"clips": CLIP, "texts": TEXT, "audio": AUDIO, "overlays": OVER, "adjust": ADJ, "marks": MARK}
+ALIAS = {"duration": "dur", "font_size": "size", "animation_in": "anim", "fade_in": "fadeIn", "fade_out": "fadeOut", "width": "w", "text_effect": "tfx",
+         "highlight": "hl", "highlight_box": "hbg", "background": "bg", "outline": "stroke", "word_move": "wm", "animation_out": "out", "track": "row"}
+COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def values(kind: str, x: dict, o: dict) -> dict:
+    """The asked values, checked by name, put on item x."""
+    o = {(ALIAS.get(k, k) if not (kind == "adjust" and k == "width") and not (k == "animation_out" and kind in ("clips", "audio")) else k): v for k, v in o.items()}
+    for k, v in o.items():
+        if k in ("op", "id", "ids", "media", "at", "index", "ripple", "captions", "style"):
+            continue
+        if kind in ("clips", "overlays") and k in LOOKS:
+            x["look"] = _look(x.get("look"), {q: o[q] for q in LOOKS if q in o})
+        elif kind == "clips" and k == "effects":
+            x["efx"] = [{"id": pick(e if isinstance(e, str) else (e or {}).get("name") or (e or {}).get("id"), studio.EFX, "effect"),
+                         "amt": 0.7 if isinstance(e, str) else e.get("amount", e.get("amt", 0.7))} for e in (v or [])]
+        elif kind == "clips" and k == "animation":
+            x["ca"] = _animation(v)
+        elif kind == "clips" and k == "transform":
+            if not isinstance(v, dict):
+                raise Problem("transform is an object: scale, x, y, rotate, opacity, flip_h, flip_v, crop.")
+            names = {"scale": "s", "rotate": "r", "opacity": "op", "flip_h": "fh", "flip_v": "fv"}
+            x["tf"] = {**(x.get("tf") or {}), **{names.get(q, q): w for q, w in v.items()}}
+        elif kind == "clips" and k == "keyframes":
+            names = {"scale": "s", "rotate": "r", "opacity": "op"}
+            x["kf"] = {names.get(q, q): w for q, w in (v or {}).items()}
+        elif k not in KEYS[kind]:
+            raise Problem(f"“{k}” can't be set on this item. It takes: {', '.join(sorted(KEYS[kind] | (set(LOOKS) if kind in ('clips', 'overlays') else set()) | ({'effects', 'animation', 'transform', 'keyframes'} if kind == 'clips' else set())))}.")
+        else:
+            if kind == "texts" and v:
+                if k == "tfx":
+                    pick(v, studio.TEXTFX, "text effect")
+                elif k == "anim":
+                    pick(v, studio.ANIMS, "text animation")
+                elif k == "out":
+                    pick(v, studio.OUTS, "closing animation")
+                elif k == "loop":
+                    pick(v, studio.LOOPS, "repeating animation")
+                elif k == "wm":
+                    pick(v, studio.WORD_MOVES, "word move")
+            if kind == "clips" and k == "motion":
+                pick(v, studio.MOTIONS, "camera move")
+            if k in ("color", "bg", "hl", "hbg", "said", "key") and v and not COLOR.fullmatch(str(v)):
+                raise Problem(f"“{k}” is a color such as #ffcc00.")
+            x[k] = v
+    return x
+
+
+# ── the steps ─────────────────────────────────────────────────────────────────
+def _add_clip(pr: dict, o: dict) -> list[str]:
+    mid = media_id(o.get("media"))
+    it = studio.media()[mid]
+    if it["kind"] == "audio":
+        raise Problem(f"“{it['name']}” is a sound. Use add_audio.")
+    a = num(o, "in", 0)
+    b = num(o, "out", it["duration"] if it["kind"] == "video" else a + num(o, "duration", o.get("dur", 3)))
+    if it["kind"] == "video" and not 0 <= a < b <= it["duration"] + 0.05:
+        raise Problem(f"“{it['name']}” is {it['duration']:.2f} s long, so in {a:g} and out {b:g} do not fit.")
+    c = {"id": new_id(), "media": mid, "in": a, "out": b, "speed": 1, "volume": 1, "fit": "cover"}
+    values("clips", c, {k: v for k, v in o.items() if k not in ("in", "out", "duration", "dur", "start")})
+    st = studio.clip_starts(pr["clips"])
+    at = o.get("at", o.get("start"))
+    if o.get("index") is not None:
+        i = max(0, min(int(num(o, "index")), len(pr["clips"])))
+    elif at is not None:
+        t = num({"at": at}, "at")
+        inside = next((j for j, (s, x) in enumerate(zip(st, pr["clips"])) if s + 0.05 < t < s + length(x) - 0.05), None)
+        if inside is not None:
+            split(pr, t)
+            st = studio.clip_starts(pr["clips"])
+        i = next((j for j, s in enumerate(st) if s >= t - 0.05), len(pr["clips"]))
+    else:
+        i = len(pr["clips"])
+    if o.get("ripple", True) and i < len(pr["clips"]):
+        _open(pr, st[i], length(c))
+    pr["clips"].insert(i, c)
+    return [c["id"]]
+
+
+def _add_free(pr: dict, kind: str, o: dict) -> list[str]:
+    start = num(o, "start", o.get("at", 0))
+    if kind == "texts":
+        txt = str(o.get("text") or "").strip()
+        if not txt:
+            raise Problem("The text is empty.")
+        x = {"id": new_id(), "text": txt, "start": start, "dur": 3, "x": 0.5, "y": 0.5, "size": 80, "color": "#ffffff", "bg": "", "font": "bold", "anim": "pop", "stroke": True}
+        if o.get("style"):
+            x.update(CAPTIONS[pick(o["style"], CAPTIONS, "caption style")])
+        if o.get("captions"):
+            x["cap"] = True
+    elif kind == "adjust":
+        x = {"id": new_id(), "start": start, "dur": 3}
+    else:
+        mid = media_id(o.get("media"))
+        it = studio.media()[mid]
+        if kind == "audio":
+            if it["kind"] == "image" or (it["kind"] == "video" and not it.get("has_audio")):
+                raise Problem(f"“{it['name']}” has no sound.")
+            a = num(o, "in", 0)
+            film = _film(pr)  # with no length given, a sound stops with the picture instead of playing on over black
+            b = num(o, "out", min(it["duration"], a + num(o, "duration", o.get("dur", film - start if film - start > 0.3 else it["duration"]))))
+            x = {"id": new_id(), "media": mid, "start": start, "in": a, "out": b, "volume": 1}
+            o = {k: v for k, v in o.items() if k not in ("in", "out", "duration", "dur")}
+        else:
+            if it["kind"] == "audio":
+                raise Problem(f"“{it['name']}” is a sound. Use add_audio.")
+            x = {"id": new_id(), "media": mid, "start": start, "dur": min(it["duration"], 5) if it["kind"] == "video" else 4, "in": 0, "x": 0.5, "y": 0.5, "w": 0.4, "opacity": 1, "anim": "pop"}
+    values(kind, x, {k: v for k, v in o.items() if k not in ("start",)})
+    if kind in ("texts", "overlays", "audio") and "row" not in x:  # the first track that is free there
+        end = start + item_len(kind, x)
+        for r in range(12):
+            if all(y["start"] >= end - 0.01 or y["start"] + item_len(kind, y) <= start + 0.01 for y in pr.get(kind) or [] if int(y.get("row") or 0) == r):
+                x["row"] = r
+                break
+    pr.setdefault(kind, []).append(x)
+    return [x["id"]]
+
+
+def _ids(o: dict) -> list[str]:
+    v = o.get("ids", o.get("id"))
+    v = v if isinstance(v, list) else [v] if v else []
+    if not v:
+        raise Problem("Say which item: “id” or “ids”.")
+    return v
+
+
+def step(pr: dict, o: dict) -> list[str]:
+    """One step on the project (changed in place). Gives the ids it made or changed."""
+    if not isinstance(o, dict) or "op" not in o:
+        raise Problem("Every step needs “op”.")
+    op = pick(o["op"], OPS, "step")
+    if op == "add_clip":
+        return _add_clip(pr, o)
+    if op in ("add_text", "add_audio", "add_overlay", "add_adjustment"):
+        return _add_free(pr, {"add_text": "texts", "add_audio": "audio", "add_overlay": "overlays", "add_adjustment": "adjust"}[op], o)
+    if op == "add_marker":
+        x = {"id": new_id(), "t": num(o, "t", o.get("at", o.get("start"))), "name": str(o.get("name") or "")[:60], "note": str(o.get("note") or "")[:300], **({"color": o["color"]} if o.get("color") else {})}
+        pr.setdefault("marks", []).append(x)
+        return [x["id"]]
+    if op == "split":
+        return split(pr, num(o, "at"), _ids(o) if o.get("id") or o.get("ids") else None)
+    if op == "cut":
+        parts = o.get("ranges") or [[num(o, "start"), num(o, "end")]]
+        for a, b in sorted(([float(x[0]), float(x[1])] for x in parts), reverse=True):  # from the end, so the other times stay true
+            cut(pr, a, b)
+        return []
+    if op == "delete":
+        for i in _ids(o):
+            kind, k = find(pr, i)
+            if kind == "clips" and o.get("ripple", True):  # titles and sounds over the clip go with it
+                s = studio.clip_starts(pr["clips"])[k]
+                cut(pr, s + studio.overlap(pr["clips"], k), s + length(pr["clips"][k]))
+            if any(x["id"] == i for x in pr[kind]):
+                pr[kind] = [x for x in pr[kind] if x["id"] != i]
+        return []
+    if op == "move":
+        i = _ids(o)[0]
+        kind, k = find(pr, i)
+        if kind == "clips":
+            c = pr["clips"].pop(k)
+            to = int(num(o, "index")) if o.get("index") is not None else next((j for j, s in enumerate(studio.clip_starts(pr["clips"])) if s >= num(o, "start") - 0.05), len(pr["clips"]))
+            pr["clips"].insert(max(0, min(to, len(pr["clips"]))), c)
+        else:
+            pr[kind][k]["t" if kind == "marks" else "start"] = max(0, num(o, "start", o.get("t")))
+            if o.get("track") is not None:
+                pr[kind][k]["row"] = int(num(o, "track"))
+        return [i]
+    if op == "set":
+        ids = [x["id"] for x in pr["clips"]] if o.get("ids") == "clips" else [x["id"] for x in pr["texts"] if x.get("cap")] if o.get("ids") == "captions" else _ids(o)
+        for i in ids:
+            kind, k = find(pr, i)
+            x, was = pr[kind][k], None
+            if kind == "clips":
+                was = studio.clip_starts(pr["clips"])[k] + length(x)
+            if o.get("style") and kind == "texts":
+                x.update(CAPTIONS[pick(o["style"], CAPTIONS, "caption style")])
+            if o.get("media"):
+                x["media"] = media_id(o["media"])
+            values(kind, x, o)
+            if kind == "clips" and x["out"] - x["in"] < 0.05:
+                raise Problem("The clip's out must be after its in.")
+            if was is not None and o.get("ripple", True) and k + 1 < len(pr["clips"]):  # a new length moves what comes after it
+                d = studio.clip_starts(pr["clips"])[k] + length(x) - was
+                if abs(d) > 0.01:
+                    _open(pr, was, d)
+        return list(ids)
+    if op == "transition":
+        kind = pick(o.get("kind", "fade"), studio.TRANS, "transition")
+        ids = [c["id"] for c in pr["clips"][1:]] if o.get("ids", o.get("id")) in ("all", None) else _ids(o)
+        for i in ids:
+            k, n = find(pr, i)
+            if k != "clips":
+                raise Problem("Transitions go on clips: the id is the clip that comes in.")
+            if n == 0:
+                raise Problem("The first clip has nothing before it. Use its “animation” instead.")
+            was = studio.clip_starts(pr["clips"])[n]
+            pr["clips"][n]["trans"] = {"kind": kind, "dur": num(o, "duration", o.get("dur", 0.5))}
+            d = studio.clip_starts(pr["clips"])[n] - was  # most transitions pull the clip over the one before it: its captions and sounds come along
+            if o.get("ripple", True) and abs(d) > 0.001:
+                _open(pr, was, d)
+        return ids
+    if op == "zoom":  # a camera push on a part of a clip
+        at, dur, to = num(o, "at"), num(o, "duration", o.get("dur", 2)), num(o, "to", 1.25)
+        st = studio.clip_starts(pr["clips"])
+        n = next((j for j, (s, c) in enumerate(zip(st, pr["clips"])) if s <= at < s + length(c)), None)
+        if n is None:
+            raise Problem(f"There is no clip at {at:g} s.")
+        c, a = pr["clips"][n], at - st[n]
+        b, r = min(length(c), a + dur), num(o, "ease", 0.35)
+        r = min(r, (b - a) / 2)
+        if b - a < 0.2:
+            raise Problem("The zoom is too short.")
+        if not 0.1 <= to <= 4:
+            raise Problem("“to” is a size from 0.1 to 4 (1 is normal).")
+        fx, fy = (0.5 - num(o, "x", 0.5)) * (to - 1), (0.5 - num(o, "y", 0.5)) * (to - 1)
+        ez = [0.33, 0, 0.67, 1]
+        kf = c.setdefault("kf", {}) or {}
+        for k, rest, v in (("s", 1, to), ("x", 0, fx), ("y", 0, fy)):
+            if k != "s" and abs(v) < 0.001:
+                continue
+            own = [p for p in kf.get(k) or [] if not a - 0.001 <= p[0] <= b + 0.001]
+            kf[k] = sorted([*own, [a, rest, *ez], [a + r, v], [b - r, v, *ez], [b, rest]], key=lambda p: p[0])
+        c["kf"] = kf
+        return [c["id"]]
+    if op == "clear_captions":
+        pr["texts"] = [x for x in pr["texts"] if not x.get("cap")]
+        return []
+    # project
+    if o.get("name"):
+        pr["name"] = str(o["name"])
+    if o.get("aspect"):
+        pr["aspect"] = pick(o["aspect"], studio.SIZES, "shape")
+    if o.get("background"):
+        if not COLOR.fullmatch(str(o["background"])):
+            raise Problem("The background is a color such as #101820.")
+        pr["bg"] = o["background"]
+    if o.get("loudness") is not None:
+        pr["master"] = {"lufs": num(o, "loudness")}
+    return []
+
+
+# ── what the AI reads ─────────────────────────────────────────────────────────
+def _short(v):
+    return round(v, 3) if isinstance(v, float) else v
+
+
+def view(pr: dict, full: bool = False) -> dict:
+    """The timeline in few words: times in seconds, and only the values that are not the normal ones."""
+    m = studio.media()
+    name = lambda k: (m.get(k) or {}).get("name", "missing file")  # noqa: E731
+    plain = {"speed": 1, "volume": 1, "fit": "cover", "motion": "none", "opacity": 1, "bg": "", "out": "", "loop": "", "row": 0, "fadeIn": 0, "fadeOut": 0, "round": False, "key": "",
+             "denoise": False, "bgblur": False, "fx": 0.5, "fy": 0.5, "off": False, "hl": "", "hbg": "", "said": "", "tfx": "", "wm": "pop", "keyStrength": 0.15, "ramp": None, "orig": ""}
+    slim = lambda x, keys: {k: _short(x[k]) for k in keys if k in x and x[k] != plain.get(k, "\0") and x[k] not in (None, {}, [])}  # noqa: E731
+    st = studio.clip_starts(pr["clips"])
+    clips = []
+    for i, (c, s) in enumerate(zip(pr["clips"], st)):
+        v = {"id": c["id"], "media": c["media"], "file": name(c["media"]), "start": _short(s), "end": _short(s + length(c)), "in": c["in"], "out": c["out"], **slim(c, sorted(CLIP - {"in", "out", "voice", "lut"}))}
+        if c.get("look"):
+            v["look"] = c["look"]
+        if c.get("efx"):
+            v["effects"] = [{"name": e["id"], "amount": e["amt"]} for e in c["efx"]]
+        if c.get("ca"):
+            v["animation"] = c["ca"]
+        if c.get("kf"):
+            v["keyframes"] = c["kf"] if full else sorted(c["kf"])
+        if i and (c.get("trans") or {}).get("kind", "none") != "none":
+            v["transition"] = c["trans"]
+        tf = {k: x for k, x in (c.get("tf") or {}).items() if x not in (0, 1, False, "", "normal", "rect", 0.15, {"l": 0, "r": 0, "t": 0, "b": 0}) or (k == "s" and x != 1)}
+        if tf:
+            v["transform"] = tf
+        clips.append(v)
+    caps = [x for x in pr["texts"] if x.get("cap")]
+    texts = [x for x in pr["texts"] if full or not x.get("cap")]
+    row = lambda k, keys: [{"id": x["id"], **({"media": x["media"], "file": name(x["media"])} if "media" in x else {}), **slim(x, sorted(keys))} for x in pr.get(k) or []]  # noqa: E731
+    out = {"id": pr["id"], "name": pr["name"], "size": f"{pr['w']}x{pr['h']}", "fps": pr.get("fps", 30), "duration": studio.duration(pr), "clips": clips,
+           "texts": [{"id": x["id"], **slim(x, sorted(TEXT)), **({"caption": True} if x.get("cap") else {})} for x in texts],
+           "audio": row("audio", AUDIO - {"voice"}), "overlays": row("overlays", OVER), "adjustments": row("adjust", ADJ), "markers": row("marks", MARK)}
+    if caps and not full:
+        out["captions"] = {"count": len(caps), "first": caps[0]["text"], "last_ends": _short(max(x["start"] + x["dur"] for x in caps)), "note": "Ask for detail=full to see each one."}
+    film = _film(pr)
+    if film and out["duration"] - film > 0.25:
+        out["warning"] = f"The last clip ends at {film:.2f} s but the project goes on to {out['duration']:.2f} s, so the end is black."
+    ex = pr.get("export") or {}
+    if ex.get("status"):
+        out["export"] = {k: ex.get(k) for k in ("status", "pct", "step", "error", "output") if ex.get(k) is not None}
+    return {k: v for k, v in out.items() if v != []}

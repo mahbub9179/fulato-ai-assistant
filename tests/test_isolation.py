@@ -367,7 +367,7 @@ class StudioMedia(unittest.TestCase):
         self.assertFalse(self.studio.may_use(theirs, "memB", False))
 
     def test_server_guards_paths_and_media_routes(self):
-        src = Path(__file__).resolve().parent.parent.joinpath("assistant", "server.py").read_text(encoding="utf-8")
+        src = Path(__file__).resolve().parent.parent.joinpath("assistant", "studio_routes.py").read_text(encoding="utf-8")
         self.assertIn('raise studio.Problem("Upload the file to add it.")', src)
         self.assertIn("path = own_upload(request, path)", src)
         # every route that serves one media file checks who owns it before the next route starts

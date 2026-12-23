@@ -26,6 +26,7 @@ import TEXTFX_DATA from '../../assistant/textfx.json'
 import EFX_DATA from '../../assistant/effects.json'
 import TRANSX_DATA from '../../assistant/transitions.json'
 import { Scan, Working } from './Working'
+import { glow, handsOff, idleFor, join, onLive, sameCut } from './studio/together'
 import { ColorPanel, type CTab } from './ColorPanel'
 import { COLOR_PRESETS, FILTERS, Grader, PRESET_CSS, gradeOf, gradeThumb, isGraded, withFilter, type Grade } from './grade'
 import { VEC_TARGETS, renderScope, vecPoint, type ScopeKind } from './scopes'
@@ -1095,6 +1096,8 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const past = useRef<Project[]>([]); const future = useRef<Project[]>([]), tree = useRef(new Tree()), mixFar = useFloats((s) => s.l.some((x) => x.k === 'mixer')), scopeFar = useFloats((s) => s.l.some((x) => x.k === 'scopes'))
   const tRef = useRef(0); const pRef = useRef<Project | null>(null)
   const saveTimer = useRef<any>(null)
+  /** the project as it was last read or saved here, and the last AI change that is in it */
+  const sync = useRef<{ base: Project | null; at: number }>({ base: null, at: 0 }), aiRun = useRef<Promise<any>>(Promise.resolve()), aiFrom = useRef<Project | null>(null), undoRef = useRef(() => {}), playRef = useRef(false)
   const evt = useStore((s) => s.studioEvt)
   const [ai, setAi] = useState<AiState>(null)
   const [beats, setBeats] = useState<{ media: string; bpm: number; beats: number[] } | null>(null)
@@ -1155,11 +1158,11 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   useEffect(() => { const f = () => { setLtab('cutout'); setSheet('left') }; window.addEventListener('nle-ai-open', f); return () => window.removeEventListener('nle-ai-open', f) }, [])
   const [peek, setPeek] = useState<Peek>(null)
   const [itab, setItab] = useState<ITab>('video'), [tryN, setTry] = useState(0), [count, setCount] = useState({ saves: 0, loads: 0 }), wrote = () => setCount((x) => ({ ...x, saves: x.saves + 1 }))
-  pRef.current = p
+  pRef.current = p; playRef.current = playing
   FPS = p?.fps || 30; DROP = !!p && dropOf(p)
 
   useEffect(() => {
-    api(`/api/video/studio/projects/${pid}`).then((r) => { setP(packRows({ ...r.project, overlays: r.project.overlays || [] })); setMedia(r.media); setCount((x) => ({ ...x, loads: x.loads + 1 })); const n = [...usedIn(r.project)].filter((k) => r.media[k]?.lost).length; if (n) toast(`${n === 1 ? 'A file' : `${n} files`} of this project ${n === 1 ? 'is' : 'are'} missing. The Media page can find ${n === 1 ? 'it' : 'them'} again.`, false) }).catch(async (e) => {
+    api(`/api/video/studio/projects/${pid}`).then((r) => { const got = packRows({ ...r.project, overlays: r.project.overlays || [] }); sync.current = { base: got, at: r.project.ai_at || 0 }; setP(got); setMedia(r.media); setCount((x) => ({ ...x, loads: x.loads + 1 })); const n = [...usedIn(r.project)].filter((k) => r.media[k]?.lost).length; if (n) toast(`${n === 1 ? 'A file' : `${n} files`} of this project ${n === 1 ? 'is' : 'are'} missing. The Media page can find ${n === 1 ? 'it' : 'them'} again.`, false) }).catch(async (e) => {
       // a project with a password asks for it here
       if (/locked with a password/.test(String(e?.message))) { const { openLocked } = await import('./studio/prod/Key'); if (await openLocked(pid)) return setTry((x) => x + 1); return onClose() }
       err(e); onClose()
@@ -1184,6 +1187,36 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     const n = inside.current, q = n ? { ...n.outer, clips: n.outer.clips.map((y) => (y.id === n.id ? { ...y, sub: x.clips } : y)), prod: x.prod } : x
     return { ...q, aspect: aspectOf(q) }
   }
+  /** Saves a version. When an AI app changed the project meanwhile, its change is taken in first, so neither side is lost. */
+  const store = async (x: Project): Promise<any> => {
+    for (let n = 0; ; n++) {
+      try { const r = await post(`/api/video/studio/projects/${pid}`, { ...whole(x), seen: sync.current.at }); sync.current = { ...sync.current, base: x }; return r }
+      catch (e: any) { if (n > 4 || !/changed by an AI app/i.test(String(e?.message))) throw e; x = await takeAi() }
+    }
+  }
+  const takeAi = (): Promise<Project> => (aiRun.current = aiRun.current.catch(() => {}).then(async () => {
+    const r = await api(`/api/video/studio/projects/${pid}`); await handsOff()
+    const cur = pRef.current!, theirs: Project = packRows({ ...r.project, overlays: r.project.overlays || [] }), at = r.project.ai_at || 0, n = inside.current
+    setMedia((x) => ({ ...x, ...r.media }))
+    if (n) { n.past.push(n.outer); n.outer = theirs; sync.current = { ...sync.current, at }; return cur }  // inside a compound clip: the project around it is renewed
+    const next = join(sync.current.base, cur, theirs)
+    sync.current = { base: theirs, at }
+    if (sameCut(cur, next)) return cur
+    past.current.push(cur); if (past.current.length > 100) past.current.shift(); future.current = []; tree.current.add(cur, next); aiFrom.current = cur
+    pRef.current = next; setP(next)
+    if (next !== theirs) persist(next)
+    return next
+  }))
+  useEffect(() => {
+    const off = onLive((m) => {
+      if (m.type !== 'studio_edit' || m.project !== pid || !pRef.current || (m.at || 0) <= sync.current.at) return
+      void takeAi().then((x) => { const ids = m.ids || []; glow(ids)
+        const i = x.clips.findIndex((c) => ids.includes(c.id)), row: any = [...x.texts, ...x.overlays, ...x.audio, ...(x.adjust || [])].find((y) => ids.includes(y.id))
+        if (!playRef.current && idleFor(6000) && ids.length) { tRef.current = Math.max(0, Math.min((i >= 0 ? starts(x)[i] : row?.start ?? tRef.current) + 0.05, total(x))); setT(tRef.current) } }).catch(() => {})
+    })
+    const back = () => { if (aiFrom.current && past.current.at(-1) === aiFrom.current) undoRef.current(); else toast('You changed something after that. Use Undo or the History menu to go back step by step.', false) }
+    window.addEventListener('fulato-ai-undo', back); return () => { off(); window.removeEventListener('fulato-ai-undo', back) }
+  }, [pid])
   const persist = useCallback((next: Project) => {
     setSaved('unsaved')
     clearTimeout(saveTimer.current)
@@ -1191,7 +1224,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     saveTimer.current = setTimeout(async () => {
       setSaved('saving')
       try {
-        const r = await post(`/api/video/studio/projects/${pid}`, whole(next))
+        const r = await store(next)
         setP((cur) => (cur ? { ...cur, export: r.project.export } : cur)); setSaved('saved'); wrote()
       } catch (e) { err(e); setSaved('unsaved') }
     }, 700)
@@ -1214,6 +1247,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   // the Deliver page's settings and presets are not steps of the edit: they stay as they are
   const withDlv = (x: Project): Project => ({ ...x, dlv: p?.dlv })
   const undo = () => { const q = past.current.pop(), x = q && withDlv(q); if (x && p) { future.current.push(p); tree.current.at(x); setP(x); persist(x) } }
+  undoRef.current = undo
   const redo = () => { const q = future.current.pop(), x = q && withDlv(q); if (x && p) { past.current.push(p); tree.current.at(x); setP(x); persist(x) } }
   /** A change of the main track. In Track-Locked mode the rest keeps its time. */
   const hold = (next: Project, before?: Project) => { const from = before || pRef.current; if (vw.tl === 'lock' && from && from.clips !== next.clips) commit(holdTime(from, next, media), before, false, true); else commit(next, before) }
@@ -1317,7 +1351,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     if (!group.length) return
     setBusy(n > 1 ? 'Making the compound clip…' : 'Rendering the clip…')
     try {
-      await post(`/api/video/studio/projects/${pid}`, whole(cur))  // the server renders what is saved
+      await store(cur)  // the server renders what is saved
       const r = await post(`/api/video/studio/projects/${pid}/compound`, { ids: group.map((y) => y.id) })
       const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m }))
       const now = pRef.current!, j = now.clips.findIndex((y) => y.id === c.id)
@@ -1349,7 +1383,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     if (!cur.clips.length) return toast('A compound clip needs at least one clip. Add one, or choose Discard.', false)
     setBusy('Rendering the compound clip again…')
     try {
-      await post(`/api/video/studio/projects/${pid}`, whole(cur))
+      await store(cur)
       const r = await post(`/api/video/studio/projects/${pid}/compound`, { inside: n.id })
       const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m }))
       const next = { ...n.outer, clips: n.outer.clips.map((y) => (y.id === n.id ? { ...y, media: id, in: 0, out: m.duration, sub: cur.clips, orig: '', ramp: null } : y)) }
@@ -1630,7 +1664,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const runAi = async (tool: string, args: Record<string, any>) => {
     try {
       clearTimeout(saveTimer.current)
-      if (pRef.current) await post(`/api/video/studio/projects/${pid}`, whole(pRef.current))
+      if (pRef.current) await store(pRef.current)
       if (tool === 'captions' && pRef.current) { const s = setOf(pRef.current); args = { engine: s.treng, ...args, lang: args.lang || s.trlang, ...(args.limits ? { chars: s.subchars, lines: s.sublines, least: s.submin, gap: s.subgap / (pRef.current.fps || FPS) } : {}) } }
       const r = await post(`/api/video/studio/projects/${pid}/ai`, { tool, ...args }); setAi(r.ai)
       const poll = async () => {
@@ -1758,18 +1792,18 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
       : sel.kind === 'overlay' ? p.overlays.find((y) => y.id === sel.id) : sel.kind === 'adjust' ? (p.adjust || []).find((y) => y.id === sel.id) : null
     return x ? [x.start, x.start + (x.dur ?? x.out - x.in)] : null
   }
-  const saveNow = async () => { clearTimeout(saveTimer.current); await post(`/api/video/studio/projects/${pid}`, whole(pRef.current!)); setSaved('saved'); wrote() }
+  const saveNow = async () => { clearTimeout(saveTimer.current); await store(pRef.current!); setSaved('saved'); wrote() }
   const doExport = async (quality: string, range?: [number, number], opts?: ExpOpts, shapes?: string[]) => {
     clearTimeout(saveTimer.current)
     try {
-      await post(`/api/video/studio/projects/${pid}`, whole(p)); setSaved('saved'); wrote()
+      await store(p); setSaved('saved'); wrote()
       const r = await post(`/api/video/studio/projects/${pid}/${shapes && shapes.length ? 'versions' : 'export'}`, { quality, opts, aspects: shapes, ...(range ? { range: [+range[0].toFixed(3), +Math.min(range[1], dur).toFixed(3)] } : {}) }); setP({ ...p, export: r.export }); setExCard(true)
     } catch (e) { err(e) }
   }
   const hfPreview = async () => {
     const w = window.open('', '_blank')
     try {
-      await post(`/api/video/studio/projects/${pid}`, whole(p))
+      await store(p)
       const r = await post(`/api/video/studio/projects/${pid}/preview`, {})
       if (w) w.location.href = r.url; else window.open(r.url, '_blank')
     } catch (e) { w?.close(); err(e) }

@@ -1,0 +1,324 @@
+"""The local server of Fulato Studio: the editor's page, its API, live events and the door for AI apps (/mcp).
+
+Who may come in:
+- this computer: nothing to type. Only the studio's own page counts, never another website open in the browser.
+- another device: only when the owner turned on "Phones and other devices", and only with a device token bought with the pair code.
+- an AI app: only at /mcp, with a key (see mcp.py)."""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import logging
+import secrets
+import ssl
+import threading
+import time
+
+import psutil
+from fastapi import FastAPI, Request, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import VERSION, accounts, config, devices, safety, tls, tools
+from . import workspace as wsp
+from .config import DATA, ROOT
+
+LOCAL = {"127.0.0.1", "::1", "localhost"}
+UI_DIST = ROOT / "app" / "dist"
+PHONE_APP = ["http://localhost", "https://localhost", "capacitor://localhost"]  # the Android app's own pages
+PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "forwarded", "cf-connecting-ip", "cf-ray", "x-real-ip")
+log = logging.getLogger("fulato_studio.server")
+
+
+class Hub:
+    """Live events from the engine's threads to every open editor."""
+
+    def __init__(self, name: str = config.DEFAULTS["name"]):
+        self.name = name
+        self.clients: set[WebSocket] = set()
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    def emit(self, kind: str, /, to: str | None = None, **data) -> None:
+        if self.loop and self.clients:
+            asyncio.run_coroutine_threadsafe(self._send({"type": kind, "t": time.time(), **data}), self.loop)
+
+    async def _send(self, ev: dict) -> None:
+        msg = json.dumps(ev, ensure_ascii=False)
+        for ws in list(self.clients):
+            try:
+                await ws.send_text(msg)
+            except Exception:
+                self.clients.discard(ws)
+
+
+# ── addresses, pair code and certificate (studio_live.py asks for these too) ──
+def lan_ips() -> list[str]:
+    out = []
+    for addrs in psutil.net_if_addrs().values():
+        for a in addrs:
+            if a.family.name == "AF_INET" and ipaddress.ip_address(a.address).is_private and not a.address.startswith(("127.", "169.254.")):
+                out.append(a.address)
+    return out
+
+
+def remote_ips() -> list[str]:
+    """This computer's address in the owner's own Tailscale network, when there is one."""
+    net = ipaddress.ip_network("100.64.0.0/10")
+    return [a.address for name, addrs in psutil.net_if_addrs().items() if "tailscale" in name.lower()
+            for a in addrs if a.family.name == "AF_INET" and ipaddress.ip_address(a.address) in net]
+
+
+def server_cert(force: bool = False):
+    remote = remote_ips()
+    return tls.ensure_cert(ips=remote + lan_ips(), force=force, required=remote or None)
+
+
+def pair_code(new: bool = False) -> str:
+    f = DATA / "pair_code.txt"
+    if new or not f.exists():
+        DATA.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"{secrets.randbelow(10 ** 6):06d}", encoding="utf-8")
+    return f.read_text(encoding="utf-8").strip()
+
+
+# ── who is calling ────────────────────────────────────────────────────────────
+def from_here(host: str | None, headers) -> bool:
+    """Made on this computer itself. A tunnel also arrives from 127.0.0.1, so a proxy header or a public name is not local."""
+    if (host or "") not in LOCAL or any(h in headers for h in PROXY_HEADERS):
+        return False
+    return (headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower() in LOCAL
+
+
+def own_page(headers) -> bool:
+    """Not sent by some other website that happens to be open in the browser."""
+    if headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        return False
+    origin = headers.get("origin")
+    return not origin or origin.split("://", 1)[-1].rstrip("/") == (headers.get("host") or "?")
+
+
+class Tries:
+    """Slows down guessing: at most `most` wrong answers from one address in `window` seconds."""
+
+    def __init__(self, most: int = 10, window: float = 900):
+        self.most, self.window, self.at = most, window, {}
+
+    def full(self, ip: str) -> bool:
+        now = time.time()
+        self.at = {k: [t for t in v if now - t < self.window] for k, v in self.at.items() if v and now - v[-1] < self.window}
+        return len(self.at.get(ip, [])) >= self.most
+
+    def wrong(self, ip: str) -> None:
+        self.at.setdefault(ip, []).append(time.time())
+
+
+def create_app(hub: Hub, studio_app, control=None) -> FastAPI:
+    app = FastAPI(title="Fulato Studio", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(CORSMiddleware, allow_origins=PHONE_APP, allow_methods=["GET", "POST", "DELETE"],
+                       allow_headers=["Content-Type", "X-Session", "X-Token", "X-Filename"])
+    wrong = Tries()
+    # Only the person sitting at this computer: other devices, AI apps and access itself
+    HERE_ONLY = ("/api/connect",)
+
+    def fail(e: Exception, code: int = 400):
+        return JSONResponse({"error": wsp.safe_error(e)}, status_code=code)
+
+    def wsfail(e: Exception):
+        if isinstance(e, PermissionError):
+            return fail(e, 403)
+        if isinstance(e, ValueError):
+            return fail(e)
+        log.exception("studio error")
+        return JSONResponse({"error": f"Something went wrong: {wsp.safe_error(e)}"}, status_code=500)
+
+    def need_admin(request: Request):
+        if request.state.user.get("role") != "admin":
+            raise PermissionError("Only the person at the computer that runs Fulato Studio can do this.")
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        path, host = request.url.path, request.client.host if request.client else "?"
+        if path.startswith("/api/") and request.method != "OPTIONS" and path != "/api/ping":
+            local = from_here(host, request.headers) and own_page(request.headers)
+            if not local:
+                if from_here(host, request.headers):  # another website open on this computer: refused, and not counted, or it could lock the real apps out
+                    return JSONResponse({"error": "This address is for Fulato Studio's own page."}, status_code=403)
+                if wrong.full(host):
+                    return JSONResponse({"error": "Too many wrong pair codes. Try again in 15 minutes."}, status_code=429)
+                token = str(request.headers.get("x-token") or request.query_params.get("token") or "")
+                if path == "/api/devices/pair" and request.method == "POST":
+                    ok = secrets.compare_digest(token.encode(), pair_code().encode())
+                else:
+                    ok = await asyncio.to_thread(devices.check, token, host) is not None
+                if not ok:
+                    wrong.wrong(host)
+                    return JSONResponse({"error": "pair code needed"}, status_code=401)
+                if path.startswith(HERE_ONLY):
+                    return JSONResponse({"error": "Open this on the computer that runs Fulato Studio."}, status_code=403)
+            request.state.local = local
+            request.state.user = accounts.OWNER if local else accounts.GUEST
+            tools.set_who(request.state.user, remote=not local)
+        resp = await call_next(request)
+        h = resp.headers
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("X-Frame-Options", "DENY")
+        h.setdefault("Referrer-Policy", "no-referrer")
+        h.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
+        h.setdefault("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+        if h.get("content-type", "").startswith("text/html"):
+            h.setdefault("Cache-Control", "no-cache")
+        return resp
+
+    @app.get("/api/ping")
+    def ping():
+        return {"ok": True, "name": "Fulato Studio", "version": VERSION}
+
+    @app.get("/api/status")
+    def status(request: Request):
+        return {"name": hub.name, "version": VERSION, "local": request.state.local, "paused": safety.halted()}
+
+    @app.get("/api/auth/me")
+    def me(request: Request):
+        return {"user": request.state.user}
+
+    @app.post("/api/devices/pair")
+    def pair_device(body: dict, request: Request):
+        return {"token": devices.pair(str(body.get("name") or ""), request.client.host if request.client else "")}
+
+    # ── the Connect page ─────────────────────────────────────────────────────
+    from . import connect, mcp
+
+    @app.get("/api/connect")
+    async def connect_state():
+        return await asyncio.to_thread(connect.state, studio_app)
+
+    @app.post("/api/connect/{what}")
+    async def connect_do(what: str, body: dict):
+        try:
+            if what == "devices" and control:
+                studio_app.cfg["lan"] = bool(body.get("on"))
+                config.save(studio_app.cfg)
+                await asyncio.to_thread(control.share, studio_app.cfg["lan"])
+            else:
+                extra = await asyncio.to_thread(connect.do, studio_app, what, body)
+                if what in ("pause", "block"):
+                    hub.emit("ai_access", paused=safety.halted())
+                return {**await asyncio.to_thread(connect.state, studio_app), **(extra or {})}
+            return await asyncio.to_thread(connect.state, studio_app)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/pause")
+    def pause(body: dict):
+        """Stop (or let go on) every connected AI app. Works from a paired phone too: stopping must always be easy."""
+        safety.halt(bool(body.get("on")))
+        hub.emit("ai_access", paused=safety.halted())
+        return {"paused": safety.halted()}
+
+    mcp.attach(app, studio_app, wrong, from_here)
+
+    # ── the finished video, on a page of its own ─────────────────────────────
+    from . import ai_tools, studio
+    from fastapi.responses import FileResponse
+
+    def finished(pid: str, request: Request):
+        u = request.state.user
+        pr = studio.get(pid, u["id"], u["role"] == "admin") if pid.isalnum() else None
+        f = ai_tools.result(pid)
+        if not pr or not f:
+            raise ValueError("This project has no finished video yet.")
+        return pr, f
+
+    @app.get("/api/watch/{pid}")
+    def watch(pid: str, request: Request):
+        try:
+            pr, f = finished(pid, request)
+            return {"name": pr["name"], "file": f.name, "at": int(f.stat().st_mtime), "w": pr["w"], "h": pr["h"], "sound": f.suffix.lower() in studio.AUDIO_EXT}
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/watch/{pid}/file")
+    def watch_file(pid: str, request: Request):
+        try:
+            return FileResponse(finished(pid, request)[1])
+        except Exception as e:
+            return wsfail(e)
+
+    # ── the editor ───────────────────────────────────────────────────────────
+    from . import studio_routes
+    studio_routes.attach(app, studio_app, fail, wsfail, need_admin)
+
+    @app.websocket("/ws")
+    async def ws(sock: WebSocket):
+        host = sock.client.host if sock.client else "?"
+        if not (from_here(host, sock.headers) and own_page(sock.headers)):
+            token = str(sock.query_params.get("token") or "")
+            here = from_here(host, sock.headers)
+            if here or wrong.full(host) or await asyncio.to_thread(devices.check, token, host) is None:
+                if not here:
+                    wrong.wrong(host)
+                await sock.close(code=4401)
+                return
+        await sock.accept()
+        hub.loop = asyncio.get_running_loop()
+        hub.clients.add(sock)
+        await sock.send_text(json.dumps({"type": "hello", "name": hub.name, "paused": safety.halted()}))
+        try:
+            while True:
+                await sock.receive_text()
+        except Exception:
+            hub.clients.discard(sock)
+
+    if (UI_DIST / "index.html").exists():
+        app.mount("/", StaticFiles(directory=UI_DIST, html=True), name="ui")
+    else:
+        @app.get("/", response_class=HTMLResponse)
+        def no_ui():
+            return "<h2>The editor's page is not built yet. Run: cd app &amp;&amp; npm ci &amp;&amp; npm run build</h2>"
+    return app
+
+
+class Control:
+    """Runs the server: always for this computer, and with TLS for other devices while the owner allows them."""
+
+    def __init__(self, hub: Hub, studio_app):
+        self.hub, self.cfg = hub, studio_app.cfg
+        self.app = create_app(hub, studio_app, self)
+        self.main = self.other = None
+        self._lock = threading.Lock()
+
+    def _server(self, **kw):
+        import uvicorn
+
+        class Quiet(uvicorn.Server):
+            def install_signal_handlers(self) -> None:
+                pass
+        return Quiet(uvicorn.Config(self.app, log_level="warning", **kw))
+
+    def start(self) -> None:
+        self.main = self._server(host="127.0.0.1", port=int(self.cfg["server"]["port"]))
+        threading.Thread(target=self.main.run, daemon=True, name="server").start()
+        self.share(bool(self.cfg.get("lan")))
+
+    def share(self, on: bool) -> None:
+        with self._lock:
+            if on == bool(self.other):
+                return
+            if not on:
+                self.other.should_exit = True
+                self.other = None
+                return
+            c = server_cert()
+            s = self._server(host="0.0.0.0", port=int(self.cfg["server"]["tls_port"]), lifespan="off", ssl_certfile=str(c.cert_path),
+                             ssl_keyfile=str(c.key_path), ssl_version=ssl.PROTOCOL_TLS_SERVER)
+            s.config.load()
+            s.config.ssl.minimum_version = ssl.TLSVersion.TLSv1_2
+            self.other = s
+            threading.Thread(target=s.run, daemon=True, name="server-devices").start()
+
+    def stop(self) -> None:
+        for s in (self.main, self.other):
+            if s:
+                s.should_exit = True
