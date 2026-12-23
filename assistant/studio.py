@@ -153,6 +153,12 @@ def _tfx_css(k: str, color: str, skip: tuple = ()) -> str:
     return "".join(f"{p}:{str(v).replace('$c', color)};" for p, v in fx["css"].items() if p not in skip) if fx else ""
 
 
+def _tfx_shadow(k: str, color: str, size: float) -> str:
+    """The soft shadow of a text effect. It sits on the still box around the text, where no movement writes its own filter over it."""
+    f = ((TEXTFX.get(k) or {}).get("css") or {}).get("filter")
+    return "filter:" + re.sub(r"(-?[\d.]+)em", lambda m: f"{round(float(m[1]) * size, 2)}px", f.replace("$c", color)) + ";" if f else ""
+
+
 def _tfx_fill(k: str) -> bool:
     """A gradient or picture fill cut to the letter shapes: it must sit on each letter once the text is split."""
     return ((TEXTFX.get(k) or {}).get("css") or {}).get("background-clip") == "text"
@@ -1889,16 +1895,16 @@ def composition(pr: dict, folder: Path) -> Path:
         blend = f';mix-blend-mode:{tf["blend"]}' if tf["blend"] != "normal" else ""
         fo, fc = _efx_html(i, c, t0, d, tl)
         ca = c.get("ca") or {}
-        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}{blend}"><div class="mo" id="a{i}"><div class="mo" id="m{i}">{fo}<div class="tf" id="x{i}" style="{tf_css}">'
+        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}{blend}"><div class="an" id="an{i}"><div class="mo" id="m{i}">{fo}<div class="tf" id="x{i}" style="{tf_css}">'
                    f'{"".join(inner)}</div>{fc}</div></div></div>')
         # clip animation: in at the start, out at the end, loop in between (same values as the preview)
         if ca.get("in"):
-            tl.extend(_anim_in(f'"#a{i}"', ca["in"], t0))
+            tl.extend(_anim_in(f'"#an{i}"', ca["in"], t0))
         if ca.get("out") and d > 0.8:
-            tl.extend(_anim_out(f'"#a{i}"', ca["out"], t0 + d))
+            tl.extend(_anim_out(f'"#an{i}"', ca["out"], t0 + d))
         if ca.get("loop"):
             s0 = MOTION["in"][ca["in"]]["d"] if ca.get("in") else 0
-            tl.extend(_anim_loop(f'"#a{i}"', ca["loop"], round(t0 + s0, 3), d - s0))
+            tl.extend(_anim_loop(f'"#an{i}"', ca["loop"], round(t0 + s0, 3), d - s0))
         # slow camera move over the whole clip
         mo = c.get("motion", "none")
         if mo == "zoom-in":
@@ -1985,9 +1991,9 @@ def composition(pr: dict, folder: Path) -> Path:
                + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:0.25em;" if x["bg"] and not x.get("tfx") else "")
                + ("text-shadow:0 0 6px #000,0 3px 12px #000c;-webkit-text-stroke:2px #000;paint-order:stroke fill;" if x.get("stroke") and not x.get("tfx") else "")
                + ("" if (fill := _tfx_fill(x.get("tfx", "")) and (x["anim"] in ("letters", "words") or bool(x.get("arc"))))
-                  else _tfx_css(x.get("tfx", ""), x["color"])))
+                  else _tfx_css(x.get("tfx", ""), x["color"], ("filter",))))
         k = x["anim"]
-        pre = f'<style>#t{i} .lt,#t{i} .wd{{{_tfx_css(x["tfx"], x["color"], ("padding",))}}}</style>' if fill else ""
+        pre = f'<style>#t{i} .lt,#t{i} .wd{{{_tfx_css(x["tfx"], x["color"], ("padding", "filter"))}}}</style>' if fill else ""
         if k == "letters" or x.get("arc"):  # one span per letter: letter by letter, and/or bent along an arc (layout: _ARC_JS)
             parts, wi, li_ = [], 0, 0
             lines = [" ".join(x["text"].split("\n"))] if x.get("arc") else x["text"].split("\n")
@@ -2012,12 +2018,12 @@ def composition(pr: dict, folder: Path) -> Path:
                 for word in line.split(" "):
                     if word:
                         parts.append(f'<span class="wd" id="t{i}w{sum(p.startswith("<span") for p in parts)}"{pad}>{html.escape(word)}</span> ')
-            body = "".join(parts)
+            body = "".join(parts).replace("</span> <br>", "</span><br>").rstrip()  # a space at the end would push the line off its centre
         else:
             body = "<br>".join(html.escape(line) for line in x["text"].split("\n"))
         arca = f' data-arc="{x["arc"]}"' if x.get("arc") else ""
         els.append(pre + f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" '
-                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{tz + i}{ANCHOR.get(x.get("al"), "")}">'
+                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{tz + i}{ANCHOR.get(x.get("al"), "")};{_tfx_shadow(x.get("tfx", ""), x["color"], x["size"])}">'
                    f'<div id="t{i}i" class="ti" style="{sty}"><div id="t{i}l"{arca}>{body}</div></div></div>')
         s0, e = x["start"], x["start"] + x["dur"]
         tl += _follow(f"#t{i}", x, w, h)
@@ -2079,7 +2085,7 @@ def composition(pr: dict, folder: Path) -> Path:
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg"]}; }}
 #root {{ position: relative; width: 100%; height: 100%; overflow: hidden; background: {pr["bg"]}; }}
-.wr, .mo, .tf, .fk, .fq {{ position: absolute; inset: 0; }}
+.wr, .an, .mo, .tf, .fk, .fq {{ position: absolute; inset: 0; }}
 .fq {{ pointer-events: none; }}{" .wr { visibility: hidden; }" if trk["V"]["hide"] else ""}
 .mo {{ transform-origin: 50% 40%; }}
 .media {{ position: absolute; inset: 0; width: 100%; height: 100%; }}

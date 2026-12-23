@@ -11,7 +11,7 @@ import {
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
   Monitor, Grid3x3, Square, Blend, ArrowLeftToLine, ArrowRightToLine, Snowflake, Rewind, FlipHorizontal2,
   FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace, History as HistoryIcon, Keyboard, MoreHorizontal, FastForward, Upload, BetweenVerticalStart, Replace } from 'lucide-react'
-import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, Suspense, createContext, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, isNative, isStandaloneConn, mediaUrl, post, toast, useStore } from './api'
 import MOTION_DATA from '../../assistant/motion.json'
 import TEXTFX_DATA from '../../assistant/textfx.json'
@@ -826,14 +826,19 @@ const TFX: Record<string, TfxDef> = Object.fromEntries(Object.entries(TFX_ALL).f
 const TFX_CATS = TFX_ALL._cats as [string, string][]
 /** A gradient fill cut to the letters must sit on each letter once the text is split (letters, words, arc). */
 const tfxFill = (x: Txt) => !!x.tfx && TFX[x.tfx]?.css['background-clip'] === 'text' && (x.anim === 'letters' || x.anim === 'words' || !!x.arc)
-const tfxLetter = (x: Txt): React.CSSProperties => (tfxFill(x) ? { ...tfxStyle(x.tfx, x.color), padding: undefined } : {})
+const tfxLetter = (x: Txt): React.CSSProperties => (tfxFill(x) ? { ...tfxStyle(x.tfx, x.color), padding: undefined, filter: undefined } : {})
+/** The soft shadow of a text effect, for the still box around the text: a movement writes its own filter on the text itself (studio._tfx_shadow). */
+const tfxShadow = (x: Txt, sc: number) => (x.tfx && TFX[x.tfx]?.css.filter)?.split('$c').join(x.color).replace(/(-?[\d.]+)em/g, (_, n) => `${+(+n * x.size * sc).toFixed(2)}px`) || undefined
+/** How many pictures a CSS background has: the commas that are not inside brackets. */
+const layersOf = (bg: string) => { let d = 0, n = 1; for (const c of bg) { if (c === '(') d++; else if (c === ')') d--; else if (c === ',' && !d) n++ } return n }
 function tfxStyle(k: string | undefined, color: string): React.CSSProperties {
   const fx = k ? TFX[k] : undefined
   if (!fx) return {}
   const o: Record<string, string> = {}
   for (const [p, v] of Object.entries(fx.css)) {
-    const name = p.startsWith('-webkit-') ? 'Webkit' + p.slice(8).replace(/-(\w)/g, (_, c) => c.toUpperCase()) : p.replace(/-(\w)/g, (_, c) => c.toUpperCase())
+    const name = p.startsWith('-webkit-') ? 'Webkit' + p.slice(7).replace(/-(\w)/g, (_, c) => c.toUpperCase()) : p.replace(/-(\w)/g, (_, c) => c.toUpperCase())
     o[name] = v.split('$c').join(color)
+    if (p.endsWith('background-clip')) o[name] = Array(layersOf(fx.css.background || '')).fill(v).join(',')  // said for every layer: a copied style keeps it that way
   }
   return o as React.CSSProperties
 }
@@ -4193,7 +4198,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
     fontSize: x.size * sc, color: x.color,
     ...(x.bg && !x.tfx ? { background: x.bg, padding: '0.15em 0.45em', borderRadius: '0.25em' } : {}),
     ...(x.stroke && !x.tfx ? { textShadow: '0 0 6px #000, 0 3px 12px #000c', WebkitTextStroke: `${Math.max(1, 2 * sc)}px #000`, paintOrder: 'stroke fill' } : {}),
-    ...(tfxFill(x) ? {} : tfxStyle(x.tfx, x.color)),
+    ...(tfxFill(x) ? {} : { ...tfxStyle(x.tfx, x.color), filter: undefined }),
   })
   // letter by letter, and/or bent along an arc: one span per letter (the export: studio.py "ch" / "lt" spans)
   const letters = (x: Txt) => {
@@ -4232,7 +4237,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
         const cur = { ...REST, clip: [0, 0, 0, 0] }
         if (wm.d) push(cur, wm.from, 1 - easeOf(wm.ease)(Math.min(1, Math.max(0, (local - at) / wm.d))))
         const color = now && x.hl ? x.hl : said && x.said ? x.said : undefined
-        return <span key={wi} style={{ display: 'inline-block', ...fx, ...stateCss(cur, sc), color: color ?? fx.color, background: now && x.hbg ? x.hbg : fx.background, borderRadius: '0.18em', padding: x.hbg ? '0 0.12em' : undefined, marginRight: '0.25em' }}>{w}</span>
+        return <Fragment key={wi}>{wi > 0 && ' '}<span style={{ display: 'inline-block', ...fx, ...stateCss(cur, sc), color: color ?? fx.color, background: now && x.hbg ? x.hbg : fx.background, borderRadius: '0.18em', padding: x.hbg ? '0 0.12em' : undefined }}>{w}</span></Fragment>
       })}</span>
     ))
   }
@@ -4263,7 +4268,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
           <div key={x.id} data-txt="" onPointerDown={(e) => drag(e, 'text', x.id, ...posAt(x, t))}
             className={`absolute cursor-move text-center ${sel?.id === x.id ? 'outline outline-2 outline-cyan-400/80 outline-offset-4' : ''}`}
             style={{ left: posAt(x, t)[0] * size.w, top: posAt(x, t)[1] * size.h, transform: x.al === 'l' ? 'translate(0,-50%)' : x.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)',
-              textAlign: x.al === 'l' ? 'left' : x.al === 'r' ? 'right' : 'center', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10 }}>
+              textAlign: x.al === 'l' ? 'left' : x.al === 'r' ? 'right' : 'center', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10, filter: tfxShadow(x, sc) }}>
             {(() => { const mo = motionStyle(x, t - x.start, x.dur, sc); return (
               <div style={{ ...textStyle(x), ...mo.outer }}><div style={mo.inner}>{x.anim === 'letters' || x.arc ? letters(x) : x.anim === 'words' ? words(x) : x.text}</div></div>) })()}
           </div>
