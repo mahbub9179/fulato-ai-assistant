@@ -119,6 +119,17 @@ for a in (('127.0.0.1', {s.server_port}), ('1.1.1.1', 443), ('8.8.8.8', 53)):
         self.assertLess(int(r["out"].split("started")[1].split()[0]), sandbox.PROCESSES + 1)
         self.assertEqual(list((sandbox.ROOT / "runs").iterdir()), [], "a run's folder is removed")
 
+    def test_the_folder_goes_when_windows_is_slow(self):
+        real, calls = sandbox.shutil.rmtree, []
+
+        def slow(p, **k):  # the first two tries find a file that is still held
+            calls.append(p)
+            if len(calls) > 2:
+                real(p, **k)
+        with mock.patch.object(sandbox.shutil, "rmtree", slow):
+            self.assertTrue(self.go("print(1)")["ok"])
+        self.assertEqual((len(calls), list((sandbox.ROOT / "runs").iterdir())), (3, []))
+
     def test_development_studio_runs_and_corrects(self):
         with tempfile.TemporaryDirectory(dir=DATA) as d:
             (Path(d) / "helper.py").write_text("def two(): return 2", encoding="utf-8")

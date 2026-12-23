@@ -80,12 +80,63 @@ class Pages(unittest.TestCase):
             seen.append(url)
             r = requests.Response()
             r.status_code, r.headers["location"] = 302, "http://192.168.0.1/admin"
-            r.raw = mock.Mock(_connection=None)
+            r.raw = mock.Mock(_connection=None, _fp=None)
             return r
         with mock.patch.object(ws.socket, "getaddrinfo", side_effect=lambda h, p: [(2, 1, 6, "", ("192.168.0.1" if h[0] == "1" else "93.184.216.34", p))]), \
                 mock.patch.object(requests.Session, "get", get), self.assertRaisesRegex(ValueError, "public"):
             ws.add_page("a", "https://example.com/")
         self.assertEqual(seen, ["https://example.com/"])
+
+    def test_the_address_is_checked_when_the_connection_closes(self):
+        import http.server
+        import threading
+
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                b = b"<html><body>" + b"inside the home network " * 9000
+                self.send_response(200)
+                for k, v in {"Content-Type": "text/html", "Content-Length": str(len(b)), "Connection": self.path[1:]}.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                try:
+                    self.wfile.write(b)
+                except OSError:
+                    pass
+        s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        real, first = ws._public_ip, []
+
+        def moved(ip):  # the name looked public when it was checked, and points to this PC a moment later
+            first.append(ip)
+            return len(first) == 1 or real(ip)
+        try:
+            for how in ("keep-alive", "close"):
+                first.clear()
+                with mock.patch.object(ws, "_public_ip", moved), self.assertRaisesRegex(ValueError, "Only public", msg=how):
+                    ws._get_public(f"http://127.0.0.1:{s.server_port}/{how}")
+                self.assertEqual(len(first), 2, how)
+        finally:
+            s.shutdown()
+            s.server_close()
+
+    def test_a_page_made_to_be_slow_is_read_quickly(self):
+        import time
+        t = time.time()
+        for bit in ("<title", "<title>a", "<", "<nav>", "<nav></nav>", "<body", "<main>", "</main>", "<script><style>", "<li", "a < b "):
+            ws._web_text(bit * (300_000 // len(bit)))
+        self.assertLess(time.time() - t, 20)
+
+    def test_the_article_is_taken_without_the_rest(self):
+        t = "Long enough. " * 60
+        page = f"<title>A <b>b</b>\n c</title><header>top</header><body>side<main><p>{t}</p><aside>ad</aside><form>f</form></main>foot</body>"
+        title, text = ws._web_text(page)
+        self.assertEqual((title, text), ("A b c", t.strip()))
+        self.assertEqual(ws._web_text("x<body>1 < 2 <nav>open"), ("", "1 < 2 open"))
 
     def test_page_is_saved_once_and_found(self):
         page = "<html><title>Opening &amp; hours</title><nav>menu menu</nav><body><script>bad()</script><p>The library opens at nine in the morning " \

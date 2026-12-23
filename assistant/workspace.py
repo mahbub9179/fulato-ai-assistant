@@ -8,6 +8,7 @@ from __future__ import annotations
 import socket
 import ipaddress
 import base64
+import bisect
 import hashlib
 import html
 import io
@@ -585,6 +586,17 @@ def _public_ip(ip: str) -> bool:
     return a.is_global and not a.is_multicast
 
 
+def _peer(r) -> str:
+    """The address an answer really comes from. After "Connection: close" only the answer itself still holds the socket."""
+    sock = getattr(getattr(r.raw, "_connection", None), "sock", None)
+    if sock is None:
+        sock = getattr(getattr(getattr(getattr(r.raw, "_fp", None), "fp", None), "raw", None), "_sock", None)
+    try:
+        return sock.getpeername()[0] if sock is not None else ""
+    except OSError:
+        return ""
+
+
 def _get_public(url: str) -> tuple[str, str]:
     """(final address, HTML) of a page on the public internet. Never this PC or the home network, also not through a
     redirect or a name that points there: an account could otherwise read the router or another program's page."""
@@ -603,14 +615,16 @@ def _get_public(url: str) -> tuple[str, str]:
             with requests.Session() as s:
                 s.trust_env = False
                 with s.get(url, headers={"User-Agent": "Mozilla/5.0 FULATO"}, timeout=12, stream=True, allow_redirects=False) as r:
-                    sock = getattr(getattr(r.raw, "_connection", None), "sock", None)
-                    if sock is not None and not _public_ip(sock.getpeername()[0]):  # the name changed in between
+                    peer = _peer(r)
+                    if peer and not _public_ip(peer):  # the name changed in between
                         raise ValueError("Only public websites can be added.")
                     if r.is_redirect:
                         url = urllib.parse.urljoin(url, r.headers["location"])
                         continue
                     if r.status_code != 200:
                         raise ValueError(f"The website answered with an error ({r.status_code}).")
+                    if not peer:  # nothing is read from an address that is not known
+                        raise ValueError("The website did not send a page. Try again later.")
                     if "html" not in r.headers.get("Content-Type", "").lower():
                         raise ValueError("This address is not a web page. Download the file and upload it here instead.")
                     raw = r.raw.read(3_000_000, decode_content=True)
@@ -621,17 +635,45 @@ def _get_public(url: str) -> tuple[str, str]:
     raise ValueError("This address keeps sending to another one.")
 
 
+def _web_text(raw: str) -> tuple[str, str]:
+    """(title, readable text) of a web page. Every step reads the page once, so a page made to be slow stays fast."""
+    raw = re.sub(r"<(?=[^<>]*(?:<|$))", "&lt;", raw)  # a "<" that starts no tag is text
+    title, m = "", re.search(r"(?i)<title\b[^<>]*>", raw)
+    end = re.compile(r"(?i)</title\b").search(raw, m.end()) if m else None
+    if end:
+        title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^<>]+>", "", raw[m.end():end.start()]))).strip()
+    tags = list(re.finditer(r"(?i)<(/?)(script|style|nav|footer|header|aside|noscript|svg|form|template)\b[^<>]*>", raw))
+    ends: dict[str, list] = {}
+    for t in tags:
+        if t[1]:
+            ends.setdefault(t[2].lower(), []).append(t)
+    keep, at = [], 0
+    for t in tags:  # menus, scripts and forms go, up to their own end tag
+        if t[1] or t.start() < at:
+            continue
+        e = ends.get(t[2].lower(), [])
+        i = bisect.bisect_left(e, t.end(), key=lambda x: x.start())
+        if i < len(e):
+            keep.append(raw[at:t.start()])
+            at = e[i].end()
+    body = " ".join([*keep, raw[at:]])
+    last = {t[1].lower(): t.start() for t in re.finditer(r"(?i)</(main|article)\b", body)}
+    for t in re.finditer(r"(?i)<(main|article)\b[^<>]*>", body):
+        if last.get(t[1].lower(), -1) >= t.end():
+            if last[t[1].lower()] - t.end() > 500:
+                return title, html_to_text(body[t.end():last[t[1].lower()]]).strip()
+            break
+    m = re.search(r"(?i)<body\b[^<>]*>", body)
+    return title, html_to_text(body[m.end():] if m else body).strip()
+
+
 def add_page(uid: str, url: str) -> dict:
     """Save the text of one web page among the account's documents, so questions can use it."""
     url = url.strip()
     if "://" not in url:
         url = "https://" + url
     final, raw = _get_public(url[:2000])
-    m = re.search(r"(?is)<title[^>]*>(.*?)</title>", raw)
-    title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))).strip() if m else ""
-    body = re.sub(r"(?is)<(script|style|nav|footer|header|aside|noscript|svg|form|template)\b[^>]*>.*?</\1>", " ", raw)
-    main = re.search(r"(?is)<(main|article)\b[^>]*>(.*)</\1>", body)
-    text = html_to_text(main.group(2) if main and len(main.group(2)) > 500 else re.sub(r"(?is)^.*?<body[^>]*>", "", body)).strip()
+    title, text = _web_text(raw)
     if len(text) < 80:
         raise ValueError("No readable text was found on this page. It may need a sign-in.")
     host = urllib.parse.urlsplit(final).hostname or "page"

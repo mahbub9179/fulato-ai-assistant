@@ -287,7 +287,11 @@ def _run(files: dict[str, str], args: list[str], seconds: float) -> dict:
         if job:
             k.CloseHandle(job)
         a.FreeSid(sid)
-        shutil.rmtree(here, ignore_errors=True)
+        for _ in range(50):  # Windows lets go of the files a moment after the last program has ended
+            shutil.rmtree(here, ignore_errors=True)
+            if not here.exists():
+                break
+            time.sleep(0.1)
 
 
 # ── for the assistant ─────────────────────────────────────────────────────────
