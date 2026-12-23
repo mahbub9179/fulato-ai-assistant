@@ -76,7 +76,7 @@ export function Slider({ label, value, min, max, step = 0.01, def = 0, onChange,
 /** Editable number: shows formatted text, edits as a plain number. */
 export function NumIn({ value, shown, onSet, dim, disabled, label }: { value: number; shown: string; onSet: (n: number) => void; dim?: boolean; disabled?: boolean; label: string }) {
   const [edit, setEdit] = useState<string | null>(null)
-  return <input className={`fx-num ${dim ? 'is-dim' : ''}`} aria-label={`${label} value`} disabled={disabled} value={edit ?? shown}
+  return <input className={`fx-num ${dim ? 'is-dim' : ''}`} aria-label={`${label} value`} disabled={disabled} value={edit ?? shown} style={shown.length > 5 ? { minWidth: `calc(${Math.min(shown.length, 12)}ch + 13px)` } : undefined}
     onFocus={(e) => { setEdit(String(+value.toFixed(2))); requestAnimationFrame(() => e.target.select()) }}
     onChange={(e) => setEdit(e.target.value)}
     onBlur={() => { const n = parseFloat(edit ?? ''); if (Number.isFinite(n) && Math.abs(n - value) > 1e-6) onSet(n); setEdit(null) }}

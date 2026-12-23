@@ -24,7 +24,7 @@ from .config import ROOT
 
 log = logging.getLogger(__name__)
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 REPO = "mahbub9179/fulato-ai-assistant"
 LATEST_WEB = f"https://github.com/{REPO}/releases/latest"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -212,6 +212,87 @@ def _download_verified(url: str, dest: Path, expected_sha256: str = "") -> None:
             raise RuntimeError("Downloaded file failed SHA-256 verification")
 
 
+def exe_targets() -> list[Path]:
+    """Where FULATO.exe has to be replaced: the copy in this folder, and the one that is running now (people keep the
+    downloaded program in Downloads or on the desktop)."""
+    out = [ROOT / "release" / "tauri" / "FULATO.exe"]
+    try:
+        import psutil
+        for p in psutil.Process().parents():
+            if p.name().lower() == "fulato.exe":
+                out.append(Path(p.exe()))
+    except Exception as e:
+        log.debug("could not look for the running FULATO.exe: %s", e)
+    return list(dict.fromkeys(x.resolve() for x in out))
+
+
+def install_exe(new: Path, target: Path, sha256: str) -> bool:
+    """Put a checked FULATO.exe in place, also while the old one runs: Windows lets a running program be renamed, not
+    overwritten. The old program stays beside it as FULATO.old.exe. False: not possible now, finish_exe tries again."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staged, note, old = (target.with_name(target.stem + x) for x in (".exe.new", ".exe.new.sha256", ".old.exe"))
+    if new != staged:
+        shutil.copy2(new, staged)
+    if sha256_file(staged) != sha256.lower():
+        staged.unlink(missing_ok=True)
+        note.unlink(missing_ok=True)
+        raise RuntimeError("Downloaded file failed SHA-256 verification")
+    note.write_text(sha256.lower(), encoding="utf-8")
+    moved = False
+    try:
+        if target.exists():
+            os.replace(target, old)
+            moved = True
+        for wait in (0.1, 0.3, 0.6, None):  # a virus scanner can hold a program it has just seen for a moment
+            try:
+                os.replace(staged, target)
+                break
+            except PermissionError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
+    except OSError as e:
+        if moved and not target.exists():
+            os.replace(old, target)  # never leave the person without a program
+        log.info("FULATO.exe will be replaced at the next start: %s", type(e).__name__)
+        return False
+    note.unlink(missing_ok=True)
+    return True
+
+
+def finish_exe() -> int:
+    """At start: finish a FULATO.exe update that could not be done while the program was open. Checked again first."""
+    done = 0
+    for target in exe_targets():
+        staged, note = target.with_name("FULATO.exe.new"), target.with_name("FULATO.exe.new.sha256")
+        if not staged.is_file():
+            continue
+        try:
+            if not note.is_file():  # left by an older version without its checksum: it cannot be trusted
+                staged.unlink()
+                continue
+            done += install_exe(staged, target, note.read_text(encoding="utf-8").strip())
+        except (OSError, RuntimeError) as e:
+            log.warning("could not finish the FULATO.exe update: %s", e)
+    return done
+
+
+def restore_exe() -> list[str]:
+    """Go back to the program from before the last update: python -m assistant.updater restore-exe"""
+    out = []
+    for target in exe_targets():
+        old = target.with_name("FULATO.old.exe")
+        if old.is_file():
+            spare = target.with_name("FULATO.swap.exe")
+            if target.exists():
+                os.replace(target, spare)
+            os.replace(old, target)
+            if spare.exists():
+                os.replace(spare, old)
+            out.append(str(target))
+    return out
+
+
 def _apply_worker(info: dict) -> None:
     global _apply_state
     try:
@@ -227,16 +308,12 @@ def _apply_worker(info: dict) -> None:
             if info.get("windows_url"):
                 _apply_state["step"] = "Downloading new FULATO.exe…"
                 exe_tmp = tdir / "FULATO.exe"
-                _download_verified(info["windows_url"], exe_tmp, checksums.get("FULATO.exe", ""))
-                rel_dir = ROOT / "release" / "tauri"
-                rel_dir.mkdir(parents=True, exist_ok=True)
-                target = rel_dir / "FULATO.exe.new"
-                shutil.copy2(exe_tmp, target)
-                try:
-                    os.replace(target, rel_dir / "FULATO.exe")
-                except OSError:
-                    # Executable is currently running; leave .new staged for next restart
-                    pass
+                want = checksums.get("FULATO.exe", "")
+                if not want:
+                    raise RuntimeError("This release has no checksum for FULATO.exe")
+                _download_verified(info["windows_url"], exe_tmp, want)
+                for target in exe_targets():
+                    install_exe(exe_tmp, target, want)
 
             if info.get("zip_url"):
                 _apply_state["step"] = "Downloading updated app files…"
@@ -260,7 +337,9 @@ def _apply_worker(info: dict) -> None:
             if info.get("web_bundle_url"):
                 _apply_state["step"] = "Updating desktop web UI bundle…"
                 wb_tmp = tdir / "web-bundle.zip"
-                _download_verified(info["web_bundle_url"], wb_tmp, checksums.get("web-bundle.zip", ""))
+                if not checksums.get("web-bundle.zip"):
+                    raise RuntimeError("This release has no checksum for web-bundle.zip")
+                _download_verified(info["web_bundle_url"], wb_tmp, checksums["web-bundle.zip"])
                 dist_stage = tdir / "dist_stage"
                 _extract_zip_safe(wb_tmp, dist_stage)
                 if (dist_stage / "index.html").is_file():
@@ -311,3 +390,11 @@ def auto_update_if_available() -> None:
             start_update()
     except Exception as e:
         log.debug("background auto-update skipped: %s", e)
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["restore-exe"]:
+        print("\n".join(f"Went back: {p}" for p in restore_exe()) or "There is no older FULATO.exe to go back to.")
+    else:
+        print("Use: python -m assistant.updater restore-exe")

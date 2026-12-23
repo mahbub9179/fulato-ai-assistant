@@ -60,6 +60,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SecureVaultPlugin.class); // Hardware-backed Android Keystore AES-256-GCM vault
         registerPlugin(SystemThemePlugin.class); // Status and navigation bars follow the Light/Dark theme
         registerPlugin(VideoSaverPlugin.class); // Finished Video Studio exports go to the gallery
+        registerPlugin(DeviceVoicePlugin.class); // The phone's own speech to text and text to speech
         super.onCreate(savedInstanceState);
 
         if (this.bridge != null) {

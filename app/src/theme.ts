@@ -25,6 +25,14 @@ export function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
   return mode
 }
 
+const GLASS_KEY = 'fulato.glass'
+/** Glass menus: on unless turned off here (phones and "reduce transparency" systems never blur). */
+export const getGlass = () => { try { return localStorage.getItem(GLASS_KEY) !== 'off' } catch { return true } }
+export function setGlass(on: boolean) {
+  try { localStorage.setItem(GLASS_KEY, on ? 'on' : 'off') } catch {}
+  document.documentElement.dataset.glass = on ? 'on' : 'off'
+}
+
 export function applyTheme(mode: ThemeMode): ThemeMode {
   try {
     localStorage.setItem(THEME_KEY, mode)
@@ -53,6 +61,7 @@ export function initTheme(): ThemeMode {
       if (getTheme() === 'system') applyTheme('system')
     })
   }
+  document.documentElement.dataset.glass = getGlass() ? 'on' : 'off'
   return applyTheme(getTheme())
 }
 

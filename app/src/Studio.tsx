@@ -1,14 +1,16 @@
+import { HomeButton, BackTo } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  ArrowLeft, AudioLines, Captions, Clapperboard, Columns2, Crop, Film, FolderOpen, Home, LayoutGrid, List, Activity, Plus,
-  Scissors, Search, Trash2, Wand2, XCircle, Folder, MoreHorizontal, Pencil, FolderInput, RotateCcw, ArrowDownUp, HardDrive,
+  AudioLines, Captions, Clapperboard, Columns2, Crop, Film, FolderOpen, LayoutGrid, List, Activity, Plus,
+  Scissors, Search, Trash2, Wand2, XCircle, Folder, MoreHorizontal, Pencil, FolderInput, RotateCcw, ArrowDownUp, HardDrive, Lock,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, getSession, isStandaloneConn, mediaUrl, post, toast, useStore, videoUrl, type VideoJob } from './api'
 import Editor, { TemplateArt, type StudioTemplate } from './Editor'
 import { Scan, Wave, Working } from './Working'
+import { loadPrefs, pref } from './studio/menu/prefs'
 
-type Proj = { id: string; name: string; duration: number; updated: number; created?: number; thumb?: string; clips?: number; w?: number; h?: number; folder?: string; trashed?: number }
+type Proj = { id: string; name: string; duration: number; updated: number; created?: number; thumb?: string; clips?: number; w?: number; h?: number; folder?: string; trashed?: number; locked?: boolean }
 const err = (e: any) => toast(String(e?.message || e), false)
 const secs = (n?: number) => (n ? `${Math.floor(n / 60)}:${String(Math.round(n % 60)).padStart(2, '0')}` : '0:00')
 const STEP = (s: string) => (s.startsWith('[1/3]') ? 1 : s.startsWith('[2/3]') ? 2 : s.startsWith('[3/3]') ? 3 : 0)
@@ -65,12 +67,19 @@ export default function Studio({ onClose }: { onClose: () => void }) {
   const [tpls, setTpls] = useState<StudioTemplate[]>([])
   const pick = useRef<HTMLInputElement>(null)
   const pickFor = useRef<'media' | 'smart'>('media')
-  const loadProjects = () => api('/api/video/studio/projects').then((r) => setProjects(r.projects)).catch(() => {})
+  const [listed, setListed] = useState(false), again = useRef(0)
+  const loadProjects = (): Promise<Proj[]> => api('/api/video/studio/projects').then((r) => { setProjects(r.projects); setListed(true); again.current = 0; return r.projects as Proj[] })
+    .catch(() => { if (again.current++ < 5) setTimeout(loadProjects, 1500 * again.current); else setListed(true); return [] as Proj[] })
+  useEffect(() => { if (editing) try { localStorage.setItem('nle.last', editing) } catch { /* not remembered */ } }, [editing])
   const newProject = (body: Record<string, any>, tab: 'media' | 'smart' = 'media') =>
     post('/api/video/studio/projects', body).then((r) => { setStartTab(tab); setEditing(r.project.id); loadProjects() }).catch(err)
 
   useEffect(() => {
-    api('/api/video/jobs').then((r) => setJobs(r.jobs)).catch(err); loadProjects(); loadTrash()
+    api('/api/video/jobs').then((r) => setJobs(r.jobs)).catch(err); loadTrash()
+    void Promise.all([loadProjects(), loadPrefs()]).then(([l]) => {  // Preferences > Open the last project when the studio opens
+      if (!pref('last') || !l.length) return
+      const id = localStorage.getItem('nle.last'); setEditing((x) => x || (l.find((p) => p.id === id) || [...l].sort((a, b) => b.updated - a.updated)[0]).id)
+    })
     api('/api/video/studio/templates').then((r) => setTpls(r.templates)).catch(() => {})
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[data-editor]')) setOpen((o) => { if (!o) onClose(); return '' }) }
     window.addEventListener('keydown', k)
@@ -114,13 +123,14 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
   const s = q.trim().toLowerCase()
   const projs = projects.filter((p) => !s || p.name.toLowerCase().includes(s) || (p.folder || '').toLowerCase().includes(s))
   const edits = jobs.filter((j) => !s || (j.name || '').toLowerCase().includes(s) || (j.request || '').toLowerCase().includes(s))
-  const nav: [View, string, React.ReactNode][] = [['home', 'Home', <Home size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />], ['storage', 'Storage', <HardDrive size={17} key="s" />]]
+  const nav: [View, string, React.ReactNode][] = [['home', 'Start', <LayoutGrid size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />], ['storage', 'Storage', <HardDrive size={17} key="s" />]]
 
   return (
     <motion.div className="nle fixed inset-0 z-50 flex flex-col pt-safe pb-safe" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <input ref={pick} type="file" multiple accept="video/*,image/*,audio/*" className="hidden" onChange={(e) => { startWith([...(e.target.files || [])], pickFor.current); e.target.value = '' }} />
       <header className="flex items-center gap-2 sm:gap-3 px-2 sm:px-4 h-14 sm:h-16 border-b border-[var(--nle-line)] shrink-0">
-        <button className="h-11 w-11 rounded-xl grid place-items-center text-[var(--nle-t2)] hover:text-white hover:bg-[var(--nle-card)] shrink-0" onClick={() => (job ? setOpen('') : onClose())} aria-label={job ? 'Back' : 'Close Video Studio'} title={job ? 'Back' : 'Close Video Studio (Esc)'}><ArrowLeft size={20} /></button>
+        <HomeButton onClick={onClose} />
+        {job && <BackTo onClick={() => setOpen('')} label="Studio" />}
         <div className="flex items-center gap-2.5">
           <Clapperboard size={20} className="text-[var(--nle-acc-hi)] hidden sm:block" />
           <span className="font-semibold text-[16px] hidden sm:inline">Video Studio</span>
@@ -176,7 +186,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
               <motion.div key={view} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="p-4 sm:p-8 max-w-[1500px] mx-auto">
                 {view === 'storage' ? <StorageView projects={[...projects, ...trashed]} phone={phone} />
                   : view === 'trash' ? <TrashView list={trashed.filter((p) => !s || p.name.toLowerCase().includes(s))} onRestore={restoreProject} onForever={deleteForever} />
-                  : view === 'projects' ? <ProjectsView projects={projs} folders={folders} onOpen={(id) => { setStartTab('media'); setEditing(id) }} onDelete={removeProject} acts={cardActs} onNew={() => newProject({ aspect: '9:16' })} />
+                  : view === 'projects' ? <ProjectsView loading={!listed} projects={projs} folders={folders} onOpen={(id) => { setStartTab('media'); setEditing(id) }} onDelete={removeProject} acts={cardActs} onNew={() => newProject({ aspect: '9:16' })} />
                     : <Recent only="ai" projects={projs} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob} />}
               </motion.div>
             )}
@@ -189,7 +199,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
             className={`h-14 flex flex-col items-center justify-center gap-1 text-[12px] ${view === k ? 'text-white [&_svg]:text-[var(--nle-acc-hi)] font-semibold' : 'text-[var(--nle-t2)]'}`}>{ic}{k === 'projects' ? 'Projects' : l}</button>))}
       </nav>}
       {meta && <MetaDialog pr={meta.pr} what={meta.what} folders={folders} onSave={(b) => saveMeta(meta.pr, b)} onClose={() => setMeta(null)} />}
-      {editing && <div data-editor><Editor pid={editing} startTab={startTab} onClose={() => { setEditing(''); loadProjects() }} /></div>}
+      {editing && <div data-editor><Editor key={editing} pid={editing} startTab={startTab} onOpen={setEditing} onClose={() => { setEditing(''); loadProjects() }} onHome={onClose} /></div>}
     </motion.div>
   )
 }
@@ -250,7 +260,7 @@ function StartPanel({ up, phone, onPick, onDrop, onShape }: { up: { name: string
 function Continue({ pr, onOpen }: { pr: Proj; onOpen: () => void }) {
   return (
     <button onClick={onOpen} className="group relative w-full rounded-2xl overflow-hidden bg-black border border-[var(--nle-line)] text-left min-h-[210px] sm:min-h-[280px] flex flex-col justify-end active:scale-[.995] transition">
-      {pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" className="absolute inset-0 w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity" />
+      {pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="absolute inset-0 w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity" />
         : <span className="absolute inset-0 grid place-items-center pb-16 text-[var(--nle-t3)]"><Frame shape={ratio(pr.w, pr.h) || '9:16'} /></span>}
       <span className="relative flex items-center gap-3 p-4 bg-[color:rgba(12,13,17,.86)]">
         <span className="min-w-0 flex-1"><span className="block text-[16px] font-semibold truncate">{pr.name}</span>
@@ -314,8 +324,8 @@ const SORTS: [string, string, (a: Proj, b: Proj) => number][] = [
   ['new', 'Newest first', (a, b) => (b.created || 0) - (a.created || 0)], ['old', 'Oldest first', (a, b) => (a.created || 0) - (b.created || 0)],
   ['long', 'Longest first', (a, b) => (b.duration || 0) - (a.duration || 0)],
 ]
-function ProjectsView({ projects, folders, onOpen, onDelete, acts, onNew }: {
-  projects: Proj[]; folders: string[]; onOpen: (id: string) => void; onDelete: (p: Proj) => void; acts: CardActs; onNew: () => void
+function ProjectsView({ loading, projects, folders, onOpen, onDelete, acts, onNew }: {
+  loading?: boolean; projects: Proj[]; folders: string[]; onOpen: (id: string) => void; onDelete: (p: Proj) => void; acts: CardActs; onNew: () => void
 }) {
   const [folder, setFolder] = useState<string | null>(null)  // null = all, '' = not in a folder
   const [sort, setSort] = useState(() => localStorage.getItem('studio.sort') || 'edited')
@@ -344,7 +354,7 @@ function ProjectsView({ projects, folders, onOpen, onDelete, acts, onNew }: {
           <span className="opacity-60 text-[11px]">{projects.filter((p) => p.folder === f).length}</span></button>)}
         <button className={chip(folder === '')} onClick={() => setFolder('')}>Not in a folder</button>
       </div>}
-      {!list.length ? <div className="rounded-xl border border-dashed border-[var(--nle-line)] p-10 text-center text-[13px] text-[var(--nle-t3)]">No projects here.</div>
+      {!list.length ? <div className="rounded-xl border border-dashed border-[var(--nle-line)] p-10 text-center text-[13px] text-[var(--nle-t3)]">{loading ? 'Loading your projects…' : 'No projects here.'}</div>
         : <div className={grid ? 'grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 sm:gap-5' : 'grid gap-2'}>{list.map((p) => (
           <ProjectCard key={p.id} pr={p} list={!grid} acts={acts} onOpen={() => onOpen(p.id)} onDelete={() => onDelete(p)} />))}</div>}
     </section>
@@ -407,9 +417,9 @@ function TrashView({ list, onRestore, onForever }: { list: Proj[]; onRestore: (p
       {!list.length ? <div className="rounded-xl border border-dashed border-[var(--nle-line)] p-10 text-center text-[13px] text-[var(--nle-t3)]">The trash is empty.</div>
         : <div className="grid gap-2">{list.map((p) => (
           <div key={p.id} className="flex flex-wrap items-center gap-3 p-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)]">
-            <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0 opacity-70">{p.thumb ? <img src={mediaUrl(`/api/video/studio/media/${p.thumb}/thumb`)} alt="" className="w-full h-full object-cover" loading="lazy" /> : null}</div>
+            <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0 opacity-70">{p.thumb ? <img src={mediaUrl(`/api/video/studio/media/${p.thumb}/thumb`)} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="w-full h-full object-cover" loading="lazy" /> : null}</div>
             <div className="min-w-0 flex-1"><div className="text-[14px] truncate" title={p.name}>{p.name}</div>
-              <div className="text-[12px] text-[var(--nle-t3)]">{secs(p.duration)} · {p.clips || 0} clips · deleted for good in {left(p)} day{left(p) === 1 ? '' : 's'}</div></div>
+              <div className="text-[12px] text-[var(--nle-t3)]">{secs(p.duration)} · {p.clips || 0} clip{p.clips === 1 ? '' : 's'} · deleted for good in {left(p)} day{left(p) === 1 ? '' : 's'}</div></div>
             <button className="btn !h-8 text-[13px]" onClick={() => onRestore(p)}><RotateCcw size={14} />Restore</button>
             <button className="btn !h-8 text-[13px] hover:!text-rose-300" onClick={() => onForever(p)}><Trash2 size={14} />Delete forever</button>
           </div>))}</div>}
@@ -423,11 +433,11 @@ function MetaDialog({ pr, what, folders, onSave, onClose }: { pr: Proj; what: 'n
   const max = what === 'name' ? 40 : 30
   const ok = what === 'folder' || v.trim().length > 0
   const go = () => ok && onSave(what === 'name' ? { name: v.trim() } : { folder: v.trim() })
-  return <div className="fixed inset-0 z-[70] grid place-items-center bg-black/60 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+  return <div className="fixed inset-0 z-[70] grid grid-cols-[minmax(0,1fr)] place-items-center bg-black/60 p-4" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
     <form className="w-[min(420px,100%)] rounded-2xl bg-[color:#171a23] ring-1 ring-[#262a38] p-5 shadow-2xl" onSubmit={(e) => { e.preventDefault(); go() }}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }}>
       <div className="text-[16px] font-semibold mb-1">{what === 'name' ? 'Rename project' : 'Move to folder'}</div>
-      <div className="text-[12px] text-[var(--nle-t3)] mb-3 truncate" title={pr.name}>{what === 'name' ? `Up to ${max} letters.` : `“${pr.name}”: pick a folder or type a new name. Leave it empty for no folder.`}</div>
+      <div className="text-[12px] text-[var(--nle-t3)] mb-3 break-words" title={pr.name}>{what === 'name' ? `Up to ${max} letters.` : `“${pr.name}”: pick a folder or type a new name. Leave it empty for no folder.`}</div>
       <input autoFocus className="field" maxLength={max} value={v} onChange={(e) => setV(e.target.value)} list={what === 'folder' ? 'studio-folders' : undefined}
         placeholder={what === 'name' ? 'Project name' : 'Folder name'} aria-label={what === 'name' ? 'Project name' : 'Folder name'} />
       {what === 'folder' && <datalist id="studio-folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>}
@@ -443,14 +453,14 @@ function MetaDialog({ pr, what, folders, onSave, onClose }: { pr: Proj; what: 'n
 
 function ProjectCard({ pr, onOpen, onDelete, list, acts }: { pr: Proj; onOpen: () => void; onDelete: () => void; list?: boolean; acts?: CardActs }) {
   const r = ratio(pr.w, pr.h)
-  const img = pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-500" loading="lazy" />
-    : <div className="w-full h-full grid place-items-center"><Scissors size={20} className="text-[var(--nle-t3)]" /></div>
+  const img = pr.thumb ? <img src={mediaUrl(`/api/video/studio/media/${pr.thumb}/thumb`)} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-500" loading="lazy" />
+    : <div className="w-full h-full grid place-items-center">{pr.locked ? <Lock size={20} className="text-[var(--nle-t3)]" /> : <Scissors size={20} className="text-[var(--nle-t3)]" />}</div>
   const meta = `${pr.w && pr.h ? `${Math.min(pr.w, pr.h)}p` : ''}${pr.w ? ' · ' : ''}${pr.clips || 0} ${pr.clips === 1 ? 'clip' : 'clips'} · Edited ${ago(pr.updated)}`
   if (list) return (
     <div className="group flex items-center gap-3 p-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[color:#3a3f55]">
       <button onClick={onOpen} className="flex items-center gap-3 flex-1 min-w-0 text-left">
         <div className="w-24 h-14 rounded-lg overflow-hidden bg-black shrink-0">{img}</div>
-        <div className="min-w-0"><div className="text-[14px] truncate" title={pr.name}>{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)]">{secs(pr.duration)} · {r} · {pr.folder ? `${pr.folder} · ` : ''}{meta}</div></div>
+        <div className="min-w-0"><div className="text-[14px] truncate" title={pr.name}>{pr.locked && <Lock size={12} className="inline -mt-0.5 mr-1.5" aria-label="Locked with a password" />}{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)]">{secs(pr.duration)} · {r} · {pr.folder ? `${pr.folder} · ` : ''}{meta}</div></div>
       </button>
       <CardMenu pr={pr} acts={acts} onDelete={onDelete} className="relative" />
     </div>)
@@ -462,7 +472,7 @@ function ProjectCard({ pr, onOpen, onDelete, list, acts }: { pr: Proj; onOpen: (
           <span className="absolute bottom-2 left-2 text-[11px] tc text-white bg-black/70 rounded px-1.5 py-0.5">{secs(pr.duration)}</span>
           {r && <span className="absolute bottom-2 right-2 text-[11px] text-white bg-black/70 rounded px-1.5 py-0.5">{r}</span>}
         </div>
-        <div className="p-3.5"><div className="text-[15px] font-medium truncate" title={pr.name}>{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{pr.folder && <><Folder size={11} className="inline -mt-0.5 mr-1" />{pr.folder} · </>}{meta}</div></div>
+        <div className="p-3.5"><div className="text-[15px] font-medium truncate" title={pr.name}>{pr.locked && <Lock size={13} className="inline -mt-0.5 mr-1.5" aria-label="Locked with a password" />}{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{pr.folder && <><Folder size={11} className="inline -mt-0.5 mr-1" />{pr.folder} · </>}{meta}</div></div>
       </button>
       <CardMenu pr={pr} acts={acts} onDelete={onDelete} className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition" />
     </div>

@@ -8,6 +8,8 @@ models leave the GPU memory when it ends).
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
 import sys
 import threading
@@ -58,20 +60,46 @@ def _step(pid: str, text: str) -> None:
 
 
 # ── captions ─────────────────────────────────────────────────────────────────
-def words_of(mid: str, lang: str = "auto") -> list[dict]:
+def words_of(mid: str, lang: str = "auto", engine: str = "auto") -> list[dict]:
     """Every spoken word of a media file with its time in the file (made once, then kept)."""
     lang = lang if lang in ("auto", "bn", "en", "hi", "ar", "ur") else "auto"
-    out = WORDS / f"{mid}-{lang}.json"
+    out = WORDS / f"{mid}-{lang}{'-' + engine if engine in ('fast', 'exact') else ''}.json"
     if out.exists():
         return json.loads(out.read_text(encoding="utf-8"))["words"]
     WORDS.mkdir(parents=True, exist_ok=True)
     py = ROOT / ".venv" / "Scripts" / "python.exe"
     r = subprocess.run([str(py if py.exists() else sys.executable), "-m", "assistant.studio_ai", "transcribe",
-                        str(studio.media_path(mid)), lang, str(out)], cwd=ROOT, capture_output=True, text=True,
+                        str(studio.media_path(mid)), lang, str(out)], cwd=ROOT, env={**os.environ, "FULATO_STT": engine}, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=3600)
     if r.returncode or not out.exists():
         raise Problem("Could not make captions: " + (r.stderr.strip().splitlines() or ["speech model failed"])[-1][:200])
     return json.loads(out.read_text(encoding="utf-8"))["words"]
+
+
+_hear = threading.Semaphore(1)  # one file at a time, so editing stays smooth
+_hearing: set = set()
+
+
+def listen(mid: str, lang: str = "auto", engine: str = "auto") -> dict:
+    """words_of in the background."""
+    it = studio.media().get(mid) or {}
+    if it.get("kind") == "image" or not (it.get("has_audio") or it.get("kind") == "audio"):
+        return {"state": "none"}
+    key = (mid, lang, engine)
+    if key in _hearing:
+        return {"state": "running"}
+    _hearing.add(key)
+
+    def go():
+        try:
+            with _hear:
+                words_of(mid, lang, engine)
+        except Exception:  # said again, with the reason, when subtitles are asked for
+            pass
+        finally:
+            _hearing.discard(key)
+    threading.Thread(target=go, daemon=True, name="studio-listen").start()
+    return {"state": "running"}
 
 
 def group(words: list[tuple[float, float, str]], n: int = 3) -> list[dict]:
@@ -101,7 +129,7 @@ def _lyrics(pid: str, pr: dict, body: dict) -> dict:
     cache: dict[str, list] = {}
     for k, mid in enumerate(dict.fromkeys(a["media"] for a in songs)):
         _step(pid, f"Listening to the song {m[mid]['name']} ({k + 1})…")
-        cache[mid] = words_of(mid, lang)
+        cache[mid] = words_of(mid, lang, str(body.get("engine") or "auto"))
     words = []
     for a in songs:
         for w in cache.get(a["media"], []):
@@ -120,6 +148,16 @@ def _lyrics(pid: str, pr: dict, body: dict) -> dict:
         end = min(nxt, g[-1][1] + 0.8)
         out.append({"text": " ".join(x[2] for x in g).strip(), "start": round(g[0][0], 3), "dur": round(max(0.4, end - g[0][0]), 3)})
     return {"captions": out, "count": len(words)}
+
+
+def _translate_one(asst, model: str, text: str, name: str, code: str) -> str:
+    from . import translate as tr
+    if not text:
+        return ""
+    raw = tr._run_chat(asst, model, [
+        {"role": "system", "content": "You translate what is said in a video. Reply ONLY with the translation: no notes, no quotes."},
+        {"role": "user", "content": f"Translate into {name} ({code}):\n{text}"}])
+    return " ".join(str(raw or "").split()).strip('"“” ')
 
 
 def translate_lines(asst, lines: list, target: str, target_name: str = "") -> dict:
@@ -153,37 +191,92 @@ def translate_lines(asst, lines: list, target: str, target_name: str = "") -> di
         raw = tr._run_chat(asst, use, msgs)
         got = tr._parse_json_reply(raw, "lines").get("lines")
         if not isinstance(got, list) or len(got) != len(part):
-            import re
             got = [re.sub(r"^\s*\d+[.)]\s*", "", x) for x in raw.splitlines() if re.match(r"^\s*\d+[.)]", x)]
-        if len(got) != len(part):
+        if len(got) != len(part):  # a small model split or skipped a line: one at a time, nothing can get mixed up
+            got = [_translate_one(asst, use, x, name, tgt) for x in part]
+        if any(x and not str(g).strip() for x, g in zip(part, got)):
             raise Problem("The translation came back incomplete. Try again.")
-        out += [str(x).strip() for x in got]
+        # the number in front belongs to the list, not to the sentence
+        out += [re.sub(rf"^{k + 1}\s*[.)।]\s+", "", str(x).strip()) if not re.match(rf"{k + 1}\s*[.)]", src) else str(x).strip() for k, (x, src) in enumerate(zip(got, part))]
     return {"lines": out, "by": use}
+
+
+def spoken_parts(pr: dict) -> tuple[list, list]:
+    """Everything that can be heard: the pictures with sound, and the audio tracks. Each part is (file, in, out, speed, start)."""
+    m = studio.media()
+    clips = [c for c in pr["clips"] if c["media"] in m]
+    on = lambda x: not x.get("off") and x.get("volume", 1) > 0 and m.get(x["media"], {}).get("has_audio" if m.get(x["media"], {}).get("kind") == "video" else "duration")  # noqa: E731
+    video = [(c["media"], c["in"], c["out"], c["speed"], t) for c, t in zip(clips, studio.clip_starts(clips)) if m[c["media"]]["kind"] == "video" and on(c)]
+    video += [(o["media"], o["in"], o["in"] + o["dur"], 1, o["start"]) for o in pr.get("overlays") or [] if m.get(o["media"], {}).get("kind") == "video" and on(o)]
+    return video, [(a["media"], a["in"], a["out"], 1, a["start"]) for a in pr.get("audio") or [] if on(a)]
+
+
+def placed(parts: list, heard: dict) -> list:
+    """The words of every part at their moment on the timeline. The same word twice at once (a sound and its copy) counts once."""
+    out: list = []
+    for mid, a, b, speed, t in parts:
+        out += [(t + (w["s"] - a) / speed, t + (min(w["e"], b) - a) / speed, w["w"]) for w in heard.get(mid, []) if a <= w["s"] < b]
+    out.sort()
+    last: dict = {}
+    keep = []
+    for w in out:
+        if w[0] - last.get(w[2].lower(), -9) >= 0.12:
+            keep.append(w)
+        last[w[2].lower()] = w[0]
+    return keep
 
 
 def _captions(pid: str, pr: dict, body: dict) -> dict:
     if body.get("source") == "music":
         return _lyrics(pid, pr, body)
-    m = studio.media()
-    clips = [c for c in pr["clips"] if c["media"] in m]
-    st = studio.clip_starts(clips)
-    talk = [c["media"] for c in clips if m[c["media"]]["kind"] == "video" and m[c["media"]].get("has_audio") and c["volume"] > 0]
-    if not talk:
+    video, tracks = spoken_parts(pr)
+    want = {"video": [video], "tracks": [tracks], "all": [video + tracks]}.get(str(body.get("source") or ""), [video, tracks])  # a voice-over is heard when the video itself says nothing
+    want = [x for x in want if x]
+    if not want:
         raise Problem("No clip with sound to make captions from.")
-    lang = str(body.get("lang") or "auto")
-    cache: dict[str, list] = {}
-    for k, mid in enumerate(dict.fromkeys(talk)):
-        _step(pid, f"Listening to {m[mid]['name']} ({k + 1}/{len(set(talk))})…")
-        cache[mid] = words_of(mid, lang)
+    lang, m = str(body.get("lang") or "auto"), studio.media()
+    words: list = []
+    for parts in want:
+        mids = list(dict.fromkeys(x[0] for x in parts))
+        cache = {}
+        for k, mid in enumerate(mids):
+            _step(pid, f"Listening to {m[mid]['name']} ({k + 1}/{len(mids)})…")
+            cache[mid] = words_of(mid, lang, str(body.get("engine") or "auto"))
+        words = placed(parts, cache)
+        if words:
+            break
     _step(pid, "Placing captions…")
-    words = []
-    for i, c in enumerate(clips):
-        for w in cache.get(c["media"], []):
-            if c["in"] <= w["s"] < c["out"]:
-                words.append((st[i] + (w["s"] - c["in"]) / c["speed"], st[i] + (min(w["e"], c["out"]) - c["in"]) / c["speed"], w["w"]))
-    words.sort()
+    if body.get("chars"):  # subtitles made by the limits of Project Settings > Subtitles
+        return {"captions": lines(words, body), "count": len(words)}
     n = max(1, min(8, int(body.get("words") or 3)))
     return {"captions": group(words, n), "count": len(words)}
+
+
+def lines(words: list[tuple[float, float, str]], o: dict) -> list[dict]:
+    """Subtitles with at most `chars` letters a line and `lines` lines, never shorter than `least` seconds, `gap` seconds apart."""
+    f = lambda k, lo, hi, d: studio._num(o.get(k), lo, hi, d)  # noqa: E731
+    most, rows, least, gap = int(f("chars", 12, 80, 42)), int(f("lines", 1, 2, 1)), f("least", 0.3, 5, 1), f("gap", 0, 1, 0)
+
+    def wrap(ws: list) -> list[str]:
+        out: list[str] = []
+        for w in ws:
+            if out and len(out[-1]) + 1 + len(w) <= most:
+                out[-1] += " " + w
+            else:
+                out.append(w)
+        return out
+    got: list[list] = []
+    for w in words:
+        new = not got or w[0] - got[-1][-1][1] > 0.7 or got[-1][-1][2].rstrip()[-1:] in ".!?।" or len(wrap([x[2] for x in got[-1]] + [w[2]])) > rows
+        if new:
+            got.append([])
+        got[-1].append(w)
+    out = []
+    for k, g in enumerate(got):
+        nxt = got[k + 1][0][0] if k + 1 < len(got) else g[-1][1] + 9
+        end = min(max(g[-1][1] + 0.15, g[0][0] + least), nxt - gap)
+        out.append({"text": "\n".join(wrap([x[2] for x in g])), "start": round(g[0][0], 3), "dur": round(max(0.2, end - g[0][0]), 3)})
+    return out
 
 
 def _transcribe_main(path: str, lang: str, out: str) -> None:

@@ -1,5 +1,6 @@
+import { HomeButton } from './HomeButton'
 import { motion } from 'framer-motion'
-import { Ban, Check, Copy, ExternalLink, Loader2, Search, ShieldCheck, X } from 'lucide-react'
+import { Ban, Check, Copy, ExternalLink, Loader2, Search, ShieldCheck } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useState } from 'react'
 import { Card, Loading, SaveBar } from './Admin'
@@ -28,9 +29,9 @@ export default function OnlineAdmin({ onClose }: { onClose: () => void }) {
     <motion.div role="dialog" aria-label="Online admin" className="fixed inset-0 z-50 bg-[#050912]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <header className="flex items-center gap-3 px-4 sm:px-6 h-14 border-b border-[var(--color-line)] shrink-0">
+        <HomeButton onClick={onClose} />
         <ShieldCheck size={19} className="text-emerald-400" />
         <span className="font-semibold text-white flex-1">Online admin</span>
-        <button className="p-2.5 rounded-lg hover:bg-white/5 text-slate-300" onClick={onClose} aria-label="Close"><X size={19} /></button>
       </header>
       {ready && (
         <nav className="grid grid-cols-3 gap-1 p-2 border-b border-[var(--color-line)] sm:max-w-md">

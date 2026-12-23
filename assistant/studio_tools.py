@@ -62,7 +62,7 @@ def status() -> dict:
     for k in FOLDERS:
         out[k] = {**_fstate[k], "installed": _fhave(k), "size": _fsize(k), "done": _fdone(k) if _fstate[k]["downloading"] else 0,
                   "about": FOLDERS[k][4]}
-    out["speak"] = {"installed": True, "about": "Kokoro and the on-device Bangla voice (already on this PC)"}
+    out["speak"] = {"installed": True, "about": "Kokoro and the on-device Bengali voice (already on this PC)"}
     return out
 
 
@@ -188,7 +188,7 @@ def separate(mid: str, uid: str, admin: bool) -> dict:
                 _run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-c:a", "aac", "-b:a", "192k", str(p)], "save the sound")
             finally:
                 tmp.unlink(missing_ok=True)
-    return {k: studio.add_media(p, uid) for k, p in outs.items()}
+    return {k: studio.by_ai(studio.add_media(p, uid), "stems") for k, p in outs.items()}
 
 
 # ── sharper and bigger (Real-ESRGAN general v3, compact network) ─────────────
@@ -260,7 +260,7 @@ def upscale(mid: str, uid: str, admin: bool) -> dict:
             with _gpu:
                 y = _sharpen(torch.from_numpy(im.copy())[None], tw, th)[0].numpy()
             Image.fromarray(y).save(out)
-        return studio.add_media(out, uid)
+        return studio.by_ai(studio.add_media(out, uid), "upscale")
     if float(it.get("duration") or 0) > 600:
         raise studio.Problem("Use a clip shorter than 10 minutes.")
     out = folder / f"{stem} upscaled.mp4"
@@ -290,7 +290,7 @@ def upscale(mid: str, uid: str, admin: bool) -> dict:
             dec.kill()
             enc.kill()
             tmp.unlink(missing_ok=True)
-    return studio.add_media(out, uid)
+    return studio.by_ai(studio.add_media(out, uid), "upscale")
 
 
 # ── text to speech, and a voice copied from a clip ───────────────────────────
@@ -301,7 +301,7 @@ VOICES = {  # id: (name, Kokoro voice, Kokoro language) ; "bn" and "clone" use t
     "am_adam": ("Adam (US, male)", "am_adam", "en-us"), "am_fenrir": ("Fenrir (US, deep)", "am_fenrir", "en-us"),
     "bf_emma": ("Emma (UK, female)", "bf_emma", "en-gb"), "bf_isabella": ("Isabella (UK, female)", "bf_isabella", "en-gb"),
     "bm_george": ("George (UK, male)", "bm_george", "en-gb"), "bm_lewis": ("Lewis (UK, male)", "bm_lewis", "en-gb"),
-    "bn": ("Bangla voice", "", ""), "clone": ("Copy a voice from a clip", "", ""),
+    "bn": ("Bengali voice", "", ""), "clone": ("Copy a voice from a clip", "", ""),
 }
 _speaker = None
 
@@ -367,7 +367,139 @@ def speak(text: str, voice: str, ref: str, speed: float, uid: str, admin: bool) 
             _run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), *atempo, "-c:a", "aac", "-b:a", "160k", str(out)], "save the voice")
         finally:
             tmp.unlink(missing_ok=True)
-    return studio.add_media(out, uid)
+    return studio.by_ai(studio.add_media(out, uid), "voice")
+
+
+# ── voice translation: what is said in the captions, spoken in another language at the same moments ──
+DUB = {  # language: (woman's voice, man's voice, Kokoro language); Bangla has its own on-device voice
+    "en": ("af_heart", "am_michael", "en-us"), "es": ("ef_dora", "em_alex", "es"), "fr": ("ff_siwis", "", "fr-fr"),
+    "hi": ("hf_alpha", "hm_omega", "hi"), "it": ("if_sara", "im_nicola", "it"), "pt": ("pf_dora", "pm_alex", "pt-br"),
+    "bn": ("", "", "bn"),
+}
+
+
+def dub_groups(lines: list) -> list[dict]:
+    """Captions are a few words each. Whole sentences translate and sound far better, so neighbours are joined."""
+    out: list[dict] = []
+    items = []
+    for x in lines[:1500]:
+        a, b = float(x.get("start") or 0), float(x.get("end") or 0)
+        text = " ".join(str(x.get("text") or "").split())
+        if text and 0 <= a < b:
+            items.append({"text": text[:300], "start": a, "end": b})
+    for x in sorted(items, key=lambda i: i["start"]):
+        g = out[-1] if out else None
+        if (g and x["start"] - g["end"] < 0.7 and g["text"][-1] not in ".?!।。？！" and x["end"] - g["start"] < 12
+                and len(g["text"]) + len(x["text"]) < 220):
+            g["text"] += " " + x["text"]
+            g["end"] = max(g["end"], x["end"])
+        else:
+            out.append(dict(x))
+    return out
+
+
+def dub_place(groups: list[dict], lengths: list[float]) -> list[tuple[float, float]]:
+    """(start, speed) of every spoken line: at its own moment, a little faster when it is longer than its room, and
+    never on top of the line before it."""
+    out, free = [], 0.0
+    for i, (g, n) in enumerate(zip(groups, lengths)):
+        at = max(g["start"], free)
+        room = (groups[i + 1]["start"] if i + 1 < len(groups) else g["end"] + 3) - at - 0.08
+        speed = min(1.35, max(1.0, n / room)) if room > 0.2 else 1.35
+        out.append((round(at, 3), round(speed, 3)))
+        free = at + n / speed + 0.05
+    return out
+
+
+def say_line(target: str, text: str, man: bool) -> bytes:
+    """One translated line as sound, to listen to before the whole voice is made."""
+    import io
+    import numpy as np
+    import soundfile as sf
+    from .voice_out import sentences
+    if target not in DUB:
+        raise studio.Problem("There is no on-device voice for this language yet.")
+    text = " ".join(str(text or "").split())[:400]
+    if not text:
+        raise studio.Problem("This line is empty.")
+    sp = _speak_engine()
+    woman, his, code = DUB[target]
+    if target == "bn":
+        sp.bn_ready.wait(240)
+        if sp.bn is None:
+            raise studio.Problem("The on-device voice model is not ready: " + (sp.bn_error or "still loading"))
+        parts = [sp._synth_bn(s) for s in sentences(text)]
+        w, r = np.concatenate([x.reshape(-1) for x, _ in parts]), parts[0][1]
+    else:
+        w, r = sp._load_kokoro().create(text, voice=(man and his) or woman, speed=1, lang=code)
+    b = io.BytesIO()
+    sf.write(b, np.asarray(w, np.float32).reshape(-1), r, format="WAV", subtype="PCM_16")
+    return b.getvalue()
+
+
+def dub(asst, lines: list, target: str, name: str, man: bool, uid: str, admin: bool, ready: bool = False) -> dict:
+    """The captions translated and spoken: one sound as long as the video, plus the translated lines."""
+    import hashlib
+    import numpy as np
+    import soundfile as sf
+    from . import studio_ai
+    from .voice_out import sentences
+    if target not in DUB:
+        raise studio.Problem("There is no on-device voice for this language yet.")
+    groups = dub_groups(lines)
+    if not groups:
+        raise studio.Problem("Make captions first: they say what is spoken and when.")
+    if groups[-1]["end"] > 3 * 3600:
+        raise studio.Problem("The video is too long for this.")
+    # ready: the lines were translated and corrected by the user already
+    said = {"lines": [g["text"] for g in groups], "by": ""} if ready else studio_ai.translate_lines(asst, [g["text"] for g in groups], target, name)
+    folder = OUT / "speech"
+    folder.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(repr((target, man, groups, said["lines"])).encode()).hexdigest()[:12]
+    out = folder / f"Dubbed {target} {key}.m4a"
+    if not out.exists():
+        sp, sr = _speak_engine(), 24000
+        woman, his, code = DUB[target]
+        if target == "bn":
+            sp.bn_ready.wait(240)
+            if sp.bn is None:
+                raise studio.Problem("The on-device voice model is not ready: " + (sp.bn_error or "still loading"))
+        wavs, tmp = [], folder / f"dub-{key}.wav"
+        try:
+            for text in said["lines"]:
+                if not text:
+                    wavs.append(np.zeros(1, np.float32))
+                    continue
+                if target == "bn":
+                    parts = [sp._synth_bn(s) for s in sentences(text)]
+                    w, r = np.concatenate([x.reshape(-1) for x, _ in parts]), parts[0][1]
+                else:
+                    w, r = sp._load_kokoro().create(text, voice=(man and his) or woman, speed=1, lang=code)
+                w = np.asarray(w, np.float32).reshape(-1)
+                if r != sr:
+                    import librosa
+                    w = librosa.resample(w, orig_sr=r, target_sr=sr)
+                loud = np.flatnonzero(np.abs(w) > 0.01)  # silence at the ends would push the next line back
+                wavs.append(w[max(0, loud[0] - 600):loud[-1] + 1800] if len(loud) else np.zeros(1, np.float32))
+            places = dub_place(groups, [len(w) / sr for w in wavs])
+            total = np.zeros(int(sr * (max(at + len(w) / sr / v for (at, v), w in zip(places, wavs)) + 0.3)), np.float32)
+            for (at, v), w in zip(places, wavs):
+                if v > 1.01 and len(w) > 2048:
+                    sf.write(str(tmp), w, sr)
+                    fast = tmp.with_suffix(".fast.wav")
+                    _run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-af", f"atempo={v}", str(fast)], "fit the voice")
+                    w = sf.read(str(fast), dtype="float32")[0]
+                    fast.unlink(missing_ok=True)
+                i = int(at * sr)
+                n = min(len(w), len(total) - i)
+                total[i:i + n] += w[:n]
+            sf.write(str(tmp), sp._master(total), sr)
+            _run(["ffmpeg", "-v", "error", "-y", "-i", str(tmp), "-c:a", "aac", "-b:a", "160k", str(out)], "save the voice")
+        finally:
+            tmp.unlink(missing_ok=True)
+            tmp.with_suffix(".fast.wav").unlink(missing_ok=True)
+    return {"media": studio.by_ai(studio.add_media(out, uid), "dub"), "by": said["by"],
+            "lines": [{**g, "text": t} for g, t in zip(groups, said["lines"])]}
 
 
 # ── AI remove: paint over a thing, it is filled in from what is around it (LaMa) ──
@@ -492,7 +624,7 @@ def remove(mid: str, mask_png: bytes, a: float, b: float, uid: str, admin: bool)
             with _gpu:
                 y = _fill(torch.from_numpy(im.copy())[None], m, win)[0].numpy()
             Image.fromarray(y).save(out)
-        return studio.add_media(out, uid)
+        return studio.by_ai(studio.add_media(out, uid), "remove")
     out = folder / f"{stem} removed {key}.mp4"
     if not out.exists():
         try:
@@ -539,7 +671,7 @@ def remove(mid: str, mask_png: bytes, a: float, b: float, uid: str, admin: bool)
             dec.kill()
             enc.kill()
             tmp.unlink(missing_ok=True)
-    return studio.add_media(out, uid)
+    return studio.by_ai(studio.add_media(out, uid), "remove")
 
 
 # ── models that are a whole folder (diffusers pipelines), pinned to one commit and checked file by file ──
@@ -752,7 +884,7 @@ def expand(mid: str, shape: str, prompt: str, t: float, uid: str, admin: bool) -
         if not out.exists():
             with _gpu:
                 _outpaint(Image.open(src).convert("RGB"), out_sz, inner, gen, prompt).save(out)
-        return studio.add_media(out, uid)
+        return studio.by_ai(studio.add_media(out, uid), "expand")
     out = folder / f"{stem} expanded {tag} {key}.mp4"
     if not out.exists():
         frame_p = folder / f"expand-frame-{key}.png"
@@ -775,7 +907,7 @@ def expand(mid: str, shape: str, prompt: str, t: float, uid: str, admin: bool) -
             for p in (frame_p, mask_p, tmp):
                 p.unlink(missing_ok=True)
             bg_p.unlink(missing_ok=True)
-    return studio.add_media(out, uid)
+    return studio.by_ai(studio.add_media(out, uid), "expand")
 
 
 # ── AI video: text to a short clip (Wan2.1 1.3B), in its own process with a newer diffusers ──
@@ -874,7 +1006,7 @@ def make_video(prompt: str, shape: str, seconds: int, uid: str, admin: bool) -> 
                         tmp.unlink(missing_ok=True)
                         raise studio.Problem("Could not make the video: " + (err.strip().splitlines() or ["unknown error"])[-1][:200])
                 os.replace(tmp, out)
-            job["media"] = studio.add_media(out, uid)
+            job["media"] = studio.by_ai(studio.add_media(out, uid), "video")
             job["status"] = "done"
         except Exception as e:  # noqa: BLE001 - shown in the app
             job["status"], job["error"] = "error", (str(e) or "Could not make the video.")[:240]

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Cloud, Cpu, Eye, Loader2, RefreshCw, Search, Sparkles, X } from 'lucide-react'
-import { api, post, useStore } from './api'
+import { Check, ChevronDown, Cloud, Columns3, Cpu, Eye, Loader2, RefreshCw, Search, Sparkles, X } from 'lucide-react'
+import { api, isStandaloneConn, post, useStore } from './api'
+import { openCompare } from './overlays'
 
 /** One model as the server lists it (the same list the work environments use: Ollama + configured providers). */
 export type ModelOpt = { value: string; label: string; group: string; provider?: string; free?: boolean; vision?: boolean; online?: boolean; note?: string
@@ -22,6 +23,9 @@ const load = (fresh = false) => {
   return cache
 }
 
+export const modelList = () => load()
+export const setChatModel = (v: string) => { localStorage.setItem(KEY(), v); window.dispatchEvent(new Event('fulato:model-chosen')) }
+
 /** The model chooser beside the chat box. Auto is the default; a working free model is preferred. */
 export function ModelPicker({ compact = false, placement = 'up' }: { compact?: boolean; placement?: 'up' | 'down' }) {
   const [st, setSt] = useState<State | null>(null)
@@ -32,6 +36,7 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
   const [value, setValue] = useState(chatModel)
   const [checking, setChecking] = useState('')
   const box = useRef<HTMLDivElement>(null)
+  const phoneOnly = useStore((s) => isStandaloneConn(s.conn))
 
   const refresh = (fresh = false) => {
     setErr(''); setSkipNote('')
@@ -42,6 +47,7 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
     }).catch((e) => setErr(String(e.message || e)))
   }
   useEffect(() => { refresh() }, [])
+  useEffect(() => { const f = () => setValue(chatModel()); addEventListener('fulato:model-chosen', f); return () => removeEventListener('fulato:model-chosen', f) }, [])
   useEffect(() => {
     const onChanged = () => refresh(true)
     window.addEventListener('fulato:models-changed', onChanged)
@@ -163,6 +169,8 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
                 )
               })}
             </div>
+            {!phoneOnly && st && st.models.length > 2 && <button type="button" onClick={() => { setOpen(false); openCompare() }}
+              className="shrink-0 flex items-center gap-2 px-3.5 py-2.5 text-[12.5px] font-medium text-[var(--text-2)] hover:text-[var(--text-1)] border-t border-[var(--line)]"><Columns3 size={14} strokeWidth={1.5} />Compare models</button>}
           </div>
         </>
       )}

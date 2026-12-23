@@ -11,7 +11,6 @@ export const ADJ_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'white
 export type AdjKey = typeof ADJ_KEYS[number]
 export type Zone = 'shadows' | 'midtones' | 'highlights'
 export type WheelV = { hue: number; amount: number; level: number }
-export type Pt = [number, number]
 export type CurveCh = 'master' | 'red' | 'green' | 'blue'
 export type HueCh = 'hueVsHue' | 'hueVsSaturation' | 'hueVsLuma'
 export type Grade = {
@@ -56,9 +55,18 @@ export const COLOR_PRESETS: [string, string, Partial<Record<AdjKey, number>>, Re
   ['bright-pop', 'Bright Pop', { exposure: 0.12, contrast: 0.12, whites: 0.08, blacks: -0.04, vibrance: 0.08, saturation: 0.14 }],
   ['deep-contrast', 'Deep Contrast', { exposure: -0.03, contrast: 0.2, highlights: -0.08, shadows: -0.08, blacks: -0.12, saturation: 0.06 }],
   ['mono-clean', 'Mono Clean', { contrast: 0.12, highlights: -0.04, shadows: 0.04, blacks: -0.08, saturation: -1 }],
+  ['vintage-wash', 'Vintage Wash', { exposure: 0.03, contrast: -0.12, highlights: -0.1, shadows: 0.16, whites: -0.04, blacks: 0.08, temperature: 0.13, vibrance: -0.08, saturation: -0.08 }, { vignette: 0.18 }],
   ['mono-fade', 'Mono Fade', { contrast: -0.04, highlights: -0.06, shadows: 0.1, blacks: 0.12, saturation: -1 }, { vignette: 0.08 }],
 ]
 
+/** The color part of the film looks; their texture (grain, tape, dots) is drawn by the picture engine: FILM in gfx/steps.ts. */
+const FILM_ADJ: Record<string, [Partial<Record<AdjKey, number>>, Record<string, number>?]> = {
+  'creator-camcorder': [{ contrast: 0.08, highlights: -0.05, shadows: 0.02, whites: 0.03, blacks: -0.04, temperature: -0.03, tint: -0.015, vibrance: -0.03, saturation: -0.06 }, { vignette: 0.06 }],
+  'vhs-playback': [{ contrast: -0.04, saturation: -0.08 }],
+  'home-movie-8mm': [{ exposure: 0.03, contrast: -0.12, highlights: -0.1, shadows: 0.16, whites: -0.04, blacks: 0.08, temperature: 0.13, vibrance: -0.08, saturation: -0.08 }, { vignette: 0.28 }],
+  'editorial-halftone': [{ contrast: 0.04, saturation: 0.04 }],
+  'two-ink-print': [{ contrast: 0.08, highlights: -0.06, shadows: 0.04 }],
+}
 /** The 8 colour-mixer channels and where they sit on the hue circle. */
 export const HSL_CH: [string, string, number][] = [
   ['red', 'Red', 0], ['orange', 'Orange', 30], ['yellow', 'Yellow', 60], ['green', 'Green', 120],
@@ -77,51 +85,8 @@ export function mixerSet(g: Grade, ch: HueCh, vals: number[]): Grade {
   return { ...g, hueCurves: Object.keys(hc).length ? hc : undefined }
 }
 
-// ── curve spline (monotone cubic Hermite, as in HyperFrames) ──
-function endTangent(h0: number, h1: number, d0: number, d1: number) {
-  const m = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
-  if (Math.sign(m) !== Math.sign(d0)) return 0
-  if (Math.sign(d0) !== Math.sign(d1) && Math.abs(m) > 3 * Math.abs(d0)) return 3 * d0
-  return m
-}
-function tangents(p: Pt[]) {
-  const h: number[] = [], d: number[] = []
-  for (let i = 1; i < p.length; i++) { const a = p[i][0] - p[i - 1][0]; h.push(a); d.push((p[i][1] - p[i - 1][1]) / a) }
-  if (p.length === 2) return [d[0], d[0]]
-  const m = new Array(p.length).fill(0)
-  m[0] = endTangent(h[0], h[1], d[0], d[1])
-  m[p.length - 1] = endTangent(h[h.length - 1], h[h.length - 2], d[d.length - 1], d[d.length - 2])
-  for (let s = 1; s < p.length - 1; s++) {
-    const a = d[s - 1], b = d[s]
-    if (a === 0 || b === 0 || Math.sign(a) !== Math.sign(b)) continue
-    const u = h[s - 1], w = h[s], f = 2 * w + u, g = w + 2 * u
-    m[s] = (f + g) / (f / a + g / b)
-  }
-  return m
-}
-function bake(p: Pt[], n: number, at: (i: number) => number, lo: number, hi: number) {
-  const m = tangents(p), out = new Float32Array(n)
-  let s = 0
-  for (let i = 0; i < n; i++) {
-    const x = at(i)
-    while (s < p.length - 2 && x > p[s + 1][0]) s++
-    const a = p[s], b = p[s + 1], dx = b[0] - a[0], k = Math.min(1, Math.max(0, (x - a[0]) / dx)), k2 = k * k, k3 = k2 * k
-    const y = (2 * k3 - 3 * k2 + 1) * a[1] + (k3 - 2 * k2 + k) * dx * m[s] + (-2 * k3 + 3 * k2) * b[1] + (k3 - k2) * dx * m[s + 1]
-    out[i] = Math.min(hi, Math.max(lo, y))
-  }
-  return out
-}
-export const CURVE_N = 256
-export function curveTable(p?: Pt[]) {
-  const pts = p && p.length >= 2 ? [...p].sort((a, b) => a[0] - b[0]) : [[0, 0], [1, 1]] as Pt[]
-  return bake(pts, CURVE_N, (i) => i / (CURVE_N - 1), 0, 1)
-}
-function hueTable(p: Pt[] | undefined, lo: number, hi: number) {
-  if (!p || p.length < 3) return new Float32Array(CURVE_N)
-  const o = [...p].sort((a, b) => a[0] - b[0])
-  const ext = [...o.slice(-2).map(([x, y]) => [x - 360, y] as Pt), ...o, ...o.slice(0, 2).map(([x, y]) => [x + 360, y] as Pt)]
-  return bake(ext, CURVE_N, (i) => (i / CURVE_N) * 360, lo, hi)
-}
+import { CURVE_N, curveTable, hueTable, type Pt } from './gfx/curve'
+export { CURVE_N, curveTable, type Pt }
 const enc = (v: number, s: number) => Math.min(255, Math.max(1, Math.round(v * (127 / s) + 128)))
 
 export function isGraded(g?: Grade) {
@@ -262,7 +227,7 @@ export class Grader {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, px)
   }
   /** Draw `el` graded into the canvas, fitted like CSS object-fit/object-position. */
-  draw(el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement, g: Grade, o: { fit?: 'cover' | 'contain'; fx?: number; fy?: number; split?: number; seed?: number; key?: string; keyStrength?: number; lut?: { id: string; amt: number } } = {}) {
+  draw(el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement, g: Grade, o: { fit?: 'cover' | 'contain' | 'stretch'; fx?: number; fy?: number; split?: number; seed?: number; key?: string; keyStrength?: number; lut?: { id: string; amt: number } } = {}) {
     const gl = this.gl, cv = this.canvas
     const sw = (el as HTMLVideoElement).videoWidth || (el as HTMLImageElement).naturalWidth || el.width, sh = (el as HTMLVideoElement).videoHeight || (el as HTMLImageElement).naturalHeight || el.height
     if (!sw || !sh || !cv.width || !cv.height) return false
@@ -275,7 +240,7 @@ export class Grader {
     if (table && this.lutId !== o.lut!.id) { this.lutId = o.lut!.id; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, table.n * table.n, table.n, 0, gl.RGBA, gl.UNSIGNED_BYTE, table.px) }
     gl.uniform2f(this.loc.u_lutOn, table?.n || 2, table ? o.lut!.amt : 0)
     const k = (o.fit === 'contain' ? Math.min : Math.max)(cv.width / sw, cv.height / sh)
-    const sx = (sw * k) / cv.width, sy = (sh * k) / cv.height
+    const sx = o.fit === 'stretch' ? 1 : (sw * k) / cv.width, sy = o.fit === 'stretch' ? 1 : (sh * k) / cv.height
     const u = this.loc, a = g.adjust || {}, d = { ...DETAIL_ID, ...(g.details || {}) }
     gl.uniform2f(u.u_res, cv.width, cv.height); gl.uniform2f(u.u_uvScale, sx, sy)
     gl.uniform2f(u.u_uvOffset, (1 - sx) * (o.fx ?? 0.5), (1 - sy) * (o.fy ?? 0.5))
@@ -303,4 +268,24 @@ export function gradeThumb(img: HTMLImageElement, g: Grade, w = 160, h = 90): st
     thumbG.draw(img, g, { fit: 'cover' })
     return thumbG.canvas.toDataURL('image/jpeg', 0.8)
   } catch { return '' }
+}
+
+/** Film looks that the preview shows with CSS (the plain export uses the renderer's own version of them). */
+export const PRESET_CSS: Record<string, string> = {
+  'warm-daylight': 'sepia(.18) saturate(1.15) brightness(1.03)', 'clean-studio': 'contrast(1.05) brightness(1.04)',
+  'skin-soft': 'contrast(.95) brightness(1.05) saturate(.95)', 'food-pop': 'saturate(1.45) contrast(1.08)',
+  'night-lift': 'brightness(1.2) contrast(.9) hue-rotate(-8deg)', 'muted-editorial': 'saturate(.7) contrast(.95)',
+  'vintage-wash': 'sepia(.35) contrast(.9) brightness(1.05)', 'mono-clean': 'grayscale(1) contrast(1.1)',
+  'mono-fade': 'grayscale(1) contrast(.85) brightness(1.1)', 'soft-boost': 'saturate(1.15) brightness(1.04)',
+  'bright-pop': 'saturate(1.35) brightness(1.08) contrast(1.05)', 'deep-contrast': 'contrast(1.35) saturate(1.1)',
+  'creator-camcorder': 'saturate(1.2) contrast(1.1) sepia(.1)', 'vhs-playback': 'saturate(1.3) contrast(1.2) hue-rotate(-6deg) blur(.6px)',
+  'home-movie-8mm': 'sepia(.45) contrast(1.1) saturate(1.1)', 'editorial-halftone': 'grayscale(.6) contrast(1.4)', 'two-ink-print': 'grayscale(1) contrast(1.8) sepia(.5)',
+}
+/** The clip's look with its filter and colour preset worked in, or null when nothing is graded. */
+export function gradeOf(l?: Grade): Grade | null {
+  if (!l) return null
+  l = withFilter(l)
+  const row = COLOR_PRESETS.find(([id]) => id === l!.preset), pre = row ? [row[2], row[3]] : FILM_ADJ[l.preset || '']
+  const g: Grade = pre ? { ...l, adjust: { ...pre[0], ...(l.adjust || {}) }, details: { ...(pre[1] || {}), ...(l.details || {}) } } : l
+  return isGraded(g) ? g : null
 }

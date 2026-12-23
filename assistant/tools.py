@@ -217,7 +217,8 @@ def open_website(url: str) -> str:
 
 
 def web_search(query: str) -> str:
-    """Search the web in the browser (needs internet).
+    """Open a Google search page in the PC's browser. Only when the user asks to open or show a search; to find
+    something out yourself, use web_answer.
 
     Args:
         query: What to search for.
@@ -418,19 +419,16 @@ def get_datetime() -> str:
 def system_status() -> str:
     """Get CPU, memory, disk, battery and GPU status of the PC."""
     import psutil
-    parts = [f"CPU {psutil.cpu_percent(0.3):.0f}%",
-             f"RAM {psutil.virtual_memory().percent:.0f}% used",
+    from .sysstats import stats
+    s = stats()
+    parts = [f"CPU {s['cpu']:.0f}%", f"RAM {s['ram']:.0f}% used",
              f"C: drive {psutil.disk_usage('C:/').free / 1024 ** 3:.0f} GB free"]
     b = psutil.sensors_battery()
     if b:
         parts.append(f"battery {b.percent:.0f}%{' charging' if b.power_plugged else ''}")
-    try:
-        g = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
-                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5,
-                           creationflags=0x08000000).stdout.strip().split(", ")
-        parts.append(f"GPU {g[0]}% busy, {g[1]}/{g[2]} MB memory, {g[3]} C")
-    except Exception:
-        pass
+    if "gpu" in s:
+        parts.append(f"GPU {s['gpu']:.0f}% busy" + (f", {s['vram_used_gb']}/{s['vram_total_gb']} GB memory" if "vram" in s else "")
+                     + (f", {s['gpu_temp']:.0f} C" if "gpu_temp" in s else ""))
     return ", ".join(parts)
 
 
@@ -543,6 +541,11 @@ _FILLER = re.compile(r"\b(please|can you|could you|tell me|find( out)?|search( f
                      r"সবচেয়ে|লিংকসহ|সোর্সের|সারসংক্ষেপ|দুই|লাইনে|[?.,।!:;\"'()]", re.I)
 
 
+_TIME_WORDS = re.compile(r"\b(latest|newest|recent|current|today'?s?|now|news|headlines?|updates?|on|of|for|in|from)\b|"
+                         r"আজকের|আজ|সর্বশেষ|খবর|সংবাদ|নিয়ে|সম্পর্কে", re.I)
+_WEATHER = re.compile(r"\b(weather|temperature|forecast)\b|আবহাওয়া|তাপমাত্রা", re.I)
+
+
 def _keywords(query: str) -> str:
     """The searchable words of a request: 'find Bangladesh's top news today and tell me' -> 'Bangladesh's top news today'."""
     return " ".join(_FILLER.sub(" ", query).split())[:120]
@@ -555,7 +558,7 @@ def web_answer(query: str) -> str:
         query: What to look up, in English if possible.
     """
     from ddgs import DDGS
-    news = bool(_NEWSY.search(query))
+    news = bool(_NEWSY.search(query)) and not _WEATHER.search(query)  # "weather today" wants numbers, not stories
     problem = ""
 
     def get(kind: str, q: str, **kw) -> list:  # one search; "no results" is an answer, not a reason to stop
@@ -578,8 +581,17 @@ def web_answer(query: str) -> str:
             def recent(items: list) -> list:  # the search service sometimes ignores its own time limit
                 cut = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=8)).isoformat()[:10]
                 return [r for r in items if not r.get("date") or str(r["date"])[:10] >= cut]
-            return (recent(get("news", q, max_results=6, timelimit="d")) or recent(get("news", q, max_results=6, timelimit="w"))
-                    or _top_stories(6, about=q, bangla=bd, days=7))
+            topic = _TIME_WORDS.sub(" ", _keywords(q)).split()
+            about = " ".join(topic) or q
+
+            def on_topic(r: dict) -> bool:  # the search service mixes in stories that only came out at the same time
+                t = str(r.get("title", "")).lower()
+                return any(re.search(rf"(?<!\w){re.escape(w.lower())}(?!\w)", t) for w in topic)
+            where = {"region": "us-en"} if q.isascii() else {}  # without it an English question got German headlines
+            got = [r for r in recent(get("news", about, max_results=10, timelimit="d", **where)) if on_topic(r)][:3]
+            seen = {r.get("title") for r in got}
+            got += [r for r in _top_stories(6, about=about, bangla=bd, days=7) if r.get("title") not in seen]
+            return got[:6] or recent(get("news", q, max_results=6, timelimit="w", **where))
         return get("text", q, max_results=5)
 
     res = find(query)
@@ -926,7 +938,7 @@ QUICK_ACTIONS = {"toggle_mute", "take_screenshot", "lock_pc", "change_volume", "
 
 
 # Allowed even when "Computer access" is off in Settings: they only read or talk.
-SAFE = {get_datetime, system_status, web_search, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
+SAFE = {get_datetime, system_status, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
         learn_skill, ask_agent, call_api, find_skill}
 # Run programs or change files: only with "Let skills run programs" on in Settings.
 POWER = {run_command, write_text_file}
@@ -954,6 +966,12 @@ TOOLS += [mcp_tools, mcp_call]  # owner only: never in CUSTOMER
 REGISTRY.update(mcp_tools=mcp_tools, mcp_call=mcp_call)
 SAFE.add(mcp_tools)  # writes only into the account's own Documents workspace, never the PC
 
+from .sandbox import run_python  # noqa: E402
+
+TOOLS += [run_python]  # it says so itself where the locked room does not exist
+REGISTRY["run_python"] = run_python
+SAFE.add(run_python)  # locked away from the PC's files and network; still never in CUSTOMER
+
 from .browser import TOOLS as _BROWSER  # noqa: E402
 
 # Owner and admins only (never CUSTOMER), and only with "Computer access" on (not SAFE): it drives a real browser.
@@ -965,6 +983,8 @@ _VIDEO = [edit_video, change_video_edit, video_jobs_status]
 TOOLS += _VIDEO
 REGISTRY.update({f.__name__: f for f in _VIDEO})
 SAFE |= {video_jobs_status}
+# tools that change or send something: an answer that already used one is never repeated by itself after an error
+CHANGES = (set(TOOLS) - SAFE) | set(_PLAN) | {create_document, remember, forget}
 
 
 # Who is talking right now. The PC itself (voice, the desktop app, the planner) is the owner; every web or phone
@@ -1000,7 +1020,7 @@ def video_on() -> bool:
 
 # What a customer account may use. Nothing here touches the owner's PC (no apps, keys, mouse, files, screen,
 # commands, power, PC speakers), the owner's credentials (call_api, Telegram) or the shared skill library.
-CUSTOMER = {get_datetime, web_search, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
+CUSTOMER = {get_datetime, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
             find_skill, ask_agent, set_reminder, list_schedule, cancel_schedule, add_note, list_notes, delete_note,
             video_jobs_status, create_document, search_my_documents}
 

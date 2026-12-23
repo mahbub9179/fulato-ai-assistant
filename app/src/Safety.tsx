@@ -29,8 +29,8 @@ export function EmergencyStop() {
   return (
     <motion.button whileTap={{ scale: 0.92 }} onClick={flip}
       title={halted ? 'Emergency stop is on: click to allow PC actions again (only on the PC)' : 'Emergency stop: block every PC action now'}
-      className={`no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        halted ? 'border-rose-400/70 bg-rose-500/20 text-rose-100 animate-pulse' : 'border-rose-400/30 text-rose-300 hover:bg-rose-500/10'}`}>
+      className={`topbar-estop-btn no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        halted ? 'is-halted border-rose-400/70 bg-rose-500/20 text-rose-100 animate-pulse' : 'border-rose-400/30 text-rose-300 hover:bg-rose-500/10'}`}>
       <OctagonX size={15} /><span className="hidden xl:inline">{halted ? 'Stopped' : 'Stop'}</span>
     </motion.button>
   )

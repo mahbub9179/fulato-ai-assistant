@@ -8,17 +8,20 @@ import {
 import Scenery, { phaseOf } from './Scenery'
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { api, connectLive, desktop, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
+import { nextAlerts, api, connectLive, desktop, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
 import { Logo, greeting } from './brand'
 import { useMedia } from './hooks'
 import ToolsMenu from './ToolsMenu'
 import { pickActiveLocalModel } from './localModels'
+import { langOfText, micProblem } from './deviceVoice'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
 import { ModelPicker, chatModel } from './ModelPicker'
-import { openAutopilot, openTranslate, openWorkspace, useAutopilot, useTranslate, useWs, type WsId } from './overlays'
+import { openAutopilot, openTranslate, openWorkspace, useAutopilot, useCompare, useTranslate, useWs, type WsId } from './overlays'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
+import ChatPictures from './ChatPictures'
+import { backgroundAsk } from './pictureAsk'
 import { ConfirmHost, askSignOut } from './ConfirmDialog'
 import { isSetupWizardDone } from './SetupWizard'
 import FloatingAssistant from './FloatingAssistant'
@@ -31,6 +34,7 @@ const SetupWizard = lazy(() => import('./SetupWizard'))
 const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Workspace })))
 const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Autopilot })))
 const Translate = lazy(() => import('./Translate').then((m) => ({ default: m.Translate })))
+const Compare = lazy(() => import('./Compare'))
 
 /** Brand, owner and photo: set by the admin, updated live. */
 function useBrand() {
@@ -143,7 +147,8 @@ export default function App() {
   const wsOpen = useWs((s) => Boolean(s.open))
   const apOpen = useAutopilot((s) => s.open)
   const trOpen = useTranslate((s) => s.open)
-  const overlayOpen = Boolean(wizard || panel || admin || apps || menu || studio || about || wsOpen || apOpen || trOpen)
+  const cmpOpen = useCompare((s) => s.open)
+  const overlayOpen = Boolean(wizard || panel || admin || apps || menu || studio || about || wsOpen || apOpen || trOpen || cmpOpen)
   const wide = useMedia('(min-width: 768px)')
 
   useEffect(() => {
@@ -205,6 +210,7 @@ export default function App() {
       if (document.querySelector('[data-phone-editor]')) { window.dispatchEvent(new Event('fulato-studio-back')); return true }
       if (st.studio) { st.set({ studio: false }); return true }
       // 3. Full-screen secondary views (Translate, Workspace & Autopilot)
+      if (useCompare.getState().open) { useCompare.setState({ open: false }); return true }
       if (tr.open) { useTranslate.setState({ open: false }); return true }
       if (ws.open) { ws.set({ open: null }); return true }
       if (ap.open) { useAutopilot.setState({ open: false }); return true }
@@ -297,6 +303,7 @@ export default function App() {
         {wsOpen && <Workspace />}
         {apOpen && <Autopilot />}
         {trOpen && <Translate />}
+        {cmpOpen && <Compare />}
       </Suspense>
       <AnimatePresence>
         {menu && <MobileNav key="nav" onClose={() => setMenu(false)} onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />}
@@ -327,8 +334,8 @@ function ScreenSwitch() {
   const tip = on ? 'Screen helper on: it looks at your screen now and then to warn about mistakes. Click to turn off.' : 'Screen helper off. Click to let it look at your screen and help.'
   return (
     <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`no-drag hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        on ? 'border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
+      className={`topbar-screen-btn no-drag hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        on ? 'is-on border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
       {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
     </motion.button>
   )
@@ -365,13 +372,167 @@ function MicSwitch() {
   }
   return (
     <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip}
-      className={`no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        !micOn ? 'border-rose-400/60 bg-rose-500/15 text-rose-200'
-          : hearing ? 'border-emerald-400/70 bg-emerald-400/15 text-emerald-100 shadow-[0_0_14px_-2px_#34d399]'
-          : 'border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
+      className={`topbar-mic-btn no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        !micOn ? 'is-muted border-rose-400/60 bg-rose-500/15 text-rose-200'
+          : hearing ? 'is-hearing border-emerald-400/70 bg-emerald-400/15 text-emerald-100 shadow-[0_0_14px_-2px_#34d399]'
+          : 'is-on border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
       {micOn ? <Mic size={15} className={hearing ? 'animate-pulse' : ''} /> : <MicOff size={15} />}
       <span className="hidden sm:inline min-w-[64px] text-left">{label}</span>
     </motion.button>
+  )
+}
+
+// ── Member's OWN device screen share (browser getDisplayMedia, isolated from Admin PC) ──
+let _memberScreenStream: MediaStream | null = null
+const _memberScreenListeners = new Set<(on: boolean) => void>()
+function setMemberScreenStream(s: MediaStream | null) {
+  if (_memberScreenStream && _memberScreenStream !== s) {
+    _memberScreenStream.getTracks().forEach((t) => { try { t.stop() } catch {} })
+  }
+  _memberScreenStream = s
+  const active = !!s && s.getVideoTracks().some((t) => t.readyState === 'live')
+  _memberScreenListeners.forEach((fn) => fn(active))
+}
+async function captureMemberScreenFrame(): Promise<string | null> {
+  if (!_memberScreenStream) return null
+  const track = _memberScreenStream.getVideoTracks().find((t) => t.readyState === 'live')
+  if (!track) { setMemberScreenStream(null); return null }
+  try {
+    const vid = document.createElement('video')
+    vid.muted = true
+    vid.playsInline = true
+    vid.srcObject = _memberScreenStream
+    await vid.play()
+    const vw = vid.videoWidth || 1280
+    const vh = vid.videoHeight || 720
+    const scale = Math.min(1, 1280 / vw)
+    const c = document.createElement('canvas')
+    c.width = Math.round(vw * scale)
+    c.height = Math.round(vh * scale)
+    const ctx = c.getContext('2d')
+    if (!ctx) return null
+    ctx.drawImage(vid, 0, 0, c.width, c.height)
+    vid.pause()
+    vid.srcObject = null
+    return c.toDataURL('image/jpeg', 0.84)
+  } catch {
+    return null
+  }
+}
+
+const canShareScreen = !!navigator.mediaDevices?.getDisplayMedia
+const canHearHere = !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
+function MemberScreenSwitch() {
+  const [on, setOn] = useState(!!_memberScreenStream)
+  useEffect(() => {
+    _memberScreenListeners.add(setOn)
+    return () => { _memberScreenListeners.delete(setOn) }
+  }, [])
+  const flip = async () => {
+    if (on) {
+      setMemberScreenStream(null)
+      toast('Your screen share is off', false)
+      return
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      toast('Screen sharing is not supported in this browser.', false)
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+      const track = stream.getVideoTracks()[0]
+      if (track) track.addEventListener('ended', () => setMemberScreenStream(null))
+      setMemberScreenStream(stream)
+      toast('Sharing your own screen: ask anything and FULATO sees a frame from your screen.', true)
+    } catch (e: any) {
+      if (e?.name !== 'NotAllowedError') toast(String(e?.message || 'Could not start screen share'), false)
+    }
+  }
+  const tip = on ? 'Sharing your own screen (private to your session). Click to stop.' : 'Share your own screen with FULATO (never accesses the host PC).'
+  return (
+    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
+      className={`topbar-screen-btn no-drag hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        on ? 'is-on border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
+      {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
+    </motion.button>
+  )
+}
+
+function MemberMicSwitch() {
+  const [on, setOn] = useState(false)
+  const recRef = useRef<any>(null)
+  useEffect(() => () => { try { recRef.current?.stop() } catch {} }, [])
+  const flip = () => {
+    if (on) {
+      try { recRef.current?.stop() } catch {}
+      recRef.current = null
+      setOn(false)
+      toast('Your browser microphone is off', false)
+      return
+    }
+    const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SR) {
+      toast('Voice input is not supported in this browser.', false)
+      return
+    }
+    try {
+      const sr = new SR()
+      sr.continuous = true
+      sr.interimResults = false
+      sr.lang = navigator.language || 'en-US'
+      sr.onresult = (ev: any) => {
+        const res = ev.results?.[ev.results.length - 1]
+        const said = String(res?.[0]?.transcript || '').trim()
+        if (said) window.dispatchEvent(new CustomEvent('fulato:member-voice', { detail: said }))
+      }
+      sr.onerror = () => { setOn(false); recRef.current = null }
+      sr.onend = () => { setOn(false); recRef.current = null }
+      sr.start()
+      recRef.current = sr
+      setOn(true)
+      toast('Listening on your device microphone… speak now', true)
+    } catch {
+      toast('Allow microphone permission in your browser to use voice.', false)
+    }
+  }
+  const tip = on ? 'Your device microphone is listening. Click to turn off.' : 'Turn on your own device microphone for voice input.'
+  return (
+    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
+      className={`topbar-mic-btn no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+        on ? 'is-hearing border-emerald-400/70 bg-emerald-400/15 text-emerald-100' : 'is-on border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
+      {on ? <Mic size={15} className="animate-pulse" /> : <MicOff size={15} />}
+      <span className="hidden sm:inline">{on ? 'Mic on' : 'Mic off'}</span>
+    </motion.button>
+  )
+}
+
+/** The signed-in member's own Auto / Online / Offline choice ('' for an admin, whose choice is the PC's). */
+const memberModeKey = (uid?: string) => `fulato.member_mode.${uid || 'member'}`
+function memberMode(): string {
+  const u = useStore.getState().user
+  if (!u || u.role === 'admin') return ''
+  try { return localStorage.getItem(memberModeKey(u.id)) || 'auto' } catch { return 'auto' }
+}
+function MemberModeSwitch() {
+  const uid = useStore((s) => s.user?.id || 'member')
+  const key = memberModeKey(uid)
+  const [mMode, setMMode] = useState<string>(() => {
+    try { return localStorage.getItem(key) || 'auto' } catch { return 'auto' }
+  })
+  const pick = (m: string) => {
+    setMMode(m)
+    try { localStorage.setItem(key, m) } catch {}
+    toast(`Your chat mode: ${m[0].toUpperCase() + m.slice(1)}`, true)
+  }
+  return (
+    <div className="topbar-mode-seg no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]" title="Your personal chat mode">
+      {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
+        <button key={m} onClick={() => pick(m)}
+          className={`topbar-mode-btn px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mMode === m ? 'is-active bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
+          {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -379,7 +540,7 @@ function MicSwitch() {
 function AlertModal() {
   const { alert, set } = useStore(useShallow((s) => ({ alert: s.alert, set: s.set })))
   if (!alert) return null
-  const close = () => { set({ alert: null }); post('/api/stop', {}).catch(() => {}) }
+  const close = () => { set({ alert: nextAlerts.shift() || null }); post('/api/stop', {}).catch(() => {}) }
   const snooze = async () => {
     close()
     try {
@@ -387,7 +548,7 @@ function AlertModal() {
       toast('Snoozed for 10 minutes')
     } catch (e: any) { toast(String(e.message || e), false) }
   }
-  const title = alert.kind === 'alarm' ? 'Alarm' : alert.kind === 'task' ? 'Scheduled task' : 'Reminder'
+  const title = alert.kind === 'alarm' ? 'Alarm' : alert.failed ? 'Task did not work' : alert.kind === 'task' ? 'Scheduled task' : 'Reminder'
   return (
     <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 backdrop-blur-sm p-4">
       <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
@@ -395,6 +556,7 @@ function AlertModal() {
         <AlarmClock size={38} className="mx-auto text-amber-300 animate-pulse" />
         <div className="text-amber-200 text-sm mt-3 tracking-wider uppercase">{title}</div>
         <div dir="auto" className="bn text-white text-xl font-semibold mt-1 break-words">{alert.text || 'Time is up'}</div>
+        {alert.failed && <div dir="auto" className="text-rose-300 text-[13px] mt-2 break-words">{alert.failed}</div>}
         <div className="text-slate-500 text-xs mt-1">{new Date(alert.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
         <div className="flex gap-2 mt-5">
           {alert.kind !== 'task' && <button className="hud-btn flex-1 justify-center" onClick={snooze}>Snooze 10 min</button>}
@@ -407,6 +569,20 @@ function AlertModal() {
 
 /** Message text with web addresses turned into short, clickable links (the source's site name). */
 function Linked({ text }: { text: string }) {
+  const bits = text.split(/(```[\w+#-]*\n[\s\S]*?(?:```|$))/g)
+  if (bits.length > 1) return <>{bits.map((b, i) => {
+    if (i % 2 === 0) return b.trim() ? <LinkedText key={i} text={b.trim()} /> : null
+    const code = b.replace(/^```[^\n]*\n/, '').replace(/\n?```$/, '')
+    return (
+      <span key={i} dir="ltr" className="chat-code">
+        <span className="chat-code-top"><span>{b.match(/^```([\w+#-]*)/)?.[1] || 'code'}</span>
+          <button type="button" onClick={() => { navigator.clipboard?.writeText(code); toast('Copied') }}><Copy size={13} />Copy code</button></span>
+        <code>{code}</code>
+      </span>)
+  })}</>
+  return <LinkedText text={text} />
+}
+function LinkedText({ text }: { text: string }) {
   const parts = text.split(/(https?:\/\/[^\s<>()"']+)/g)
   return <>{parts.map((p, i) => {
     if (i % 2 === 0) return p
@@ -476,27 +652,28 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
         className="hidden xl:flex items-center gap-2 h-8 px-3 rounded-lg text-[12.5px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)]">
         <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />{connected ? 'Connected' : 'Connecting…'}</span>
       <span title={connected ? 'Connected' : 'Connecting…'} className={`hidden lg:inline-block xl:hidden w-1.5 h-1.5 rounded-full shrink-0 ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />
-      {isAdmin && <><div className="no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
+      {isAdmin && <><div className="topbar-mode-seg no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
         {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
           <button key={m} onClick={() => setMode(m)}
-            className={`px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mode === m ? 'bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
+            className={`topbar-mode-btn px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mode === m ? 'is-active bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
             {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
           </button>
         ))}
       </div>
       <motion.button whileTap={{ scale: 0.92 }} onClick={togglePc} title="PC Mode: let the assistant control this PC"
-        className={`no-drag shrink-0 whitespace-nowrap hidden md:flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
-          pcAccess ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-200' : 'border-[var(--color-line)] text-slate-400'}`}>
+        className={`topbar-pc-btn no-drag shrink-0 whitespace-nowrap hidden md:flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
+          pcAccess ? 'is-on border-emerald-400/50 bg-emerald-400/10 text-emerald-200' : 'border-[var(--color-line)] text-slate-400'}`}>
         <MonitorCog size={15} /><span className="hidden min-[400px]:inline">{pcAccess ? 'PC Mode' : 'Grant PC access'}</span>
-        {pcLocked ? <Lock size={11} className="text-emerald-300/80" /> : <span className={`w-1.5 h-1.5 rounded-full ${pcAccess ? 'bg-emerald-400' : 'bg-slate-500'}`} />}
+        {pcLocked ? <Lock size={11} className="topbar-pc-lock text-emerald-300/80" /> : <span className={`w-1.5 h-1.5 rounded-full ${pcAccess ? 'bg-emerald-400' : 'bg-slate-500'}`} />}
       </motion.button>
       <ScreenSwitch />
       <MicSwitch />
       <EmergencyStop /></>}
+      {!isAdmin && <><MemberModeSwitch />{canShareScreen && <MemberScreenSwitch />}{canHearHere && <MemberMicSwitch />}</>}
       {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="no-drag hidden lg:inline">
         {online ? <Wifi size={18} className="text-[#4aa8ff]" /> : <WifiOff size={18} className="text-slate-500" />}
       </span>}
-      <button className="no-drag hidden lg:inline-flex w-9 h-9 items-center justify-center rounded-xl hover:bg-white/5 text-slate-300 hover:text-white transition" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={18} /></button>
+      <button className="topbar-icon-btn no-drag hidden lg:inline-flex w-9 h-9 items-center justify-center rounded-xl hover:bg-white/5 text-slate-300 hover:text-white transition" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={18} /></button>
       {desktop && (
         <div className="no-drag ml-2 pl-2.5 border-l border-white/[0.08] flex items-center">
           <TrafficLights />
@@ -886,7 +1063,7 @@ function TodayTasks({ onOpen }: { onOpen: (t: string) => void }) {
     <div className="card !rounded-2xl p-4 min-w-0 flex flex-col">
       <div className="flex items-center gap-2">
         <h3 className="text-[15px] font-semibold text-white flex-1">Upcoming</h3>
-        <button onClick={() => onOpen('tasks')} className="text-[13px] text-[#6cb6ff] hover:text-white inline-flex items-center gap-0.5 transition">View all<ChevronRight size={14} /></button>
+        <button onClick={() => onOpen('tasks')} className="py-1 text-[13px] text-[#6cb6ff] hover:text-white inline-flex items-center gap-0.5 transition">View all<ChevronRight size={14} /></button>
       </div>
       <div className="mt-3 flex-1 flex flex-col gap-1">
         {items === null ? <div className="h-16 rounded-lg bg-white/[0.03] animate-pulse" />
@@ -1099,23 +1276,13 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
               <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
                 {me ? (
                   <div dir="auto" className="bn max-w-[84%] rounded-[20px] rounded-br-md bg-[#1b2332] border border-white/[.08] px-3.5 py-2.5 text-[14.5px] leading-relaxed text-slate-100 whitespace-pre-wrap break-words select-text">
-                    {m.thumbs && m.thumbs.length > 0 && (
-                      <div className="flex gap-1.5 mb-1.5 flex-wrap">{m.thumbs.map((t, j) => <img key={j} src={t} className="max-h-40 max-w-full rounded-lg" />)}</div>
-                    )}
+                    {!!m.thumbs?.length && <ChatPictures list={m.thumbs} />}
                     {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-200/80 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
                     <Linked text={m.text} />
                   </div>
                 ) : (
                   <div className="w-full max-w-full">
-                    {m.thumbs && m.thumbs.length > 0 && (
-                      <div className="flex gap-2 mb-2 flex-wrap">
-                        {m.thumbs.map((t, j) => (
-                          <a key={j} href={t} download={`fulato-image-${j + 1}.png`} className="block rounded-xl overflow-hidden border border-white/10">
-                            <img src={t} alt="Generated result" className="max-h-64 max-w-full object-contain" />
-                          </a>
-                        ))}
-                      </div>
-                    )}
+                    {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made />}
                     <div dir="auto" className="bn text-[15px] leading-[1.62] text-slate-100 whitespace-pre-wrap break-words select-text">
                       <Linked text={m.text} />
                     </div>
@@ -1138,9 +1305,7 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
               <div className={`min-w-0 max-w-[82%] flex flex-col ${me ? 'items-end' : 'items-start'}`}>
                 <div dir="auto" className={`bn rounded-2xl px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words select-text ${
                   me ? 'bg-[#1a2436] border border-white/10 text-slate-100 rounded-tr-md' : 'bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white rounded-tl-md'}`}>
-                  {m.thumbs && m.thumbs.length > 0 && (
-                    <div className="flex gap-1.5 mb-1.5 flex-wrap">{m.thumbs.map((t, j) => <img key={j} src={t} className="max-h-40 max-w-full rounded-lg" />)}</div>
-                  )}
+                  {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made={!me} />}
                   {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-200/80 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
                   <Linked text={m.text} />
                 </div>
@@ -1180,7 +1345,7 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
         ))}
         <VideoNotice />
         {rows}
-        {!wide && state === 'thinking' && !partial && (
+        {state === 'thinking' && !partial && (msgs[msgs.length - 1]?.type === 'user' || !wide) && (
           <div className="flex items-center gap-2 text-[13px] text-slate-400">
             <Loader2 size={14} className="animate-spin text-[#5b9dff]" />
             <span>Thinking…</span>
@@ -1190,7 +1355,7 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
           <div className="flex gap-2.5">
             {wide && <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>}
             <div dir="auto" className={`bn whitespace-pre-wrap break-words ${wide ? 'max-w-[82%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[15px] leading-relaxed bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white' : 'text-[15px] leading-[1.62] text-slate-100'}`}>
-              {partial}<span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
+              <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
             </div>
           </div>
         )}
@@ -1274,15 +1439,32 @@ function Composer({ big = false }: { big?: boolean }) {
     catch (e: any) { toast(String(e.message || e), false) }
   }
 
+  useEffect(() => {
+    const onVoice = (ev: Event) => {
+      const said = String((ev as CustomEvent).detail || '').trim()
+      if (said) setText((prev) => (prev ? `${prev} ${said}` : said))
+    }
+    window.addEventListener('fulato:member-voice', onVoice)
+    return () => window.removeEventListener('fulato:member-voice', onVoice)
+  }, [])
+
   const send = async () => {
     const t = text.trim()
     if (!t && !pics.length) return
-    const images = pics
+    const images = [...pics]
+    if (!images.length && backgroundAsk(t)) {  // "remove the background" right after a picture means that picture
+      const last = [...useStore.getState().msgs].reverse().find((m) => m.thumbs?.length)
+      if (last) images.push(...last.thumbs!)
+    }
+    if (!images.length && _memberScreenStream) {
+      const frame = await captureMemberScreenFrame()
+      if (frame) images.push(frame)
+    }
     setText(''); setPics([])
     setBusy(true)
     if (images.length) set({ thumbs: images })
     const model = chatModel()
-    try { const r = await post('/api/command', { text: t, speak: true, images, model }); play(r.audio) }
+    try { const r = await post('/api/command', { text: t, speak: true, images, model, mode: memberMode() }); play(r.audio) }
     catch (e: any) { toast(String(e.message || e) + (model !== 'auto' ? ' Pick Auto in the model menu to use the best available model.' : ''), false); if (t) setText(t) }
     finally { setBusy(false) }
   }
@@ -1306,13 +1488,13 @@ function Composer({ big = false }: { big?: boolean }) {
     if (standalone) {
       const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
       if (!SR) {
-        return toast('Voice input is not supported in this WebView. Use keyboard voice input.', false)
+        return toast('Voice input needs a newer FULATO app. Update the app, or use the mic on your keyboard.', false)
       }
       try {
         const sr = new SR()
         sr.continuous = false
         sr.interimResults = true
-        sr.lang = navigator.language || 'en-US'
+        sr.lang = langOfText([...useStore.getState().msgs].reverse().find((m: any) => m.role === 'user')?.text || '') || navigator.language || 'en-US'
         const baseText = text.trim()
         sr.onresult = (ev: any) => {
           let transcript = ''
@@ -1322,7 +1504,7 @@ function Composer({ big = false }: { big?: boolean }) {
         sr.onerror = (ev: any) => {
           setSpeechRec(null)
           if (ev?.error && ev.error !== 'no-speech' && ev.error !== 'aborted') {
-            toast(`Voice input error: ${ev.error}`, false)
+            toast(micProblem(ev.error), false)
           }
         }
         sr.onend = () => {
@@ -1448,7 +1630,7 @@ function useStatsPolling() {
       }).catch(() => {})
     }
     tick()
-    const t = setInterval(tick, 6000)
+    const t = setInterval(() => { if (!document.hidden) tick() }, 2000)
     return () => clearInterval(t)
   }, [connected, set])
 }
@@ -1459,7 +1641,8 @@ function SystemStatus() {
     ['CPU', stats.cpu, '#3b93ff', Cpu], ['RAM', stats.ram, '#22c55e', MemoryStick],
     ['GPU', stats.gpu, '#a855f7', MonitorSmartphone], ['VRAM', stats.vram, '#f59e0b', Layers],
   ]
-  const peak = Math.max(...items.map(([, v]) => v ?? 0))
+  const peak = Math.max(...items.map(([k, v]) => (k === 'VRAM' ? 0 : v ?? 0)))  // a loaded AI model fills VRAM: that is ready, not load
+  const gb = (k: string) => { const u = stats[k.toLowerCase() + '_used_gb'], t = stats[k.toLowerCase() + '_total_gb']; return u != null && t ? `${k}: ${u} of ${t} GB in use` : undefined }
   const [tag, tone] = stats.cpu == null ? ['Checking', 'text-slate-300 bg-white/5 ring-white/10']
     : peak >= 92 ? ['Under load', 'text-rose-200 bg-rose-500/10 ring-rose-400/30']
     : peak >= 80 ? ['Busy', 'text-amber-200 bg-amber-400/10 ring-amber-300/30'] : ['Healthy', 'text-emerald-200 bg-emerald-400/10 ring-emerald-400/30']
@@ -1472,8 +1655,8 @@ function SystemStatus() {
       </div>
       <div className="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
         {items.map(([k, v, c, Icon]) => (
-          <div key={k} className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[12px]"><Icon size={13} className="text-slate-500" /><span className="text-slate-400 flex-1">{k}</span>
+          <div key={k} className="min-w-0" title={gb(k)}>
+            <div className="flex items-center gap-1.5 text-[12px]"><Icon size={13} className="text-slate-500 shrink-0 sm:max-[1700px]:hidden" /><span className="text-slate-400 flex-1">{k}</span>
               <span className="text-white font-semibold tabular-nums">{v == null ? '—' : Math.round(v) + '%'}</span></div>
             <div className="h-1.5 mt-2 rounded-full bg-white/[0.07] overflow-hidden"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, v ?? 0)}%`, background: c }} /></div>
           </div>

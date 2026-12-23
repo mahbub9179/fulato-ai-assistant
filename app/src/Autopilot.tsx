@@ -1,5 +1,6 @@
+import { HomeButton } from './HomeButton'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Ban, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleDashed, Compass, Loader2, Play, ShieldCheck, Wrench, XCircle } from 'lucide-react'
+import { ArrowRight, Ban, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleDashed, Compass, Loader2, Play, RotateCcw, ShieldCheck, Wrench, XCircle } from 'lucide-react'
 import { api, post } from './api'
 import { ModelPicker, chatModel } from './ModelPicker'
 import { useAutopilot, openAutopilot } from './overlays'
@@ -66,6 +67,7 @@ export function Autopilot() {
     try { const t = await post('/api/tasks', { goal, model: chatModel() }); setGoal(''); await loadList(); show(t.id) }
     catch (e: any) { setErr(String(e.message || e)) } finally { setBusy(false) }
   }
+  const again = async () => { if (cur) { try { await post(`/api/tasks/${cur.id}/again`, {}); show(cur.id) } catch (e: any) { setErr(String(e.message || e)) } } }
   const cancel = async () => { if (cur) { try { await post(`/api/tasks/${cur.id}/cancel`, {}); show(cur.id) } catch (e: any) { setErr(String(e.message || e)) } } }
 
   const activeRunning = !!(cur && OPEN.includes(cur.status)) || rows.some((r) => OPEN.includes(r.status))
@@ -73,10 +75,7 @@ export function Autopilot() {
   return (
     <div className="ap-shell fixed inset-0 z-[56] flex flex-col pt-safe pb-safe" role="dialog" aria-label="Autopilot">
       <header className="ap-topbar shrink-0 h-14 flex items-center gap-3 px-3 sm:px-5">
-        <button type="button" className="ap-btn shrink-0" onClick={() => useAutopilot.setState({ open: false })} aria-label="Back">
-          <ArrowLeft size={15} />
-          <span className="hidden sm:inline">Home</span>
-        </button>
+        <HomeButton onClick={() => useAutopilot.setState({ open: false })} />
         <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#2563eb]/15 to-[#6366f1]/20 border border-[#3b82f6]/25 grid place-items-center text-[#3b82f6] shrink-0">
           <Compass size={17} />
         </span>
@@ -217,6 +216,7 @@ export function Autopilot() {
               <div className="flex items-start gap-3">
                 <h2 className="bn flex-1 text-[18px] font-semibold text-[var(--text-1)]" dir="auto">{cur.goal}</h2>
                 {OPEN.includes(cur.status) && <button className="ap-btn" onClick={cancel}><Ban size={14} />Cancel</button>}
+                {['failed', 'cancelled', 'interrupted'].includes(cur.status) && <button className="ap-btn" title="Go on from the first step that is not done" onClick={again}><RotateCcw size={14} />Try again</button>}
               </div>
               <div className="text-[12.5px]">
                 <span className={`font-medium ${LABEL[cur.status]?.[1] || 'text-[var(--text-2)]'}`}>{LABEL[cur.status]?.[0] || cur.status}</span>

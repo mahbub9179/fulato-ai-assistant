@@ -28,6 +28,8 @@ from .config import DATA
 from . import secure
 
 log = logging.getLogger("assistant.planner")
+RUNS = DATA / "schedule-runs.json"  # what ran when, and how it ended
+KEEP_RUNS, TRIES, WAITS = 300, 3, (30, 120)  # a timed task is tried 3 times, after 30 seconds and 2 minutes
 SCHEDULE, NOTES, TELEGRAM = DATA / "schedule.json", DATA / "notes.json", DATA / "telegram.json"
 _lock = threading.RLock()
 _ctx: dict = {"asst": None}
@@ -112,15 +114,59 @@ def mine() -> list[dict]:
 
 
 def _add(kind: str, when: str, text: str, repeat: str = "none") -> dict:
+    from .tools import who
     t = parse_when(when)
     repeat = repeat if repeat in ("none", "daily", "weekdays", "weekly") else "none"
     it = {"id": secrets.token_hex(3), "kind": kind, "text": str(text)[:500], "at": t.timestamp(), "repeat": repeat,
-          "status": "waiting", "created": time.time(), **({"uid": _uid()} if _uid() else {})}
+          "status": "waiting", "created": time.time(), **({"uid": _uid()} if _uid() else {}),
+          **({"remote": True} if who()["remote"] else {})}
     with _lock:
         all_ = items() + [it]
         _write(SCHEDULE, all_)
     _changed()
     return it
+
+
+def _admin(i: dict) -> dict | None:
+    """The admin an item belongs to (looked up now, so an account that is no longer admin loses this), or None for a
+    member's. Without an account it was set on this PC itself, by voice: the owner's."""
+    from . import accounts
+    if not i.get("uid"):
+        return {}
+    return next((u for u in accounts.users() if u["id"] == i["uid"] and u.get("role") == "admin" and not u.get("disabled")), None)
+
+
+def runs() -> list[dict]:
+    """What ran for whoever is asking, newest first."""
+    uid = _uid()
+    return [r for r in reversed(_read(RUNS, [])) if r.get("uid", "") == uid][:100]
+
+
+def _run_save(r: dict) -> None:
+    with _lock:
+        all_ = [x for x in _read(RUNS, []) if x["id"] != r["id"]] + [r]
+        _write(RUNS, all_[-KEEP_RUNS:])
+    _changed()
+
+
+def _run_new(i: dict, status: str, note: str = "") -> dict:
+    r = {"id": secrets.token_hex(4), "item": i["id"], "kind": i["kind"], "text": i["text"], "due": i["at"], "started": time.time(),
+         "ended": 0 if status == "running" else time.time(), "status": status, "tries": 1, "note": note[:600],
+         **({"uid": i["uid"]} if i.get("uid") else {})}
+    _run_save(r)
+    return r
+
+
+def run_again(rid: str) -> str:
+    """The owner's "Run again" on a task that failed or was missed."""
+    r = next((x for x in runs() if x["id"] == rid), None)
+    if not r or r["kind"] != "task" or r["status"] not in ("failed", "missed") or "planner" not in _ctx:
+        raise ValueError("That task cannot be run again.")
+    from .tools import who
+    i = {"id": r["item"], "kind": "task", "text": r["text"], "at": time.time(), **({"uid": r["uid"]} if r.get("uid") else {}),
+         **({"remote": True} if who()["remote"] else {})}
+    threading.Thread(target=_ctx["planner"]._fire, args=(i,), daemon=True).start()
+    return "Started. The result appears under Runs."
 
 
 def _changed():
@@ -383,9 +429,17 @@ class Planner(threading.Thread):
         super().__init__(daemon=True, name="planner")
         self.asst = asst
         _ctx["asst"] = asst
+        _ctx["planner"] = self
+
+    def _recover(self) -> None:
+        """A task that was running when FULATO closed did not finish: say so, and never repeat it silently."""
+        for r in _read(RUNS, []):
+            if r["status"] == "running":
+                self._failed({**r, "at": r["due"]}, r, "FULATO was closed before it finished.")
 
     def run(self) -> None:
         self.asst.ready.wait()
+        self._recover()
         first = True
         while True:
             try:
@@ -413,7 +467,8 @@ class Planner(threading.Thread):
         if due or missed:
             _changed()
         for i in missed:
-            if i.get("uid"):  # a customer's: show it in their app, never spoken on the owner's PC
+            _run_new(i, "missed", "The PC was off or FULATO was closed at that time.")
+            if _admin(i) is None:  # a customer's: show it in their app, never spoken on the owner's PC
                 self.asst.hub.emit("alert", to=i["uid"], kind=i["kind"], text=i["text"], id=i["id"], missed=True)
                 continue
             self.asst.pc_queue.put((f"While the PC was off you had a {i['kind']} at {_say_time(i['at'])}: "
@@ -439,11 +494,41 @@ class Planner(threading.Thread):
         a = self.asst
         log.info("due: %s %s", i["kind"], i["text"][:80])
         a.hub.emit("alert", to=i.get("uid") or "admin", kind=i["kind"], text=i["text"], id=i["id"], at=i["at"])
-        if i.get("uid"):
+        if i["kind"] in ("alarm", "remind"):
+            _run_new(i, "done")
+        admin = _admin(i)
+        if admin is None:  # a customer's: shown in their app only, nothing runs or speaks on the owner's PC
             return
         if i["kind"] in ("alarm", "remind"):
             a.pc_queue.put((i["text"], "__alarm__" if i["kind"] == "alarm" else "__remind__", None))
             return
-        result = a.ask("(This is a scheduled task the user gave you earlier. Do it now with your tools, then report "
-                       f"the result in one short sentence.) {i['text']}", "schedule")
-        a.pc_queue.put((result, "__say__", None))
+        from . import tools
+        tools.set_who(admin, bool(i.get("remote"))) if admin else None  # this thread acts as the account that asked
+        r = _run_new(i, "running")
+        for n in range(TRIES):
+            r["tries"], why = n + 1, []
+            if a.brain:
+                a.brain.acted = []
+            result = a.ask("(This is a scheduled task the user gave you earlier. Do it now with your tools, then report "
+                           f"the result in one short sentence.) {i['text']}", "schedule", failed=why)
+            if not why:
+                r.update(status="done", ended=time.time(), note=result[:600])
+                _run_save(r)
+                a.pc_queue.put((result, "__say__", None))
+                return
+            acted = getattr(a.brain, "acted", []) if a.brain else []
+            if acted:  # it already did something, for example sent a file: doing it twice is worse
+                why[0] += f" It was not repeated, because this was already done: {', '.join(acted)}."
+                break
+            if n < TRIES - 1:
+                r["note"] = f"Try {n + 1} did not work: {why[0]}"[:600]
+                _run_save(r)
+                time.sleep(WAITS[n])
+        self._failed(i, r, why[0])
+
+    def _failed(self, i: dict, r: dict, why: str) -> None:
+        r.update(status="failed", ended=time.time(), note=why[:600])
+        _run_save(r)
+        self.asst.hub.emit("alert", to=i.get("uid") or "admin", kind=i["kind"], text=i["text"], id=i["id"], at=i["at"], failed=why[:300])
+        if _admin(i) is not None:
+            self.asst.pc_queue.put((f"The timed task did not work: {i['text'][:120]}", "__say__", None))

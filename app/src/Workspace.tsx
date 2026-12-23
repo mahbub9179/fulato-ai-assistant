@@ -1,9 +1,11 @@
+import { HomeButton } from './HomeButton'
+import { safeDoc } from './clean'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle, AppWindow, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
   ExternalLink, FilePlus2, FileSpreadsheet, FileText, Folder, FolderOpen, GitCompare, Globe, Heading1, Heading2,
-  Home, Image as ImageIcon, Italic, LayoutGrid, List, ListOrdered, Loader2, Lock, Maximize, Monitor, Paperclip,
-  Pencil, PenLine, Pilcrow, Plus, Presentation, Quote, Redo2, RotateCcw, Save, ScanText, Scissors, Search, Send,
+  Image as ImageIcon, Italic, LayoutGrid, List, ListOrdered, Loader2, Lock, Maximize, Monitor, Paperclip,
+  Pencil, PenLine, Pilcrow, Play, Plus, Presentation, Quote, Redo2, RotateCcw, Save, ScanText, Scissors, Search, Send,
   Sparkles, Square, Star, Table, Trash2, Underline, Undo2, Upload, Wand2, Workflow, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { api, getSession, isStandaloneConn, mediaUrl, myPhotoUrl, photoUrl, post, toast, useStore } from './api'
@@ -145,10 +147,7 @@ export function Workspace() {
   return (
     <div className="studio-shell fixed inset-0 z-[55] flex flex-col pt-safe pb-safe" role="dialog" aria-label={env.label}>
       <header className="studio-topbar shrink-0 flex items-center gap-2.5 h-14 px-3 sm:px-4">
-        <button onClick={() => set({ open: null })} className="ws-btn !h-9 !px-3 !rounded-xl font-medium" title="Back to Home (Esc)" aria-label="Back to Home">
-          <Home size={16} strokeWidth={1.75} />
-          <span className="hidden sm:inline">Home</span>
-        </button>
+        <HomeButton onClick={() => set({ open: null })} />
 
         <div className="hidden md:flex items-center gap-2 text-[14px] min-w-0">
           <span className="text-[var(--text-4)]">/</span>
@@ -474,7 +473,7 @@ function Rich({ text }: { text: string }) {
   return <>{text.split(/(\*\*[^*\n]+?\*\*)/g).map((s, i) =>
     s.startsWith('**') && s.endsWith('**') ? <strong key={i} className="font-semibold text-[var(--text-1)]">{s.slice(2, -2)}</strong> : s)}</>
 }
-const cleanHtml = (t: string) => /<(h\d|p|ul|ol|li|table|blockquote|strong|em)\b/i.test(t) ? t
+const cleanHtml = (t: string) => /<(h\d|p|ul|ol|li|table|blockquote|strong|em)\b/i.test(t) ? safeDoc(t)
   : t.split(/\n{2,}/).map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`).join('')
 
 function Side({
@@ -613,7 +612,7 @@ function WritingStudio({ setCtx, setApply, send }: EnvProps) {
   const sel = useRef<Range | null>(null)
   const timer = useRef<number>(0)
   const list = () => api('/api/ws/docs?kind=write').then((r) => setDocs(r.docs)).catch(() => {})
-  useEffect(() => { list(); if (ed.current) ed.current.innerHTML = wsDraft.html; recount() }, [])
+  useEffect(() => { list(); if (ed.current) ed.current.innerHTML = safeDoc(wsDraft.html); recount() }, [])
   const recount = () => { const t = ed.current?.innerText || ''; setCount({ w: (t.match(/\S+/g) || []).length, c: t.replace(/\s/g, '').length }) }
   const save = async (now = false) => {
     clearTimeout(timer.current)
@@ -631,7 +630,7 @@ function WritingStudio({ setCtx, setApply, send }: EnvProps) {
     if (state === 'unsaved') await save(true)
     const full = await api(`/api/ws/docs/${d.id}`)
     Object.assign(wsDraft, { id: full.id, title: full.title, html: full.html })
-    setId(full.id); setTitle(full.title); if (ed.current) ed.current.innerHTML = full.html; setState('saved'); recount()
+    setId(full.id); setTitle(full.title); if (ed.current) ed.current.innerHTML = safeDoc(full.html); setState('saved'); recount()
   }
   const fresh = async () => {
     if (state === 'unsaved') await save(true)
@@ -936,12 +935,33 @@ function OfficeDialog({ mode, file, defaultKind = 'xlsx', onClose, onDone }: { m
 
 type AskSource = { n: number; name: string; page: number; src: string; text: string }
 /** Ask a question across every file and saved document of this account; the answer cites file and page. */
-function AskAllDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (fileId: string) => void }) {
+function AskAllDialog({ onClose, onOpen, onAdded }: { onClose: () => void; onOpen: (fileId: string) => void; onAdded: () => void }) {
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [res, setRes] = useState<{ answer: string; sources: AskSource[]; model: string } | null>(null)
   const [err, setErr] = useState('')
   const [open, setOpen] = useState<number | null>(null)
+  const [url, setUrl] = useState('')
+  const [work, setWork] = useState('')
+  const [note, setNote] = useState('')
+  const [st, setSt] = useState<{ files: number; pieces: number; meaning: boolean } | null>(null)
+  const dir = useRef<HTMLInputElement>(null)
+  const status = () => api('/api/ws/knowledge/status').then(setSt).catch(() => {})
+  useEffect(() => { status(); dir.current?.setAttribute('webkitdirectory', '') }, [])
+  const doing = async (label: string, fn: () => Promise<string>) => {
+    setWork(label); setErr(''); setNote('')
+    try { setNote(await fn()); await status(); onAdded() } catch (e: any) { setErr(String(e.message || e)) } finally { setWork('') }
+  }
+  const addPage = () => doing('Reading the page…', async () => { const m = await post('/api/ws/knowledge/page', { url }); setUrl(''); return `Added “${m.name.replace(/\.txt$/, '')}”.` })
+  const addFolder = (list: FileList | null) => {
+    const ok = [...(list || [])].filter((f) => /\.(pdf|docx|pptx|xlsx|txt|md|csv)$/i.test(f.name) && !/(^|\/)[.~]/.test(f.webkitRelativePath) && f.size <= 40 * 2 ** 20), fs = ok.slice(0, 200)
+    if (!fs.length) return setErr('No PDF, Word, PowerPoint, Excel or text files in this folder.')
+    doing('Adding the folder…', async () => {
+      let bad = 0
+      for (let i = 0; i < fs.length; i++) { setWork(`Adding ${i + 1} of ${fs.length}…`); try { if ((await upload(fs[i])).error) bad++ } catch { bad++ } }
+      return `Added ${fs.length - bad} files.${bad ? ` ${bad} could not be read.` : ''}${ok.length > 200 ? ' Only the first 200 were taken.' : ''}`
+    })
+  }
   const go = async () => {
     if (q.trim().length < 3 || busy) return
     setBusy(true); setErr(''); setRes(null)
@@ -958,6 +978,18 @@ function AskAllDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (fileI
           <button className="studio-primary-btn h-10 px-4 rounded-xl text-[13.5px] font-medium flex items-center gap-1.5" disabled={busy || q.trim().length < 3} onClick={go}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}Ask</button>
         </div>
         <p className="text-[12px] text-[var(--text-3)]">Searches the files in Documents and your saved Writing and Research documents. Only your own files.</p>
+        <div className="rounded-xl border border-[var(--border-1)] p-3 space-y-2">
+          <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (url.trim()) addPage() }}>
+            <input value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Web address" placeholder="Add a web page: https://…" inputMode="url" className="studio-input flex-1 min-w-[180px] h-9 px-3 text-[13px]" />
+            <button className="ws-btn !h-9" disabled={!!work || !url.trim()}><Plus size={14} />Add page</button>
+            <button type="button" className="ws-btn !h-9" disabled={!!work} onClick={() => dir.current?.click()}><FolderOpen size={14} />Add folder</button>
+          </form>
+          <input ref={dir} type="file" multiple hidden onChange={(e) => { addFolder(e.target.files); e.target.value = '' }} />
+          <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-3)]">
+            <span className="flex-1 min-w-0" role="status">{work ? <span className="inline-flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" />{work}</span> : note || (st ? `${st.files} files ready to search${st.pieces && !st.meaning ? ', by words only. Index again to also search by meaning.' : '.'}` : '')}</span>
+            <button className="ws-chip" disabled={!!work} onClick={() => doing('Reading all files again…', async () => { const r = await post('/api/ws/knowledge/rebuild', {}); return `Indexed ${r.files} files again.${r.pieces && !r.meaning ? ' The memory model is not available, so only words are searched.' : ''}` })}>Index again</button>
+          </div>
+        </div>
         {err && <p className="text-[12.5px] text-rose-400">{err}</p>}
         {res && <div className="min-h-0 overflow-y-auto space-y-3">
           <div className="bn text-[14px] leading-relaxed select-text" dir="auto"><Rich text={res.answer} /></div>
@@ -1195,7 +1227,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
         </div>
       </div>
       {(dialog === 'new' || dialog === 'edit') && <OfficeDialog mode={dialog} defaultKind={newKind} file={cur} onClose={() => setDialog(null)} onDone={done} />}
-      {dialog === 'ask' && <AskAllDialog onClose={() => setDialog(null)} onOpen={(id) => { setDialog(null); open(id) }} />}
+      {dialog === 'ask' && <AskAllDialog onAdded={load} onClose={() => setDialog(null)} onOpen={(id) => { setDialog(null); open(id) }} />}
     </Dropper>
   )
 }
@@ -1217,6 +1249,9 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
   const [cur, setCur] = useState(() => dev.cur || (standalone ? 'scratch.js' : ''))
   const [err, setErr] = useState('')
   const [cks, setCks] = useState<{ id: string; when: string; path: string }[] | null>(null)
+  const canRun = useWs((s) => s.info?.capabilities?.['code.run'] === 'available')
+  const [ran, setRan] = useState<{ path: string; ok: boolean; code: number | null; out: string; stopped: string; tries?: { ok: boolean; why: string }[]; made?: Record<string, string> } | null>(null)
+  const [running, setRunning] = useState<'' | 'run' | 'fix'>('')
   useEffect(() => { Object.assign(dev, { tree, tabs, cur }) }, [tree, tabs, cur])
   const tab = tabs.find((t) => t.path === cur)
   const openFolder = async (p = root) => {
@@ -1240,7 +1275,18 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
     try { const r = await post('/api/ws/code/file', { path: tab.path, text: tab.text, mtime: tab.mtime }); setTabs(tabs.map((t) => (t.path === cur ? { ...t, saved: t.text, mtime: r.mtime } : t))); toast('Saved. A checkpoint of the old version was kept.') }
     catch (e: any) { toast(String(e.message || e), false) }
   }
-  setCtx(() => (tab ? { context: `Project: ${root}\nFile: ${tab.path}\n\n${tab.text.slice(0, 22000)}` } : { context: tree ? `Project: ${root}\nTop-level: ${(tree.children || []).map((c) => c.name).join(', ')}` : '' }))
+  const runCode = async (fix = false) => {
+    if (!tab || running) return
+    const path = tab.path
+    setRunning(fix ? 'fix' : 'run')
+    try {
+      const r = await post('/api/ws/code/run', { path, text: tab.text, fix, model: useWs.getState().model })
+      setRan({ path, ...r })
+      if (fix && r.ok && r.changed) { setTabs((ts) => ts.map((t) => (t.path === path ? { ...t, text: r.text } : t))); toast('It works now. The corrected code is in the editor; nothing is saved until you press Save.') }
+    } catch (e: any) { toast(String(e.message || e), false) }
+    setRunning('')
+  }
+  setCtx(() => (tab ? { context: `Project: ${root}\nFile: ${tab.path}\n\n${tab.text.slice(0, 22000)}${ran?.path === tab.path ? `\n\nLast run (${ran.ok ? 'worked' : 'failed'}):\n${ran.stopped}\n${ran.out.slice(-3000)}` : ''}` } : { context: tree ? `Project: ${root}\nTop-level: ${(tree.children || []).map((c) => c.name).join(', ')}` : '' }))
   useEffect(() => {
     setApply([{ label: 'Put code in editor', run: (t) => {
       const m = t.match(/```[\w+-]*\n([\s\S]*?)```/)
@@ -1283,7 +1329,8 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
             {!standalone && <button className="ws-icon !w-6 !h-6" onClick={(e) => { e.stopPropagation(); close(t.path) }} aria-label="Close tab"><X size={12} /></button>}</div>)}
         </div>}
         {tab && <Bar>
-          {!standalone && <><button className="ws-btn" onClick={save} disabled={tab.text === tab.saved}><Save size={14} />Save</button><span className="ws-sep" /></>}
+          {!standalone && <><button className="ws-btn" onClick={save} disabled={tab.text === tab.saved}><Save size={14} />Save</button>
+            {canRun && /\.py$/i.test(tab.path) && <button className="ws-btn" disabled={!!running} title="Run this file in a locked room: no internet, no access to your files" onClick={() => runCode()}>{running === 'run' ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}Run safely</button>}<span className="ws-sep" /></>}
           {actions.map(([l, p]) => <button key={l} className="ws-chip" onClick={() => send(p)}>{l}</button>)}
           <span className="ml-auto text-[11px] text-[var(--text-3)]">{lines} lines</span>
         </Bar>}
@@ -1299,8 +1346,17 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
             </div>
           </div>
         )}
+        {tab && ran?.path === tab.path && <div className="shrink-0 border-t border-[var(--border-1)] bg-[var(--surface-1)]" role="region" aria-label="Result of the run">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12.5px]">
+            <span className={ran.ok ? 'text-emerald-500 font-medium' : 'text-rose-500 font-medium'}>{ran.ok ? 'It worked' : ran.stopped || `It failed (exit code ${ran.code})`}</span>
+            {!!ran.tries && ran.tries.length > 1 && <span className="text-[var(--text-3)]">{ran.tries.length} tries</span>}
+            {!ran.ok && <button className="ws-chip" disabled={!!running} title="The AI corrects the code and runs it again, at most 5 times" onClick={() => runCode(true)}>{running === 'fix' ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}{running === 'fix' ? 'Correcting and running…' : 'Fix and run again'}</button>}
+            <button className="ws-icon !w-7 !h-7 ml-auto" aria-label="Close the result" onClick={() => setRan(null)}><X size={13} /></button>
+          </div>
+          <pre className="m-0 px-3 pb-2.5 max-h-52 overflow-auto font-mono text-[12.5px] leading-[1.5] whitespace-pre-wrap break-words text-[var(--text-1)]">{ran.out.trim() || '(it printed nothing)'}{Object.entries(ran.made || {}).map(([n, x]) => `\n\n[${n}]\n${x.slice(0, 2000)}`).join('')}</pre>
+        </div>}
         <div className="studio-bar shrink-0 px-3 py-1.5 text-[11.5px] text-[var(--text-3)] flex items-center gap-2 !border-b-0 border-t border-[var(--border-1)]">
-          <Lock size={12} />Running code and terminal commands: <CapTag k="code.run" /><span className="hidden sm:inline">— turned off until an isolated sandbox exists, so nothing runs with full access to this PC.</span>
+          <Lock size={12} />{canRun ? 'Python runs in a locked room: no internet, no access to your files, at most 20 seconds.' : <>Running code: <CapTag k="code.run" /></>}
         </div>
       </div>
     </div>
@@ -1337,7 +1393,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
   const rep = useRef<HTMLDivElement>(null)
   const model = useWs((s) => s.model)
   const list = () => api('/api/ws/docs?kind=research').then((r) => setDocs(r.docs)).catch(() => {})
-  useEffect(() => { list(); if (rep.current) rep.current.innerHTML = rs.html }, [])
+  useEffect(() => { list(); if (rep.current) rep.current.innerHTML = safeDoc(rs.html) }, [])
   useEffect(() => { if (!busy) return; const i = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(i) }, [busy])
   setCtx(() => ({ context: `Research question: ${rs.question}\n\nReport:\n${rs.html}\n\nSources:\n${rs.sources.map((s) => `[${s.n}] ${s.title} ${s.url} ${s.date}`).join('\n')}` }))
   useEffect(() => { setApply([{ label: 'Add to report', run: (t) => { if (rep.current) { rep.current.insertAdjacentHTML('beforeend', cleanHtml(t)); rs.html = rep.current.innerHTML } } }]) }, [])
@@ -1349,7 +1405,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
     try {
       const r = await post('/api/ws/research', { question: qText, depth, model })
       Object.assign(rs, { id: null, question: qText, html: r.html, sources: r.sources })
-      if (rep.current) rep.current.innerHTML = r.html
+      if (rep.current) rep.current.innerHTML = safeDoc(r.html)
       setSources(r.sources); setHasReport(true)
     } catch (e: any) { setErr(String(e.message || e)) }
     setBusy(false)
@@ -1366,7 +1422,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
   const openDoc = async (d: Doc) => {
     const f = await api(`/api/ws/docs/${d.id}`)
     Object.assign(rs, { id: f.id, question: f.title, html: f.html, sources: f.extra?.sources || [] })
-    setQuestion(f.title); setSources(rs.sources); setHasReport(true); if (rep.current) rep.current.innerHTML = f.html
+    setQuestion(f.title); setSources(rs.sources); setHasReport(true); if (rep.current) rep.current.innerHTML = safeDoc(f.html)
   }
   // titles and links come from web pages: never let them add HTML or a script link to the report
   const safeHtml = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')

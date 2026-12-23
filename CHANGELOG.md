@@ -4,6 +4,91 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-23
+
+### Added
+- Auto picks the best model for each message. Models can be compared side by side.
+- Talking over a spoken answer stops it, and what you said is kept.
+- A privacy center: your devices, a copy of your data, backup and restore.
+- Web pages and whole folders in the knowledge base, with Index again.
+- Ctrl+Alt+J opens a small FULATO window over other programs.
+- Reminders and timed tasks have a run history, try again and tell you when they fail; Autopilot goes on where it stopped.
+- Development Studio: Python code runs in a locked room without internet or access to your files, and a file can be run and corrected.
+- The chat removes the background of a photo by itself, on the phone and on the PC.
+- Phone Studio: captions, background removal, sounds, music, stickers, reframe, tracking, retouch, several cameras and smooth slow
+  motion run on the phone itself.
+- Video Studio: voice translation and 12 more templates.
+- Video Studio: eight pages (Media, Photo, Cut, Edit, Fusion, Color, Fairlight, Deliver) with a node engine, color wheels, curves and
+  scopes, a mixer with buses, a photo page, script cut, angle switching and camera tracking.
+- Video Studio: a menu bar with 14 menus, own keyboard shortcuts, Project Settings and Preferences, in English and Bengali.
+- Quick Export and a Deliver page: a saved render queue, MP4, MOV, MKV, WebM, ProRes, DNxHR, AV1, GIF, image sequences and sound files,
+  single clips, chapters, subtitles, loudness (the finished job shows what was measured) and 10-bit HDR.
+- Clone Tool with checksums, bins, several timelines in a project, Smart Reframe and a synced project folder.
+- Video Studio: choose a part of a video or sound before adding it (scissors on a file), and seven ways to place it: insert,
+  overwrite, replace, replace with the full part, fit to fill, on top, at the end.
+- Video Studio: a record button on every sound track with several takes, a separate microphone file lined up by its sound, one frame
+  saved as a picture, and an own window for names.
+- Video Studio: files that were moved or deleted are marked, and the Media page finds them again in a folder or puts another file in
+  their place. The export names the missing file.
+- Subtitles can listen to the video, the audio tracks or both; a voice-over is heard by itself when the video says nothing.
+- Video Studio: a Production menu for whole films: script and paper edit, story templates, shot log, cut stages with Picture Lock,
+  versions, change list, project password, credits, subtitle rules with SCC files, quality check, rights and cue sheet, review notes,
+  marked screeners, turnover to effects and sound, masters and a checked archive.
+- Video Studio: broadcast frame rates with drop-frame timecode, interlaced files, film shutter, DPX, 5.1 and 7.1, stems and textless masters.
+- Video Studio: a notice when the same project is open or was changed in another window, and bins that can be locked.
+- Video Studio: a Creator menu: screen and camera recorder, teleprompter, guest recording, captions that move word by word, short clips
+  from a long video, filler and breath removal, private areas covered, bleeps, cuts on the beat, brand kit, own fonts, thumbnails,
+  charts, maps, code typing, sound spectrum, notes and puppet pins.
+- Video Studio: repairs for uneven frame rates and drifting recorder clocks, De-reverb, De-plosive and de-wind, Mid and side EQ, a phase
+  meter and Mono Check.
+- Video Studio: command palette (Ctrl+K), macros, a history with branches, a shortcut trainer, panels in their own window, a phone
+  preview by QR code, color blindness views, pen pressure and controllers.
+- Video Studio: exports in parts that go on after a stop, a file size limit, every shape at once, films from a table, watched folders,
+  loops, GIF and WebP, actions after an export, a file check, a storage view and a speed test.
+- Video Studio: add-on packs with versions and an effect code editor with live preview.
+- A Home button in the same place in every section.
+- Glass menus, with a switch in Settings, Appearance.
+
+### Changed
+- System status is measured like Task Manager.
+- New installs use current versions of PyTorch, Transformers and Diffusers.
+- An open page notices an update and offers a refresh.
+- Video Studio: new panels and controls; the main video track always stays in view while the other tracks scroll.
+- The microphone's check for the name FULATO is much lighter: one short try per language for each phrase.
+
+### Fixed
+- An app updated from an older version answers to FULATO too, and the voice says the new name. The old names still work.
+- Video Studio: the preview, the PC export and the phone export draw the same picture. Colors, fonts, looks, glow, blur, film styles,
+  transitions, text styles, text movements and clip movements were compared one by one.
+- Effects reach every clip of a film, and texts stay in front however many clips a film has.
+- Linked items move together on the first drag.
+- The paused preview shows exactly the wanted frame of a film; about every second step it showed the frame before.
+- Media: a found spoken word opens the file at that moment; cutting at the shots keeps start and end movements at the ends.
+- The program behind the frame-exact preview ends with FULATO (also when FULATO is ended by force) and with its project, and only one
+  runs at a time.
+- A new bin, album or sound channel takes the typed name instead of adding it to the old one.
+- Notices in the video editor are dark like the editor.
+- A new bin made on the Edit page no longer replaces the bins made before.
+- An imported cut takes the file its project already uses when two files have the same name.
+- The project list says that it is loading and tries again instead of showing "No projects".
+- Cutting a clip, text, overlay, sound or adjustment layer no longer changes the picture or the sound: repeating movements, noise,
+  particles, keyframe curves, start and end animations and fades go on across the cut. Joining the pieces gives back the original,
+  also for pictures on an overlay track.
+- Moving the start of a clip, text, overlay, sound or adjustment layer keeps keyframes, tracked paths and noise at their moment, a
+  picture can also grow to the left, and a text or overlay that begins with a clip no longer jumps to the next one.
+- The second window (Clean Feed, Dual Screen) has its name again.
+- A color node after a node with curves no longer turns black.
+- The color picker works on a picture that has no node yet, windows can be dragged by their middle, and the clone brush paints.
+- Number fields in Deliver and in the settings windows select their value on a click, so typing replaces it.
+- Space plays the video right after a project is opened with the keyboard or the mouse.
+- A render that Windows interrupts for a moment is tried once more.
+- Reminders ring again, and FULATO.exe can be updated safely while it runs.
+- HTML in answers and documents can no longer run scripts.
+- Starting FULATO no longer opens many terminal windows (18 were counted before, none now).
+- Closing FULATO: the window goes at once and the program always ends. It could stay behind and block the next start.
+- What is said near the microphone is no longer written to the log file.
+- The playhead of the timeline lines up with the clips.
+
 ## [1.5.0] - 2026-12-21
 
 ### Changed

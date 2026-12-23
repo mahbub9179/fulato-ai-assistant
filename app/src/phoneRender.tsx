@@ -1,12 +1,16 @@
 /** Makes the finished video on the phone itself. The preview's own picture (ExportStage in Editor.tsx) is laid out at the video's
  *  size and drawn onto a canvas frame by frame, so colours, effects, text and transitions match the editor. Videos are decoded
  *  and encoded by the phone's video chip (WebCodecs, through mediabunny); nothing is uploaded. */
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { specAt } from './gfx/spec'
+import { Capacitor } from '@capacitor/core'
+import { Saver, b64, holdSaver, saveBlob } from './saver'
 import * as M from 'mediabunny'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { ExportStage, forExport } from './Editor'
-import { Grader } from './grade'
+import { Grader, LUT_TABLES } from './grade'
+import { alive as gfxAlive } from './gfx/graph'
+import { lookStep, stepsAt, touched, usedMedia } from './gfx/steps'
 import { Mixer, RATE } from './phoneAudio'
 import { gif } from './phoneGif'
 import { clipStarts, duration, getMedia, type PProject } from './phoneStudioApi'
@@ -114,6 +118,9 @@ export class Painter {
   private at = new Map<string, number>()
   private media: Record<string, any>
   private t = 0
+  private gfxCv: HTMLCanvasElement | null = null
+  private scene: any
+  private keep = new Set<string>()
   constructor(private p: PProject, private W: number, private H: number) {
     this.cv = canvas(W, H); this.x = this.cv.getContext('2d', { alpha: false }) as Ctx
     this.host.setAttribute('aria-hidden', 'true'); this.host.style.cssText = `position:fixed;left:-30000px;top:0;width:${W + 100}px;height:${H + 100}px;contain:strict;pointer-events:none`
@@ -127,10 +134,10 @@ export class Painter {
     this.t = t
     flushSync(() => this.root.render(<ExportStage p={this.p} media={this.media} t={t} w={this.W} h={this.H} />))
     const stage = this.host.querySelector<HTMLElement>('[data-stage]')!, used = new Set([...stage.querySelectorAll<HTMLElement>('[data-x]')].map((e) => e.dataset.x!))
-    for (const [k, r] of this.reels) if (!used.has(k)) { r.close(); this.reels.delete(k) }
+    for (const [k, r] of this.reels) if (!used.has(k) && !this.keep.has(k)) { r.close(); this.reels.delete(k) }
     const x = this.x
     x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.filter = 'none'; x.globalCompositeOperation = 'source-over'; x.fillStyle = this.p.bg || '#000'; x.fillRect(0, 0, this.W, this.H)
-    await this.kids(stage, x)
+    this.keep.clear(); await this.kids(stage, x)
     return this.cv
   }
   close() {
@@ -246,6 +253,32 @@ export class Painter {
     return im
   }
 
+  /** A picture that has a node graph: the same engine as the preview, at the video's own size. */
+  private async nodes(key: string, c: any, p: Pic, w: number, h: number, fit0: 'cover' | 'contain' | 'stretch', fx: number, fy: number): Promise<HTMLCanvasElement | null> {
+    const pr = this.p as any, clip = key.startsWith('clip:'), a = this.at.get(key)!, len = clip ? (c.out - c.in) / c.speed : c.dur, total = duration(this.p)
+    if (clip ? !touched(pr, c, a, len) : !forExport.ovlDrawn(c)) return null
+    const { engine } = await import('./gfx/engine'), e = engine(); if (!e) return null
+    const steps = [...lookStep(c.look, this.t, len), ...(clip ? stepsAt(pr, c, a, len, this.t, total) : gfxAlive(c.gfx) ? [{ g: c.gfx, t: this.t - a, dur: len }] : [])]
+    const got = new Map<string, any>(), W = Math.max(2, Math.round(w)), H = Math.max(2, Math.round(h))
+    for (const u of usedMedia(steps, pr.gshare)) {
+      const m = getMedia(u.m), k = `gm:${key}:${u.id}`; if (!m) continue
+      if (m.kind === 'image') { if (!this.stills.has(m.id)) this.stills.set(m.id, createImageBitmap(m.blob)); got.set(u.id, await this.stills.get(m.id)) }
+      else { if (!this.reels.has(k)) this.reels.set(k, new Reel(m.blob, Math.max(this.W, this.H))); got.set(u.id, (await this.reels.get(k)!.at(Math.min(m.dur - 0.001, u.at)))?.src) }
+      this.keep.add(k)
+    }
+    if (steps.some((s) => JSON.stringify(s.g).includes('"scene"')) && !this.scene) this.scene = (await import('./gfx/scene3d')).drawScene
+    let src: any = p.src, fit: 'cover' | 'contain' | 'stretch' = clip ? fit0 : 'stretch'
+    const look = forExport.gradeOf(c.look), kc: string = clip ? c.tf?.key || '' : c.key || ''
+    if (look || kc || (clip && c.lut?.id)) {
+      this.grader ??= new Grader(canvas(2, 2)); const g = this.grader.canvas; if (g.width !== W || g.height !== H) { g.width = W; g.height = H }
+      this.grader.draw(src, look || {}, { fit: fit0, fx, fy, seed: Math.floor(this.t * 24) % 997, key: kc, keyStrength: (clip ? c.tf?.keyStrength : c.keyStrength) ?? 0.15, lut: clip && c.lut?.id ? c.lut : undefined }); src = g; fit = 'stretch'
+    }
+    this.gfxCv ??= canvas(W, H); const cv = this.gfxCv; if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
+    const ok = e.draw(cv, src, steps, { t: this.t, dur: len, fps: 30, share: pr.gshare, scene: this.scene, lut: (id) => LUT_TABLES.get(id), media: (_, n) => got.get(n.id) || null, audio: (x) => this.loud(x), spec: specAt }, { fit, fx, fy })
+    return ok ? cv : null
+  }
+  private loud(x: number) { return forExport.loudAt(this.p as any, this.media, x) }
+
   /** The picture of a clip or an overlay at this moment. */
   private async pic(key: string): Promise<Pic | null> {
     const c = this.items.get(key), m = c && getMedia(c.media)
@@ -264,54 +297,38 @@ export class Painter {
     if (!p || w < 1 || h < 1) return
     if (el.dataset.blur) {  // the soft copy behind a picture that does not fill the frame
       const k = 1 / 12, a = canvas(w * k, h * k), b = canvas(w * k, h * k), y = b.getContext('2d')!
-      this.fit(a.getContext('2d')!, p, a.width, a.height, true, 0.5, 0.5)
+      this.fit(a.getContext('2d')!, p, a.width, a.height, 'cover', 0.5, 0.5)
       y.filter = `blur(${+el.dataset.blur * k}px) brightness(.8)`; y.drawImage(a, 0, 0); g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, w, h); return
     }
     const clip = key.startsWith('clip:'), look = clip ? forExport.gradeOf(c.look) : null, kc: string = clip ? c.tf?.key || '' : c.key || '', [fx, fy] = s.objectPosition.split(' ').map((v) => px(v) / 100)
-    const r = px(s.borderTopLeftRadius), cover = s.objectFit !== 'contain'
+    const r = px(s.borderTopLeftRadius), fit0 = s.objectFit === 'contain' ? 'contain' as const : s.objectFit === 'fill' && c.fit === 'fill' ? 'stretch' as const : 'cover' as const
     if (r) { g.save(); g.beginPath(); g.roundRect(0, 0, w, h, r); g.clip() }
-    if (look || kc || (clip && c.lut?.id)) {
+    const nd = await this.nodes(key, c, p, w, h, fit0, fx, fy)
+    if (nd) g.drawImage(nd, 0, 0, w, h)
+    else if (look || kc || (clip && c.lut?.id)) {
       this.grader ??= new Grader(canvas(2, 2))
       const cv = this.grader.canvas, W = Math.round(w), H = Math.round(h)
       if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
-      this.grader.draw(p.src as HTMLCanvasElement, look || {}, { fit: cover ? 'cover' : 'contain', fx, fy, seed: Math.floor(this.t * 24) % 997, key: kc, keyStrength: (clip ? c.tf?.keyStrength : c.keyStrength) ?? 0.15, lut: clip && c.lut?.id ? c.lut : undefined })
+      this.grader.draw(p.src as HTMLCanvasElement, look || {}, { fit: fit0, fx, fy, seed: Math.floor(this.t * 24) % 997, key: kc, keyStrength: (clip ? c.tf?.keyStrength : c.keyStrength) ?? 0.15, lut: clip && c.lut?.id ? c.lut : undefined })
       g.drawImage(cv, 0, 0, w, h)
-    } else this.fit(g, p, w, h, cover, fx, fy)
+    } else this.fit(g, p, w, h, fit0, fx, fy)
     if (r) g.restore()
   }
-  private fit(g: Ctx, p: Pic, w: number, h: number, cover: boolean, fx: number, fy: number) {
-    const k = (cover ? Math.max : Math.min)(w / p.w, h / p.h)
+  private fit(g: Ctx, p: Pic, w: number, h: number, fit0: 'cover' | 'contain' | 'stretch', fx: number, fy: number) {
+    if (fit0 === 'stretch') { g.drawImage(p.src, 0, 0, w, h); return }
+    const cover = fit0 === 'cover', k = (cover ? Math.max : Math.min)(w / p.w, h / p.h)
     if (cover) { const sw = Math.min(p.w, w / k), sh = Math.min(p.h, h / k); g.drawImage(p.src, (p.w - sw) * fx, (p.h - sh) * fy, sw, sh, 0, 0, w, h) }
     else g.drawImage(p.src, (w - p.w * k) * fx, (h - p.h * k) * fy, p.w * k, p.h * k)
   }
 }
 
 // ------------------------------------------------------------------ saving
-interface SaverPlugin {
-  /** Only in apps that can save more than MP4 (FULATO 1.5 and newer). */
-  types(): Promise<{ types: string[] }>
-  open(): Promise<void>
-  write(o: { position: number; data: string }): Promise<void>
-  /** side: a picture that goes with the video (its cover); Share keeps pointing at the video. */
-  finish(o: { name: string; mime?: string; side?: boolean }): Promise<{ inGallery: boolean }>
-  cancel(): Promise<void>
-  share(): Promise<void>
-}
-const Saver = registerPlugin<SaverPlugin>('VideoSaver')
-const b64 = (d: Uint8Array<ArrayBuffer>) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(r.error); r.readAsDataURL(new Blob([d])) })
 let lastFile: { name: string; url: string }[] = []
 /** Share the last export (in the app), or download it (in a browser). */
 export async function shareLast() {
   if (Capacitor.isNativePlatform()) return Saver.share()
   if (!lastFile.length) throw new Error('Export the video again to save it.')
   for (const f of lastFile) { const a = document.createElement('a'); a.href = f.url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove() }
-}
-const saveBlob = async (b: Blob, name: string, side = false) => {
-  await Saver.open()
-  try {
-    for (let i = 0; i < b.size; i += 2 ** 20) await Saver.write({ position: i, data: await b64(new Uint8Array(await b.slice(i, i + 2 ** 20).arrayBuffer())) })
-    return (await Saver.finish({ name, mime: b.type, side })).inGallery
-  } catch (e) { await Saver.cancel().catch(() => {}); throw e }
 }
 /** Why this phone can't export, or '' when it can. */
 export function cantExport(fmt: string): string {
@@ -369,6 +386,7 @@ export async function exportProject(p: PProject, b: { quality?: string; opts?: O
   const [ext, mime] = { mp4: ['mp4', 'video/mp4'], hevc: ['mp4', 'video/mp4'], webm: ['webm', 'video/webm'], gif: ['gif', 'image/gif'], audio: ['m4a', 'audio/mp4'] }[fmt], name = `${base}.${ext}`
   const step = (n: number) => onPct(Math.min(99, n), n < 99 ? 'Making the frames' : 'Saving')
   let lock: any = null
+  const free = native ? holdSaver() : () => {}
   try { lock = await (navigator as any).wakeLock?.request('screen') } catch { /* the native saver keeps the screen on */ }
   await document.fonts.ready
   let gallery = false, blob: Blob | null = null
@@ -402,5 +420,5 @@ export async function exportProject(p: PProject, b: { quality?: string; opts?: O
       lastFile.push({ name, url: URL.createObjectURL(blob!) }); if (cover) lastFile.push({ name: cname!, url: URL.createObjectURL(cover) })
     }
     return { name, native, gallery, cover: cname }
-  } catch (e) { if (native) await Saver.cancel().catch(() => {}); throw e } finally { lock?.release?.().catch?.(() => {}) }
+  } catch (e) { if (native) await Saver.cancel().catch(() => {}); throw e } finally { free(); lock?.release?.().catch?.(() => {}) }
 }

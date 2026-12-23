@@ -8,6 +8,7 @@ in Videos\\Edited.
 """
 from __future__ import annotations
 
+import atexit
 import html
 import json
 import math
@@ -22,6 +23,7 @@ import unicodedata
 import urllib.parse
 from pathlib import Path
 
+from . import studio_gfx, studio_deliver, studio_mix
 from .config import ROOT
 
 DATA = ROOT / "data" / "studio"
@@ -51,6 +53,31 @@ SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "4:5":
 FONTS = {"sans": "'Segoe UI', 'Nirmala UI', Arial, sans-serif", "bold": "'Arial Black', 'Segoe UI', 'Nirmala UI', sans-serif",
          "serif": "Georgia, 'Times New Roman', 'Nirmala UI', serif", "mono": "Consolas, 'Courier New', monospace",
          "bangla": "'Nirmala UI', 'Vrinda', 'Segoe UI', sans-serif"}
+
+
+def _font_faces() -> str:
+    """The renderer swaps system fonts for look-alikes (Segoe UI becomes Roboto) unless the page declares them itself. Declared
+    here from the fonts of this PC, so an exported text has the same letters as the preview and nothing is asked from the internet."""
+    out = []
+    for fam, faces in {"Segoe UI": {300: "Light", 400: "", 600: "Semibold", 700: "Bold", 900: "Black"}, "Nirmala UI": {400: "", 700: "Bold"},
+                       "Arial": {400: "", 700: "Bold"}, "Arial Black": {400: ""}, "Georgia": {400: "", 700: "Bold"},
+                       "Times New Roman": {400: "", 700: "Bold"}, "Consolas": {400: "", 700: "Bold"}, "Courier New": {400: "", 700: "Bold"},
+                       "Vrinda": {400: "", 700: "Bold"}}.items():
+        for w, name in faces.items():
+            names = [f"{fam} {name}".strip()] + ([f"{fam} Bold"] if w == 900 else [])
+            for style in ("normal", "italic") if fam not in ("Nirmala UI", "Arial Black", "Vrinda") else ("normal",):
+                src = ",".join(f"local('{n}{' Italic' if style == 'italic' else ''}')" for n in names)
+                out.append(f"@font-face{{font-family:'{fam}';font-weight:{w};font-style:{style};src:{src}}}")
+    return "".join(out)
+
+
+FONT_FACES = _font_faces()
+
+
+def font_css(k: str) -> str:
+    """The family list of a font: a built-in one, or any family by its name with a plain one behind it. Written inside style="…"."""
+    return FONTS.get(k) or f"'{html.escape(k.replace(chr(39), ''))}', {FONTS['sans']}"
+
 # text motion shared with the preview (Editor.tsx reads the same file): in / out / loop
 MOTION = json.loads((Path(__file__).with_name("motion.json")).read_text(encoding="utf-8"))
 TRANSX = {k: v for k, v in json.loads((Path(__file__).with_name("transitions.json")).read_text(encoding="utf-8")).items() if not k.startswith("_")}
@@ -108,13 +135,18 @@ def mask_css(mk: dict, aspect: float) -> str:
     return f"-webkit-mask-image:{u};mask-image:{u};-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;"
 
 
+# Arabic, Urdu, Persian and other joined writing: a letter taken alone loses its shape, so such a word stays in one piece
+_JOINED = re.compile("[\u0600-\u07bf\u07c0-\u07ff\u0840-\u08ff\u1800-\u18af\ufb50-\ufdff\ufe70-\ufefc]")
+
+
 def _letters(s: str) -> list[str]:
     """Letters as people read them: a Bengali or Hindi letter keeps its vowel signs and joined letters (the preview: graphemes)."""
     out: list[str] = []
     for ch in s:
         joined = bool(out) and out[-1] != " " and (
             unicodedata.category(ch)[0] == "M" or ch in "\u200c\u200d" or 0x1F3FB <= ord(ch) <= 0x1F3FF or out[-1][-1] == "\u200d"
-            or (unicodedata.combining(out[-1][-1]) == 9 and unicodedata.category(ch) == "Lo"))
+            or (unicodedata.combining(out[-1][-1]) == 9 and unicodedata.category(ch) == "Lo")
+            or (_JOINED.match(ch) and _JOINED.match(out[-1])))
         if joined:
             out[-1] += ch
         else:
@@ -126,6 +158,12 @@ def _tfx_css(k: str, color: str, skip: tuple = ()) -> str:
     """CSS for a text effect; $c is the text's own colour."""
     fx = TEXTFX.get(k)
     return "".join(f"{p}:{str(v).replace('$c', color)};" for p, v in fx["css"].items() if p not in skip) if fx else ""
+
+
+def _tfx_shadow(k: str, color: str, size: float) -> str:
+    """The soft shadow of a text effect. It sits on the still box around the text, where no movement writes its own filter over it."""
+    f = ((TEXTFX.get(k) or {}).get("css") or {}).get("filter")
+    return "filter:" + re.sub(r"(-?[\d.]+)em", lambda m: f"{round(float(m[1]) * size, 2)}px", f.replace("$c", color)) + ";" if f else ""
 
 
 def _tfx_fill(k: str) -> bool:
@@ -249,14 +287,29 @@ def _emit(pr: dict, **kw) -> None:
 
 # ── media ────────────────────────────────────────────────────────────────────
 def probe(path: Path) -> dict:
-    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height",
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                          "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,color_range,color_space,color_transfer,color_primaries",
                           "-of", "json", str(path)], capture_output=True, text=True, timeout=30,
                          creationflags=NO_WINDOW).stdout
     j = json.loads(out or "{}")
     st = j.get("streams", [])
     v = next((s for s in st if s.get("codec_type") == "video"), {})
     return {"duration": round(float(j.get("format", {}).get("duration") or 0), 3), "w": v.get("width", 0),
-            "h": v.get("height", 0), "has_audio": any(s.get("codec_type") == "audio" for s in st)}
+            "h": v.get("height", 0), "has_audio": any(s.get("codec_type") == "audio" for s in st), "cv": color_gap(v)}
+
+
+def color_gap(v: dict) -> list | int:
+    """Browsers only trust the color tags of a video when all three are there. Without them they guess from the height and
+    take "full range" for "limited", so the preview has more contrast than the export. Returns [codec, matrix, full range]
+    for such a video, else 0."""
+    space, known = v.get("color_space", "unknown"), lambda k: v.get(k, "unknown") not in ("unknown", "unspecified", "reserved")
+    if not v or all(known(k) for k in ("color_space", "color_transfer", "color_primaries")) or space not in ("bt709", "bt470bg", "smpte170m", "unknown", "unspecified"):
+        return 0
+    full = v.get("color_range") == "pc" or str(v.get("pix_fmt", "")).startswith("yuvj")
+    hd, old = int(v.get("height") or 0) >= 720, space in ("bt470bg", "smpte170m")
+    if not full and not (old and hd) and not (space == "bt709" and not hd):
+        return 0
+    return [v.get("codec_name", ""), 1 if space == "bt709" or (hd and not old) else 5, int(full)]
 
 
 def media() -> dict:
@@ -267,7 +320,14 @@ def add_media(path: str | Path, uid: str = "") -> dict:
     p = Path(path)
     if not p.is_file():
         raise Problem(f"File not found: {p.name}")
-    ext = p.suffix.lower()
+    ext, is_raw = p.suffix.lower(), False
+    from . import studio_media
+    if ext in studio_media.PHOTO_EXT:  # camera RAW, TIFF, HEIC: opened as a picture every page can show; the original stays
+        folder = DERIVED / "photos"
+        folder.mkdir(parents=True, exist_ok=True)
+        is_raw = ext in studio_media.RAW_EXT
+        p = studio_media.photo_file(p, folder)
+        ext = p.suffix.lower()
     kind = "video" if ext in VIDEO_EXT else "audio" if ext in AUDIO_EXT else "image" if ext in IMAGE_EXT else ""
     if not kind:
         raise Problem("Only video, audio and picture files can be added.")
@@ -282,11 +342,22 @@ def add_media(path: str | Path, uid: str = "") -> dict:
         if kind == "video" and not info["duration"]:
             raise Problem("That video could not be read.")
         mid = secrets.token_hex(5)
-        m[mid] = {"path": str(p), "name": p.name, "kind": kind, **info, "added": time.time(), "owner": uid}
+        m[mid] = {"path": str(p), "name": p.name, "kind": kind, **info, "added": time.time(), "owner": uid, **({"raw": True} if is_raw else {})}
         _write(MEDIA, m)
-    if _big(m[mid]):
-        make_proxy(mid)  # big video: a small copy for editing starts at once, in the background
+    from . import studio_set
+    if m[mid].get("cv") or (_big(m[mid]) and studio_set.full(uid)["autoproxy"]):
+        make_proxy(mid)  # big, or shown in wrong colors by browsers: a copy for editing starts at once, in the background
     return {"id": mid, **m[mid]}
+
+
+def by_ai(m: dict, what: str) -> dict:
+    """Remembers that a file was made or changed by an AI tool, for the disclosure list of a film."""
+    with _lock:
+        l = media()
+        if m.get("id") in l and l[m["id"]].get("ai") != what:
+            l[m["id"]]["ai"] = what
+            _write(MEDIA, l)
+    return {**m, "ai": what}
 
 
 def _fix_recording(p: Path) -> Path:
@@ -312,8 +383,24 @@ def _image_size(p: Path) -> dict:
 def media_for(uid: str, admin: bool, pr: dict | None = None) -> dict:
     """The files a person may see: the ones they added, plus the ones the open project uses. Paths stay on the PC."""
     used = {c["media"] for c in (pr or {}).get("clips", []) + (pr or {}).get("audio", []) + (pr or {}).get("overlays", [])}
-    return {k: {**{x: v for x, v in it.items() if x != "path"}, **({"proxy": st} if (st := proxy_state(k, it)) else {})}
-            for k, it in media().items() if admin or it.get("owner") == uid or k in used}
+    own = {k: it for k, it in media().items() if admin or it.get("owner") == uid or k in used}
+    if new := [k for k, it in own.items() if it.get("kind") == "video" and "cv" not in it]:
+        _learn(new)
+    gone = lost(own)
+    return {k: {**{x: v for x, v in it.items() if x != "path"}, **({"proxy": st} if (st := proxy_state(k, it)) else {}), **({"lost": True} if k in gone else {})} for k, it in own.items()}
+
+
+def lost(items: dict) -> set:
+    """The files that are no longer where they were. A drive that is not there is asked only once."""
+    roots: dict = {}
+    out = set()
+    for k, it in items.items():
+        p = Path(it.get("path") or "")
+        if p.anchor not in roots:
+            roots[p.anchor] = os.path.exists(p.anchor)
+        if not roots[p.anchor] or not os.path.isfile(p):
+            out.add(k)
+    return out
 
 
 # ── proxies: a 720p copy of a big video, made in the background, used only while editing ──
@@ -325,40 +412,99 @@ def _big(it: dict) -> bool:
     return it.get("kind") == "video" and max(int(it.get("w") or 0), int(it.get("h") or 0)) > 1920
 
 
+_learning = threading.Lock()
+
+
+def _learn(mids: list) -> None:
+    """Videos added before `color_gap` existed are looked at once, in the background."""
+    if not _learning.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            for mid in mids:
+                try:
+                    gap = probe(media_path(mid)).get("cv", 0)
+                except Exception:
+                    gap = 0
+                with _lock:
+                    m = media()
+                    if mid in m:
+                        m[mid]["cv"] = gap
+                        _write(MEDIA, m)
+                if gap:
+                    make_proxy(mid)
+        finally:
+            _learning.release()
+    threading.Thread(target=run, daemon=True).start()
+
+
 def proxy_file(mid: str) -> Path:
     return PROXIES / f"{mid}.mp4"
 
 
+PROXY = {"540": (540, 26, 15), "720": (720, 24, 15), "1080": (1080, 22, 15), "720i": (720, 24, 1)}  # Project Settings > Optimized media format: height, quality, key frames
+
+
 def proxy_state(mid: str, it: dict) -> str:
-    """"ready", "making", "none" (big, no proxy yet) or "" (small: none needed)."""
+    """"ready", "making", "none" (needed, not made yet) or "" (none needed)."""
     if proxy_file(mid).is_file():
         return "ready"
     if mid in _proxy_busy:
         return "making"
-    return "none" if _big(it) else ""
+    return "none" if _big(it) or it.get("cv") else ""
 
 
-def make_proxy(mid: str) -> str:
+def make_proxy(mid: str, fmt: str = "720", again: bool = False) -> str:
+    """`again` replaces a proxy that was made in another format."""
     it = media().get(mid)
     if not it or it.get("kind") != "video":
         raise Problem("Only videos get a proxy.")
     with _lock:
+        if again and mid not in _proxy_busy:
+            proxy_file(mid).unlink(missing_ok=True)
         if mid in _proxy_busy or proxy_file(mid).is_file():
             return proxy_state(mid, it)
         _proxy_busy.add(mid)
-    threading.Thread(target=_proxy_run, args=(mid,), daemon=True).start()
+    threading.Thread(target=_proxy_run, args=(mid, fmt), daemon=True).start()
     return "making"
 
 
-def _proxy_run(mid: str) -> None:
+def _tag_copy(src: Path, out: Path, gap: list) -> bool:
+    """The same pictures with the missing color tags written in: nothing is encoded again, so nothing is lost."""
+    codec, mat, full = gap
+    f = {"h264": "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients={}:video_full_range_flag={}",
+         "hevc": "hevc_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients={}:video_full_range_flag={}",
+         "av1": "av1_metadata=color_primaries=1:transfer_characteristics=1:matrix_coefficients={}:color_range={}"}.get(codec)
+    if not f:
+        return False
+    if codec == "av1":
+        full = "pc" if full else "tv"
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-bsf:v", f.format(mat, full),
+                        *(["-tag:v", "hvc1"] if codec == "hevc" else []), "-movflags", "+faststart", str(out)], capture_output=True, creationflags=NO_WINDOW, timeout=3600)
+    return r.returncode == 0 and out.is_file()
+
+
+def _proxy_run(mid: str, fmt: str = "720") -> None:
     try:
         with _proxy_gate:
             src = media_path(mid)
             PROXIES.mkdir(parents=True, exist_ok=True)
             tmp = PROXIES / f"{mid}.part.mp4"
-            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
-                                "-vf", "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)'", "-c:v", "libx264", "-preset", "veryfast",
-                                "-crf", "24", "-g", "15", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+            from . import studio_set
+            hw = ["-hwaccel", "auto"] if studio_set.full((media().get(mid) or {}).get("owner", ""))["hwdec"] else []
+            z, crf, gop = PROXY.get(fmt, PROXY["720"])
+            it = media().get(mid) or {}
+            gap, tags = it.get("cv"), ""
+            if gap and not _big(it) and _tag_copy(src, tmp, gap):
+                tmp.replace(proxy_file(mid))
+                return
+            if gap:
+                tags = f":in_range={'pc' if gap[2] else 'tv'}:in_color_matrix={'bt709' if gap[1] == 1 else 'bt601'}:out_range=tv:out_color_matrix=bt709,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+                z = z if _big(it) else min(1080, int(it.get("h") or z), int(it.get("w") or z)) // 2 * 2
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", *hw, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
+                                "-vf", f"scale='if(gt(iw,ih),-2,{z})':'if(gt(iw,ih),{z},-2)'{tags}", "-c:v", "libx264", "-preset", "veryfast",
+                                "-crf", str(crf), "-g", str(gop), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
                                 str(tmp)], capture_output=True, creationflags=NO_WINDOW, timeout=4 * 3600)
             if r.returncode == 0 and tmp.is_file():
                 tmp.replace(proxy_file(mid))
@@ -371,7 +517,7 @@ def _proxy_run(mid: str) -> None:
 
 
 def _used(pr: dict) -> set:
-    return {c.get("media") for c in pr.get("clips", []) + pr.get("audio", []) + pr.get("overlays", [])}
+    return {c.get("media") for c in pr.get("clips", []) + pr.get("audio", []) + pr.get("overlays", [])} | studio_gfx.media_of(pr)
 
 
 def may_use(mid: str, uid: str, admin: bool) -> bool:
@@ -390,18 +536,23 @@ def may_use(mid: str, uid: str, admin: bool) -> bool:
 
 def media_path(mid: str) -> Path:
     it = media().get(mid)
-    if not it or not Path(it["path"]).is_file():
+    if not it:
         raise Problem("Media not found.")
+    if not Path(it["path"]).is_file():
+        raise Problem(f"The file {it['name']} is missing. Find it again on the Media page.")
     return Path(it["path"])
 
 
 def thumb(mid: str) -> Path:
-    src, it = media_path(mid), media()[mid]
     t = THUMBS / f"{mid}.jpg"
+    if mid in media() and t.exists():  # stays, also while the file itself is missing
+        return t
+    src, it = media_path(mid), media()[mid]
     if not t.exists() and it["kind"] != "audio":
         THUMBS.mkdir(parents=True, exist_ok=True)
         at = min(1.0, it.get("duration", 0) / 3) if it["kind"] == "video" else 0
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(at), "-i", str(src), "-frames:v", "1",
+        # a picture has no time to go to: with "-ss 0" ffmpeg writes nothing for it
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *(["-ss", str(at)] if at else []), "-i", str(src), "-frames:v", "1",
                         "-vf", "scale=320:-2", str(t)], timeout=60, creationflags=NO_WINDOW)
     if not t.exists():
         raise Problem("No picture for this file.")
@@ -417,13 +568,15 @@ def _pp(pid: str) -> Path:
 
 def projects(uid: str, admin: bool, trash: bool = False) -> list[dict]:
     """The account's projects; with trash=True only the ones in the trash."""
+    from . import studio_prod
     out = []
     for p in PROJECTS.glob("*.json"):
         pr = _read(p)
         if pr and (admin or pr.get("owner") == uid) and bool(pr.get("trashed")) == trash:
-            first = next((c["media"] for c in pr.get("clips", [])), "")
-            out.append({k: pr.get(k) for k in ("id", "name", "w", "h", "updated", "created", "export", "trashed")}
-                       | {"folder": pr.get("folder", "")}
+            shut = studio_prod.locked(pr["id"], uid)
+            first = "" if shut else next((c["media"] for c in pr.get("clips", [])), "")
+            out.append({k: pr.get(k) for k in ("id", "name", "w", "h", "updated", "created", "export", "trashed", "fam", "fps")}
+                       | {"folder": pr.get("folder", "")} | ({"locked": True} if shut else {})
                        | {"duration": duration(pr), "thumb": first, "clips": len(pr.get("clips", []))})
     return sorted(out, key=lambda x: -(x["updated"] or 0))
 
@@ -457,7 +610,7 @@ def storage(pid: str, uid: str, admin: bool) -> dict:
     mids = [x for x in _used(pr) if x in m]
     made = sum(_size(Path(m[x]["path"])) for x in mids if Path(m[x]["path"]).is_relative_to(DERIVED))
     orig = sum(_size(Path(m[x]["path"])) for x in mids if not Path(m[x]["path"]).is_relative_to(DERIVED))
-    cache = _size(RENDERS / pid) + sum(_size(f) for x in mids for f in _media_cache(x, True))
+    cache = _size(RENDERS / pid) + _size(DATA / "chunks" / pid) + sum(_size(f) for x in mids for f in _media_cache(x, True))
     out = Path((pr.get("export") or {}).get("output") or "")
     return {"edit": _size(_pp(pid)) + _size(HISTORY / pid), "cache": cache, "made": made, "originals": orig,
             "export": _size(out) if str(out) not in ("", ".") else 0}
@@ -467,7 +620,7 @@ def storage_all(uid: str, admin: bool) -> dict:
     """Every project of this account (trash included), and the cache this account can clear."""
     per = {p["id"]: storage(p["id"], uid, admin) for p in projects(uid, admin) + projects(uid, admin, True)}
     files = {f for x in _own_media(uid, admin) for f in _media_cache(x, False)}  # a file two projects share counts once
-    return {"projects": per, "cache": sum(_size(RENDERS / p) for p in per) + sum(_size(f) for f in files),
+    return {"projects": per, "cache": sum(_size(RENDERS / p) + _size(DATA / "chunks" / p) for p in per) + sum(_size(f) for f in files),
             "proxies": sum(_size(proxy_file(x)) for x in _own_media(uid, admin)), "packs": _size(DATA / "packs") if admin else 0}
 
 
@@ -492,9 +645,12 @@ def clear_cache(uid: str, admin: bool, pid: str = "", proxies: bool = False) -> 
         if any(p in _renders for p in pids):
             raise Problem("Wait for the export to finish first.")
         files = [f for x in mids for f in _media_cache(x, proxies)]
-        freed = sum(_size(RENDERS / p) for p in pids) + sum(_size(f) for f in files)
+        freed = sum(_size(RENDERS / p) + _size(DATA / "chunks" / p) for p in pids) + sum(_size(f) for f in files)
+        if any(RENDERS / p in _previews for p in pids):
+            stop_previews()
         for p in pids:
             shutil.rmtree(RENDERS / p, ignore_errors=True)
+            shutil.rmtree(DATA / "chunks" / p, ignore_errors=True)
         for f in files:
             try:
                 f.unlink()
@@ -530,7 +686,7 @@ def set_meta(pid: str, uid: str, admin: bool, body: dict) -> dict:
 def trash(pid: str, uid: str, admin: bool, back: bool = False) -> None:
     """Move a project to the trash (kept TRASH_DAYS days) or bring it back."""
     with _lock:
-        pr = get(pid, uid, admin)
+        pr = _mine(pid, uid, admin)
         if not back and pid in _renders:
             raise Problem("Wait for the export to finish first.")
         if back:
@@ -540,10 +696,18 @@ def trash(pid: str, uid: str, admin: bool, back: bool = False) -> None:
         _write(_pp(pid), pr)
 
 
-def get(pid: str, uid: str, admin: bool) -> dict:
+def _mine(pid: str, uid: str, admin: bool) -> dict:
     pr = _read(_pp(pid))
     if not pr or not (admin or pr.get("owner") == uid):
         raise Problem("Project not found.")
+    return pr
+
+
+def get(pid: str, uid: str, admin: bool) -> dict:
+    pr = _mine(pid, uid, admin)
+    from . import studio_prod
+    if studio_prod.locked(pid, uid):
+        raise Problem("This project is locked with a password.")
     return pr
 
 
@@ -683,26 +847,6 @@ def duration(pr: dict) -> float:
     return round(max(ends), 3)
 
 
-def _with_filter(lk: dict) -> dict:
-    """Add the look's filter recipe on top of its own values (same maths as grade.ts withFilter) and drop the filter keys."""
-    lk = dict(lk)
-    r, k = FILTERS.get(lk.pop("filter", None) or ""), _num(lk.pop("famt", 1), 0, 1, 1)
-    if not r:
-        return lk
-    adj = dict(lk.get("adjust") or {})
-    for a, v in (r.get("adjust") or {}).items():
-        lo, hi = ADJUST[a]
-        adj[a] = round(max(lo, min(hi, adj.get(a, 0) + v * k)), 3)
-    wh = dict(lk.get("wheels") or {})
-    for z, (hue, amt) in (r.get("wheels") or {}).items():
-        if not (wh.get(z) or {}).get("amount"):
-            wh[z] = {"hue": hue, "amount": round(amt * k, 3), "level": (wh.get(z) or {}).get("level", 0)}
-    det = dict(lk.get("details") or {})
-    for d, v in (r.get("details") or {}).items():
-        det[d] = round(max(det.get(d, 0), v * k), 3)
-    return {**lk, **({"adjust": adj} if adj else {}), **({"wheels": wh} if wh else {}), **({"details": det} if det else {})}
-
-
 def _look(v) -> dict:
     """Keep only HyperFrames grading keys with legal values."""
     v = v if isinstance(v, dict) else {}
@@ -824,6 +968,40 @@ def _kf_ease(q: list, u: float) -> float:
     return u
 
 
+def _tag(x: dict) -> dict:
+    """What a menu puts on an item on the timeline: its colour, a flag, and the group of items it is linked with."""
+    out = {k: x[k] for k in ("col", "flag") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(x.get(k) or ""))}
+    if re.fullmatch(r"[0-9a-z]{4,12}", str(x.get("lk") or "")):
+        out["lk"] = x["lk"]
+    if x.get("off"):  # switched off: stays on the timeline, is neither shown nor heard
+        out["off"] = True
+        if x.get("gap"):  # an empty place of the track-locked timeline
+            out["gap"] = True
+    if _num(x.get("lt"), 0, 36000, 0):  # cut from a longer piece: seconds that ran before this part
+        out["lt"] = round(_num(x.get("lt"), 0, 36000, 0), 4)
+    if _num(x.get("li"), 0, 36000, 0):  # the same, but only for a cut: a start effect goes on there, after a trim it plays from its beginning
+        out["li"] = round(_num(x.get("li"), 0, 36000, 0), 4)
+    if _num(x.get("le"), 0, 36000, 0):  # seconds a cut took off its end: a start effect keeps its speed in a short first piece
+        out["le"] = round(_num(x.get("le"), 0, 36000, 0), 4)
+    return out
+
+
+def _gone(v) -> dict:
+    """How long a repeating animation had run when its item was cut, so it goes on where it was."""
+    n = round(_num(v, -10, 36000, 0), 4)  # below 0: it starts that much later
+    return {"lo": n} if n else {}
+
+
+def _burn(v) -> list:
+    """Data shown over the viewer (timecode, clip name, date, a text), and burned into the export when asked for."""
+    from . import studio_deliver as D
+    out = []
+    for b in v[:6] if isinstance(v, list) else []:
+        if isinstance(b, dict) and b.get("k") in D.BURNS and b.get("at") in D.PLACES:
+            out.append({"k": b["k"], "at": b["at"], **({"t": str(b.get("t") or "")[:80]} if b["k"] == "text" else {})})
+    return out
+
+
 def _clean_clips(raw: list, m: dict) -> list:
     """Every value of every clip checked (the project's clips, and a compound clip's own clips when it is edited)."""
     clips = []
@@ -836,7 +1014,7 @@ def _clean_clips(raw: list, m: dict) -> list:
         b = _num(c.get("out"), a + 0.05, top if it["kind"] == "video" else 3600, top)
         clips.append({"id": str(c.get("id") or secrets.token_hex(4))[:12], "media": c["media"], "in": round(a, 3),
                       "out": round(b, 3), "speed": _num(c.get("speed"), 0.25, 4, 1), "volume": _num(c.get("volume"), 0, 2, 1),
-                      "fit": "contain" if c.get("fit") == "contain" else "cover", "look": _look(c.get("look")),
+                      "fit": c.get("fit") if c.get("fit") in ("contain", "fill") else "cover", "look": _look(c.get("look")),
                       "motion": c.get("motion") if c.get("motion") in MOTIONS else "none", "bgblur": bool(c.get("bgblur")),
                       "trans": _trans(c.get("trans")), "fx": _num(c.get("fx"), 0, 1, 0.5), "fy": _num(c.get("fy"), 0, 1, 0.5),
                       "denoise": bool(c.get("denoise")) and it["kind"] == "video" and bool(it.get("has_audio")),
@@ -845,11 +1023,13 @@ def _clean_clips(raw: list, m: dict) -> list:
                       "fadeIn": round(_num(c.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(c.get("fadeOut"), 0, 10, 0), 2),
                       "ca": {k: v for k, v in (("in", (c.get("ca") or {}).get("in")), ("out", (c.get("ca") or {}).get("out")),
                                                    ("loop", (c.get("ca") or {}).get("loop")))
-                             if v and v in {"in": MOTION["in"], "out": MOTION["out"], "loop": MOTION["loop"]}[k]} if isinstance(c.get("ca"), dict) else {},
+                             if v and v in {"in": MOTION["in"], "out": MOTION["out"], "loop": MOTION["loop"]}[k]} | (_gone(c["ca"].get("lo")) if c["ca"].get("loop") in MOTION["loop"] else {})
+                      if isinstance(c.get("ca"), dict) else {},
                       "mk": _mk(c.get("mk")),
                       "sub": _sub(c.get("sub")), **_mc(c.get("mc"), m),
                       "ramp": _ramp_info(c.get("ramp")), "off": bool(c.get("off")), "voice": _voice_opts(c.get("voice")),
-                      "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx")), **_seq(c.get("seq"))})
+                      "lut": _lut_opts(c.get("lut")), "efx": _efx_opts(c.get("efx")), **_seq(c.get("seq")), **studio_gfx.clip(c, m, _look), **studio_mix.of(c), **_tag(c),
+                      **({"rc": True} if c.get("rc") else {})})
     for i in range(1, len(clips)):  # a cross transition can't be longer than either clip
         tr = clips[i]["trans"]
         room = min((clips[i - 1]["out"] - clips[i - 1]["in"]) / clips[i - 1]["speed"],
@@ -860,20 +1040,28 @@ def _clean_clips(raw: list, m: dict) -> list:
     return clips
 
 
-def _snapshot(pr: dict, label: str = "", force: bool = False) -> None:
+def _snapshot(pr: dict, label: str = "", force: bool = False, uid: str = "", pin: bool = False) -> None:
     """Keeps the project as it was: at most one version every HISTORY_GAP seconds, the newest HISTORY_KEEP."""
     if not any(pr.get(k) for k in ("clips", "texts", "audio", "overlays", "adjust")):
         return  # an empty project (a new one, or a template before it is filled in) is nothing to go back to
     folder = HISTORY / pr["id"]
+    gap, most = HISTORY_GAP, HISTORY_KEEP
+    if uid:  # Preferences > Project Save and Load
+        from . import studio_set
+        p = studio_set.full(uid)
+        if not p["backup"] and not force:
+            return
+        gap, most = p["every"] * 60, int(p["keep"])
     folder.mkdir(parents=True, exist_ok=True)
     have = sorted(folder.glob("*.json"))
     now = int(time.time() * 1000)
-    if have and not force and now - int(have[-1].stem) < HISTORY_GAP * 1000:
+    if have and not force and now - int(have[-1].stem) < gap * 1000:
         return
     keep = {k: v for k, v in pr.items() if k != "export"}
-    _write(folder / f"{now}.json", {"at": now / 1000, "label": label, "project": keep})
-    for old in have[: max(0, len(have) + 1 - HISTORY_KEEP)]:
-        old.unlink(missing_ok=True)
+    _write(folder / f"{now}.json", {"at": now / 1000, "label": label, "project": keep} | ({"pin": True} if pin else {}))
+    for old in have[: max(0, len(have) + 1 - most)]:
+        if not (_read(old) or {}).get("pin"):  # a version the editor named stays until the project is deleted
+            old.unlink(missing_ok=True)
 
 
 def history(pid: str, uid: str, admin: bool) -> list[dict]:
@@ -887,6 +1075,15 @@ def history(pid: str, uid: str, admin: bool) -> list[dict]:
                     "clips": len(q.get("clips") or []), "texts": len(q.get("texts") or []), "audio": len(q.get("audio") or []),
                     "dur": round(duration(q), 2) if q.get("clips") is not None else 0})
     return out
+
+
+def history_read(pid: str, hid: str, uid: str, admin: bool) -> dict:
+    """One earlier version, only to look at (to compare two cuts); nothing changes."""
+    get(pid, uid, admin)
+    h = _read(HISTORY / pid / f"{hid}.json") if re.fullmatch(r"\d{10,16}", str(hid)) else None
+    if not h or not isinstance(h.get("project"), dict):
+        raise Problem("Version not found.")
+    return {**{k: h["project"].get(k) or [] for k in ("clips", "texts", "audio", "overlays", "adjust", "marks")}, **{k: h["project"][k] for k in ("tracks", "mix", "master", "io", "groups", "gtl", "gshare") if h["project"].get(k)}}
 
 
 def history_get(pid: str, hid: str, uid: str, admin: bool) -> dict:
@@ -908,14 +1105,25 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
     with _lock:
         pr = get(pid, uid, admin)
         try:
-            _snapshot(pr)
+            _snapshot(pr, uid=uid)
         except Exception:
             pass  # history is a help, never a reason to lose the save
         used = _used(pr)
         m = {k: v for k, v in media().items() if admin or v.get("owner") == uid or k in used}  # never another account's files
         pr["name"] = str(body.get("name") or pr["name"]).strip()[:40] or pr["name"]
+        from . import studio_set
         if body.get("aspect") in SIZES:
             pr["w"], pr["h"] = SIZES[body["aspect"]]
+        if isinstance(body.get("set", pr.get("set")), dict):  # Project Settings
+            pr["set"] = studio_set.clean(body.get("set", pr.get("set")), "project")
+            if not admin:
+                pr["set"] = {k: v for k, v in pr["set"].items() if k not in ("cache", "sync", "syncdir")}
+            res = pr["set"].get("res")
+            if res and body.get("aspect") in SIZES and abs(pr["w"] / pr["h"] - int(res.split("x")[0]) / int(res.split("x")[1])) > 0.01:
+                pr["set"].pop("res")  # the shape was changed in the viewer: the size follows it
+            elif res:
+                pr["w"], pr["h"] = studio_set.canvas(res)
+            pr["fps"] = pr["set"].get("fps", 30)
         pr["bg"] = body.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(body.get("bg", ""))) else pr.get("bg", "#000000")
         clips = _clean_clips(list(body.get("clips") or []), m)
         texts = []
@@ -928,15 +1136,16 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "x": _num(t.get("x"), 0, 1, 0.5), "y": _num(t.get("y"), 0, 1, 0.5), "size": _num(t.get("size"), 12, 400, 72),
                           "color": t.get("color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("color", ""))) else "#ffffff",
                           "bg": t.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("bg", ""))) else "",
-                          "font": t.get("font") if t.get("font") in FONTS else "sans",
+                          "font": t.get("font") if t.get("font") in FONTS or re.fullmatch(r"[\w .&+'-]{1,60}", str(t.get("font") or "")) else "sans",
                           "anim": t.get("anim") if t.get("anim") in ANIMS else "fade", "stroke": bool(t.get("stroke")),
                           "cap": bool(t.get("cap")), **({"tr": True} if t.get("tr") else {}),
-                          "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "",
+                          "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "", **_gone(t.get("lo")),
                           **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
                           "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t), **_path(t.get("path")),
                           **({"arc": round(_num(t.get("arc"), -1, 1, 0), 2)} if _num(t.get("arc"), -1, 1, 0) else {}),
-                          **({"al": t["al"]} if t.get("al") in ("l", "r") else {})})
+                          **({"rd": round(_num(t.get("rd"), 0, 1, 0.3), 2)} if t.get("rd") is not None else {}),
+                          **({"al": t["al"]} if t.get("al") in ("l", "r") else {}), **_tag(t)})
         audio = []
         for a in (body.get("audio") or [])[:100]:
             it = m.get(str(a.get("media")))
@@ -948,7 +1157,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "out": round(_num(a.get("out"), i + 0.05, it["duration"], it["duration"]), 3),
                           "volume": _num(a.get("volume"), 0, 2, 1), "denoise": bool(a.get("denoise")), "voice": _voice_opts(a.get("voice")),
                           "fadeIn": round(_num(a.get("fadeIn"), 0, 10, 0), 2), "fadeOut": round(_num(a.get("fadeOut"), 0, 10, 0), 2), **_row(a),
-                          **({"duck": round(_num(a.get("duck"), 3, 30, 12), 1)} if a.get("duck") else {})})
+                          **({"duck": round(_num(a.get("duck"), 3, 30, 12), 1)} if a.get("duck") else {}), **studio_mix.of(a), **_tag(a)})
         overlays = []
         for o in (body.get("overlays") or [])[:100]:
             it = m.get(str(o.get("media")))
@@ -961,33 +1170,47 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                              "in": round(_num(o.get("in"), 0, max(0, top - 0.1), 0), 3),
                              "x": _num(o.get("x"), 0, 1, 0.5), "y": _num(o.get("y"), 0, 1, 0.5), "w": _num(o.get("w"), 0.05, 1.5, 0.4),
                              "opacity": _num(o.get("opacity"), 0, 1, 1), "round": bool(o.get("round")),
-                             "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", "volume": _num(o.get("volume"), 0, 2, 0),
+                             "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", **({"out": o["out"]} if o.get("out") in ("none", "fade") else {}), "volume": _num(o.get("volume"), 0, 2, 0),
                              "key": o.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("key", ""))) else "",
-                             "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look")), **_row(o), **_path(o.get("path"))})
+                             "keyStrength": _num(o.get("keyStrength"), 0.02, 0.6, 0.15), "look": _look(o.get("look")), **_row(o), **_path(o.get("path")), **studio_gfx.of(o, m), **studio_mix.of(o), **_tag(o)})
         adjust = []
         for x in (body.get("adjust") or [])[:100]:
             if isinstance(x, dict):
                 adjust.append({"id": str(x.get("id") or secrets.token_hex(4))[:12], "start": round(_num(x.get("start"), 0, 36000, 0), 3),
-                               "dur": round(_num(x.get("dur"), 0.1, 36000, 3), 3), **{k: round(_num(x.get(k), lo, hi, d), 3) for k, (lo, hi, d) in ADJ_LAYER.items()}, **_row(x)})
+                               "dur": round(_num(x.get("dur"), 0.1, 36000, 3), 3), **{k: round(_num(x.get(k), lo, hi, d), 3) for k, (lo, hi, d) in ADJ_LAYER.items()}, **_row(x), **studio_gfx.of(x, m), **_tag(x)})
         marks = []  # timeline markers: a time, a name, a colour and a note (editing only; not in the video)
         for x in (body.get("marks", pr.get("marks")) or [])[:500]:
             if isinstance(x, dict):
                 marks.append({"id": str(x.get("id") or secrets.token_hex(4))[:12], "t": round(_num(x.get("t"), 0, 36000, 0), 3),
                               "name": str(x.get("name") or "").strip()[:60],
                               "color": x.get("color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(x.get("color", ""))) else "#f5b301",
-                              "note": str(x.get("note") or "").strip()[:300]})
+                              "note": str(x.get("note") or "").strip()[:300],
+                              **({"dur": round(_num(x.get("dur"), 0.1, 36000, 1), 3)} if x.get("dur") else {})})
         pr["marks"] = sorted(marks, key=lambda x: x["t"])
+        io = body.get("io", pr.get("io"))  # In and Out on the timeline: [in, out], each may be missing
+        io = [None if x is None else round(_num(x, 0, 36000, 0), 3) for x in io] if isinstance(io, list) and len(io) == 2 else [None, None]
+        pr["io"] = io if any(x is not None for x in io) and not (None not in io and io[1] <= io[0]) else None
+        if re.fullmatch(r"[0-9a-f]{6,16}", str(body.get("fam") or "")):  # timelines that belong together share one family id
+            pr["fam"] = body["fam"]
+        pr["burn"] = _burn(body.get("burn", pr.get("burn")))
+        d = body.get("dlv")  # the Deliver page: the settings used last, and the owner's own presets
+        if isinstance(d, dict) and len(json.dumps(d)) < 200000:
+            pr["dlv"] = {"cur": d.get("cur") if isinstance(d.get("cur"), dict) else {}, "own": [x for x in d.get("own") or [] if isinstance(x, dict)][:40] if isinstance(d.get("own"), list) else []}
         ms = body.get("master", pr.get("master"))  # the whole film's sound: loudness target in LUFS
         lufs = (ms or {}).get("lufs") if isinstance(ms, dict) else None
-        pr["master"] = {"lufs": int(lufs)} if lufs in LUFS_TARGETS else {}
+        pr["master"] = {"lufs": round(float(lufs), 1)} if isinstance(lufs, (int, float)) and not isinstance(lufs, bool) and -40 <= lufs <= -5 else {}
+        pr.update(studio_gfx.project(body, pr, m))
+        pr["mix"] = studio_mix.clean(body.get("mix", pr.get("mix")))
+        from . import studio_prod
+        pr["prod"] = studio_prod.clean(body.get("prod", pr.get("prod")))
         pr.update(clips=clips, texts=texts, audio=audio, overlays=overlays, adjust=adjust, tracks=_tracks(body.get("tracks", pr.get("tracks"))),
                   cover=None if body.get("cover", pr.get("cover")) is None else round(_num(body.get("cover", pr.get("cover")), 0, 36000, 0), 3),
                   updated=time.time())
         _write(_pp(pid), pr)
+        studio_set.push(pr, admin)
         return pr
 
 
-LUFS_TARGETS = (-14, -16, -23)
 # text anchored by its left or right edge instead of its centre (lower thirds); the editor does the same
 ANCHOR = {"l": ";transform:translate(0,-50%);text-align:left", "r": ";transform:translate(-100%,-50%);text-align:right"}  # streaming / podcasts / TV
 
@@ -1021,12 +1244,17 @@ def _trans(v) -> dict:
 
 
 def delete(pid: str, uid: str, admin: bool) -> None:
-    get(pid, uid, admin)
+    _mine(pid, uid, admin)  # a project whose password was forgotten can still be thrown away, only not opened
     if pid in _renders:
         raise Problem("Wait for the export to finish first.")
+    if RENDERS / pid in _previews:
+        stop_previews()  # it can no longer be stopped once its folder is gone
     _pp(pid).unlink(missing_ok=True)
     shutil.rmtree(RENDERS / pid, ignore_errors=True)
+    shutil.rmtree(DATA / "chunks" / pid, ignore_errors=True)
     shutil.rmtree(HISTORY / pid, ignore_errors=True)
+    from . import studio_prod
+    studio_prod.forget(pid)
 
 
 # ── HyperFrames composition ──────────────────────────────────────────────────
@@ -1313,6 +1541,16 @@ def _efx_filter(e: dict, a: float) -> str:
     return " ".join(f)
 
 
+def _loop(sel: str, a: dict, b: dict, lp: dict, start: float, dur: float, yoyo: bool, gone: float = 0) -> str:
+    """A move that repeats until its clip ends, cut off exactly there (loopK in Editor.tsx draws the same). gone: how long it had run before a cut."""
+    if dur <= 0:
+        return ""
+    y = ",yoyo:true" if yoyo else ""
+    n = math.ceil((dur + gone) / lp["d"])
+    return (f'tl.fromTo(gsap.fromTo("{sel}",{json.dumps(a)},{{...{json.dumps(b)},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{n}{y},paused:true,immediateRender:false}}),'
+            f'{{totalTime:{round(gone, 4)}}},{{totalTime:{round(dur + gone, 4)},duration:{round(dur, 4)},ease:"none",immediateRender:false}},{start});')
+
+
 def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]:
     """Wrappers (opening, closing) around a clip's picture for its effects, plus their GSAP moves."""
     op, cl = "", ""
@@ -1329,13 +1567,11 @@ def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]
         one = ("s", "sx", "sy")
         if lp and lp.get("at") in ("in", "out"):  # once at the start or the end of the clip
             to = {k: (v - (1 if k in one else 0)) * a + (1 if k in one else 0) for k, v in lp["to"].items()}
-            dd = round(min(lp["d"], d), 4)
             a0, a1 = (_gs(to), _rest(to)) if lp["at"] == "in" else (_rest(to), _gs(to))
-            tl.append(f'tl.fromTo("#k{i}_{n}",{json.dumps(a0)},{{...{json.dumps(a1)},duration:{dd},ease:"{lp["ease"]}"}},{t0 if lp["at"] == "in" else round(t0 + d - dd, 4)});')
-        elif lp and d >= lp["d"] * 2:
+            tl.append(_once(f"#k{i}_{n}", a0, a1, lp, t0, d, c.get("li", 0), c.get("le", 0)))
+        elif lp:
             to = {k: (v - (1 if k in one else 0)) * a + (1 if k in one else 0) for k, v in lp["to"].items()}
-            rep_n = int(d / lp["d"]) - 1
-            tl.append(f'tl.fromTo("#k{i}_{n}",{json.dumps(_rest(to))},{{...{json.dumps(_gs(to))},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{",yoyo:true" if lp.get("yoyo", True) else ""}}},{t0});')
+            tl.append(_loop(f"#k{i}_{n}", _rest(to), _gs(to), lp, t0, d, lp.get("yoyo", True), c.get("lt", 0)))
     lay = ""
     for n, x in enumerate(c.get("efx") or []):
         e, a = EFX[x["id"]], x["amt"]
@@ -1353,19 +1589,18 @@ def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]
             lay += f'<div class="fq" id="{sid}" style="{st}"></div>'
             lp = o.get("loop")
             once = bool(lp) and lp.get("at") in ("in", "out")
-            if lp and (once or d >= lp["d"] * 2):
-                rep_n = 0 if once else int(d / lp["d"]) - 1
-                yo = ",yoyo:true" if lp.get("yoyo", True) and not once else ""
-                s0 = t0
-                if once:
-                    lp = {**lp, "d": round(min(lp["d"], d), 4)}
-                    s0 = t0 if lp["at"] == "in" else round(t0 + d - lp["d"], 4)
+            if lp:
+                a0, a1 = {}, {}
                 if "o" in lp:
-                    lo, hi = (round(v * o.get("o", 1) * a, 3) for v in lp["o"])
-                    tl.append(f'tl.fromTo("#{sid}",{{opacity:{lo}}},{{opacity:{hi},duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{yo}}},{s0});')
+                    a0["opacity"], a1["opacity"] = (round(v * o.get("o", 1) * a, 3) for v in lp["o"])
                 if "bgp" in lp:
-                    a0, a1 = (_px(v) for v in lp["bgp"])
-                    tl.append(f'tl.fromTo("#{sid}",{{backgroundPosition:"{a0}"}},{{backgroundPosition:"{a1}",duration:{lp["d"]},ease:"{lp["ease"]}",repeat:{rep_n}{yo}}},{s0});')
+                    a0["backgroundPosition"], a1["backgroundPosition"] = (_px(v) for v in lp["bgp"])
+                if not a0:
+                    continue
+                if once:
+                    tl.append(_once(f"#{sid}", a0, a1, lp, t0, d, c.get("li", 0), c.get("le", 0)))
+                else:
+                    tl.append(_loop(f"#{sid}", a0, a1, lp, t0, d, lp.get("yoyo", True), c.get("lt", 0)))
     return op, lay + cl
 
 
@@ -1416,10 +1651,10 @@ def speech_regions(pr: dict) -> list[list[float]]:
     clips = [c for c in pr.get("clips") or [] if c.get("media") in m]
     if not trk["V"]["mute"]:
         for c, t0 in zip(clips, clip_starts(clips)):
-            if c.get("volume", 1) > 0 and m[c["media"]].get("has_audio"):
+            if c.get("volume", 1) > 0 and not c.get("off") and m[c["media"]].get("has_audio"):
                 src.append((_sound(c) or Path(m[c["media"]]["path"]), c["in"], c["out"], t0, c.get("speed", 1), c["volume"]))
     for a in pr.get("audio") or []:
-        if a.get("media") in m and not a.get("duck") and a.get("volume", 1) > 0 and not _off(trk, "A", a, "mute"):
+        if a.get("media") in m and not a.get("duck") and not a.get("off") and a.get("volume", 1) > 0 and not _off(trk, "A", a, "mute"):
             src.append((_sound(a) or Path(m[a["media"]]["path"]), a["in"], a["out"], a["start"], 1, a["volume"]))
     on = []
     for path, i, o, t0, sp, vol in src:
@@ -1551,14 +1786,22 @@ def _anim_out(sel: str, k: str, end: float) -> list[str]:
     return [f'tl.fromTo({sel},{json.dumps(_rest(a["to"]))},{{...{json.dumps(_gs(a["to"]))},duration:{a["d"]},ease:"{a["ease"]}",immediateRender:false}},{round(max(0, end - a["d"] - 0.02), 3)});']
 
 
-def _anim_loop(sel: str, k: str, start: float, dur: float) -> list[str]:
-    a = MOTION["loop"].get(k)
-    if not a or dur < a["d"] * 2:
-        return []
-    n = int(dur / a["d"]) - 1
-    if a.get("yoyo"):
-        return [f'tl.fromTo({sel},{json.dumps(_rest(a["to"]))},{{...{json.dumps(_gs(a["to"]))},duration:{a["d"]},ease:"{a["ease"]}",repeat:{n},yoyo:true}},{start});']
-    return [f'tl.fromTo({sel},{json.dumps(_rest(a["to"]))},{{...{json.dumps(_gs(a["to"]))},duration:{a["d"]},ease:"{a["ease"]}",repeat:{n}}},{start});']
+def _once(sel: str, a: dict, b: dict, lp: dict, t0: float, d: float, gone: float, rest: float = 0) -> str:
+    """An effect's move at the start or the end of a clip (efxK in Editor.tsx). After a cut (gone) a start move only plays what was left of it."""
+    dd = round(min(lp["d"], d + (gone + rest if lp["at"] == "in" else 0)), 4)
+    if lp["at"] == "out" or not gone:
+        return f'tl.fromTo("{sel}",{json.dumps(a)},{{...{json.dumps(b)},duration:{dd},ease:"{lp["ease"]}"}},{t0 if lp["at"] == "in" else round(t0 + d - dd, 4)});'
+    left = round(dd - gone, 4)
+    if left <= 0:
+        return f'tl.set("{sel}",{json.dumps(b)},{t0});'
+    return (f'tl.fromTo(gsap.fromTo("{sel}",{json.dumps(a)},{{...{json.dumps(b)},duration:{dd},ease:"{lp["ease"]}",paused:true,immediateRender:false}}),'
+            f'{{time:{round(gone, 4)}}},{{time:{dd},duration:{left},ease:"none",immediateRender:false}},{t0});')
+
+
+def _anim_loop(sel: str, k: str, start: float, dur: float, gone: float = 0) -> list[str]:
+    a, late = MOTION["loop"].get(k), max(0, -gone)
+    start, dur, gone = round(start + late, 4), dur - late, max(0, gone)
+    return [_loop(sel.strip('"'), _rest(a["to"]), _gs(a["to"]), a, start, dur, bool(a.get("yoyo")), gone)] if a and dur > 0 else []
 
 
 # adjustment layer settings: key -> (min, max, neutral). Drawn with a CSS backdrop-filter, the same in the preview and the export.
@@ -1631,9 +1874,17 @@ def composition(pr: dict, folder: Path) -> Path:
     pr["adjust"] = [x for x in pr.get("adjust") or [] if not _off(trk, "O", x, "hide")]
     pr["texts"] = [x for x in pr.get("texts") or [] if not _off(trk, "T", x, "hide")]
     pr["audio"] = [a for a in pr.get("audio") or [] if not _off(trk, "A", a, "mute")]
+    for k in ("overlays", "adjust", "texts", "audio"):
+        pr[k] = [x for x in pr[k] if not x.get("off")]
     (folder / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy2(GSAP, folder / "assets" / "gsap.min.js")
     m = media()
+    if pr.get("useProxy"):  # Use Proxy Media: quicker, less sharp
+        m = {k: {**it, "path": str(proxy_file(k))} if it.get("kind") == "video" and proxy_file(k).is_file() else it for k, it in m.items()}
+    used = {c["media"] for c in pr["clips"] if not c.get("off")} | {x["media"] for x in pr["overlays"] + pr["audio"]}
+    if away := lost({k: m[k] for k in used if k in m}):
+        names = sorted(m[k]["name"] for k in away)
+        raise Problem(f"{names[0]}{f' and {len(names) - 1} more' if len(names) > 1 else ''} {'are' if len(names) > 1 else 'is'} missing. The Media page can find it again.")
     w, h = pr["w"], pr["h"]
     total = max(duration(pr), 0.5)
 
@@ -1643,13 +1894,21 @@ def composition(pr: dict, folder: Path) -> Path:
         _link(src, folder / "assets" / name)
         return f"assets/{name}"
 
-    def grade(look: dict) -> str:
-        lk = _with_filter(_look(look))
-        return f" data-color-grading='{html.escape(json.dumps(lk), quote=False)}'" if lk else ""
-
+    # overlays above every clip and adjustment layer, texts above every overlay, however many there are
+    oz = max(100, len(pr["clips"]) + len(pr.get("adjust") or []) + 20)
+    tz = max(200, oz + len(pr.get("overlays") or []) + 10)
     els, tl = [], []
+    plan = []  # every sound of the film, for the mixer
     clips = [c for c in pr["clips"] if c["media"] in m]
     st = clip_starts(clips)
+
+    def loudness() -> list:  # for settings that move with the sound
+        src = [(m[c["media"]]["path"], st[k], c["in"], c["out"], c["speed"], c["volume"]) for k, c in enumerate(clips)
+               if m[c["media"]].get("has_audio") and c["volume"] and not c.get("off")]
+        src += [(m[a["media"]]["path"], a["start"], a["in"], a["out"], 1, a["volume"]) for a in pr["audio"] if a["media"] in m]
+        return studio_gfx.envelope(src, total, _pcm)
+    from . import studio_kit
+    gfx = studio_gfx.Page(pr, w, h, total, asset, m, loudness)
     for i, c in enumerate(clips):
         it, t0 = m[c["media"]], round(st[i], 4)
         d = round((c["out"] - c["in"]) / c["speed"], 4)
@@ -1657,24 +1916,29 @@ def composition(pr: dict, folder: Path) -> Path:
         pos = f'object-position:{round(c.get("fx", 0.5) * 100, 1)}% {round(c.get("fy", 0.5) * 100, 1)}%'
         timing = f'data-start="{t0}" data-duration="{d}" data-track-index="0"'
         inner = []
+        soft = "position:absolute;inset:0;filter:blur(60px) brightness(.8);transform:scale(1.15)"  # the blurred background, as in the preview
+        steps = [] if c.get("off") else studio_gfx.steps(pr, c, t0, d, total, bool(it.get("raw")))  # node graphs: the engine draws this clip
+        eng = bool(steps) or (not c.get("off") and bool(_look(c.get("look"))))  # a look too: the same drawing as the preview
         if it["kind"] == "image":
             if c.get("bgblur") and fit == "contain":
-                inner.append(f'<img id="v{i}b" class="clip media" src="{asset(c["media"])}" {timing} alt="" style="object-fit:cover"'
-                             f' data-color-grading=\'{{"effects":{{"blur":0.85}}}}\'>')
+                inner.append(f'<div style="{soft}"><img id="v{i}b" class="clip media" src="{asset(c["media"])}" {timing} alt="" style="object-fit:cover"></div>')
             key = (c.get("tf") or {}).get("key")
             isrc = asset(c["media"], _keyed(Path(it["path"]), c["media"], key, c["tf"].get("keyStrength", 0.15), "image")) if key else asset(c["media"], _sound(c))
-            inner.append(f'<img id="v{i}" class="clip media" src="{isrc}" {timing} alt="" style="object-fit:{fit};{pos}"{grade(c.get("look"))}>')
+            inner.append(f'<img id="v{i}" class="clip media" src="{isrc}" {timing} alt="" style="object-fit:{fit};{pos}">')
         else:
             key = (c.get("tf") or {}).get("key")
             src = (asset(c["media"], _keyed(Path(it["path"]), c["media"], key, c["tf"].get("keyStrength", 0.15), "video")) if key
                    else asset(c["media"], _sound(c)))
             media_t = f'data-media-start="{c["in"]}" data-playback-rate="{c["speed"]}"'
             if c.get("bgblur") and fit == "contain":
-                inner.append(f'<video id="v{i}b" class="clip media" src="{src}" {timing} {media_t} muted playsinline style="object-fit:cover"'
-                             f' data-color-grading=\'{{"effects":{{"blur":0.85}}}}\'></video>')
+                inner.append(f'<div style="{soft}"><video id="v{i}b" class="clip media" src="{src}" {timing} {media_t} muted playsinline style="object-fit:cover"></video></div>')
             sound = 'data-has-audio="true"' if it["has_audio"] and c["volume"] > 0 else "muted"
+            if sound != "muted" and not c.get("off"):
+                plan.append(studio_mix.item(_sound(c) or it["path"], c, "V", t0, c["in"], d, c["speed"]))
             inner.append(f'<video id="v{i}" class="clip media" src="{src}" {timing} {media_t} data-volume="{c["volume"]}"{_fades(c)} {sound} '
-                         f'playsinline style="object-fit:{fit};{pos}"{grade(c.get("look"))}></video>')
+                         f'playsinline style="object-fit:{fit};{pos}"></video>')
+        if eng:
+            inner.append(gfx.item(f"v{i}", steps, t0, d, w, h, fit, c.get("fx", 0.5), c.get("fy", 0.5), _look(c.get("look"))))
         if c.get("off"):  # deactivated clip: keeps its place in time, shows and plays nothing
             inner = [x.replace('data-has-audio="true"', "muted").replace('style="', 'style="visibility:hidden;', 1) for x in inner]
         tf = _tf(c.get("tf"))
@@ -1719,16 +1983,16 @@ def composition(pr: dict, folder: Path) -> Path:
         blend = f';mix-blend-mode:{tf["blend"]}' if tf["blend"] != "normal" else ""
         fo, fc = _efx_html(i, c, t0, d, tl)
         ca = c.get("ca") or {}
-        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}{blend}"><div class="mo" id="a{i}"><div class="mo" id="m{i}">{fo}<div class="tf" id="x{i}" style="{tf_css}">'
+        els.append(f'<div class="wr" id="w{i}" style="z-index:{i + 1}{blend}"><div class="an" id="an{i}"><div class="mo" id="m{i}">{fo}<div class="tf" id="x{i}" style="{tf_css}">'
                    f'{"".join(inner)}</div>{fc}</div></div></div>')
         # clip animation: in at the start, out at the end, loop in between (same values as the preview)
         if ca.get("in"):
-            tl.extend(_anim_in(f'"#a{i}"', ca["in"], t0))
-        if ca.get("out") and d > 0.8:
-            tl.extend(_anim_out(f'"#a{i}"', ca["out"], t0 + d))
+            tl.extend(_anim_in(f'"#an{i}"', ca["in"], t0))
+        if ca.get("out") and d + c.get("li", 0) > 0.8:
+            tl.extend(_anim_out(f'"#an{i}"', ca["out"], t0 + d))
         if ca.get("loop"):
             s0 = MOTION["in"][ca["in"]]["d"] if ca.get("in") else 0
-            tl.extend(_anim_loop(f'"#a{i}"', ca["loop"], round(t0 + s0, 3), d - s0))
+            tl.extend(_anim_loop(f'"#an{i}"', ca["loop"], round(t0 + s0, 3), d - s0, ca.get("lo", 0)))
         # slow camera move over the whole clip
         mo = c.get("motion", "none")
         if mo == "zoom-in":
@@ -1775,6 +2039,7 @@ def composition(pr: dict, folder: Path) -> Path:
     for i, a in enumerate(pr["audio"]):
         if a["media"] in m:
             snd = (_ducked(a, speech) if a.get("duck") and speech else None) or _sound(a)
+            plan.append(studio_mix.item(snd or m[a["media"]]["path"], a, f'A{int(a.get("row") or 0)}', a["start"], a["in"], a["out"] - a["in"]))
             els.append(f'<audio id="a{i}" class="clip" src="{asset(a["media"], snd)}" data-start="{a["start"]}" '
                        f'data-duration="{round(a["out"] - a["in"], 4)}" data-media-start="{a["in"]}" '
                        f'data-volume="{a["volume"]}"{_fades(a)} data-track-index="{20 + i}"></audio>')
@@ -1789,26 +2054,34 @@ def composition(pr: dict, folder: Path) -> Path:
         src = asset(o["media"]) if not o.get("key") else asset(o["media"], _keyed(Path(it["path"]), o["media"], o["key"], o["keyStrength"], it["kind"]))
         timing = f'data-start="{o["start"]}" data-duration="{o["dur"]}" data-track-index="{40 + i}"'
         rnd = "border-radius:24px;" if o.get("round") else ""
+        og = [{"g": o["gfx"], "t0": o["start"], "dur": o["dur"], "gone": o.get("lt", 0)}] if studio_gfx.alive(o.get("gfx")) else []
+        oeng = bool(og) or bool(_look(o.get("look")))
         if it["kind"] == "image":
-            el = f'<img id="o{i}" class="clip" src="{src}" {timing} alt="" style="{rnd}"{grade(o.get("look"))}>'
+            el = f'<img id="o{i}" class="clip" src="{src}" {timing} alt="" style="{rnd}">'
         else:
             sound = 'data-has-audio="true"' if it["has_audio"] and o.get("volume", 0) > 0 and not o.get("key") else "muted"
+            if sound != "muted":
+                plan.append(studio_mix.item(it["path"], o, "O", o["start"], o["in"], o["dur"]))
             el = (f'<video id="o{i}" class="clip" src="{src}" {timing} data-media-start="{o["in"]}" data-volume="{o.get("volume", 0)}" '
-                  f'{sound} playsinline style="{rnd}"{grade(o.get("look"))}></video>')
+                  f'{sound} playsinline style="{rnd}"></video>')
+        if oeng:
+            ow = round(o["w"] * w)
+            oh = max(2, round(ow * (it.get("h") or 1) / (it.get("w") or 1)))
+            el = f'<div style="position:relative;overflow:hidden;{rnd}">{el}{gfx.item(f"o{i}", og, o["start"], o["dur"], ow, oh, "stretch", 0.5, 0.5, _look(o.get("look")))}</div>'
         els.append(f'<div id="ov{i}" class="ov" style="left:{round(o["x"] * w)}px;top:{round(o["y"] * h)}px;width:{round(o["w"] * w)}px;'
-                   f'z-index:{100 + i};opacity:{o["opacity"]}"><div id="o{i}i" class="ovi">{el}</div></div>')
+                   f'z-index:{oz + i};opacity:{o["opacity"]}"><div id="o{i}i" class="ovi">{el}</div></div>')
         tl += _follow(f"#ov{i}", o, w, h)
         tl += _anim_in(f'"#o{i}i"', o["anim"] if o["anim"] != "words" else "pop", o["start"])
-        if o["anim"] != "none" and o["dur"] > 0.8:
-            tl.append(f'tl.to("#o{i}i",{{opacity:0,duration:0.2,ease:"power1.in"}},{round(o["start"] + o["dur"] - 0.22, 3)});')
+        if (o.get("out") or ("fade" if o["anim"] != "none" else "none")) == "fade" and o["dur"] + o.get("li", 0) > 0.8:
+            tl += _anim_out(f'"#o{i}i"', "fade", o["start"] + o["dur"])
     for i, x in enumerate(pr["texts"]):
-        sty = (f"font-family:{FONTS[x['font']]};font-size:{x['size']}px;color:{x['color']};"
-               + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:0.25em;" if x["bg"] and not x.get("tfx") else "")
+        sty = (f"font-family:{font_css(x['font'])};font-size:{x['size']}px;color:{x['color']};"
+               + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:{0.25 if x.get('rd') is None else round(x['rd'] * 0.75, 3)}em;" if x["bg"] and not x.get("tfx") else "")
                + ("text-shadow:0 0 6px #000,0 3px 12px #000c;-webkit-text-stroke:2px #000;paint-order:stroke fill;" if x.get("stroke") and not x.get("tfx") else "")
                + ("" if (fill := _tfx_fill(x.get("tfx", "")) and (x["anim"] in ("letters", "words") or bool(x.get("arc"))))
-                  else _tfx_css(x.get("tfx", ""), x["color"])))
+                  else _tfx_css(x.get("tfx", ""), x["color"], ("filter",))))
         k = x["anim"]
-        pre = f'<style>#t{i} .lt,#t{i} .wd{{{_tfx_css(x["tfx"], x["color"], ("padding",))}}}</style>' if fill else ""
+        pre = f'<style>#t{i} .lt,#t{i} .wd{{{_tfx_css(x["tfx"], x["color"], ("padding", "filter"))}}}</style>' if fill else ""
         if k == "letters" or x.get("arc"):  # one span per letter: letter by letter, and/or bent along an arc (layout: _ARC_JS)
             parts, wi, li_ = [], 0, 0
             lines = [" ".join(x["text"].split("\n"))] if x.get("arc") else x["text"].split("\n")
@@ -1826,19 +2099,20 @@ def composition(pr: dict, folder: Path) -> Path:
             body = "".join(parts)
         elif k == "words":  # each word appears in turn
             parts = []
-            pad = ' style="padding:0 0.12em"' if x.get("hbg") else ""
+            rd = x.get("rd")
+            pad = f' style="padding:0 {round(0.12 + (rd or 0) * 0.16, 3)}em;border-radius:{0.18 if rd is None else round(rd * 0.6, 3)}em"' if x.get("hbg") else ""
             for li, line in enumerate(x["text"].split("\n")):
                 if li:
                     parts.append("<br>")
                 for word in line.split(" "):
                     if word:
                         parts.append(f'<span class="wd" id="t{i}w{sum(p.startswith("<span") for p in parts)}"{pad}>{html.escape(word)}</span> ')
-            body = "".join(parts)
+            body = "".join(parts).replace("</span> <br>", "</span><br>").rstrip()  # a space at the end would push the line off its centre
         else:
             body = "<br>".join(html.escape(line) for line in x["text"].split("\n"))
         arca = f' data-arc="{x["arc"]}"' if x.get("arc") else ""
         els.append(pre + f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" '
-                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{200 + i}{ANCHOR.get(x.get("al"), "")}">'
+                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{tz + i}{ANCHOR.get(x.get("al"), "")};{_tfx_shadow(x.get("tfx", ""), x["color"], x["size"])}">'
                    f'<div id="t{i}i" class="ti" style="{sty}"><div id="t{i}l"{arca}>{body}</div></div></div>')
         s0, e = x["start"], x["start"] + x["dur"]
         tl += _follow(f"#t{i}", x, w, h)
@@ -1882,11 +2156,11 @@ def composition(pr: dict, folder: Path) -> Path:
         else:
             tl += _anim_in(f'"#t{i}i"', k, s0)
         out = x.get("out") or ("fade" if k != "none" else "none")
-        if out != "none" and x["dur"] > 0.8:
+        if out != "none" and x["dur"] + x.get("li", 0) > 0.8:
             tl += _anim_out(f'"#t{i}i"', out, e)
         if x.get("loop") and x["loop"] != "none":
             a_in = MOTION["in"].get(k, {"d": 0})["d"] if k not in ("words", "letters") else 0
-            tl += _anim_loop(f'"#t{i}l"', x["loop"], round(s0 + a_in, 3), x["dur"] - a_in)
+            tl += _anim_loop(f'"#t{i}l"', x["loop"], round(s0 + a_in, 3), x["dur"] - a_in, x.get("lo", 0))
 
     page = f"""<!doctype html>
 <html lang="en">
@@ -1896,10 +2170,11 @@ def composition(pr: dict, folder: Path) -> Path:
 <title>{html.escape(pr["name"])}</title>
 <script src="assets/gsap.min.js"></script>
 <style>
+{FONT_FACES}{studio_kit.font_css(pr, folder)}
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg"]}; }}
 #root {{ position: relative; width: 100%; height: 100%; overflow: hidden; background: {pr["bg"]}; }}
-.wr, .mo, .tf, .fk, .fq {{ position: absolute; inset: 0; }}
+.wr, .an, .mo, .tf, .fk, .fq {{ position: absolute; inset: 0; }}
 .fq {{ pointer-events: none; }}{" .wr { visibility: hidden; }" if trk["V"]["hide"] else ""}
 .mo {{ transform-origin: 50% 40%; }}
 .media {{ position: absolute; inset: 0; width: 100%; height: 100%; }}
@@ -1911,7 +2186,9 @@ html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg
 .ti {{ display: inline-block; font-weight: 800; line-height: 1.15; white-space: pre-wrap; }}
 .wd {{ display: inline-block; border-radius: 0.18em; }}
 .ch, .lt {{ display: inline-block; white-space: pre; }}
+{gfx.css()}
 </style>
+<script>document.fonts.forEach((f) => f.load().catch(() => 0))</script>
 </head>
 <body>
 {('<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' + EFX_SVG + '</defs></svg>') if any(c.get("efx") for c in pr["clips"]) else ""}
@@ -1921,15 +2198,22 @@ html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg
 <script>
 {_ARC_JS if any(x.get("arc") for x in pr["texts"]) else ""}
 const tl = gsap.timeline({{ paused: true }});
+tl.to({{}}, {{ duration: {round(total, 4)} }}, 0); // the clock runs to the end of the film even when nothing on it moves
 {chr(10).join(tl)}
 window.__timelines["main"] = tl;
 tl.seek(0);
 </script>
+{gfx.script(folder)}
 </body>
 </html>
 """
     (folder / "index.html").write_text(page, encoding="utf-8")
     (folder / "hyperframes.json").write_text(json.dumps({"paths": {"assets": "assets"}, "media": {"autoProxy": True}}), encoding="utf-8")
+    (folder / "plan.json").write_text(json.dumps({"mix": pr.get("mix") or {}, "items": plan}), encoding="utf-8")
+    if studio_mix.used(pr) and plan:
+        (folder / "mix.json").write_text(json.dumps({"mix": pr.get("mix") or {}, "items": plan}), encoding="utf-8")
+    else:
+        (folder / "mix.json").unlink(missing_ok=True)
     return folder / "index.html"
 
 
@@ -1961,13 +2245,13 @@ def compound(pid: str, ids: list, uid: str, admin: bool, inside: str = "") -> di
     else:
         want = [str(x) for x in ids][:60]
         idx = [i for i, c in enumerate(pr["clips"]) if c["id"] in want]
-        if len(idx) < 2:
-            raise Problem("Choose at least two clips.")
+        if not idx:  # one clip is "Render in Place": the same clip as finished video
+            raise Problem("Choose a clip first.")
         if idx != list(range(idx[0], idx[0] + len(idx))):
             raise Problem("The clips must sit next to each other.")
         clips = json.loads(json.dumps([pr["clips"][i] for i in idx]))
     clips[0]["trans"] = _trans(None)
-    sub = {**pr, "clips": clips, "texts": [], "audio": [], "overlays": [], "adjust": [], "tracks": None}
+    sub = {**pr, "clips": clips, "texts": [], "audio": [], "overlays": [], "adjust": [], "gtl": None, "tracks": None, "mix": None}
     tag = secrets.token_hex(4)
     folder = RENDERS / f"compound-{tag}"
     shutil.rmtree(folder, ignore_errors=True)
@@ -1977,12 +2261,41 @@ def compound(pid: str, ids: list, uid: str, admin: bool, inside: str = "") -> di
     try:
         r = subprocess.run([str(HF_BIN), "render", "--quality", "looks", "--gpu", "-o", str(out)], cwd=folder, capture_output=True,
                            text=True, encoding="utf-8", errors="ignore", env=_hf_env(), creationflags=NO_WINDOW, timeout=3600)
+        if r.returncode == 0 and out.is_file():
+            studio_mix.finish(folder, out, 0, max(duration(sub), 0.5))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     if r.returncode != 0 or not out.is_file():
         raise Problem("The compound clip could not be made.")
     m = add_media(out, uid)
     return {k: v for k, v in m.items() if k != "path"}
+
+
+def bounce(pid: str, trk: str, rng, uid: str, admin: bool) -> dict:
+    """The finished sound of the film, or of one track, as a new sound file in the media list (Bounce Mix to Track)."""
+    from . import studio_deliver, studio_render
+    pr = get(pid, uid, admin)
+    if trk != "main" and not re.fullmatch(r"[VO]|A\d{1,2}|bus:B\d{1,2}", trk):
+        raise Problem("Choose a track.")
+    end = max(duration(pr), 0.5)
+    a, b = (_num(rng[0], 0, end, 0), _num(rng[1], 0, end, end)) if isinstance(rng, list) and len(rng) == 2 else (0, end)
+    if b - a < 0.1:
+        raise Problem("That part is too short.")
+    tag = secrets.token_hex(4)
+    folder = RENDERS / f"bounce-{tag}"
+    DERIVED.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r"[^\w \-]", "", pr["name"]).strip()[:40] or "Project"
+    out = DERIVED / f"{name} mix {tag}.wav"
+    try:
+        composition({**pr, "gtl": None}, folder)
+        plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+        got = studio_render._sounds(plan, {"trk": trk, "disc": False}) if plan["items"] else []
+        if not got or not got[0][1]["items"]:
+            raise Problem("There is no sound on that track.")
+        studio_mix.render(folder, got[0][1], a, b, out, studio_deliver.SOUND["wav"])
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return {k: v for k, v in add_media(out, uid).items() if k != "path"}
 
 
 def _path(v) -> dict:
@@ -2088,7 +2401,7 @@ def _mc(v, m: dict) -> dict:
     if not isinstance(v, dict) or not isinstance(v.get("angles"), list):
         return {}
     angles = [{"media": str(a.get("media")), "off": round(_num(a.get("off"), -36000, 36000, 0), 3)}
-              for a in v["angles"][:9] if isinstance(a, dict) and m.get(str(a.get("media")), {}).get("kind") == "video"]
+              for a in v["angles"][:25] if isinstance(a, dict) and m.get(str(a.get("media")), {}).get("kind") == "video"]
     if len(angles) < 2:
         return {}
     return {"mc": {"angles": angles, "a": int(_num(v.get("a"), 0, len(angles) - 1, 0))}}
@@ -2102,18 +2415,18 @@ def _pcm(path: str, sr: int, secs: float):
     return a - a.mean() if a.size else a
 
 
-def multicam(ids: list, uid: str, admin: bool) -> dict:
+def multicam(ids: list, uid: str, admin: bool, sound: bool = False) -> dict:
     """Angles of one scene lined up by their sound: for each, how many seconds after the first angle it started
-    (cross-correlation of the sound, 8 kHz, first 10 minutes), and how sure that is (0..1)."""
+    (cross-correlation of the sound, 8 kHz, first 10 minutes), and how sure that is (0..1). With `sound`, sound files from a separate microphone count too."""
     import numpy as np
     mine = {k: v for k, v in media().items() if admin or v.get("owner") == uid}
-    ids = [str(x) for x in ids][:9]
+    ids = [str(x) for x in ids][:25]
     if len(ids) < 2 or len(set(ids)) != len(ids):
-        raise Problem("Choose two to nine different video clips.")
+        raise Problem("Choose two to 25 different video clips.")
     for i in ids:
         it = mine.get(i)
-        if not it or it["kind"] != "video":
-            raise Problem("Every angle must be one of your video clips.")
+        if not it or it["kind"] not in (("video", "audio") if sound else ("video",)):
+            raise Problem("Choose videos or sounds to line up." if sound else "Every angle must be one of your video clips.")
         if not it.get("has_audio"):
             raise Problem(f"“{it.get('name', 'A clip')}” has no sound, so it can't be lined up by sound.")
     sr, secs = 8000, 600
@@ -2161,6 +2474,8 @@ def nest(pid: str, src: str, uid: str, admin: bool) -> dict:
     try:
         r = subprocess.run([str(HF_BIN), "render", "--quality", "looks", "--gpu", "-o", str(out)], cwd=folder, capture_output=True,
                            text=True, encoding="utf-8", errors="ignore", env=_hf_env(), creationflags=NO_WINDOW, timeout=7200)
+        if r.returncode == 0 and out.is_file():
+            studio_mix.finish(folder, out, 0, max(duration(pr), 0.5))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     if r.returncode != 0 or not out.is_file():
@@ -2259,42 +2574,52 @@ def _next_in_queue(pid: str) -> None:
     b = dict(ex.get("batch") or {"i": 0, "of": len(jobs), "files": []})
     if ex.get("status") == "done" and ex.get("output"):
         b["files"] = [*b.get("files", []), ex["output"]]
+    b["log"] = [*b.get("log", []), {k: ex[k] for k in ("status", "output", "error") if ex.get(k)}]
     b["i"] = b.get("i", 0) + 1
     j = jobs.pop(0)
     try:
-        export(pid, j["uid"], j["admin"], j["quality"], j["part"], j["opts"], j["aspect"], b)
+        export(pid, j["uid"], j["admin"], j["quality"], j["part"], j["opts"], j["aspect"], b, bool(j.get("deliver")))
     except Exception as e:
         _queues.pop(pid, None)
         _update(pid, status="error", step="Stopped", error=str(e)[:300])
 
 
-def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None, opts=None, aspect=None, batch=None) -> dict:
+def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None, opts=None, aspect=None, batch=None, deliver: bool = False) -> dict:
     if not HF_BIN.exists():
         raise Problem("The HyperFrames renderer is not installed (tools\\hyperframes).")
     with _lock:
         pr = get(pid, uid, admin)
         if pid in _renders:
             raise Problem("This video is already exporting.")
-        if not pr["clips"] and not pr["texts"]:
+        x = studio_deliver.opts(opts) if deliver else {}
+        if not pr["clips"] and not pr["texts"] and not (studio_deliver.is_sound(x) and pr["audio"]):
             raise Problem("Add a clip or some text first.")
         folder = RENDERS / pid
         shutil.rmtree(folder, ignore_errors=True)
         view = pr  # the project as rendered: another shape when one is asked for (the saved project keeps its own)
         if aspect in SIZES and tuple(SIZES[aspect]) != (pr["w"], pr["h"]):
             view = {**pr, "w": SIZES[aspect][0], "h": SIZES[aspect][1]}
+        if x.get("alpha"):  # only the picture itself, on nothing
+            view = {**view, "bg": "transparent"}
         composition(view, folder)
         OUT_DIR.mkdir(parents=True, exist_ok=True)
-        base = re.sub(r'[<>:"/\\|?*]+', "", pr["name"]).strip() or "video"
+        base = x.get("name") or re.sub(r'[<>:"/\\|?*]+', "", pr["name"]).strip() or "video"
         if aspect in SIZES:
             base += "-" + aspect.replace(":", "x")
         o = export_opts(opts)
-        ext = EXPORT_FMTS[o["fmt"]]
+        if x:
+            o["x"] = x
+        ext = studio_deliver.ext(x, EXPORT_FMTS[o["fmt"]])
         n, out = 1, OUT_DIR / f"{base}-studio{ext}"
         while out.exists():
             n += 1
             out = OUT_DIR / f"{base}-studio-v{n}{ext}"
         post = _needs_post(o, view["w"], view["h"])
-        target = out.with_name(out.stem + ".render.mp4") if post else out  # rendered first, then converted
+        first, more = ".mp4", []
+        if x.get("fmt") in studio_deliver.FMTS and not studio_deliver.is_sound(x):
+            first, more = studio_deliver.rendered(x)
+            post = studio_deliver.needs_post(x, bool(_small(o, view["w"], view["h"])))
+        target = out.with_name(out.name + ".render" if not ext else out.stem + ".render" + first) if post else out  # rendered first, then converted
         q = quality if quality in ("draft", "looks", "delivery") else "looks"
         rng = []
         if isinstance(part, (list, tuple)) and len(part) == 2:  # only a part of the film: a range, or the selected clip
@@ -2302,21 +2627,98 @@ def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None, o
             if b - a < 0.2:
                 raise Problem("The part to export is too short.")
             rng = [round(a, 3), round(b, 3)]
+        if x.get("burn"):
+            names = [[round(a, 4), round(a + (c["out"] - c["in"]) / c["speed"], 4), (media().get(c["media"]) or {}).get("name", "")] for a, c in zip(clip_starts(pr["clips"]), pr["clips"])]
+            studio_deliver.burn(folder / "index.html", x, view, o["fps"], names, time.strftime("%Y-%m-%d"))
+        info = {"status": "running", "pct": 0, "step": "Starting", "output": str(out), "started": time.time(), "opts": o, **({"range": rng} if rng else {}),
+                **({"batch": {**batch, "aspect": aspect}} if batch else {})}
+        if studio_deliver.is_sound(x):  # nothing to draw: the sound is mixed straight from the files
+            _renders[pid] = _NoProc()
+            pr["export"] = info
+            _write(_pp(pid), pr)
+            threading.Thread(target=_sound_export, args=(pid, folder, out, x, rng or [0, max(duration(pr), 0.5)], (pr.get("master") or {}).get("lufs")), daemon=True).start()
+            _emit(pr, project=pid, export=info)
+            return info
         log = (folder / "render.log").open("w", encoding="utf-8", errors="ignore")
         preset = _res_preset(view["w"], view["h"], o["res"])
         hf_opts = ["--fps", str(o["fps"]), *(["--resolution", preset] if preset else []),
-                   *(["--format", "webm"] if o["fmt"] == "webm" else [])]
+                   *(["--format", "webm"] if o["fmt"] == "webm" else []), *more]
         proc = subprocess.Popen([str(HF_BIN), "render", "--quality", "draft" if o["fmt"] == "audio" else q, "--gpu", "-o", str(target), *hf_opts,
                                  *(["--start", str(rng[0]), "--end", str(rng[1])] if rng else [])], cwd=folder,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                 errors="ignore", env=_hf_env(), creationflags=NO_WINDOW)
         _renders[pid] = proc
-        pr["export"] = {"status": "running", "pct": 0, "step": "Starting", "output": str(out), "started": time.time(), "opts": o, **({"range": rng} if rng else {}),
-                        **({"batch": {**batch, "aspect": aspect}} if batch else {})}
+        pr["export"] = info
         _write(_pp(pid), pr)
     threading.Thread(target=_watch, args=(pid, proc, log, target, out if post else None, o, view["w"], view["h"]), daemon=True).start()
     _emit(pr, project=pid, export=pr["export"])
     return pr["export"]
+
+
+class _NoProc:
+    """Stands for work that has no renderer to stop."""
+    pid = 0
+
+
+def _small(o: dict, w: int, h: int) -> int:
+    """The short side to scale to after rendering, when the renderer can't make that size itself."""
+    side = {"720": 720, "1440": 1440, "2160": 2160}.get(o["res"], 0)
+    return side if side and (o["res"] == "720" or not _res_preset(w, h, o["res"])) else 0
+
+
+def _sound_export(pid: str, folder: Path, out: Path, x: dict, rng: list, lufs) -> None:
+    try:
+        plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+        if not plan["items"]:
+            raise Problem("This video has no sound to export.")
+        _update(pid, pct=20, step="Mixing sound")
+        tmp = out.with_name(out.stem + ".mix.wav")
+        try:
+            loud = studio_mix.render(folder, plan, rng[0], rng[1], tmp, studio_deliver.SOUND["wav"])
+            gain = []
+            if isinstance(lufs, (int, float)) and loud.get("i", -99) > -70:
+                _update(pid, pct=80, step="Levelling sound")
+                gain = ["-af", f"loudnorm=I={lufs}:TP=-1.5:LRA=20:measured_I={loud['i']}:measured_TP={loud.get('tp', -1)}:measured_LRA={loud.get('lra', 5)}:measured_thresh={loud['i'] - 10}:linear=true,aresample=48000"]
+            if bad := studio_deliver._ff(["-i", str(tmp), *studio_deliver.speakers(x, gain), *studio_deliver.SOUND[x["fmt"]], str(out)]):
+                raise Problem(bad)
+        finally:
+            tmp.unlink(missing_ok=True)
+        stopped = pid in _stopped
+        if stopped:
+            out.unlink(missing_ok=True)
+        _update(pid, status="cancelled" if stopped else "done", pct=100, step="Stopped" if stopped else "Done", loud=loud, finished=time.time(), cover="")
+    except Exception as e:
+        out.unlink(missing_ok=True)
+        _update(pid, status="error", step="Stopped", error=str(e)[:300] or "The export failed.")
+    finally:
+        _stopped.discard(pid)
+        _renders.pop(pid, None)
+    _next_in_queue(pid)
+
+
+def export_jobs(pid: str, uid: str, admin: bool, jobs) -> dict:
+    """The Deliver page's queue: any number of exports of this project, one after another. More can be added while it runs."""
+    l = []
+    for j in jobs[:100] if isinstance(jobs, list) else []:
+        if isinstance(j, dict):
+            l.append({"uid": uid, "admin": admin, "quality": j.get("quality", "looks"), "part": j.get("range"), "opts": j.get("opts"),
+                      "aspect": j.get("aspect") if j.get("aspect") in SIZES else None, "deliver": True})
+    if not l:
+        raise Problem("Add a job to the queue first.")
+    with _lock:
+        pr = get(pid, uid, admin)
+        if pid in _renders:
+            _queues.setdefault(pid, []).extend(l)
+            b = (pr.get("export") or {}).get("batch") or {"i": 1, "of": 1, "files": []}
+            _update(pid, batch={**b, "of": b["of"] + len(l)})
+            return get(pid, uid, admin)["export"]
+        _queues[pid] = l[1:]
+        j = l[0]
+        try:
+            return export(pid, uid, admin, j["quality"], j["part"], j["opts"], j["aspect"], {"i": 1, "of": len(l), "files": []}, True)
+        except Exception:
+            _queues.pop(pid, None)
+            raise
 
 
 def _watch(pid: str, proc: subprocess.Popen, log, out: Path, final: Path | None = None, o: dict | None = None, w: int = 0, h: int = 0) -> None:
@@ -2341,9 +2743,22 @@ def _watch(pid: str, proc: subprocess.Popen, log, out: Path, final: Path | None 
     log.close()
     _renders.pop(pid, None)
     time.sleep(0.2)
-    if code == 0 and out.exists() and out.stat().st_size > 0:
-        lufs = ((_read(_pp(pid)) or {}).get("master") or {}).get("lufs")
-        if lufs in LUFS_TARGETS and (o or {}).get("fmt") != "gif":
+    x = (o or {}).get("x") or {}
+    pics = out.is_dir()  # a folder of pictures has no sound and no cover
+    if code == 0 and out.exists() and (any(out.iterdir()) if pics else out.stat().st_size > 0):
+        now = _read(_pp(pid)) or {}
+        if not pics and (o or {}).get("fmt") != "gif" and (RENDERS / pid / "mix.json").exists():  # the mixer's sound in place of the renderer's
+            try:
+                _update(pid, pct=99, step="Mixing sound")
+                rng = (now.get("export") or {}).get("range") or [0, max(duration(now), 0.5)]
+                _update(pid, loud=studio_mix.finish(RENDERS / pid, out, rng[0], min(rng[1], max(duration(now), 0.5))))
+            except Exception as e:
+                out.unlink(missing_ok=True)
+                _update(pid, status="error", step="Stopped", error=str(e)[:300] or "Mixing the sound failed.")
+                _next_in_queue(pid)
+                return
+        lufs = (now.get("master") or {}).get("lufs")
+        if not pics and isinstance(lufs, (int, float)) and (o or {}).get("fmt") != "gif":
             try:
                 _update(pid, pct=99, step="Levelling sound")
                 level_loudness(out, lufs)
@@ -2352,13 +2767,16 @@ def _watch(pid: str, proc: subprocess.Popen, log, out: Path, final: Path | None 
         if final is not None:  # HEVC, another size, GIF or sound only: convert the render
             try:
                 _update(pid, pct=99, step="Converting")
-                _post_export(out, final, o or export_opts({}), w, h)
+                if x.get("fmt") in studio_deliver.FMTS:
+                    studio_deliver.post(out, final, x, w, h, _small(o, w, h), o["rate"])
+                else:
+                    _post_export(out, final, o or export_opts({}), w, h)
             except Exception as e:
-                out.unlink(missing_ok=True)
+                shutil.rmtree(out, ignore_errors=True) if pics else out.unlink(missing_ok=True)
                 _update(pid, status="error", step="Stopped", error=str(e)[:300] or "The export failed.")
                 _next_in_queue(pid)
                 return
-            out.unlink(missing_ok=True)
+            shutil.rmtree(out, ignore_errors=True) if pics else out.unlink(missing_ok=True)
             out = final
         cover = ""
         try:
@@ -2366,7 +2784,7 @@ def _watch(pid: str, proc: subprocess.Popen, log, out: Path, final: Path | None 
             at, rng = cur.get("cover"), (cur.get("export") or {}).get("range")
             if at is not None and rng:  # a part was exported: the cover frame counts from its start, and must be inside it
                 at = at - rng[0] if rng[0] <= at < rng[1] else None
-            if at is not None:  # the chosen cover frame, saved as a picture beside the video
+            if at is not None and not pics:  # the chosen cover frame, saved as a picture beside the video
                 jpg = out.with_name(out.stem + "-cover.jpg")
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(at), "-i", str(out), "-frames:v", "1", "-q:v", "2", str(jpg)],
                                capture_output=True, creationflags=NO_WINDOW, timeout=120)
@@ -2406,8 +2824,25 @@ def cancel(pid: str, uid: str, admin: bool) -> None:
     p = _renders.get(pid)
     if p:
         _stopped.add(pid)
-    if p:
+    if p and p.pid:
         subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+
+
+_previews: set[Path] = set()  # folders whose preview server this engine started
+
+
+def stop_previews(keep: Path | None = None) -> None:
+    """Closes the preview servers FULATO started (each is a program of its own that would run on for ever)."""
+    if not HF_BIN.exists():
+        return
+    for folder in _previews | {f.parent.parent for f in RENDERS.glob("*/.hyperframes/preview") if any(f.iterdir())}:
+        if folder == keep or not folder.is_dir():
+            continue
+        _previews.discard(folder)
+        try:
+            subprocess.run([str(HF_BIN), "preview", "--stop"], cwd=folder, capture_output=True, timeout=30, env=_hf_env(), creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def preview(pid: str, uid: str, admin: bool) -> str:
@@ -2415,11 +2850,23 @@ def preview(pid: str, uid: str, admin: bool) -> str:
     pr = get(pid, uid, admin)
     folder = RENDERS / pid
     composition(pr, folder)
+    stop_previews(folder)  # one at a time
+    if not getattr(preview, "tidy", False):
+        preview.tidy = True
+        atexit.register(stop_previews)
     port = 3002 + int(pid[:4], 16) % 200
-    r = subprocess.run([str(HF_BIN), "preview", "--background", "--no-open", "--port", str(port)], cwd=folder,
-                       capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=90,
-                       env=_hf_env(), creationflags=NO_WINDOW)
-    m = re.search(r"https?://(?:localhost|127\.0\.0\.1):\d+\S*", r.stdout + r.stderr)
+    _previews.add(folder)
+    p = subprocess.Popen([str(HF_BIN), "preview", "--background", "--no-open", "--port", str(port)], cwd=folder,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="ignore",
+                         env=_hf_env(), creationflags=NO_WINDOW)
+    from . import sandbox
+    sandbox.end_with_us(p)  # the desktop app ends the engine by force, so tidying up at the end is not enough
+    try:
+        said = p.communicate(timeout=90)[0]
+    except subprocess.TimeoutExpired:
+        p.kill()
+        raise Problem("The HyperFrames preview did not start in time.") from None
+    m = re.search(r"https?://(?:localhost|127\.0\.0\.1):\d+\S*", said)
     if not m:
-        raise Problem("The HyperFrames preview did not start. " + (r.stdout + r.stderr).strip()[-200:])
+        raise Problem("The HyperFrames preview did not start. " + said.strip()[-200:])
     return m.group(0).rstrip(".,)")

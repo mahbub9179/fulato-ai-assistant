@@ -1,7 +1,7 @@
+import { HomeButton } from './HomeButton'
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowLeft,
-  ArrowLeftRight,
+    ArrowLeftRight,
   Camera,
   Check,
   CheckCircle2,
@@ -29,6 +29,7 @@ import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { Logo } from './brand'
 import { DETECT_LANG, LANGUAGES, langByCode, searchLanguages, type Language } from './languages'
 import { ModelPicker, chatModel } from './ModelPicker'
+import { micProblem } from './deviceVoice'
 import { useTranslate, openTranslate } from './overlays'
 import { speakable } from './voice'
 
@@ -483,7 +484,7 @@ export function Translate() {
       rec.onerror = (ev: any) => {
         setListeningMic(false)
         if (ev?.error && ev.error !== 'aborted') {
-          toast(`Microphone error: ${ev.error}`, false)
+          toast(ev.error === 'no-speech' ? 'Nothing was heard. Try again.' : micProblem(ev.error), false)
         }
       }
       rec.onend = () => {
@@ -695,17 +696,9 @@ export function Translate() {
       {/* ── Top Bar ── */}
       <header className="tr-topbar no-drag shrink-0 px-3 sm:px-6 py-2.5 pt-[max(10px,env(safe-area-inset-top))] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => useTranslate.setState({ open: false })}
-            className="tr-chip-btn h-9 w-9 md:w-auto md:px-3 rounded-xl flex items-center justify-center gap-1.5 shrink-0"
-            aria-label="Back"
-          >
-            <ArrowLeft size={16} strokeWidth={1.75} />
-            <span className="hidden md:inline text-[13px] font-medium">Home</span>
-          </button>
+          <HomeButton onClick={() => useTranslate.setState({ open: false })} />
           <div className="flex items-center gap-2 min-w-0">
-            <Logo size={24} />
+            <span className="shrink-0 md:hidden lg:block"><Logo size={24} /></span>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-[15px] sm:text-[16px] font-semibold tracking-tight truncate">FULATO Translate</span>

@@ -30,3 +30,6 @@ export const openAutopilot = () => useAutopilot.setState({ open: true })
 
 export const useTranslate = create<{ open: boolean }>(() => ({ open: false }))
 export const openTranslate = () => useTranslate.setState({ open: true })
+
+export const useCompare = create<{ open: boolean }>(() => ({ open: false }))
+export const openCompare = () => useCompare.setState({ open: true })

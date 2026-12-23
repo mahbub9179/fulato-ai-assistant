@@ -112,6 +112,14 @@ def _save(uid: str, idx: dict) -> None:
     tmp.replace(_dir(uid) / "index.json")
 
 
+def rebuild(uid: str) -> dict:
+    """Read every file again from the start, for example after the memory model was missing the first time."""
+    with _lock(uid):
+        _cache[uid] = {"sources": {}, "chunks": []}
+        _save(uid, _cache[uid])
+    return sync(uid)
+
+
 def sync(uid: str) -> dict:
     """Bring the index up to date with the account's files. Returns counts."""
     with _lock(uid):
@@ -121,7 +129,7 @@ def sync(uid: str) -> dict:
         gone = [k for k in old if k not in now or old[k]["stamp"] != now[k]["stamp"]]
         new = [k for k in now if k not in old or old[k]["stamp"] != now[k]["stamp"]]
         if not gone and not new:
-            return {"files": len(now), "pieces": len(idx["chunks"]), "added": 0, "removed": 0}
+            return {"files": len(now), "pieces": len(idx["chunks"]), "added": 0, "removed": 0, "meaning": _meaning(idx)}
         idx["chunks"] = [c for c in idx["chunks"] if c["src"] not in set(gone)]
         for k in gone:
             old.pop(k, None)
@@ -142,7 +150,12 @@ def sync(uid: str) -> dict:
                 c["vec"] = [round(x, 5) for x in v]
         idx["chunks"] = (idx["chunks"] + added)[-MAX_CHUNKS:]
         _save(uid, idx)
-        return {"files": len(now), "pieces": len(idx["chunks"]), "added": len(added), "removed": len(gone)}
+        return {"files": len(now), "pieces": len(idx["chunks"]), "added": len(added), "removed": len(gone), "meaning": _meaning(idx)}
+
+
+def _meaning(idx: dict) -> bool:
+    """True when every piece can also be found by its meaning, not only by its words."""
+    return all("vec" in c for c in idx["chunks"])
 
 
 def search(uid: str, query: str, k: int = 6) -> list[dict]:

@@ -2,7 +2,7 @@
  *  same Studio and Editor screens run on both. Projects and media stay in this phone's own storage; nothing is uploaded. */
 import { LUT_TABLES, readCube } from './grade'
 import TPL_DATA from '../../assistant/studio_templates.json'
-import { useStore } from './api'
+import { post, useStore } from './api'
 import { setStudioUrl } from './standalone'
 
 export type PMedia = {
@@ -15,7 +15,7 @@ export type PExport = {
 }
 export type PProject = {
   id: string; owner: string; name: string; w: number; h: number; fps: number; bg: string; clips: any[]; texts: any[]; audio: any[]; overlays: any[]
-  adjust?: any[]; marks?: any[]; tracks?: any; cover?: number | null; master?: { lufs?: number }; folder?: string; trashed?: number
+  adjust?: any[]; marks?: any[]; tracks?: any; cover?: number | null; master?: { lufs?: number }; mix?: any; folder?: string; trashed?: number
   created: number; updated: number; export: PExport
 }
 type Version = { key: string; pid: string; id: string; at: number; label: string; body: any }
@@ -50,6 +50,30 @@ async function run<T>(db: Promise<IDBDatabase>, store: string, mode: IDBTransact
 type PLut = { id: string; owner: string; name: string; size: number; px: Uint8Array }
 const lutDb = () => open('fulato-luts', (d) => { d.createObjectStore('luts', { keyPath: 'id' }).createIndex('owner', 'owner') })
 const luts = new Map<string, PLut>()
+// 3D models and stills that belong to a person, not to one project
+type PShelf = { id: string; owner: string; kind: string; name: string; ext: string; at: number; album?: string; blob: Blob }
+const shelfDb = () => open('fulato-shelf', (d) => { d.createObjectStore('items', { keyPath: 'id' }).createIndex('owner', 'owner') })
+const shelfUrls = new Map<string, string>()
+const shelfShow = ({ id, name, ext, at, album }: PShelf) => ({ id, name, ext, at, album })
+async function shelfOf(kind: string) {
+  const l = (await run<PShelf[]>(shelfDb(), 'items', 'readonly', (s) => s.index('owner').getAll(owner()))).filter((x) => x.kind === kind).sort((a, b) => b.at - a.at)
+  for (const x of l) if (!shelfUrls.has(x.id)) shelfUrls.set(x.id, URL.createObjectURL(x.blob))
+  return l
+}
+export async function toShelf(kind: string, blob: Blob, name: string) {
+  await ready()
+  if (!blob.size || blob.size > (kind === 'model' ? 80 : 3) * 1024 ** 2) throw new Error('The file is empty or too large.')
+  const x: PShelf = { id: hex(12), owner: owner(), kind, name: name.replace(/\.\w+$/, '').slice(0, 60) || kind, ext: (/\.(\w+)$/.exec(name)?.[1] || '').toLowerCase(), at: Date.now() / 1000, blob }
+  await run(shelfDb(), 'items', 'readwrite', (s) => s.put(x)); shelfUrls.set(x.id, URL.createObjectURL(blob)); return shelfShow(x)
+}
+/** Bins, albums, tags and photo edits of this account: one small file on the phone, in the shape the engine uses. */
+async function library(b?: any) {
+  const id = 'lib-' + owner(), at = await run<PShelf | undefined>(shelfDb(), 'items', 'readonly', (s) => s.get(id)), d: any = { bins: [], smart: [], albums: [], meta: {}, ...(at ? JSON.parse(await at.blob.text()) : {}) }
+  if (!b) return d
+  for (const k of ['bins', 'smart', 'albums']) if (Array.isArray(b[k])) d[k] = b[k].slice(0, 300)
+  for (const [k, v] of Object.entries(b.meta || {}) as [string, any][]) { if (!media.has(k)) continue; const q = v && Object.fromEntries(Object.entries({ ...d.meta[k], ...v }).filter(([, x]) => x !== '' && x !== undefined && x !== null && !(Array.isArray(x) && !x.length))); if (q && Object.keys(q).length) d.meta[k] = q; else delete d.meta[k] }
+  await run(shelfDb(), 'items', 'readwrite', (s) => s.put({ id, owner: owner(), kind: 'library', name: 'library', ext: 'json', at: Date.now() / 1000, blob: new Blob([JSON.stringify(d)]) })); return d
+}
 /** Keeps a .cube colour table on this phone. */
 export async function addLut(f: File): Promise<{ lut: { id: string; name: string; size: number } }> {
   await ready()
@@ -86,8 +110,16 @@ export const fileUrl = (id: string) => {
   if (!urls.has(id)) urls.set(id, URL.createObjectURL(m.blob))
   return urls.get(id)!
 }
+let packUrl: ((pack: string, file: string) => string) | null = null
+/** Set by phonePacks: addresses of the sticker files kept on this phone. */
+export const setPackUrl = (f: (pack: string, file: string) => string) => { packUrl = f }
+/** Something the Studio made before under this name, so it is not made or kept twice. */
+export const findMade = (name: string) => [...media.values()].find((m) => m.made && m.name === name)
 setStudioUrl((path) => {
+  const k = path.match(/^\/api\/video\/studio\/packs\/([^/]+)\/file\/([^/?]+)/)
+  if (k) return packUrl?.(k[1], decodeURIComponent(k[2])) || ''
   const m = path.match(/^\/api\/video\/studio\/media\/([^/?]+)\/(\w+)/)
+  const h = path.match(/^\/api\/video\/studio\/shelf\/\w+\/([^/?]+)/); if (h) return shelfUrls.get(h[1]) || ''
   if (!m) return ''
   return m[2] === 'thumb' ? media.get(m[1])?.thumb || '' : fileUrl(m[1])
 })
@@ -362,16 +394,16 @@ export async function studioApi(url: URL, method: string, b: any): Promise<any> 
   const s = url.pathname.replace(/^\/api\/video\/?/, '').split('/').map(decodeURIComponent)
   if (s[0] === 'jobs') return { jobs: [] }
   if (s[0] !== 'studio') throw new Error('Automatic edits need FULATO on a PC.')
-  const [, a, id, act, sub, last] = s, post = method === 'POST'
+  const [, a, id, act, sub, last] = s, put = method === 'POST'
   if (a === 'templates') return { templates: templates() }
   if (a === 'projects' && !id) {
-    if (post) return { project: await create(b) }
+    if (put) return { project: await create(b) }
     const trash = url.searchParams.get('trash') === '1'
     return { projects: (await all()).filter((p) => !!p.trashed === trash).sort((x, y) => (trash ? (y.trashed || 0) - (x.trashed || 0) : y.updated - x.updated)).map(listItem) }
   }
   if (a === 'projects') return projectCall(id, act, sub, last, method, b)
   if (a === 'media') {
-    if (!id && !post) return { media: Object.fromEntries([...media.values()].map((m) => [m.id, shape(m)])) }
+    if (!id && !put) return { media: Object.fromEntries([...media.values()].map((m) => [m.id, shape(m)])) }
     if (act === 'proxy') return { proxy: '' }
     if (id && method === 'DELETE') {
       if (!(await storage()).spare.includes(id)) throw new Error('A project (or an earlier version of one) uses this file.')
@@ -384,18 +416,48 @@ export async function studioApi(url: URL, method: string, b: any): Promise<any> 
   }
   if (a === 'derive') { const M = await import('./phoneMake'); return asked(await M.derive(b.media, String(b.op), +b.at || 0, +b.to || 0)) }
   if (a === 'match') return { adjust: await (await import('./phoneMake')).match(b) }
-  if (a === 'packs') return { packs: [] }
+  if (a === 'packs') {
+    const P = await import('./phonePacks')
+    return !id ? { packs: await P.catalog() } : act === 'use' ? asked(await P.use(id, String(b.file))) : { pack: await P.install(id) }
+  }
+  if (a === 'cutout') return (await import('./phoneAi')).cutoutState(id === 'install')
+  if (a === 'tools' && !id) return { voices: await (await import('./phoneAi')).voices() }
+  if (a === 'tools' && id === 'speak') return asked(await (await import('./phoneAi')).speak(b))
+  if (a === 'track') return (await import('./phoneAi')).track(b)
+  if (a === 'multicam') return (await import('./phoneAi')).multicam(b.media || [])
+  if (a === 'translate-lines') return translateLines(b)
+  if (a === 'shelf') {
+    const l = await shelfOf(id), it = l.find((x) => x.id === act)
+    if (!act) return { items: l.map(shelfShow) }
+    if (!it) throw new Error('Not found.')
+    if (method === 'DELETE') { await run(shelfDb(), 'items', 'readwrite', (s) => s.delete(it.id)); shelfUrls.delete(it.id); return { ok: true } }
+    if (b.name) it.name = String(b.name).slice(0, 60); if ('album' in b) it.album = String(b.album || '').slice(0, 40)
+    await run(shelfDb(), 'items', 'readwrite', (s) => s.put(it)); return { item: shelfShow(it) }
+  }
+  if (a === 'library' && !id) return library(put ? b : undefined)
   if (a === 'luts') {
     if (id && method === 'DELETE') { if (luts.get(id)?.owner !== owner()) throw new Error('LUT not found.'); await run(lutDb(), 'luts', 'readwrite', (s) => s.delete(id)); luts.delete(id); LUT_TABLES.delete(id); return { ok: true } }
     return { luts: [...luts.values()].map((l) => ({ id: l.id, name: l.name, size: l.size })) }
   }
   throw new Error(NEEDS_PC)
 }
+/** Every line translated, in small groups so a model keeps them apart. */
+async function translateLines(b: any): Promise<{ lines: string[]; by: string }> {
+  const lines = (b.lines || []).map((x: any) => String(x).replace(/\s+/g, ' ').trim()) as string[], out: string[] = []
+  let by = ''
+  const ask = async (text: string) => { const r = await post('/api/translate', { text, target: b.target, target_name: b.name }); by = r.model || by; return String(r.translation || '') }
+  for (let i = 0; i < lines.length; i += 20) {
+    const part = lines.slice(i, i + 20), got = new Map<number, string>()
+    if (part.length > 1) for (const l of (await ask(part.map((x, k) => `[${k + 1}] ${x}`).join('\n'))).split('\n')) { const m = /^\s*\[(\d+)\]\s*(.*)$/.exec(l); if (m) got.set(+m[1] - 1, m[2].trim()) }
+    for (let k = 0; k < part.length; k++) out.push(part[k] ? got.get(k) || (await ask(part[k])).trim() : '')
+  }
+  return { lines: out, by }
+}
 async function projectCall(id: string, act: string | undefined, sub: string | undefined, last: string | undefined, method: string, b: any): Promise<any> {
-  const post = method === 'POST'
+  const put = method === 'POST'
   if (!act) {
     if (method === 'DELETE') { idle(id); if (!(await getProject(id)).trashed) throw new Error('Move it to the trash first.'); await forget(id); return { ok: true } }
-    if (post) return { project: await save(id, b) }
+    if (put) return { project: await save(id, b) }
     return { project: await getProject(id), media: Object.fromEntries([...media.values()].map((m) => [m.id, shape(m)])) }
   }
   if (act === 'cancel') { exporting.get(id)?.stop.abort(); return { ok: true } }
@@ -411,6 +473,7 @@ async function projectCall(id: string, act: string | undefined, sub: string | un
     const list = await versions(id)
     if (!sub) return { versions: list.map((v) => ({ id: v.id, at: v.at, label: v.label, name: v.body.name, clips: v.body.clips.length, texts: v.body.texts.length, audio: v.body.audio.length, dur: duration(v.body) })) }
     const v = list.find((x) => x.id === sub)
+    if (v && !last && !put) return { project: v.body }  // only to look at
     if (!v || last !== 'restore') throw new Error('That version is gone.')
     await snapshot(p, 'Before going back', true)
     const n = { ...p, ...v.body, updated: now() }
@@ -434,10 +497,17 @@ async function projectCall(id: string, act: string | undefined, sub: string | un
     return asked(await addMedia(await (await import('./phoneRender')).renderBlob(q), 'Compound clip.mp4', true))
   }
   if (act === 'ai') {
-    if (!post) return { ai: ais.get(id) || { status: '' } }
-    if (b.tool !== 'beats') throw new Error(NEEDS_PC)
-    const ai: any = { tool: 'beats', status: 'running', step: 'Finding the beat…' }; ais.set(id, ai)
-    void import('./phoneMake').then((M) => M.beats(b.media)).then((r) => Object.assign(ai, { status: 'done', result: { media: b.media, ...r } }), (e) => Object.assign(ai, { status: 'error', error: String(e?.message || e) }))
+    if (!put) return { ai: ais.get(id) || { status: '' } }
+    if (ais.get(id)?.status === 'running') throw new Error('Another AI tool is still working on this project.')
+    const ai: any = { tool: b.tool, status: 'running', step: b.tool === 'beats' ? 'Finding the beat…' : 'Getting ready…' }, step = (s: string) => { ai.step = s }
+    const jobs: Record<string, () => Promise<any>> = {
+      beats: async () => ({ media: b.media, ...(await (await import('./phoneMake')).beats(b.media)) }),
+      captions: async () => (await import('./phoneListen')).captions(p, b, step),
+      reframe: async () => (await import('./phoneAi')).reframe(p, step),
+    }
+    if (!jobs[b.tool]) throw new Error(NEEDS_PC)
+    ais.set(id, ai)
+    void jobs[b.tool]().then((result) => Object.assign(ai, { status: 'done', result }), (e) => Object.assign(ai, { status: 'error', error: String(e?.message || e) }))
     return { ai: { ...ai } }
   }
   throw new Error(NEEDS_PC)

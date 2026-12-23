@@ -63,8 +63,9 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest().lower()
 
 
-def create_backup(source_dir: Path | None = None, dest_dir: Path | None = None, passphrase: str | None = None) -> dict:
-    """Create a timestamped ZIP (or AES-256-GCM encrypted .zip.enc) backup of source_dir with a .sha256 file."""
+def create_backup(source_dir: Path | None = None, dest_dir: Path | None = None, passphrase: str | None = None,
+                  skip: set[str] | None = None) -> dict:
+    """skip: folders at the top of source_dir to leave out. Create a timestamped ZIP (or AES-256-GCM encrypted .zip.enc) backup of source_dir with a .sha256 file."""
     src = (source_dir or (ROOT / "data")).resolve()
     if not src.is_dir():
         raise FileNotFoundError(f"Source directory not found: {src}")
@@ -81,7 +82,7 @@ def create_backup(source_dir: Path | None = None, dest_dir: Path | None = None, 
             if not p.is_file():
                 continue
             rel = p.relative_to(src)
-            if any(part in SKIP_DIRS for part in rel.parts):
+            if any(part in SKIP_DIRS for part in rel.parts) or rel.parts[0] in (skip or ()):
                 continue
             if p.name.endswith(SKIP_SUFFIXES):
                 continue
@@ -139,8 +140,12 @@ def _extract_verified_zip(zip_path: Path, dest_dir: Path) -> tuple[int, int]:
                 dst_f.write(src_f.read())
             extracted_files += 1
             if target.suffix.lower() == ".json":
-                json.loads(target.read_text(encoding="utf-8"))
-                json_checked += 1
+                try:
+                    json.loads(target.read_text(encoding="utf-8"))
+                    json_checked += 1
+                except ValueError:
+                    if "/files/" not in f"/{name}":  # a file somebody uploaded may be anything; FULATO's own must be valid
+                        raise
     return extracted_files, json_checked
 
 

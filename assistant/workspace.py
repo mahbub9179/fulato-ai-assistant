@@ -5,7 +5,10 @@ Each account's work lives in data/workspace/<uid>/ (documents as JSON, uploaded 
 """
 from __future__ import annotations
 
+import socket
+import ipaddress
 import base64
+import bisect
 import hashlib
 import html
 import io
@@ -24,6 +27,7 @@ import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 
+from . import sandbox
 from .config import DATA
 
 log = logging.getLogger(__name__)
@@ -73,7 +77,7 @@ def capabilities(admin: bool, online: bool) -> dict:
         "docs.pptx_create": "available" if has("pptx") else "needs_install",
         "docs.pptx_edit": "available" if has("pptx") else "needs_install",
         "research.search": net, "research.report": net, "research.export": "available",
-        "code.browse": adm, "code.edit": adm, "code.ai": adm, "code.run": "in_development",
+        "code.browse": adm, "code.edit": adm, "code.ai": adm, "code.run": adm if sandbox.available() else "unsupported",
         "apps.launch": adm, "visual.ask": "available", "visual.ocr": "available",
     }
 
@@ -187,20 +191,14 @@ def check_model(asst, model: str) -> dict:
         return {"ok": False, "error": msg}
 
 
-def best_auto_model(main: str, online: bool = True, images: bool = False) -> str:
-    """Pick the strongest healthy free API model when online, falling back to the local main model."""
+def best_auto_model(main: str, online: bool = True, images: bool = False, text: str = "") -> str:
+    """The best model for this work from the account's own connections when online, else the main model on this PC."""
     if online:
         try:
-            from . import providers
-            for m in providers.all_models():
-                if not m.get("free"):
-                    continue
-                if images and not m.get("vision"):
-                    continue
-                h = _health.get(m["value"])
-                if h and not h.get("ok"):
-                    continue
-                return m["value"]
+            from . import router
+            best = router.online_models(text or "analyze", images, _health)
+            if best:
+                return best[0]
         except Exception:
             pass
     return main
@@ -283,6 +281,8 @@ ROLE = {
 
 def assist(asst, kind: str, prompt: str, context: str = "", selection: str = "", images: list[str] | None = None,
            model: str = "auto", online: bool = True) -> dict:
+    if not prompt.strip():
+        raise ValueError("Write what you want first.")
     brain = asst.brain
     use, _ = pick_model(model, brain.model, bool(images), online)
     sys = (f"You are FULATO, working as {ROLE.get(kind, ROLE['write'])} "
@@ -307,6 +307,36 @@ def assist(asst, kind: str, prompt: str, context: str = "", selection: str = "",
                                   options={"temperature": 0.4, "num_ctx": 16384})
             text = r.message.content or ""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    return {"text": text, "model": use, "ms": int((time.time() - t) * 1000)}
+
+
+def compare_one(asst, question: str, model: str, online: bool) -> dict:
+    """One model's own answer to a question, with nothing else in front of it, for the side-by-side view."""
+    if not question.strip():
+        raise ValueError("Write a question first.")
+    if not model or model == "auto":
+        raise ValueError("Choose a model.")
+    use, _ = pick_model(model, asst.brain.model, False, online)
+    msgs = [{"role": "system", "content": "You are a helpful assistant. Answer in the language of the question."},
+            {"role": "user", "content": question.strip()[:8000]}]
+    t = time.time()
+    try:
+        if use.startswith("api:"):
+            from . import providers
+            text = providers.chat(use, msgs, []).message.content or ""
+        else:
+            with asst._lock:  # one model at a time on the graphics card; waiting for it is not the model's time
+                t = time.time()
+                r = asst.brain.client.chat(model=use, messages=msgs, think=False, keep_alive="2m",
+                                           options={"temperature": 0.4, "num_ctx": 8192, "num_predict": 1500})
+                text = r.message.content or ""
+    except Exception as e:
+        record(use, False, readable(e))
+        raise ValueError(readable(e)) from e
+    record(use, True)
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    if not text:
+        raise ValueError("The model gave an empty answer.")
     return {"text": text, "model": use, "ms": int((time.time() - t) * 1000)}
 
 
@@ -545,8 +575,115 @@ def add_file(uid: str, name: str, data: bytes) -> dict:
     try:
         meta |= _extract_meta(uid, fid, ext)
     except Exception as e:
-        meta["error"] = f"Could not read this file: {e}"
+        meta["error"] = ("The file is empty." if not data else f"This {ext[1:].upper()} file could not be read. It is damaged, locked with a password, or not really a {ext[1:].upper()} file.")
     _meta_path(uid, fid).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return meta
+
+
+def _public_ip(ip: str) -> bool:
+    a = ipaddress.ip_address(ip.split("%")[0])
+    a = getattr(a, "ipv4_mapped", None) or a
+    return a.is_global and not a.is_multicast
+
+
+def _peer(r) -> str:
+    """The address an answer really comes from. After "Connection: close" only the answer itself still holds the socket."""
+    sock = getattr(getattr(r.raw, "_connection", None), "sock", None)
+    if sock is None:
+        sock = getattr(getattr(getattr(getattr(r.raw, "_fp", None), "fp", None), "raw", None), "_sock", None)
+    try:
+        return sock.getpeername()[0] if sock is not None else ""
+    except OSError:
+        return ""
+
+
+def _get_public(url: str) -> tuple[str, str]:
+    """(final address, HTML) of a page on the public internet. Never this PC or the home network, also not through a
+    redirect or a name that points there: an account could otherwise read the router or another program's page."""
+    import requests
+    for _ in range(6):
+        u = urllib.parse.urlsplit(url)
+        if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+            raise ValueError("Write a full web address, for example https://example.com/page.")
+        try:
+            ips = {i[4][0] for i in socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80))}
+        except (OSError, UnicodeError) as e:
+            raise ValueError("This website could not be found. Check the address.") from e
+        if not ips or not all(_public_ip(i) for i in ips):
+            raise ValueError("Only public websites can be added.")
+        try:
+            with requests.Session() as s:
+                s.trust_env = False
+                with s.get(url, headers={"User-Agent": "Mozilla/5.0 FULATO"}, timeout=12, stream=True, allow_redirects=False) as r:
+                    peer = _peer(r)
+                    if peer and not _public_ip(peer):  # the name changed in between
+                        raise ValueError("Only public websites can be added.")
+                    if r.is_redirect:
+                        url = urllib.parse.urljoin(url, r.headers["location"])
+                        continue
+                    if r.status_code != 200:
+                        raise ValueError(f"The website answered with an error ({r.status_code}).")
+                    if not peer:  # nothing is read from an address that is not known
+                        raise ValueError("The website did not send a page. Try again later.")
+                    if "html" not in r.headers.get("Content-Type", "").lower():
+                        raise ValueError("This address is not a web page. Download the file and upload it here instead.")
+                    raw = r.raw.read(3_000_000, decode_content=True)
+                    enc = r.encoding if "charset" in r.headers.get("Content-Type", "").lower() else "utf-8"
+        except requests.RequestException as e:
+            raise ValueError("The website did not answer. Try again later.") from e
+        return url, raw.decode(enc or "utf-8", "ignore")
+    raise ValueError("This address keeps sending to another one.")
+
+
+def _web_text(raw: str) -> tuple[str, str]:
+    """(title, readable text) of a web page. Every step reads the page once, so a page made to be slow stays fast."""
+    raw = re.sub(r"<(?=[^<>]*(?:<|$))", "&lt;", raw)  # a "<" that starts no tag is text
+    title, m = "", re.search(r"(?i)<title\b[^<>]*>", raw)
+    end = re.compile(r"(?i)</title\b").search(raw, m.end()) if m else None
+    if end:
+        title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^<>]+>", "", raw[m.end():end.start()]))).strip()
+    tags = list(re.finditer(r"(?i)<(/?)(script|style|nav|footer|header|aside|noscript|svg|form|template)\b[^<>]*>", raw))
+    ends: dict[str, list] = {}
+    for t in tags:
+        if t[1]:
+            ends.setdefault(t[2].lower(), []).append(t)
+    keep, at = [], 0
+    for t in tags:  # menus, scripts and forms go, up to their own end tag
+        if t[1] or t.start() < at:
+            continue
+        e = ends.get(t[2].lower(), [])
+        i = bisect.bisect_left(e, t.end(), key=lambda x: x.start())
+        if i < len(e):
+            keep.append(raw[at:t.start()])
+            at = e[i].end()
+    body = " ".join([*keep, raw[at:]])
+    last = {t[1].lower(): t.start() for t in re.finditer(r"(?i)</(main|article)\b", body)}
+    for t in re.finditer(r"(?i)<(main|article)\b[^<>]*>", body):
+        if last.get(t[1].lower(), -1) >= t.end():
+            if last[t[1].lower()] - t.end() > 500:
+                return title, html_to_text(body[t.end():last[t[1].lower()]]).strip()
+            break
+    m = re.search(r"(?i)<body\b[^<>]*>", body)
+    return title, html_to_text(body[m.end():] if m else body).strip()
+
+
+def add_page(uid: str, url: str) -> dict:
+    """Save the text of one web page among the account's documents, so questions can use it."""
+    url = url.strip()
+    if "://" not in url:
+        url = "https://" + url
+    final, raw = _get_public(url[:2000])
+    title, text = _web_text(raw)
+    if len(text) < 80:
+        raise ValueError("No readable text was found on this page. It may need a sign-in.")
+    host = urllib.parse.urlsplit(final).hostname or "page"
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", title or host).strip()[:100] or host
+    for f in list_files(uid, "doc"):  # the same page again: the newer text takes its place
+        if f.get("url") == final:
+            delete_file(uid, f["id"])
+    meta = add_file(uid, f"{name}.txt", f"{title or host}\n{final}\n\n{text[:400_000]}".encode("utf-8"))
+    meta["url"] = final
+    _meta_path(uid, meta["id"]).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     return meta
 
 
@@ -763,6 +900,8 @@ def find_sources(question: str, depth: str = "standard") -> list[dict]:
 def research(asst, question: str, depth: str = "standard", model: str = "auto", online: bool = True) -> dict:
     if not online:
         raise ValueError("Research needs the internet, and the assistant is offline right now.")
+    if not question:
+        raise ValueError("Write a question first.")
     t = time.time()
     try:
         src = find_sources(question, depth)
@@ -851,6 +990,53 @@ def save_code(path: str, text: str, mtime: float | None = None) -> dict:
         raise ValueError("The folder for this file does not exist.")
     p.write_text(text, encoding="utf-8", newline="")
     return {"path": str(p), "mtime": p.stat().st_mtime, "checkpoint": p.exists()}
+
+
+def _near(path: str) -> dict[str, str]:
+    """The small Python and data files beside a file, so its imports work in the locked room. Copies: the room cannot
+    reach the project itself."""
+    out: dict[str, str] = {}
+    folder = Path(path).expanduser().resolve().parent if path else None
+    if folder and folder.is_dir():
+        for f in sorted(folder.iterdir()):
+            if len(out) < 30 and sandbox._OK_NAME.match(f.name) and f.is_file() and f.stat().st_size <= 100_000:
+                out[f.name] = f.read_text(encoding="utf-8", errors="replace")
+    return out
+
+
+def run_code(path: str, text: str, seconds: float = sandbox.SECONDS) -> dict:
+    """Run one Python file (the text in the editor) in the locked room; a test_….py file runs as unittest tests."""
+    name = re.split(r"[\\/]", path)[-1] or "main.py"
+    if not name.lower().endswith(".py"):
+        raise ValueError("Only Python files can be run safely for now.")
+    if not sandbox._OK_NAME.match(name):
+        name = "main.py"
+    files = {**_near(path), name: text}
+    tests = name.startswith("test_")
+    r = sandbox.run(files, ["-m", "unittest", "-v", name[:-3]] if tests else [name], seconds)
+    return {**r, "tests": tests}
+
+
+def fix_code(asst, path: str, text: str, model: str = "auto", online: bool = True) -> dict:
+    """Run, correct, run again: at most sandbox.TRIES runs. The result goes to the editor; no file is changed."""
+    tries: list[dict] = []
+    best, r = text, None
+    for i in range(sandbox.TRIES):
+        r = run_code(path, text)
+        tries.append({"ok": r["ok"], "why": r["stopped"] or (r["out"].strip().splitlines() or [""])[-1][:200]})
+        best = text
+        if r["ok"] or i == sandbox.TRIES - 1 or (r["code"] is None and not r["out"] and "seconds" not in r["stopped"]):
+            break
+        a = assist(asst, "code", "This Python file fails when it is run (standard library only, no internet). Correct the real cause; "
+                   "do not hide the error, remove checks or change what the program is meant to do. Return the complete corrected "
+                   "file in one fenced code block.\n\nWHAT HAPPENED:\n" + (r["stopped"] + "\n" if r["stopped"] else "") + r["out"][-3500:],
+                   context=text, model=model, online=online)
+        m = re.search(r"```[\w+-]*\n([\s\S]*?)```", a["text"])
+        if not m or m.group(1).strip() == text.strip():
+            tries.append({"ok": False, "why": "The AI had no other correction."})
+            break
+        text = m.group(1)
+    return {**r, "text": best, "changed": len(tries) > 1, "tries": tries}
 
 
 def checkpoints(limit: int = 30) -> list[dict]:

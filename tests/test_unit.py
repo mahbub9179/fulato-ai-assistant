@@ -10,6 +10,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -264,7 +265,7 @@ class Studio(unittest.TestCase):
         pr = self.s.create("u1", "My video")
         body = {"clips": [{"media": "m1", "in": -5, "out": 99, "speed": 50, "volume": 9},
                           {"media": "nope", "in": 0, "out": 1}],
-                "texts": [{"text": "<b>hi</b>", "start": 1, "dur": 2, "color": "red", "anim": "explode", "font": "x"},
+                "texts": [{"text": "<b>hi</b>", "start": 1, "dur": 2, "color": "red", "anim": "explode", "font": "x<y"},
                           {"text": "   "}],
                 "aspect": "16:9", "bg": "javascript:1"}
         out = self.s.save(pr["id"], body, "u1", False)
@@ -330,11 +331,12 @@ class Studio(unittest.TestCase):
                          "u1", False)
         self.assertAlmostEqual(self.s.duration(pr), 8.5)       # the crossfade overlaps, the flash doesn't
         page = self.s.composition(pr, Path(self.tmp.name) / "r" / pr["id"]).read_text(encoding="utf-8")
-        self.assertIn("data-color-grading=", page)
+        self.assertIn("__gfxData=", page)                        # looks are drawn by the same engine as the preview
+        self.assertIn("tl.to({}, { duration: 8.5 }, 0)", page)   # its clock runs to the end of the film
         self.assertIn("warm-daylight", page)
         self.assertIn('class="clip flash"', page)
         self.assertIn('scale:1.18', page)
-        self.assertNotRegex(page, r'style="[^"]*filter')         # grades go through HyperFrames, not CSS filters
+        self.assertNotRegex(page, r'style="[^"]*filter')         # not by CSS filters
 
     def test_smart_tool_values_are_kept(self):
         pr = self.s.create("u1", "AI")
@@ -412,8 +414,11 @@ class Members(unittest.TestCase):
         for t in (tools.ask_agent, tools.web_answer, tools.get_weather, tools.set_reminder, tools.remember):
             self.assertIn(t, got)
         self.assertTrue(tools.who()["admin"])  # outside a request it is the owner again
-        owner = set(tools.tools_for(True, True, True))
+        with mock.patch("assistant.safety.halted", return_value=False):
+            owner = set(tools.tools_for(True, True, True))
         self.assertIn(tools.run_command, owner)  # the owner keeps full control
+        with mock.patch("assistant.safety.halted", return_value=True):
+            self.assertNotIn(tools.run_command, tools.tools_for(True, True, True))  # but not after an emergency stop
 
     def test_memory_is_private_per_account(self):
         import tempfile

@@ -73,6 +73,9 @@ class Speaker:
         self.bn_error = ""
         self.bn_ready = threading.Event()
         self._stop = threading.Event()
+        self._playing = threading.Event()
+        self.saying = ""  # the last words sent to the speakers
+        self.interrupted = None  # called when somebody talks over an answer (core.Assistant.interrupted)
         self._gpu = threading.Lock()
         self._online_down_until: float = 0.0
         threading.Thread(target=self._load_bn, daemon=True, name="load-bangla-voice").start()
@@ -231,7 +234,9 @@ class Speaker:
 
     def _synth_bn(self, text):
         import torch
-        text = normalize(text)
+        text = normalize(text).strip()
+        if text and text[-1] not in "।.?!,;:":
+            text += "।"  # without an end mark the voice swallows the last word or goes on with made-up ones
         for attempt in range(3):
             torch.manual_seed(1234 + attempt * 13)
             try:
@@ -300,7 +305,11 @@ class Speaker:
 
     # ── speaking ────────────────────────────────────────────────────────────
     def stop(self):
+        """Silent at once, also in the middle of a sentence."""
         self._stop.set()
+        if self._playing.is_set():
+            import sounddevice as sd
+            sd.stop()
 
     def say(self, text: str, online: bool = False) -> None:
         """Speak text. The next sentence is generated while the current one plays."""
@@ -345,26 +354,32 @@ class Speaker:
                 if self._stop.is_set():
                     break
                 try:
-                    q.put(self.synth(p, online))
+                    q.put((p, *self.synth(p, online)))
                 except Exception:
                     log.exception("speech synthesis failed for %r", p)
             q.put(None)
 
         threading.Thread(target=produce, daemon=True).start()
         if self.listener:
-            self.listener.mute()
+            self.listener.mute(guard=(lambda: self.saying, self.interrupted) if self.interrupted else None)
+        self.saying = ""
         try:
             while True:
                 item = q.get()
                 if item is None or self._stop.is_set():
                     break
-                wav, sr = item
+                text, wav, sr = item
+                self.saying = f"{self.saying} {text}"[-600:]  # what the microphone may be hearing back
                 if on_start:
                     on_start()
                     on_start = None
+                self._playing.set()
                 sd.play(wav, sr)
+                if self._stop.is_set():  # stopped in the moment between the two
+                    break
                 sd.wait()
         finally:
+            self._playing.clear()
             sd.stop()
             time.sleep(0.3)  # let the room echo die down before listening again
             if self.listener:

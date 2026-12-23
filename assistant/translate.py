@@ -209,9 +209,20 @@ def _find_tesseract() -> str:
     return ""
 
 
+def _ctranslate2():
+    """CTranslate2 brings its own small cuDNN loader. When it comes first, the next PyTorch model on the graphics card
+    ends the whole program ("Could not load symbol cudnnGetLibConfig"), so PyTorch's own is loaded before it."""
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        pass
+    import ctranslate2
+    return ctranslate2
+
+
 def _argos_runtime_ready() -> bool:
     try:
-        __import__("ctranslate2")
+        _ctranslate2()
         __import__("sentencepiece")
         return True
     except Exception:
@@ -515,10 +526,9 @@ def _load_argos_pair(pack_id: str):
     if not files:
         return None
     model_dir, spm_file = files
-    import ctranslate2
     import sentencepiece as spm
 
-    translator = ctranslate2.Translator(str(model_dir), device="cpu")
+    translator = _ctranslate2().Translator(str(model_dir), device="cpu")
     sp = spm.SentencePieceProcessor(model_file=str(spm_file))
     pair = (translator, sp)
     with _tr_lock:

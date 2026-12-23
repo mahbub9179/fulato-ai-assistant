@@ -28,8 +28,21 @@ def save(cfg: dict) -> None:
     tmp.replace(CONFIG_FILE)
 
 
+def renamed(cfg: dict) -> dict:
+    """Up to 1.5.0 the assistant came as MAHBUB. An update keeps the settings file, so the new name is given here; the old
+    names are still heard, and a name the user chose stays."""
+    if cfg.get("name") == "MAHBUB":
+        cfg["name"] = "FULATO"
+        new = ["fulato", "ফুলাতো", "ফুলাটো", "foolato"]
+        cfg["wake_words"] = new + [w for w in cfg.get("wake_words", []) if w not in new]
+        for k, old, now in (("name_bn", "মাহবুব", "ফুলাতো"), ("name_say_en", "Mahboob", "Foolahto")):  # how a voice says it
+            if cfg.get(k) == old:
+                cfg[k] = now
+    return cfg
+
+
 def load() -> dict:
-    cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    cfg = renamed(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
     for k, v in DEFAULTS.items():
         if isinstance(v, dict):
             cfg[k] = {**v, **cfg.get(k, {})}

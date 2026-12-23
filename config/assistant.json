@@ -1,6 +1,10 @@
 {
-  "name": "MAHBUB",
+  "name": "FULATO",
   "wake_words": [
+    "fulato",
+    "ফুলাতো",
+    "ফুলাটো",
+    "foolato",
     "mahbub",
     "মাহবুব",
     "mahabub",
@@ -41,7 +45,7 @@
     "bangla_alt": "gemma4:12b",
     "embed": "qwen3-embedding:0.6b"
   },
-  "user_title": "Mahbub",
+  "user_title": "",
   "server": {
     "host": "127.0.0.1",
     "port": 8765,
@@ -61,8 +65,8 @@
     "bn_voice": "bn-BD-PradeepNeural",
     "en_voice": "en-GB-RyanNeural"
   },
-  "name_bn": "মাহবুব",
-  "name_say_en": "Mahboob",
+  "name_bn": "ফুলাতো",
+  "name_say_en": "Foolahto",
   "pc_access": true,
   "allow_commands": true,
   "pc_access_locked": true,

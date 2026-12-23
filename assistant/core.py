@@ -27,6 +27,7 @@ class Assistant:
         self._alarm_stop = threading.Event()
         self._stop = threading.Event()
         self.brain = self.speaker = self.listener = None
+        self._cut_in = False  # the next phrase was said over an answer
         self.await_command = 0.0  # until then the next phrase is a command even without the name
         self.ready = threading.Event()
         self.error = ""
@@ -69,12 +70,15 @@ class Assistant:
                     self.listener = None
                 if self.speaker:
                     self.speaker.listener = self.listener if self.use_mic else None
+                    self.set_interrupt()
             self.status("Warming up the brain...")
             threading.Thread(target=tools._store_apps, daemon=True).start()  # app list ready before the first 'open X'
             self.brain.warm_up(online=self.online())
             self.ready.set()
             self.hub.emit("state", state="listening" if self.mic_live() else "idle")
             self.status("Ready")
+            from . import picture_ask
+            threading.Thread(target=picture_ask.warm, daemon=True, name="picture-warm").start()
             threading.Thread(target=self._pc_worker, daemon=True, name="pc-worker").start()
             tools._ctx["say_later"] = lambda t: self.pc_queue.put((t, "__say__", None))
             from .companion import Companion
@@ -92,6 +96,7 @@ class Assistant:
                 def _bg_update():
                     from . import updater
                     updater.set_on_installed_callback(lambda ver: self.hub.emit("update_installed", version=ver))
+                    updater.finish_exe()  # a new FULATO.exe that could not be put in place while the old one ran
                     time.sleep(15)
                     while not self._stop.is_set():
                         try:
@@ -138,7 +143,8 @@ class Assistant:
 
     # ── conversation ────────────────────────────────────────────────────────
     def ask(self, text: str, source: str, images: list[str] | None = None, on_text=None, settle: bool = True,
-            model: str = "") -> str:
+            model: str = "", online: bool | None = None, failed: list | None = None) -> str:
+        """failed: gets the reason when there is no real answer. online: False keeps this one answer off the internet (a member's own Offline choice)."""
         if not self.ready.wait(300):
             return "I am still starting, please try again in a moment."
         self.hub.emit("user", text=text, source=source, images=len(images or []))
@@ -146,11 +152,22 @@ class Assistant:
             from .voice_out import text_lang
             self.speaker.lang_hint = text_lang(text)
         self.hub.emit("state", state="thinking")
+        reply = self._picture_edit(text, source, images) if images else ""
+        if reply:
+            if on_text:
+                on_text(reply)
+            if settle:
+                self.hub.emit("state", state="listening" if self.mic_live() else "idle")
+            return reply
+        online = self.online() if online is None else online and self.online()
         try:
             lang = getattr(self.speaker, "lang_hint", "") if self.speaker else ""
+            if on_text is None and source in ("phone", "app"):  # an app: show the words while they are written
+                on_text = lambda piece: self.hub.emit("partial", text=piece, source=source)
             with self._lock:
-                reply = self.brain.ask(text, online=self.online(), images=images, lang=lang, on_text=on_text,
-                                       model=model)
+                reply = None if model else self._auto(text, online, images, lang, on_text)
+                if reply is None:
+                    reply = self.brain.ask(text, online=online, images=images, lang=lang, on_text=on_text, model=model)
             if model:
                 from . import workspace
                 workspace.record(model, True)
@@ -160,6 +177,8 @@ class Assistant:
                 workspace.record(model, False, workspace.readable(e))
             log.exception("brain failed")
             from .workspace import readable
+            if failed is not None:
+                failed.append(readable(e))
             reply = (f"The model {model} could not answer. {readable(e)} Choose Auto or another model." if model
                      else f"Sorry, something went wrong: {e}")
             if self.brain:
@@ -167,6 +186,45 @@ class Assistant:
         self.hub.emit("reply", text=reply, source=source, model=getattr(self.brain, "last_model", ""))
         if settle:
             self.hub.emit("state", state="listening" if self.mic_live() else "idle")
+        return reply
+
+    def _auto(self, text: str, online: bool, images: list[str] | None, lang: str, on_text) -> str | None:
+        """Auto with an AI account connected: its best model for this message. None: the model on this PC answers."""
+        from . import router, workspace
+        if not online or (not images and self.brain.quick(text)):
+            return None
+        if self.cfg.get("mode") == "online" and self.cfg.get("online", {}).get("llm") and providers.account() == "":
+            return None  # the owner chose one online model in Settings: the brain uses exactly that
+        for model in router.online_models(text, bool(images), workspace._health)[:2]:
+            self.brain.acted = []
+            try:
+                reply = self.brain.ask(text, online=True, images=images, lang=lang, on_text=on_text, model=model,
+                                       limit=router.TIMEOUT)
+                if reply != "...":
+                    return reply
+                raise RuntimeError("it returned an empty answer")
+            except Exception as e:
+                router.failed(model, e)
+                if self.brain.acted:  # it already did something on the PC: never do that twice
+                    raise
+        return None
+
+    def _picture_edit(self, text: str, source: str, images: list[str]) -> str:
+        """"Remove the background" with a picture: done here with a free model, not talked about by the chat model."""
+        from . import picture_ask
+        color = picture_ask.background_ask(text)
+        if color is None:
+            return ""
+        thumbs = []
+        try:
+            thumbs = [picture_ask.cut(i, color) for i in images[:4]]
+            reply = picture_ask.said(text, color)
+        except ValueError as e:
+            reply = str(e)
+        except Exception:
+            log.exception("background removal failed")
+            reply = "The background could not be removed from this picture. Try another picture."
+        self.hub.emit("reply", text=reply, source=source, model="On this PC", **({"thumbs": thumbs} if thumbs else {}))
         return reply
 
     def answer_aloud(self, text: str, source: str, images: list[str] | None = None, model: str = "") -> str:
@@ -247,6 +305,18 @@ class Assistant:
         self.last_active = time.time()
         self.hub.emit("state", state="listening" if self.mic_live() else "idle")
 
+    def interrupted(self) -> None:
+        """Somebody started to talk over the spoken answer: be quiet and take what they say as the next command."""
+        log.info("interrupted by speech")
+        self._cut_in = True
+        self.await_command = time.time() + self.cfg["listen"]["follow_up_seconds"] + 5
+        self.stop_speaking()
+        self.hub.emit("status", text="Listening…")
+
+    def set_interrupt(self) -> None:
+        if self.speaker:
+            self.speaker.interrupted = self.interrupted if self.cfg.get("interrupt", True) else None
+
     def stop_speaking(self) -> None:
         self._alarm_stop.set()
         if self.speaker:
@@ -290,7 +360,7 @@ class Assistant:
         if not rough:
             return {"heard": "", "reply": "", "audio": None}
         if need_name and not self.listener.heard_name(rough):
-            log.info("phone audio without wake name: %r", rough[:80])
+            log.info("phone audio without wake name (%d letters)", len(rough))
             return {"wake": False, "heard": "", "reply": "", "audio": None}  # not for us: ignore quietly
         text = self.listener.transcribe(audio, lang) or rough
         if self.listener.heard_name(text):
@@ -333,19 +403,26 @@ class Assistant:
         L = self.listener
         follow = self.cfg["listen"]["follow_up_seconds"]
         for audio in L.utterances():
+            if time.time() >= self.await_command and not L.name_called(audio):
+                continue  # people talking, music, a video: nothing for FULATO
             rough, lang = L.quick_listen(audio)
             if self.speaker:
                 self.speaker.lang_hint = lang
             # Without its name, speech only counts right after it said "Yes?" or the Listen button was pressed;
             # never after its own replies, or it answers people talking nearby (and itself) in a loop.
             in_conversation = time.time() < self.await_command
+            if in_conversation and self._cut_in:
+                self._cut_in = False
+                if L.only_stop(rough):  # "stop" said over an answer: it is quiet now, that was all
+                    self.await_command = 0
+                    continue
             self.await_command = 0
-            if not rough or not (in_conversation or L.heard_name(rough)):
+            if not rough and in_conversation:
                 continue
             text = L.transcribe(audio, lang)
             named = L.heard_name(text) or L.heard_name(rough)
             command = L.strip_name(text) if named else text
-            log.info("heard (%s) rough=%r full=%r command=%r", lang, rough, text, command)
+            log.info("heard a command (%s, %d letters)", lang, len(command))
             if not command:
                 self.hub.emit("state", state="listening", active=True)  # the app shows "Listening…"
                 self.say_pc("জি, বলুন?" if lang == "bn" else "Yes?")
@@ -359,7 +436,7 @@ class Assistant:
         return {"name": c["name"], "wake_words": c.get("wake_words", []), "user_title": c.get("user_title", ""),
                 "reply_language": c.get("reply_language", "auto"),
                 "languages": c.get("languages", []), "mode": c.get("mode", "auto"), "lan": c.get("lan", False),
-                "pc_access": c.get("pc_access", True), "allow_commands": c.get("allow_commands", False), "companion": c.get("companion", False), "companion_minutes": c.get("companion_minutes", 60), "screen_helper": c.get("screen_helper", False), "screen_minutes": c.get("screen_minutes", 8), "name_locked": True, "pc_access_locked": c.get("pc_access_locked", False), "call_names": c.get("call_names", []), "mic_on": c.get("mic_on", True), "voice_rate": c.get("voice_rate", 8), "voice_gain": c.get("voice_gain", 100), "premium_voice": c.get("premium_voice", False),
+                "pc_access": c.get("pc_access", True), "allow_commands": c.get("allow_commands", False), "companion": c.get("companion", False), "companion_minutes": c.get("companion_minutes", 60), "screen_helper": c.get("screen_helper", False), "screen_minutes": c.get("screen_minutes", 8), "name_locked": True, "pc_access_locked": c.get("pc_access_locked", False), "call_names": c.get("call_names", []), "mic_on": c.get("mic_on", True), "interrupt": c.get("interrupt", True), "voice_rate": c.get("voice_rate", 8), "voice_gain": c.get("voice_gain", 100), "premium_voice": c.get("premium_voice", False),
                 "llm": c["llm"].get("main"), "online": c.get("online", {}),
                 "en_voice": c["tts"]["en"].get("voice"),
                 "choices": {"en_voices": KOKORO_VOICES, "online_voices": ONLINE_VOICES, "models": self.models(), "api_models": providers.all_models()}}
@@ -374,7 +451,7 @@ class Assistant:
         c = self.cfg
         lan_before = c.get("lan", False)
         # The name, its spellings and the wake words are locked: only the admin changes them in config/assistant.json.
-        for k in ("lan", "allow_commands", "companion", "screen_helper", "premium_voice"):
+        for k in ("lan", "allow_commands", "companion", "screen_helper", "premium_voice", "interrupt"):
             if k in new:
                 c[k] = bool(new[k])
         if "user_title" in new:
@@ -413,6 +490,7 @@ class Assistant:
         if new.get("en_voice") in KOKORO_VOICES:
             c["tts"]["en"]["voice"] = new["en_voice"]
         config.save(c)
+        self.set_interrupt()
         self.hub.name = c["name"]
         if self.listener:
             from .voice_in import wake_list

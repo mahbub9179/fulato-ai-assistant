@@ -1,7 +1,8 @@
+import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   Activity, Ban, Camera, Check, Crown, KeyRound, LayoutDashboard, Loader2, LogIn, Plus, RotateCcw, Save, Search,
-  ShieldCheck, Trash2, UserPlus, Users, Wand2, X, Package, Smartphone, OctagonX,
+  ShieldCheck, Trash2, UserPlus, Users, Wand2, Package, Smartphone, OctagonX,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api, photoUrl, post, toast, useStore, type Task } from './api'
@@ -47,20 +48,19 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
     <motion.div className="fixed inset-0 z-50 bg-[#050912]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <header className="flex items-center gap-3 px-4 sm:px-6 h-14 border-b border-[var(--color-line)] shrink-0">
-        <ShieldCheck size={19} className="text-emerald-400" />
+        <HomeButton onClick={onClose} />
+        <ShieldCheck size={19} className="text-emerald-400 shrink-0" />
         <span className="font-semibold text-white">Admin</span>
-        <nav className="hidden sm:flex items-center gap-1 ml-4">
+        <nav className="hidden sm:flex items-center gap-1 lg:ml-4 min-w-0 overflow-x-auto no-scrollbar p-0.5">
           {TABS.map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)}
-              className={`flex items-center gap-2 px-3.5 h-9 rounded-lg text-sm transition ${tab === t.id ? 'bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>
-              <t.icon size={15} />{t.label}
+              className={`flex items-center gap-2 px-2.5 lg:px-3.5 h-9 rounded-lg text-sm whitespace-nowrap shrink-0 transition ${tab === t.id ? 'bg-[#2f8cff]/15 !text-[var(--text-1)] ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>
+              <t.icon size={15} className="hidden lg:block" />{t.label}
             </button>
           ))}
         </nav>
-        <div className="flex-1" />
-        <button className="p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onClose} title="Close (Esc)"><X size={19} /></button>
       </header>
-      <nav className="sm:hidden grid grid-cols-5 gap-1 p-2 border-b border-[var(--color-line)]">
+      <nav className="sm:hidden grid grid-cols-3 gap-1 p-2 border-b border-[var(--color-line)]">
         {TABS.map((t) => (
           <button key={t.id} onClick={() => setTab(t.id)} className={`hud-btn !h-11 flex-col !gap-0.5 text-[11px] ${tab === t.id ? 'ok' : ''}`}><t.icon size={15} />{t.label}</button>
         ))}
@@ -125,7 +125,7 @@ function Dashboard({ onUsers }: { onUsers: () => void }) {
         </div>
         <div className="card p-4 sm:p-5">
           <div className="flex items-center justify-between mb-3"><span className="text-white font-medium">Recently active</span>
-            <button className="text-xs text-[#4aa8ff] hover:underline" onClick={onUsers}>All users</button></div>
+            <button className="text-xs text-[#4aa8ff] hover:underline py-1.5" onClick={onUsers}>All users</button></div>
           <div className="grid gap-2.5">
             {d.recent.map((u) => <UserLine key={u.id} u={u} />)}
             {!d.recent.length && <p className="text-sm text-slate-500">No users yet.</p>}

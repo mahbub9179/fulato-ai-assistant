@@ -67,7 +67,7 @@ class Hub:
                 uid = ""
         return uid or "admin"
 
-    def emit(self, kind: str, to: str | None = None, **data) -> None:
+    def emit(self, kind: str, /, to: str | None = None, **data) -> None:
         """to: "admin" (every admin), "local_admin", a user id (only that account), or None (everyone).
         Conversation events (PRIVATE) default to the account that is talking, never to everyone."""
         if to is None and kind in self.PRIVATE:
@@ -79,6 +79,8 @@ class Hub:
             self.status = data.get("text", self.status)
         elif kind in ("user", "reply"):
             self.recent.append(ev)
+            for old in [e for e in self.recent if e.get("thumbs")][:-4]:  # pictures are big: keep the last few
+                old.pop("thumbs", None)
         if self.loop:
             asyncio.run_coroutine_threadsafe(self._broadcast(ev), self.loop)
 
@@ -153,52 +155,17 @@ def server_cert(force: bool = False) -> tls.CertInfo:
     return tls.ensure_cert(ips=remote + lan_ips(), force=force, required=remote or None)
 
 
-_stats_lock = threading.Lock()
-_stats = {"t": 0.0, "v": {}, "gpu_t": 0.0, "gpu": {}}
-
-
 def stats() -> dict:
-    """Return cached system CPU/RAM/disk and throttled GPU metrics."""
-    now = time.time()
-    if now - _stats["t"] < 6.0 and _stats["v"]:
-        return _stats["v"]
-    with _stats_lock:
-        now = time.time()
-        if now - _stats["t"] < 6.0 and _stats["v"]:
-            return _stats["v"]
-        v = {
-            "cpu": psutil.cpu_percent(None),
-            "ram": psutil.virtual_memory().percent,
-            "disk": psutil.disk_usage("C:/").percent,
-        }
-        if now - _stats["gpu_t"] >= 15.0:
-            gpu_data: dict = {}
-            try:
-                g = subprocess.run(
-                    ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
-                     "--format=csv,noheader,nounits"],
-                    capture_output=True, text=True, timeout=3, creationflags=0x08000000,
-                ).stdout.strip().split(", ")
-                gpu_data = {
-                    "gpu": float(g[0]),
-                    "vram": round(float(g[1]) / float(g[2]) * 100, 1),
-                    "gpu_temp": float(g[3]),
-                }
-            except Exception:
-                pass
-            _stats["gpu"] = gpu_data
-            _stats["gpu_t"] = now
-        if _stats["gpu"]:
-            v.update(_stats["gpu"])
-        _stats["t"] = now
-        _stats["v"] = v
-        return v
+    """CPU, RAM, disk and graphics card, the same numbers as Task Manager."""
+    from . import sysstats
+    return sysstats.stats()
 
 
 class Text(BaseModel):
     text: str = ""
     speak: bool = True
     images: list[str] = []  # base64 JPEG/PNG, without the data: prefix
+    mode: str = ""  # a member's own Auto / Online / Offline choice; it can only narrow what the PC allows
     model: str = ""  # "" or "auto" = Auto; otherwise the exact model from /api/ws/info
 
 
@@ -343,6 +310,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        if resp.headers.get("content-type", "").startswith("text/html"):
+            resp.headers.setdefault("Cache-Control", "no-cache")  # else a browser may show the page from before an update
         resp.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
         # no other site may frame the app, load plugins or change where links point
         resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
@@ -398,6 +367,73 @@ def create_app(hub: Hub, asst) -> FastAPI:
         accounts.end_session(request.headers.get("x-session"))
         hub.drop(session=request.headers.get("x-session"))  # its live connection stops receiving at once
         return {"ok": True}
+
+    # ── privacy centre: my devices, my data, the owner's backups ───────────
+    from . import privacy
+
+    @app.get("/api/privacy")
+    def privacy_page(request: Request):
+        u = request.state.user
+        own = u.get("role") == "admin" and request.state.local
+        return {"sessions": privacy.sessions(u["id"], request.headers.get("x-session")), "backups": privacy.backups() if own else None}
+
+    @app.delete("/api/privacy/sessions/{sid}")
+    def privacy_sign_out(sid: str, request: Request):
+        u, tok = request.state.user, request.headers.get("x-session")
+        try:
+            if sid == "others":
+                accounts._drop_sessions(u["id"], but=tok)
+                gone = None
+            else:
+                gone = privacy.end_session(u["id"], sid, tok)
+        except Problem as e:
+            return fail(e)
+        for t in {t for ws, t in list(hub.sessions.items()) if hub.online.get(ws) == u["id"] and t != tok
+                  and gone in (None, accounts._token_key(t))}:
+            hub.drop(session=t)  # its live connection stops receiving at once
+        return {"sessions": privacy.sessions(u["id"], tok)}
+
+    @app.post("/api/privacy/export")
+    def privacy_export(request: Request):
+        from starlette.background import BackgroundTask
+        u, out = request.state.user, privacy.temp_zip()
+        try:
+            chat = [{k: e.get(k) for k in ("type", "text", "t")} for e in hub.recent_for(u) if e.get("type") in ("user", "reply")]
+            privacy.export(u, chat, out)
+        except Exception as e:
+            out.unlink(missing_ok=True)
+            return fail(e)
+        return FileResponse(out, media_type="application/zip", filename="fulato-my-data.zip",
+                            background=BackgroundTask(lambda: out.unlink(missing_ok=True)))
+
+    def owner_here(request: Request) -> JSONResponse | None:
+        if request.state.user.get("role") == "admin" and request.state.local:
+            return None
+        return JSONResponse({"error": "Backups can only be made and restored by the owner, on the PC itself."}, status_code=403)
+
+    def _backup(request: Request, fn):
+        if (r := owner_here(request)):
+            return r
+        try:
+            return {"result": fn(), "backups": privacy.backups()}
+        except Exception as e:
+            return fail(e)
+
+    @app.post("/api/privacy/backups")
+    def backup_make(body: dict, request: Request):
+        return _backup(request, lambda: privacy.make_backup(str(body.get("lock") or ""), bool(body.get("studio"))))
+
+    @app.delete("/api/privacy/backups/{name}")
+    def backup_delete(name: str, request: Request):
+        return _backup(request, lambda: privacy.delete_backup(name))
+
+    @app.post("/api/privacy/backups/{name}/restore")
+    def backup_restore(name: str, body: dict, request: Request):
+        return _backup(request, lambda: privacy.prepare_restore(name, str(body.get("lock") or "")))
+
+    @app.delete("/api/privacy/restore")
+    def backup_restore_cancel(request: Request):
+        return _backup(request, privacy.cancel_restore)
 
     @app.post("/api/auth/profile")
     def profile(body: dict, request: Request):
@@ -595,6 +631,13 @@ def create_app(hub: Hub, asst) -> FastAPI:
     async def _startup():
         hub.loop = asyncio.get_running_loop()
 
+        def later():  # folders somebody asked to be watched, once the rest is up
+            from . import studio_kit
+            studio_kit.watch_run()
+        t = threading.Timer(6, later)
+        t.daemon = True
+        t.start()
+
     @app.get("/api/ping")
     def ping():
         return {"app": "offline-assistant", "name": hub.name}
@@ -706,15 +749,16 @@ def create_app(hub: Hub, asst) -> FastAPI:
         text = c.text.strip() or ("What is in this picture?" if c.images else "")
         images = [i.split(",", 1)[-1] for i in c.images[:4]] or None
         model = ""
+        online = asst.online() and not (u.get("role") != "admin" and c.mode == "offline")
         if c.model and c.model != "auto":
             try:  # checked against the same model list the selector shows; never swapped for another
-                model, _ = wsp.pick_model(c.model, asst.brain.model if asst.brain else "", bool(images), asst.online())
+                model, _ = wsp.pick_model(c.model, asst.brain.model if asst.brain else "", bool(images), online)
             except ValueError as e:
                 return JSONResponse({"error": str(e)}, status_code=400)
         if is_local(request.client.host if request.client else None, request.headers) and request.state.user.get("role") == "admin":
             asst.submit_pc(text, "app", images, model)
             return {"queued": True}
-        reply = asst.ask(text, "phone", images, model=model)
+        reply = asst.ask(text, "phone", images, model=model, online=online)
         return {"reply": reply, "model": getattr(asst.brain, "last_model", ""),
                 "audio": asst.reply_audio(reply) if c.speak else None}
 
@@ -759,7 +803,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         now = time.time()
         its = planner.mine()
         return {"items": sorted(its, key=lambda i: (i["status"] != "waiting", i["at"] if i["status"] == "waiting" else -i["at"])),
-                "notes": planner.notes()[::-1], "telegram": planner.tg_public(),
+                "runs": planner.runs(), "notes": planner.notes()[::-1], "telegram": planner.tg_public(),
                 "now": now, "tz_offset": int(datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60),
                 "tz_name": time.strftime("%Z")}
 
@@ -776,6 +820,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return {"result": fn(body.get("when", ""), str(body.get("text", "")).strip(), body.get("repeat", "none"))}
         except Exception as e:
             return fail(Problem(f"I couldn't understand that time ({e})."))
+
+    @app.post("/api/schedule/runs/{rid}/again")
+    def schedule_again(rid: str, request: Request):
+        if request.state.user.get("role") != "admin":
+            return JSONResponse({"error": "Timed tasks run on the owner's PC, so only the owner can run them."}, status_code=403)
+        try:
+            return {"result": planner.run_again(rid)}
+        except ValueError as e:
+            return fail(Problem(str(e)))
 
     @app.delete("/api/schedule/{iid}")
     def schedule_cancel(iid: str):
@@ -932,9 +985,17 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def studio_export(pid: str, body: dict, request: Request):
         return _sp(lambda: {"export": studio.export(pid, *_who(request), body.get("quality", "looks"), body.get("range"), body.get("opts"))})
 
+    @app.post("/api/video/studio/projects/{pid}/queue")
+    def studio_queue(pid: str, body: dict, request: Request):
+        return _sp(lambda: {"export": studio.export_jobs(pid, *_who(request), body.get("jobs"))})
+
     @app.get("/api/video/studio/projects/{pid}/history")
     def studio_history(pid: str, request: Request):
         return _sp(lambda: {"versions": studio.history(pid, *_who(request))})
+
+    @app.get("/api/video/studio/projects/{pid}/history/{hid}")
+    def studio_history_read(pid: str, hid: str, request: Request):
+        return _sp(lambda: {"project": studio.history_read(pid, hid, *_who(request))})
 
     @app.post("/api/video/studio/projects/{pid}/history/{hid}/restore")
     def studio_history_get(pid: str, hid: str, request: Request):
@@ -957,6 +1018,79 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def studio_media(request: Request):
         return {"media": studio.media_for(*_who(request))}
 
+    @app.get("/api/video/studio/encoders")
+    async def studio_encoders(request: Request):
+        from . import studio_render as R, studio_set
+        uid = _who(request)[0]
+        return {"encoders": await asyncio.to_thread(lambda: studio_set.allowed(uid, R.encoders()))}
+
+    @app.get("/api/video/studio/prefs")
+    def studio_prefs(request: Request):
+        from . import studio_set
+        return {"prefs": studio_set.prefs(_who(request)[0])}
+
+    @app.post("/api/video/studio/prefs")
+    def studio_prefs_save(body: dict, request: Request):
+        from . import studio_set
+        return _sp(lambda: {"prefs": studio_set.save_prefs(*_who(request), body.get("prefs") or {})})
+
+    @app.get("/api/video/studio/system")
+    async def studio_system(request: Request):
+        """Memory, graphics cards and encoders of this PC, for the Preferences window."""
+        from . import studio_set
+        who = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio_set.system(*who))
+
+    @app.post("/api/video/studio/folders")
+    def studio_folders(body: dict, request: Request):
+        """Folder names on this PC, for the owner's folder picker."""
+        from . import studio_set
+        if not _who(request)[1]:
+            raise HTTPException(403, "Only the owner of this PC can choose folders.")
+        path = str(body.get("path") or "")
+        return _sp(lambda: studio_set.new_folder(path, body["make"]) if body.get("make") else studio_set.folders(path, bool(body.get("files"))))
+
+    @app.post("/api/video/studio/vst")
+    async def studio_vst(body: dict, request: Request):
+        from . import studio_set
+        if not _who(request)[1]:
+            raise HTTPException(403, "Only the owner of this PC can do this.")
+        return await asyncio.to_thread(_sp, lambda: {"plugins": studio_set.plugins(body.get("dirs") or [])})
+
+    @app.post("/api/video/studio/diagnostics")
+    async def studio_diagnostics(request: Request):
+        from . import studio_set
+        who = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio_set.desktop_log(*who))
+
+    @app.post("/api/video/studio/projects/{pid}/sync")
+    def studio_sync(pid: str, body: dict, request: Request):
+        from . import studio_set
+        return _sp(lambda: studio_set.sync(pid, *_who(request), bool(body.get("pull"))))
+
+    @app.get("/api/video/studio/projects/{pid}/rq")
+    def studio_rq(pid: str, request: Request):
+        from . import studio_render as R
+        return _sp(lambda: {"queue": R.queue(pid, *_who(request)), "busy": R.busy(pid), "now": time.time()})
+
+    @app.post("/api/video/studio/projects/{pid}/rq/{what}")
+    def studio_rq_do(pid: str, what: str, body: dict, request: Request):
+        """The saved render queue: add, edit, remove, order, start, stop, reveal."""
+        from . import studio_render as R
+        who = _who(request)
+        ids = [str(x) for x in body.get("ids") or []] if isinstance(body.get("ids"), list) else []
+        job = str(body.get("id") or "")
+        do = {"add": lambda: R.add(pid, *who, body.get("jobs")), "edit": lambda: R.edit(pid, *who, job, body.get("job") or {}),
+              "remove": lambda: R.remove(pid, *who, ids), "order": lambda: R.order(pid, *who, ids),
+              "start": lambda: R.start(pid, *who, ids or None), "stop": lambda: R.stop(pid, *who), "reveal": lambda: R.reveal(pid, *who, job)}.get(what)
+
+        def go():
+            if not do:
+                raise studio.Problem("Unknown action.")
+            do()
+            return {"queue": R.queue(pid, *who), "busy": R.busy(pid), "now": time.time()}
+        return _sp(go)
+
     @app.post("/api/video/studio/projects/{pid}/reveal")
     def studio_reveal(pid: str, request: Request):
         return _sp(lambda: studio.reveal(pid, *_who(request)) or {"ok": True})
@@ -973,6 +1107,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 return {"media": studio.add_media(j["output"] if body.get("which") != "source" else j["input"], uid)}
             if not admin:  # a path names a file on the owner's PC: only admins may pick those; customers upload
                 raise studio.Problem("Upload the file to add it.")
+            if body.get("file"):  # chosen in Media storage: the file stays where it is
+                f = Path(str(body["file"]))
+                if not f.is_absolute():
+                    raise studio.Problem("Media not found.")
+                return {"media": studio.add_media(f, uid)}
             return {"media": studio.add_media(video.find_video(str(body.get("path", ""))), uid)}
         return await asyncio.to_thread(_sp, add)
 
@@ -1081,6 +1220,12 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"media": studio.compound(pid, list(body.get("ids") or []), uid, admin, str(body.get("inside") or ""))})
 
+    @app.post("/api/video/studio/projects/{pid}/bounce")
+    async def studio_bounce(pid: str, body: dict, request: Request):
+        """The mixed sound, or one track of it, as a new sound file for the timeline."""
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio.bounce(pid, str(body.get("trk") or "main"), body.get("range"), uid, admin)})
+
     @app.post("/api/video/studio/track")
     async def studio_track(body: dict, request: Request):
         """Follow an object or a face through a video (motion tracking)."""
@@ -1097,7 +1242,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     async def studio_multicam(body: dict, request: Request):
         """Angles of one scene lined up by their sound (multicam)."""
         uid, admin = _who(request)
-        return await asyncio.to_thread(_sp, lambda: studio.multicam(list(body.get("media") or []), uid, admin))
+        return await asyncio.to_thread(_sp, lambda: studio.multicam(list(body.get("media") or []), uid, admin, body.get("sound") is True))
 
     @app.get("/api/video/studio/projects/{pid}/speech")
     async def studio_speech(pid: str, request: Request):
@@ -1119,11 +1264,21 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return await asyncio.to_thread(_sp, lambda: {"media": studio_tools.speak(
             str(body.get("text", "")), str(body.get("voice", "auto")), str(body.get("ref", "")), float(body.get("speed") or 1), uid, admin)})
 
+    @app.post("/api/video/studio/tools/dub")
+    async def studio_tools_dub(body: dict, request: Request):
+        """The captions spoken in another language, at the same moments: a new sound item."""
+        from . import studio_tools
+        uid, admin = _who(request)
+        lines = [x for x in (body.get("lines") or []) if isinstance(x, dict)]
+        return await asyncio.to_thread(_sp, lambda: studio_tools.dub(asst, lines, str(body.get("target") or ""), str(body.get("name") or ""),
+                                                                     bool(body.get("man")), uid, admin, body.get("ready") is True))
+
     @app.post("/api/video/studio/upload")
     async def studio_upload(request: Request):
         from urllib.parse import unquote
         name = Path(unquote(request.headers.get("x-filename", "file"))).name
-        if Path(name).suffix.lower() not in studio.VIDEO_EXT | studio.AUDIO_EXT | studio.IMAGE_EXT:
+        from . import studio_media
+        if Path(name).suffix.lower() not in studio.VIDEO_EXT | studio.AUDIO_EXT | studio.IMAGE_EXT | studio_media.PHOTO_EXT:
             return fail(Problem("Choose a video, audio or picture file."))
         safe = re.sub(r'[^\w.\- ]', '_', name)
         dest = upload_dir(request) / f"{int(time.time())}-{safe}"
@@ -1139,6 +1294,114 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, _ = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"media": studio.add_media(dest, uid)})
 
+    @app.post("/api/video/studio/smart/{what}")
+    async def studio_smart_do(what: str, body: dict, request: Request):
+        """A rough cut from a script, multicam cuts that follow the speaker, face points, and a 3D camera solve."""
+        from . import studio_smart as Q
+        uid, admin = _who(request)
+        num = lambda k, d=0.0: studio._num(body.get(k), -1e6, 1e6, d)  # noqa: E731
+        mid = str(body.get("media") or "")
+
+        def go():
+            if what == "script":
+                return {"job": Q.script(list(body.get("files") or []), str(body.get("text") or ""), str(body.get("lang") or "auto"), uid, admin)}
+            if what == "switch":
+                return Q.switch(list(body.get("angles") or []), num("start"), num("end"), num("least", 2), body.get("wide"), num("every"), uid, admin)
+            if what == "face":
+                return Q.face(mid, num("t0"), num("t1"), uid, admin)
+            if what == "camera":
+                return Q.camera(mid, num("t0"), num("t1"), uid, admin)
+            raise Problem("Unknown tool.")
+        return await asyncio.to_thread(_sp, go)
+
+    @app.post("/api/video/studio/frames")
+    async def studio_frames(request: Request, fps: float = 30):
+        """PNG pictures one after another (a drawn animation) saved as a see-through video in Media."""
+        from urllib.parse import unquote
+        from . import studio_smart
+        uid, _ = _who(request)
+        name, parts, size = unquote(request.headers.get("x-filename", "Animation")), [], 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > 1024 ** 3:
+                return fail(Problem("This animation is too large."))
+            parts.append(chunk)
+        return await asyncio.to_thread(_sp, lambda: {"media": studio_smart.frames(b"".join(parts), fps, name, uid)})
+
+    @app.get("/api/video/studio/library")
+    def studio_library(request: Request):
+        from . import studio_media
+        return _sp(lambda: studio_media.library(_who(request)[0]))
+
+    @app.post("/api/video/studio/library")
+    async def studio_library_change(body: dict, request: Request):
+        from . import studio_media
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: (studio_media.change(uid, body), {"ok": True})[1])
+
+    @app.get("/api/video/studio/library/said")
+    async def studio_library_said(request: Request, q: str = ""):
+        from . import studio_media
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"found": studio_media.said(uid, admin, q)})
+
+    @app.get("/api/video/studio/library/job")
+    def studio_library_job(request: Request):
+        from . import studio_media
+        return {"job": studio_media.job(_who(request)[0])}
+
+    @app.post("/api/video/studio/prod/{what}")
+    async def studio_prod_do(what: str, body: dict, request: Request):
+        """The Production menu: scans, plates, copies, the archive, sync tones, the project password, other programs."""
+        from . import studio_prod
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio_prod.do(what, body, uid, admin))
+
+    @app.post("/api/video/studio/kit/{what}")
+    async def studio_kit_do(what: str, body: dict, request: Request):
+        """The creator tools: stock, fonts, repairs, small files, watch folders, packs, live input, the phone view and the recording room."""
+        from . import studio_kit
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio_kit.do(what, body, uid, admin, bool(getattr(request.state, "local", False)), asst))
+
+    @app.get("/api/video/studio/kit/font/{fid}")
+    def studio_kit_font(fid: str, request: Request):
+        from . import studio_kit
+        f = studio_kit.font_file(fid, _who(request)[0])
+        if not f:
+            raise HTTPException(404, "Not found.")
+        return FileResponse(f, headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.post("/api/video/studio/library/{what}")
+    async def studio_library_do(what: str, body: dict, request: Request):
+        """Long or heavy work on files: copy a card, gather a project's files, find cuts, look, details, attributes."""
+        from . import studio_media as M
+        uid, admin = _who(request)
+        mid = str(body.get("media") or "")
+
+        def go():
+            if what == "stop":
+                M.stop(uid)
+                return {"ok": True}
+            if what == "clone":
+                return {"job": M.clone(str(body.get("from") or ""), str(body.get("to") or ""), uid, admin, bool(body.get("add")), str(body.get("sum") or "md5"))}
+            if what == "find":
+                return M.find(str(body.get("folder") or ""), uid, admin)
+            if what == "watch":
+                return M.watch(str(body.get("folder") or ""), studio._num(body.get("after"), 0, 1e11, 0), uid, admin)
+            if what == "manage":
+                return {"job": M.manage(str(body.get("project") or ""), str(body.get("how") or ""), studio._num(body.get("handle"), 0, 30, 1), uid, admin)}
+            if what == "cuts":
+                return {"cuts": M.cuts(mid, uid, admin, studio._num(body.get("level"), 0.05, 0.9, 0.3))}
+            if what == "look":
+                return {"meta": M.look_at(asst, mid, uid, admin)}
+            if what == "details":
+                return {"details": M.details(mid, uid, admin)}
+            if what == "attributes":
+                return {"media": M.attributes(mid, body, uid, admin)}
+            raise studio.Problem("Unknown action.")
+        return await asyncio.to_thread(_sp, go)
+
     @app.get("/api/video/studio/media/{mid}/file")
     def studio_media_file(mid: str, request: Request):
         return _sp(lambda: FileResponse(studio.media_path(own_media(request, mid))))
@@ -1153,7 +1416,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.post("/api/video/studio/media/{mid}/proxy")
     def studio_media_make_proxy(mid: str, request: Request):
         """Make the small editing copy of a video now."""
-        return _sp(lambda: {"proxy": studio.make_proxy(own_media(request, mid))})
+        q = request.query_params
+        return _sp(lambda: {"proxy": studio.make_proxy(own_media(request, mid), q.get("fmt", "720"), q.get("again") == "1")})
+
+    @app.post("/api/video/studio/media/{mid}/words")
+    def studio_media_words(mid: str, body: dict, request: Request):
+        """Finds the spoken words of a clip in the background, so its subtitles come at once later."""
+        own_media(request, mid)
+        from . import studio_ai
+        return _sp(lambda: studio_ai.listen(mid, str(body.get("lang") or "auto"), str(body.get("engine") or "auto")))
 
     @app.get("/api/video/studio/media/{mid}/keyed")
     async def studio_keyed(mid: str, request: Request, color: str = "#00ff00", strength: float = 0.15):
@@ -1204,11 +1475,68 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, _ = _who(request)
         return await asyncio.to_thread(_sp, lambda: {"lut": studio_ai.add_lut(name, data, uid)})
 
+    @app.get("/api/video/studio/luts/{lid}/cube")
+    async def studio_lut_file(lid: str, request: Request):
+        from . import studio_ai
+        uid, admin = _who(request)
+        if not any(x["id"] == lid for x in studio_ai.luts(uid, admin)):
+            return fail(Problem("LUT not found."), 404)
+        return FileResponse(studio_ai.LUTS / f"{lid}.cube", media_type="text/plain")
+
     @app.delete("/api/video/studio/luts/{lid}")
     async def studio_lut_del(lid: str, request: Request):
         from . import studio_ai
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: (studio_ai.delete_lut(lid, uid, admin), {"ok": True})[1])
+
+    @app.get("/api/video/studio/shelf/{kind}")
+    async def studio_shelf_list(kind: str, request: Request):
+        from . import studio_shelf
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"items": studio_shelf.items(kind, uid)})
+
+    @app.post("/api/video/studio/shelf/{kind}")
+    async def studio_shelf_add(kind: str, request: Request):
+        """Keeps a 3D model or a still for this account."""
+        from urllib.parse import unquote
+        from . import studio_shelf
+        uid, _ = _who(request)
+        name = Path(unquote(request.headers.get("x-filename", ""))).name
+        if int(request.headers.get("content-length") or 0) > 80 * 1024 ** 2:
+            return fail(Problem("The file is larger than 80 MB."))
+        data = await request.body()
+        return await asyncio.to_thread(_sp, lambda: {"item": studio_shelf.add(kind, name, data, uid)})
+
+    @app.get("/api/video/studio/shelf/{kind}/{iid}")
+    async def studio_shelf_file(kind: str, iid: str, request: Request):
+        from . import studio_shelf
+        uid, _ = _who(request)
+        f = studio_shelf.path(kind, iid, uid)
+        return FileResponse(f, media_type="application/json" if kind == "still" else "application/octet-stream") if f else fail(Problem("Not found."), 404)
+
+    @app.post("/api/video/studio/shelf/{kind}/{iid}")
+    async def studio_shelf_change(kind: str, iid: str, body: dict, request: Request):
+        from . import studio_shelf
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: {"item": studio_shelf.change(kind, iid, uid, body)})
+
+    @app.delete("/api/video/studio/shelf/{kind}/{iid}")
+    async def studio_shelf_del(kind: str, iid: str, request: Request):
+        from . import studio_shelf
+        uid, _ = _who(request)
+        return await asyncio.to_thread(_sp, lambda: (studio_shelf.remove(kind, iid, uid), {"ok": True})[1])
+
+    @app.post("/api/video/studio/track_shape")
+    async def studio_track_shape(body: dict, request: Request):
+        """Follow a window through a clip: place, size and turn."""
+        from . import studio_track
+        uid, admin = _who(request)
+        try:
+            box = [float(v) for v in body.get("box") or []]
+            t0, t1 = float(body.get("t0") or 0), float(body.get("t1") or 0)
+        except (TypeError, ValueError):
+            return fail(Problem("Choose what to follow first."))
+        return await asyncio.to_thread(_sp, lambda: studio_track.shape(str(body.get("media") or ""), t0, t1, box, uid, admin))
 
     @app.get("/api/video/studio/packs")
     async def studio_packs(request: Request):
@@ -1649,6 +1977,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except Exception as e:
             return wsfail(e)
 
+    @app.post("/api/tasks/{tid}/again")
+    def task_again(tid: str, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            return engine().again(uid_of(request), tid)
+        except Exception as e:
+            return wsfail(e)
+
     @app.post("/api/tasks/{tid}/cancel")
     def task_cancel(tid: str, request: Request):
         try:
@@ -1840,6 +2177,36 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except Exception as e:
             return wsfail(e)
 
+    @app.post("/api/ws/knowledge/rebuild")
+    def ws_knowledge_rebuild(request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            return knowledge.rebuild(uid_of(request))
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/knowledge/page")
+    def ws_knowledge_page(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        if not asst.online():
+            return wsfail(ValueError("FULATO is offline. Switch to Auto or Online to add a website."))
+        try:
+            return wsp.add_page(uid_of(request), str(body.get("url") or ""))
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/compare")
+    def ws_compare(body: dict, request: Request):
+        if (r := limited(request)):
+            return r
+        try:
+            accounts.count_command(uid_of(request))
+            return wsp.compare_one(asst, str(body.get("question") or ""), str(body.get("model") or ""), asst.online())
+        except Exception as e:
+            return wsfail(e)
+
     @app.get("/api/ws/knowledge/status")
     def ws_knowledge_status(request: Request):
         try:
@@ -1903,6 +2270,20 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             need_admin(request)
             return wsp.save_code(str(body.get("path") or ""), str(body.get("text") or ""), body.get("mtime"))
+        except Exception as e:
+            return wsfail(e)
+
+    @app.post("/api/ws/code/run")
+    def ws_code_run(body: dict, request: Request):
+        """Run the Python file in the editor in the locked room (assistant/sandbox.py); fix: let the AI correct it and try again."""
+        if (r := limited(request)):
+            return r
+        try:
+            need_admin(request)
+            path, text = str(body.get("path") or ""), str(body.get("text") or "")
+            if body.get("fix"):
+                return wsp.fix_code(asst, path, text, str(body.get("model") or "auto"), asst.online())
+            return wsp.run_code(path, text)
         except Exception as e:
             return wsfail(e)
 

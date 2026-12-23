@@ -1,20 +1,22 @@
+import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, Bot, Check, ChevronLeft, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { ShieldCheck, AlarmClock, Bot, Check, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { PrivacyTab } from './Privacy'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
 import { askSignOut } from './ConfirmDialog'
 import { openTranslate } from './overlays'
 import { useMedia } from './hooks'
-import { applyTheme, getTheme, ThemeMode } from './theme'
+import { applyTheme, getGlass, getTheme, setGlass, ThemeMode } from './theme'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
 import { ProviderLogo } from './ProviderLogos'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
-  name: string; pc_access: boolean; pc_access_locked: boolean; call_names: string[]; allow_commands: boolean; companion: boolean; companion_minutes: number; screen_helper: boolean; screen_minutes: number; user_title: string; reply_language?: string; mode: string; lan: boolean
+  name: string; pc_access: boolean; pc_access_locked: boolean; call_names: string[]; allow_commands: boolean; companion: boolean; companion_minutes: number; interrupt?: boolean; screen_helper: boolean; screen_minutes: number; user_title: string; reply_language?: string; mode: string; lan: boolean
   llm: string; en_voice: string; voice_rate: number; voice_gain: number; premium_voice: boolean; mic_on: boolean
   online: { llm?: string; voices?: boolean; bn_voice?: string; en_voice?: string }
   choices: { en_voices: string[]; online_voices: { bn: string[]; en: string[] }; models: string[]; api_models: ApiModel[] }
@@ -94,6 +96,7 @@ const TABS = [
   { id: 'tasks', label: 'Tasks', icon: AlarmClock },
   { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'agents', label: 'Agents', icon: Bot },
+  { id: 'privacy', label: 'Privacy', icon: ShieldCheck },
 ] as const
 
 /** Offline voice ids like "bm_george" as a readable name: "George · British male". */
@@ -183,6 +186,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
       {tab === 'apis' && <Apis say={say} />}
       {tab === 'local' && <LocalModelsPanel say={say} />}
       {tab === 'tasks' && <TasksTab say={say} />}
+      {tab === 'privacy' && <PrivacyTab say={say} />}
     </>
   )
 
@@ -197,15 +201,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
       >
         <div role="dialog" aria-modal="true" aria-label="Settings" className="settings stg-content h-full flex flex-col pt-safe pb-safe">
           <div className="stg-header flex items-center gap-2 px-3 h-14 shrink-0">
-            <button
-              type="button"
-              aria-label="Back"
-              data-hit
-              onClick={onClose}
-              className="stg-close shrink-0"
-            >
-              <ChevronLeft size={18} strokeWidth={1.6} />
-            </button>
+            <HomeButton onClick={onClose} />
             <h2 className="text-[16px] font-semibold text-[var(--text-1)]">Settings</h2>
             <span role="status" className="text-[12px] text-[var(--text-3)] ml-2 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
           </div>
@@ -316,6 +312,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
 // ── Appearance (Light / Dark / System) ────────────────────────────────────────
 function AppearanceCard({ say }: { say: (t: string) => void }) {
   const [mode, setMode] = useState<ThemeMode>(() => getTheme())
+  const [glass, setGl] = useState(getGlass)
   const pick = (next: ThemeMode) => {
     setMode(applyTheme(next))
     say(next === 'light' ? 'Light mode enabled' : next === 'dark' ? 'Dark mode enabled' : 'Following system theme')
@@ -337,6 +334,11 @@ function AppearanceCard({ say }: { say: (t: string) => void }) {
           </button>
         ))}
       </div>
+      <label className="flex items-center justify-between gap-3 min-h-11 cursor-pointer">
+        <span className="min-w-0"><span className="block text-[13px] text-[var(--text-1)]">Glass menus</span>
+          <span className="block text-[12px] text-[var(--text-3)]">Menus and pop-ups let the colours behind them through. Turn off on a slow PC.</span></span>
+        <input type="checkbox" role="switch" className="w-5 h-5 shrink-0 accent-[#4f6bff]" checked={glass} onChange={(e) => { setGl(e.target.checked); setGlass(e.target.checked) }} />
+      </label>
     </Section>
   )
 }
@@ -670,7 +672,7 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
   }
   useEffect(() => { api<S>('/api/settings').then((v) => { setS(v); setNames((v.call_names || []).join(', ')) }).catch((e) => say(String(e))); loadPair().catch(() => {}) }, [])
   const up = (p: Partial<S>) => setS((o) => (o ? { ...o, ...p } : o))
-  const payload = (x: S, n: string) => ({ ...(x.pc_access ? { pc_access: true } : {}), call_names: n.split(',').map((w) => w.trim()).filter(Boolean), companion: x.companion, companion_minutes: x.companion_minutes, screen_helper: x.screen_helper, screen_minutes: x.screen_minutes, allow_commands: x.allow_commands, user_title: x.user_title,
+  const payload = (x: S, n: string) => ({ ...(x.pc_access ? { pc_access: true } : {}), call_names: n.split(',').map((w) => w.trim()).filter(Boolean), companion: x.companion, companion_minutes: x.companion_minutes, interrupt: x.interrupt !== false, screen_helper: x.screen_helper, screen_minutes: x.screen_minutes, allow_commands: x.allow_commands, user_title: x.user_title,
     mode: x.mode, lan: x.lan, llm: x.llm, en_voice: x.en_voice, online: x.online,
     voice_rate: x.voice_rate ?? 8, voice_gain: x.voice_gain ?? 100, premium_voice: !!x.premium_voice })
   // What was last loaded or saved; the Save bar appears as soon as anything differs from it.
@@ -807,6 +809,9 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
               {[20, 30, 45, 60, 90, 120, 180].map((m) => <option key={m} value={m}>About every {m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}</option>)}
             </select>
           </Row>}
+          <div className="flex items-start gap-3"><Toggle on={s.interrupt !== false} set={(v) => up({ interrupt: v })} label="Stop when I talk" />
+            <div className="min-w-0 flex-1"><div className="text-[13px] font-medium text-[var(--text-1)]">Stop when I talk</div>
+              <div className="text-[12px] text-[var(--text-3)] leading-snug">Start talking over a spoken answer and FULATO goes quiet and listens to you. Works with the microphone of this PC. Turn it off in a noisy room.</div></div></div>
           <div className="flex items-start gap-3"><Toggle on={s.screen_helper} set={(v) => up({ screen_helper: v })} label="Screen helper" />
             <span>Screen helper: while you work, it looks at your screen every few minutes (on this PC only, nothing is sent) and warns you if something looks wrong or could be done better.</span></div>
         </div>
@@ -1068,7 +1073,7 @@ function Desc({ text }: { text?: string }) {
   return (
     <div>
       <p dir="auto" className={`bn text-[12.5px] text-[var(--text-2)] leading-relaxed whitespace-pre-line break-words ${open ? '' : 'line-clamp-2'}`}>{t}</p>
-      {long && <button className="mt-1 text-[12px] font-medium text-sky-300 hover:underline" onClick={() => setOpen(!open)}>{open ? 'Show less →' : 'View details →'}</button>}
+      {long && <button className="mt-0.5 py-1.5 text-[12px] font-medium text-sky-300 hover:underline" onClick={() => setOpen(!open)}>{open ? 'Show less →' : 'View details →'}</button>}
     </div>
   )
 }
@@ -1325,13 +1330,14 @@ function MicToggle() {
 
 /** Reminders, alarms, scheduled jobs, notes and Telegram. */
 type Item = { id: string; kind: string; text: string; at: number; repeat: string; status: string; cancelled?: number }
+type Run = { id: string; kind: string; text: string; due: number; started: number; ended: number; status: 'running' | 'done' | 'failed' | 'missed'; tries: number; note: string }
 type Note = { id: string; text: string; t: number }
 type Tg = { ready: boolean; bot?: string; chats: string[]; default: string }
 function TasksTab({ say }: { say: (t: string) => void }) {
   const tick = useStore((s) => s.scheduleTick)
   const isAdmin = useStore((s) => s.user?.role === 'admin')
-  const [d, setD] = useState<{ items: Item[]; notes: Note[]; telegram: Tg; tz_offset?: number; tz_name?: string } | null>(null)
-  const [hist, setHist] = useState<'done' | 'cancelled'>('done')
+  const [d, setD] = useState<{ items: Item[]; runs?: Run[]; notes: Note[]; telegram: Tg; tz_offset?: number; tz_name?: string } | null>(null)
+  const [hist, setHist] = useState<'runs' | 'done' | 'cancelled'>('runs')
   const [f, setF] = useState({ kind: 'remind', when: '', text: '', repeat: 'none' })
   const [note, setNote] = useState('')
   const [token, setToken] = useState('')
@@ -1361,6 +1367,17 @@ function TasksTab({ say }: { say: (t: string) => void }) {
       <div className="min-w-0 flex-1"><div dir="auto" className={`bn text-[var(--text-1)] font-medium truncate ${i.status === 'cancelled' ? 'line-through' : ''}`}>{i.text || 'Alarm'}</div>
         <div className="text-[11px] text-[var(--text-3)]">{fmt(i.at)}{i.repeat !== 'none' ? ` · ${i.repeat}` : ''}{i.status === 'cancelled' && i.cancelled ? ` · cancelled ${fmt(i.cancelled)}` : ''}</div></div>
       {i.status === 'waiting' && <button className="p-1.5 text-[var(--text-3)] hover:text-rose-300" title="Cancel" aria-label="Cancel" onClick={() => act(i.id, () => api(`/api/schedule/${i.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>}
+    </div>
+  )
+  const runs = Array.isArray(d.runs) ? d.runs : []
+  const RUN: Record<Run['status'], [string, string]> = { running: ['Running', 'text-sky-400'], done: ['Worked', 'text-emerald-500'], failed: ['Did not work', 'text-rose-500'], missed: ['Missed', 'text-amber-500'] }
+  const runRow = (r: Run) => (
+    <div key={r.id} className="stg-card-row flex items-start gap-3 text-sm px-3 py-2">
+      <span className={`text-[12px] font-medium w-20 shrink-0 pt-0.5 ${RUN[r.status][1]}`}>{RUN[r.status][0]}</span>
+      <div className="min-w-0 flex-1"><div dir="auto" className="bn text-[var(--text-1)] font-medium break-words">{r.text || KIND[r.kind]}</div>
+        <div className="text-[11px] text-[var(--text-3)]">{KIND[r.kind] || r.kind} · {fmt(r.due)}{r.kind === 'task' && r.ended && r.status !== 'missed' ? ` · ${Math.max(1, Math.round(r.ended - r.started))} s` : ''}{r.tries > 1 ? ` · ${r.tries} tries` : ''}</div>
+        {r.note && <div dir="auto" className="bn text-[12px] text-[var(--text-2)] mt-0.5 break-words">{r.note}</div>}</div>
+      {isAdmin && r.kind === 'task' && (r.status === 'failed' || r.status === 'missed') && <button className="btn shrink-0 !h-8 text-xs" disabled={!!busy} onClick={() => act(r.id, () => post(`/api/schedule/runs/${r.id}/again`, {}))}><RotateCcw size={13} />Run again</button>}
     </div>
   )
   const tg = d.telegram || { ready: false, chats: [], default: '' }
@@ -1398,13 +1415,14 @@ function TasksTab({ say }: { say: (t: string) => void }) {
         )}
       </Section>
       <Section title="History">
-        <div className="stg-seg grid grid-cols-2 gap-1">
-          {([['done', 'Completed'], ['cancelled', 'Cancelled']] as const).map(([k, l]) => (
+        <div className="stg-seg grid grid-cols-3 gap-1">
+          {([['runs', 'Runs'], ['done', 'Completed'], ['cancelled', 'Cancelled']] as const).map(([k, l]) => (
             <button key={k} type="button" onClick={() => setHist(k)} className={`stg-seg-btn !h-8 text-xs flex items-center justify-center ${hist === k ? 'is-active' : ''}`}>
-              {l} ({allItems.filter((i) => i.status === k).length})</button>
+              {l} ({k === 'runs' ? runs.length : allItems.filter((i) => i.status === k).length})</button>
           ))}
         </div>
-        {!past.length ? <p className="text-[12.5px] text-[var(--text-3)]">{hist === 'done' ? 'Nothing completed yet.' : 'Nothing cancelled.'}</p> : (
+        {hist === 'runs' ? (!runs.length ? <p className="text-[12.5px] text-[var(--text-3)]">Nothing has run yet. Each reminder, alarm and task is listed here with how it ended.</p>
+          : <div className="stg-card divide-y divide-[var(--border-1)] overflow-hidden max-h-[420px] overflow-y-auto">{runs.map(runRow)}</div>) : !past.length ? <p className="text-[12.5px] text-[var(--text-3)]">{hist === 'done' ? 'Nothing completed yet.' : 'Nothing cancelled.'}</p> : (
           <div className="stg-card divide-y divide-[var(--border-1)] overflow-hidden">{past.map(row)}</div>
         )}
       </Section>
