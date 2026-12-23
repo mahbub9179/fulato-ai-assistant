@@ -78,9 +78,9 @@ export function OnPic({ p, t, dur, ed, optsOf, box, base }: { p: Project; media:
       const a = P(e)
       if (b.m === 'clone' && (e.altKey || (b.dx === undefined && !cloneFrom))) { setView({ brush: { ...b, dx: undefined } }); cloneFrom = a; return }
       let q = b; if (b.m === 'clone' && cloneFrom) { q = { ...b, dx: cloneFrom[0] - a[0], dy: cloneFrom[1] - a[1] }; cloneFrom = null; setView({ brush: q }) }
-      const pts: number[][] = [a.map((z) => +z.toFixed(4))], base = cur().p.st || [], st = { m: q.m, s: +q.s.toFixed(4), op: q.op, soft: q.soft, ...(q.m === 'paint' ? { c: q.c } : {}), ...(q.m === 'blur' ? { str: q.str } : {}), ...(q.m === 'clone' ? { dx: q.dx, dy: q.dy } : {}), ...(q.whole ? {} : { a: +t.toFixed(3), b: +(t + 1 / fps).toFixed(3) }) }
+      const pen = e.pointerType === 'pen' && q.pr !== 'off', prs = (x: any) => (pen ? [+Math.max(0.02, Math.min(1, x.pressure * 1.25)).toFixed(2)] : []), pts: number[][] = [[...a.map((z) => +z.toFixed(4)), ...prs(e)]], base = cur().p.st || [], st = { ...(pen ? { pr: q.pr || 'size' } : {}), m: q.m, s: +q.s.toFixed(4), op: q.op, soft: q.soft, ...(q.m === 'paint' ? { c: q.c } : {}), ...(q.m === 'blur' ? { str: q.str } : {}), ...(q.m === 'clone' ? { dx: q.dx, dy: q.dy } : {}), ...(q.whole ? {} : { a: +t.toFixed(3), b: +(t + 1 / fps).toFixed(3) }) }
       const show = () => put({ p: { ...cur().p, st: [...base, { ...st, pts: [...pts] }] } }); show()
-      dragging((x) => { const z = P(x), l = pts[pts.length - 1]; setCursor(z); if (Math.hypot(z[0] - l[0], z[1] - l[1]) < 0.003 || pts.length > 1500) return; pts.push(z.map((u) => +u.toFixed(4))); show() }, () => ed.done())
+      dragging((x) => { const z = P(x), l = pts[pts.length - 1]; setCursor(z); if (Math.hypot(z[0] - l[0], z[1] - l[1]) < 0.003 || pts.length > 1500) return; pts.push([...z.map((u) => +u.toFixed(4)), ...prs(x)]); show() }, () => ed.done())
     }
     hint = b.m === 'clone' && b.dx === undefined ? (cloneFrom ? 'Now paint where it should appear' : 'Click the place to copy from') : ''
   } else if (v.tool === 'pick') {

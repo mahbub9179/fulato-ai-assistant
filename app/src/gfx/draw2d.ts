@@ -1,5 +1,5 @@
 /** Things drawn with the 2D canvas and then used by the engine: text and brush strokes. Each canvas carries a `stamp` that changes with its content. */
-export type Stroke = { m: 'paint' | 'erase' | 'clone' | 'blur' | 'restore'; pts: [number, number][]; s: number; c?: string; op?: number; soft?: number; str?: number; dx?: number; dy?: number; a?: number; b?: number; wr?: number }
+export type Stroke = { m: 'paint' | 'erase' | 'clone' | 'blur' | 'restore'; pts: number[][]; /** what the pressure of a pen changes (third number of a point) */ pr?: 'size' | 'soft'; s: number; c?: string; op?: number; soft?: number; str?: number; dx?: number; dy?: number; a?: number; b?: number; wr?: number }
 /** A font arrived: what was drawn without it is drawn again. */
 export const newFonts = () => cans.forEach((c) => { c.stamp = '' })
 const cans = new Map<string, HTMLCanvasElement & { stamp?: string }>()
@@ -60,6 +60,15 @@ export function strokeMask(id: string, run: Stroke[], w: number, h: number, t: n
     const r = s.s * h, soft = (s.soft ?? 0.4) * r * 0.5
     g.filter = soft > 0.4 ? `blur(${soft}px)` : 'none'; g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = Math.max(0.5, r - soft)
     const pts = s.pts.slice(0, Math.max(1, Math.ceil(s.pts.length * cut[i]))); if (cut[i] <= 0) return
+    if (s.pr && pts.length > 1 && pts.some((q) => q.length > 2)) {  // a pen: every piece as wide, or as soft, as it was pressed
+      const mid = (a: number[], b: number[]) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+      for (let j = 0; j < pts.length; j++) {
+        const q = pts[j], pr = Math.max(0, Math.min(1, q[2] ?? 1)), a = j ? mid(pts[j - 1], q) : q, b = j < pts.length - 1 ? mid(q, pts[j + 1]) : q
+        if (s.pr === 'size') g.lineWidth = Math.max(0.5, (r - soft) * (0.12 + 0.88 * pr)); else { const f = Math.round((1 - pr) * 4) / 4 * r * 0.5; g.filter = f > 0.4 ? `blur(${f}px)` : 'none'; g.lineWidth = Math.max(0.5, r - f) }
+        g.beginPath(); g.moveTo(a[0] * w, a[1] * h); g.quadraticCurveTo(q[0] * w, q[1] * h, b[0] * w, b[1] * h); g.stroke()
+      }
+      return
+    }
     g.beginPath()
     if (pts.length === 1) { g.arc(pts[0][0] * w, pts[0][1] * h, g.lineWidth / 2, 0, 7); g.fill(); return }
     g.moveTo(pts[0][0] * w, pts[0][1] * h)

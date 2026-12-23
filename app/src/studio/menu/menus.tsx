@@ -16,8 +16,8 @@ export const PAGE_ID: Record<Mode, string> = { media: 'pgMedia', photo: '', cut:
 export const FLAG_COLORS: [string, string][] = [['#3b82f6', 'Blue'], ['#22d3ee', 'Cyan'], ['#22c55e', 'Green'], ['#eab308', 'Yellow'], ['#ef4444', 'Red']]
 export const CLIP_COLORS: [string, string][] = [['#f97316', 'Orange'], ['#f59e0b', 'Apricot'], ['#eab308', 'Yellow'], ['#84cc16', 'Lime'], ['#6b8e23', 'Olive'], ['#22c55e', 'Green'], ['#14b8a6', 'Teal'], ['#1e40af', 'Navy'], ['#3b82f6', 'Blue'], ['#a855f7', 'Purple'], ['#8b5cf6', 'Violet'], ['#ec4899', 'Pink'], ['#d2b48c', 'Tan'], ['#d6d3c4', 'Beige'], ['#92400e', 'Brown'], ['#7c4a32', 'Chocolate']]
 /** View switches of the viewer and the timeline, kept for the next time. */
-export type Vw = { mon: boolean; onion: boolean; eye: boolean; title: boolean; action: boolean; app: boolean; rulers: boolean; over: boolean; mode: 'transform' | 'crop' | 'zoom'; rgb: boolean; shadow: boolean; thumbs: 'strip' | 'ends' | 'none'; wave: boolean; follow: boolean; linksel: boolean; burn: boolean; skip: boolean; stopDrop: boolean }
-export const VW0: Vw = { title: false, action: false, app: false, rulers: false, over: true, mode: 'transform', rgb: false, shadow: false, thumbs: 'strip', wave: true, follow: false, linksel: true, burn: true, skip: true, stopDrop: false, mon: false, onion: false, eye: false }
+export type Vw = { mon: boolean; onion: boolean; eye: boolean; title: boolean; action: boolean; app: boolean; rulers: boolean; over: boolean; mode: 'transform' | 'crop' | 'zoom'; rgb: boolean; shadow: boolean; thumbs: 'strip' | 'ends' | 'none'; wave: boolean; follow: boolean; linksel: boolean; burn: boolean; skip: boolean; stopDrop: boolean; /** the main track closes up (mag) or keeps its times (lock) */ tl: 'mag' | 'lock'; /** color vision being simulated */ cb: '' | 'prot' | 'deut' | 'trit' }
+export const VW0: Vw = { title: false, action: false, app: false, rulers: false, over: true, mode: 'transform', rgb: false, shadow: false, thumbs: 'strip', wave: true, follow: false, linksel: true, burn: true, skip: true, stopDrop: false, mon: false, onion: false, eye: false, tl: 'mag', cb: '' }
 
 const need = 'Select a clip or another item on the timeline first.', needClip = 'Select a video clip first, or put the playhead on one.', empty = 'Add a clip to the timeline first.'
 const later = (what: string, instead: string) => () => toast(`${what} ${instead}`, false)
@@ -49,7 +49,8 @@ export function buildMenus(E: any): Menu[] {
     ] },
     { l: 'Edit', items: () => [
       K('undo', 'Undo', { off: !E.past.length, why: 'Nothing to undo.' }), K('redo', 'Redo', { off: !E.future.length, why: 'Nothing to redo.' }),
-      { l: 'History', sub: () => { const l = [...E.past, p] as Project[], out: Item[] = []; for (let i = l.length - 1; i > 0 && out.length < 12; i--) { const k = i; out.push({ l: stepName(l[i - 1], l[i]), raw: true, on: i === l.length - 1, run: () => E.backTo(k) }) } return [...(out.length ? out : [{ l: 'No changes yet', off: true, why: 'Nothing was changed since you opened this project.' } as Item]), '-', { l: 'Open History...', run: () => E.ask('history') }] } }, '-',
+      { l: 'History', sub: () => { const l = [...E.past, p] as Project[], out: Item[] = []; for (let i = l.length - 1; i > 0 && out.length < 12; i--) { const k = i; out.push({ l: stepName(l[i - 1], l[i]), raw: true, on: i === l.length - 1, run: () => E.backTo(k) }) } return [...(out.length ? out : [{ l: 'No changes yet', off: true, why: 'Nothing was changed since you opened this project.' } as Item]), '-', { l: 'Open History...', run: () => E.ask('history') }] } },
+      { l: 'Macros', sub: () => [...(E.macros().length ? [...(E.macros().slice(0, 14).map((m: any) => ({ l: m.name, raw: true, off: !some && !clip, why: need, run: () => E.runMacro(m) })) as Item[]), '-' as Item] : []), { l: E.macroOn ? 'Stop Recording' : 'Record a Macro', run: () => E.recMacro() }, { l: 'All Macros...', run: () => E.ask('macros') }] }, '-',
       K('cut', 'Cut', { off: !some, why: need }), K('copy', 'Copy', { off: !some, why: need }), K('paste', 'Paste'), K('pasteIns', 'Paste Insert', { off: !kept(), why: 'Copy something first.' }), K('attrs', 'Paste Attributes...', { off: !kept(), why: 'Copy a clip first.' }), '-',
       K('del', 'Delete Selected', { off: !some && E.sel?.kind !== 'trans', why: need }), K('ripple', 'Ripple Delete', { off: !some, why: need }), K('dup', 'Duplicate Timeline Clip', { off: !some, why: need }), '-',
       K('selAll', 'Select All'), K('desel', 'Deselect All', { off: !some && !E.sel, why: 'Nothing is selected.' }), K('pick', 'Select Item at Playhead'), '-',
@@ -69,10 +70,11 @@ export function buildMenus(E: any): Menu[] {
       { l: 'Create New Timeline...', id: 'newTl', run: () => E.run('newTl') }, { l: 'Duplicate Timeline', run: () => E.dupTimeline() }, { l: 'Switch Timeline', sub: () => E.timelines() }, '-',
       { l: 'Detect Scene Cuts', off: kind !== 'video', why: needClip, run: () => E.sceneCuts(clip) }, '-',
       K('addTr', 'Add Transition', { off: p.clips.length < 2, why: 'A transition needs two clips next to each other.' }), K('addTrV', 'Add Video Only Transition', { off: p.clips.length < 2, why: 'A transition needs two clips next to each other.' }), K('addTrA', 'Add Audio Only Transition', { off: p.clips.length < 2, why: 'A transition needs two clips next to each other.' }), '-',
-      K('split', 'Split Clip', colorOff), K('splitAll', 'Split All Tracks', colorOff), K('join', 'Join Clips', { off: !some, why: need }), K('enable', 'Enable / Disable Clip', { off: !some && !clip, why: need, on: undefined }), K('gaps', 'Close Gaps', { off: !some, why: 'Select a text, overlay or sound first. The main track never has gaps.' }), '-',
+      K('split', 'Split Clip', colorOff), K('splitAll', 'Split All Tracks', colorOff), K('join', 'Join Clips', { off: !some, why: need }), K('enable', 'Enable / Disable Clip', { off: !some && !clip, why: need, on: undefined }), K('gaps', 'Close Gaps', { off: !some && !p.clips.some((x: any) => x.gap), why: 'There are no gaps on the main track. Select a text, overlay or sound to close the gaps of its track.' }), '-',
       { l: 'Create Subtitles from Audio...', ...colorOff, run: () => E.ask('subs') }, { l: 'Audio Transcription...', ...colorOff, run: () => E.script() },
       { l: 'Auto Align Clips', off: !some, why: need, sub: () => [{ l: 'Based on Waveform', run: () => E.align('wave') }, { l: 'Based on Timecode', run: () => E.align('tc') }] },
       { l: 'Cross-Cut Two Scenes...', off: p.clips.length < 2, why: 'Put at least two clips on the timeline first.', run: () => E.ask('weave', 'cross') }, { l: 'Make a Montage...', off: p.clips.length < 2, why: 'Put at least two clips on the timeline first.', run: () => E.ask('weave', 'montage') }, { l: 'Clean Up Video Tracks', run: () => E.cleanTracks() }, '-',
+      { l: 'Timeline Mode', sub: () => [{ l: 'Magnetic', on: vw.tl !== 'lock', run: () => E.setVw({ tl: 'mag' }) }, { l: 'Track-Locked', on: vw.tl === 'lock', run: () => E.setVw({ tl: 'lock' }) }] },
       V('follow', 'Selection Follows Playhead'), K('snap', 'Snapping', { on: E.snap }), V('linksel', 'Linked Selection'), { l: 'Position Lock', on: E.posLock, run: () => E.togglePosLock() },
     ] },
     { l: 'Clip', items: () => {
@@ -104,8 +106,9 @@ export function buildMenus(E: any): Menu[] {
       { l: 'Viewer Overlay', sub: () => [K('overlay', 'Enable Viewer Overlay', { on: vw.over }), '-', ...([['transform', 'Transform'], ['crop', 'Crop'], ['zoom', 'Dynamic Zoom']] as const).map(([k, l]) => ({ l, on: vw.over && vw.mode === k, run: () => E.setVw({ over: true, mode: k }) }) as Item)] },
       { l: 'Show Safe Area', sub: () => [V('title', 'Title Safe'), V('action', 'Action Safe'), V('app', 'App Buttons and Captions')] },
       { l: 'Show Guides', on: E.grid, run: () => E.setGrid(!E.grid) }, V('rulers', 'Show Rulers'), { l: 'Show Reference Wipe', on: !!E.wipe, run: () => E.refWipe() }, V('rgb', 'Show Picker RGB Value'), V('shadow', 'Show Playhead Shadow'), V('onion', 'Show Onion Skin of the Clip Before'), V('eye', 'Show Eye Trace'), '-',
+      { l: 'Color Vision', sub: () => ([['', 'Normal'], ['prot', 'Protanopia (no red)'], ['deut', 'Deuteranopia (no green)'], ['trit', 'Tritanopia (no blue)']] as const).map(([k, l]) => ({ l, on: (vw.cb || '') === k, run: () => E.setVw({ cb: k }) }) as Item) },
       { l: 'Split Screen', sub: () => E.splitItems() },
-      { l: 'Timeline Thumbnail View', sub: () => [...([['strip', 'Filmstrip'], ['ends', 'First Frame Only'], ['none', 'None']] as const).map(([k, l]) => ({ l, on: vw.thumbs === k, run: () => E.setVw({ thumbs: k }) }) as Item), '-', V('wave', 'Audio Waveforms')] }, '-',
+      { l: 'Timeline Thumbnail View', sub: () => [...([['strip', 'Filmstrip'], ['ends', 'First Frame Only'], ['none', 'None']] as const).map(([k, l]) => ({ l, on: vw.thumbs === k, run: () => E.setVw({ thumbs: k }) }) as Item), '-', V('wave', 'Audio Waveforms')] }, { l: 'Run Through Files with the Mouse', on: E.hover, run: () => E.setHover(!E.hover) }, '-',
       K('bypass', 'Bypass Color Grades & Fusion FX', { on: E.bypass }), K('compare', 'Before / After', { on: E.compare }),
     ] },
     { l: 'Playback', items: () => [
@@ -178,6 +181,7 @@ export function buildMenus(E: any): Menu[] {
       return [
         { l: 'Switch to Page', sub: () => (Object.keys(PAGE_NAMES) as Mode[]).map((m) => ({ l: PAGE_NAMES[m], id: PAGE_ID[m] || undefined, on: E.mode === m, run: () => E.setMode(m) }) as Item) },
         { l: 'Show Panel in Workspace', sub: () => E.panels().map(([k, l, on]: [string, string, boolean]) => ({ l, on, run: () => E.panel(k) }) as Item) },
+        { l: 'Tear Off a Panel', ...(E.phone ? { off: true, why: 'This works on the PC.' } : {}), sub: () => ([['pool', 'Media Pool'], ['viewer', 'Viewer'], ['scopes', 'Scopes'], ['mixer', 'Mixer'], ['console', 'Console']] as const).map(([k, l]) => ({ l, on: E.torn(k), run: () => E.tearOff(k) }) as Item) }, { l: 'Phone Preview...', ...(E.phone ? { off: true, why: 'This works on the PC.' } : {}), run: () => E.ask('phone') },
         { l: 'Dual Screen', sub: () => [{ l: 'On', on: E.feed === 'dual', run: () => E.openFeed('dual') }, { l: 'Off', on: E.feed !== 'dual', run: () => E.openFeed('') }] },
         { l: 'Layout Presets', sub: () => [{ l: 'Save Layout as Preset...', run: () => E.ask('layout') }, '-', { l: 'Default', run: () => E.useLayout(null) }, { l: 'Big Viewer', run: () => E.useLayout({ hide: { L: true, R: true }, tlH: 220 }) }, { l: 'Big Timeline', run: () => E.useLayout({ hide: {}, tlH: 480 }) }, ...(lay.length ? ['-' as Item, ...lay.map((x) => ({ l: x.name, raw: true, run: () => E.useLayout(x.v) }) as Item), { l: 'Delete Preset', sub: lay.map((x) => ({ l: x.name, raw: true, run: () => E.dropLayout(x.name) })) } as Item] : [])] },
         { l: 'Reset UI Layout', run: () => E.useLayout(null, true) }, V('mon', 'Performance Monitor'), '-',
@@ -186,7 +190,7 @@ export function buildMenus(E: any): Menu[] {
       ]
     } },
     { l: 'Help', items: () => [
-      { l: 'Reference Manual', id: 'toolbox', key: '', run: () => E.ask('manual') }, { l: 'Search Every Command...', run: () => E.ask('manual', 'search') }, { l: 'Tutorials & Documentation', run: () => E.docs() }, { l: 'Technical Support', run: () => E.docs('issues') }, '-',
+      K('palette', 'Command Palette...'), { l: 'Shortcut Trainer', on: E.trainer, run: () => E.setTrainer(!E.trainer) }, '-', { l: 'Reference Manual', id: 'toolbox', key: '', run: () => E.ask('manual') }, { l: 'Search Every Command...', run: () => E.ask('manual', 'search') }, { l: 'Tutorials & Documentation', run: () => E.docs() }, { l: 'Technical Support', run: () => E.docs('issues') }, '-',
       { l: 'Create Diagnostics Log on Desktop', run: () => E.diagnostics() }, { l: 'Check for Updates...', run: () => E.ask('update') }, '-',
       { l: 'Deactivate License', off: true, why: 'Free Edition: there is no license to deactivate.' },
     ] },

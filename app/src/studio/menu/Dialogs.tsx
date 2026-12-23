@@ -44,11 +44,6 @@ function New({ E, arg, close }: P) {
 }
 const Sure = ({ title, text, yes, on, close }: { title: string; text: string; yes: string; on: () => void; close: () => void }) => <Win title={title} close={close} size="is-s" foot={<><Btn l="Cancel" on={close} /><Btn l={yes} main first on={() => { close(); on() }} /></>}><p className="fm-p">{tr(text)}</p></Win>
 
-function History({ E, close }: P) {
-  const l = [...E.past, E.p, ...[...E.future].reverse()] as Project[], at = E.past.length as number, now = useRef<HTMLButtonElement>(null)
-  useEffect(() => { now.current?.scrollIntoView({ block: 'nearest' }) }, [])
-  return <Win title="History" close={close} size="is-s" foot={<Btn l="Close" main on={close} />}><div className="fm-hist">{l.map((x, i) => <button key={i} ref={i === at ? now : undefined} aria-current={i === at || undefined} className={i > at ? 'is-later' : ''} onClick={() => E.backTo(i)}><i>{i + 1}</i><span>{i ? stepName(l[i - 1], x) : tr('Opened')}</span>{i === at && <Tick size={14} />}</button>)}</div></Win>
-}
 function Speed({ E, close }: P) {
   const l = all(E.p).filter((i) => E.chosen(true).has(i.x.id) && i.kind === 'clip'), one = l[0], [sp, setSp] = useState(Math.round((one?.x.speed || 1) * 100)), [keep, setKeep] = useState(false), ok = sp >= 25 && sp <= 400
   const go = () => { if (!ok || !l.length) return; E.speed(new Set(l.map((i) => i.x.id)), sp / 100, keep); close() }
@@ -166,19 +161,24 @@ function Manager({ E, close }: P) {
       <button type="button" className="nle-icon" title={tr('Duplicate')} aria-label={`${tr('Duplicate')} ${x.name}`} onClick={() => E.clone(x.id).then(load).catch(err)}><Copy size={14} /></button><button type="button" className="nle-icon" disabled={x.id === E.pid} title={tr('Move to the trash (kept 30 days)')} aria-label={`${tr('Move to the trash')} ${x.name}`} onClick={() => post(`/api/video/studio/projects/${x.id}/trash`, {}).then(() => { toast(`"${x.name}" is in the trash for 30 days`); void load() }).catch(err)}><Trash2 size={14} /></button></div>)}{!list.length && <p className="fm-p">{tr('Nothing found.')}</p>}</div>}</Win>
 }
 /** Text commands: every menu line, every shortcut action, and a few with a value. */
-function Console({ E, arg, close }: P) {
+/** What was typed and answered, and the line to type in: the same in the window and in the panel that floats. */
+export function ConsoleBody({ E, arg, bar }: { E: any; arg?: any; bar?: (clear: () => void) => React.ReactNode }) {
   const [v, setV] = useState(''), [log, setLog] = useState<[string, string][]>(() => E.log), end = useRef<HTMLDivElement>(null), at = useRef(-1), say = (k: string, t: string) => { E.log.push([k, t]); if (E.log.length > 200) E.log.shift(); setLog([...E.log]) }
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [log])
   const go = async (x: string) => { const c = x.trim(); if (!c) return; say('in', c); setV(''); at.current = -1; say('out', await E.command(c)) }
   useEffect(() => { if (arg) void (async () => { for (const c of arg as string[]) { say('in', c); const r = await E.command(c); say('out', r); if (/^Error/.test(r)) break; await new Promise((ok) => setTimeout(ok, 60)) } })() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const past = log.filter((x) => x[0] === 'in').map((x) => x[1]).reverse()
-  return <Win title="Console" close={close} foot={<><Btn l="Clear" on={() => { E.log.length = 0; setLog([]) }} /><span className="flex-1" /><Btn l="Close" on={close} /></>}><div className="fm-log" role="log">{!log.length && <p>{tr('Type help to see every command.')}</p>}{log.map(([k, t], i) => <pre key={i} data-k={k}>{k === 'in' ? '> ' : ''}{t}</pre>)}<div ref={end} /></div>
-    <input type="text" className="fm-cmd" spellCheck={false} aria-label={tr('Command')} placeholder="split" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void go(v) } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); at.current = Math.max(-1, Math.min(past.length - 1, at.current + (e.key === 'ArrowUp' ? 1 : -1))); setV(past[at.current] || '') } }} /></Win>
+  return <><div className="fm-log" role="log">{!log.length && <p>{tr('Type help to see every command.')}</p>}{log.map(([k, t], i) => <pre key={i} data-k={k}>{k === 'in' ? '> ' : ''}{t}</pre>)}<div ref={end} /></div>
+    <input type="text" className="fm-cmd" spellCheck={false} aria-label={tr('Command')} placeholder="split" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void go(v) } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); at.current = Math.max(-1, Math.min(past.length - 1, at.current + (e.key === 'ArrowUp' ? 1 : -1))); setV(past[at.current] || '') } }} />{bar?.(() => { E.log.length = 0; setLog([]) })}</>
+}
+function Console({ E, arg, close }: P) {
+  const n = useRef<() => void>(() => {})
+  return <Win title="Console" close={close} foot={<><Btn l="Clear" on={() => n.current()} /><span className="flex-1" /><Btn l="Close" on={close} /></>}><ConsoleBody E={E} arg={arg} bar={(clear) => { n.current = clear; return null }} /></Win>
 }
 export const transitionNames = () => TRANS.filter(([k]) => k !== 'none')
 export { uid }
 
-const MAP: Record<string, (x: P) => React.ReactNode> = { pset: ProjectSettings, prefs: Preferences, about: About, update: Update, new: New, history: History, speed: Speed, clipDur: Duration, reframe: Reframe, goTime: GoTime, marker: Marker, attrs: Attributes, norm: Norm, fades: Fades, subs: Subs, bounce: Bounce, burn: Burn, tracks: Tracks, buses: Buses, layout: Layout, manual: Manual, pm: Manager, console: Console, quick: QuickExport }
+const MAP: Record<string, (x: P) => React.ReactNode> = { pset: ProjectSettings, prefs: Preferences, about: About, update: Update, new: New, speed: Speed, clipDur: Duration, reframe: Reframe, goTime: GoTime, marker: Marker, attrs: Attributes, norm: Norm, fades: Fades, subs: Subs, bounce: Bounce, burn: Burn, tracks: Tracks, buses: Buses, layout: Layout, manual: Manual, pm: Manager, console: Console, quick: QuickExport }
 export default function Dialogs({ d, E, close }: { d: Ask; E: any; close: () => void }) {
   if (d.k === 'revert') return <Sure title="Revert to Last Saved" text="Every change since you opened this project is taken back. Undo brings the changes again." yes="Revert" on={E.revert} close={close} />
   if (d.k === 'inplace') { const c = E.pickClip(); return <Sure title="Render in Place" text="The clip is rendered with its effects into a new video and put in the same place. Decompose in Place brings the original back." yes="Render" on={() => c && E.compound(c, 1)} close={close} /> }

@@ -2,11 +2,16 @@ import { createPortal } from 'react-dom'
 import SourceView, { type PlaceHow } from './SourceView'
 import { usedIn } from './studio/lib'
 import { PageBar, Strip as PageStrip, type StripCtx } from './studio/Strip'
+import { holdTime, isGap, noGaps, placeAt } from './studio/kit/lock'
+import { saw } from './studio/kit/macro'
+import { useFloats } from './studio/kit/store'
+import { HoverPic } from './studio/kit/HoverPic'
+import { Tree } from './studio/kit/tree'
 import { HomeButton, BackTo } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ChevronsRight, Gauge, LayoutGrid, SeparatorVertical, ListX, FoldHorizontal, ClipboardPaste, CopyPlus, Power, Paintbrush, PaintBucket, ArrowUpToLine,
-  Eraser, Brush, Expand, Flag, ListOrdered, MousePointer2, Slice, ChevronsLeftRight, ArrowLeftRight, Columns2, Hand, UnfoldHorizontal,
+  Eraser, Brush, Expand, Flag, ListOrdered, AlignHorizontalJustifyStart, MousePointer2, Slice, ChevronsLeftRight, ArrowLeftRight, Columns2, Hand, UnfoldHorizontal,
   Copy, Download, ExternalLink, FolderOpen, Share2, Loader2, Minus, Music, Pause, Play, Plus, Redo2,
   Scissors, Search, SkipBack, Trash2, Type, Undo2, XCircle, Layers, Sparkles, Captions, AudioLines, Crop, Activity, Palette, Rocket, Rows3, Workflow, CircleCheck, X,
   Clapperboard, SkipForward, StepBack, StepForward, Repeat, Magnet, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff,
@@ -1085,7 +1090,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const [playing, setPlaying] = useState(false)
   const [zoom, setZoom] = useState(40)  // pixels per second
   const [saved, setSaved] = useState<'saved' | 'saving' | 'unsaved'>('saved')
-  const past = useRef<Project[]>([]); const future = useRef<Project[]>([])
+  const past = useRef<Project[]>([]); const future = useRef<Project[]>([]), tree = useRef(new Tree()), mixFar = useFloats((s) => s.l.some((x) => x.k === 'mixer')), scopeFar = useFloats((s) => s.l.some((x) => x.k === 'scopes'))
   const tRef = useRef(0); const pRef = useRef<Project | null>(null)
   const saveTimer = useRef<any>(null)
   const evt = useStore((s) => s.studioEvt)
@@ -1112,7 +1117,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); setTlH((h) => { localStorage.setItem('fulato.tlH', String(h)); return h }) }
     addEventListener('pointermove', mv); addEventListener('pointerup', up)
   }
-  const [pz, setPz] = useState<'fit' | 0.25 | 0.5 | 1 | 2>('fit')
+  const [pz, setPz] = useState<'fit' | number>('fit')
   const [snap, setSnap] = useState(true)
   const [posLock, setPosLock] = useState(false), posFrom = useRef<Project | null>(null)
   /** Dynamic trim: play from a cut, stop where the cut should be. */
@@ -1170,7 +1175,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   }, [exportRuns, pid])
 
   /** Inside a compound clip: the timeline shows its own clips; the project around it is kept here. */
-  const inside = useRef<{ outer: Project; id: string; orig: Clip[]; past: Project[]; future: Project[] } | null>(null)
+  const inside = useRef<{ outer: Project; id: string; orig: Clip[]; past: Project[]; future: Project[]; tree: Tree } | null>(null)
   const [insideOn, setInsideOn] = useState(false)
   /** What is saved: the project itself, or (inside a compound clip) the project with that clip's own clips put back. */
   const whole = (x: Project) => {
@@ -1195,7 +1200,8 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     // Picture Lock: clips and overlays keep their order and length, everything else stays free
     if (!force && prev?.prod?.lock && next.prod?.lock && (prev.clips !== next.clips || prev.overlays !== next.overlays) && timing(prev) !== timing(next)) { toast('The picture is locked, so cuts and lengths stay as they are. Unlock it in Production > Cut Stages and Versions.', false); pRef.current = prev; setP(prev); return }
     if (prev) { next = placeNew(prev, placed ? next : followClips(prev, next));  // placed: the caller has already moved titles and sounds
-      past.current.push(prev); if (past.current.length > 100) past.current.shift() }
+      past.current.push(prev); if (past.current.length > 100) past.current.shift(); saw(prev, next, tRef.current) }
+    tree.current.add(prev, next)
     future.current = []
     setP(next); persist(next)
   }, [persist])
@@ -1205,8 +1211,10 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   useEffect(() => { for (const k of talk ? talk.split(',') : []) if (!heard.current.has(k)) { heard.current.add(k); const s = setOf(pRef.current!); post(`/api/video/studio/media/${k}/words`, { lang: s.trlang, engine: s.treng }).catch(() => {}) } }, [talk])
   // the Deliver page's settings and presets are not steps of the edit: they stay as they are
   const withDlv = (x: Project): Project => ({ ...x, dlv: p?.dlv })
-  const undo = () => { const q = past.current.pop(), x = q && withDlv(q); if (x && p) { future.current.push(p); setP(x); persist(x) } }
-  const redo = () => { const q = future.current.pop(), x = q && withDlv(q); if (x && p) { past.current.push(p); setP(x); persist(x) } }
+  const undo = () => { const q = past.current.pop(), x = q && withDlv(q); if (x && p) { future.current.push(p); tree.current.at(x); setP(x); persist(x) } }
+  const redo = () => { const q = future.current.pop(), x = q && withDlv(q); if (x && p) { past.current.push(p); tree.current.at(x); setP(x); persist(x) } }
+  /** A change of the main track. In Track-Locked mode the rest keeps its time. */
+  const hold = (next: Project, before?: Project) => { const from = before || pRef.current; if (vw.tl === 'lock' && from && from.clips !== next.clips) commit(holdTime(from, next, media), before, false, true); else commit(next, before) }
 
   const seek = (v: number) => { tRef.current = Math.max(0, Math.min(v, p ? total(p) : 0)); setT(tRef.current) }
 
@@ -1263,7 +1271,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const remove = () => {
     if (!p || !sel) return
     if (sel.kind === 'trans') { commit({ ...p, clips: p.clips.map((c) => (c.id === sel.id ? { ...c, trans: { kind: 'none', dur: 0.5 } } : c)) }); setSel(null); return }
-    commit(without(p, ids)); setSel(null)
+    hold(without(p, ids)); setSel(null)
   }
   const duplicate = () => { if (!p || !ids.size) return; const [n, l] = dupItems(p, ids); commit(n); const f = findItem(n, l[0]); if (f) setSelRaw({ kind: f.kind, id: f.x.id }); setMulti(l.length > 1 ? l : []) }
   // clipboard and right-click menu
@@ -1321,8 +1329,8 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const openCompound = (c: Clip) => {
     const cur = pRef.current; if (!cur || !c.sub?.length || inside.current) return
     clearTimeout(saveTimer.current)
-    inside.current = { outer: cur, id: c.id, orig: c.sub, past: past.current, future: future.current }
-    past.current = []; future.current = []
+    inside.current = { outer: cur, id: c.id, orig: c.sub, past: past.current, future: future.current, tree: tree.current }
+    past.current = []; future.current = []; tree.current = new Tree()
     setP({ ...cur, clips: c.sub, texts: [], audio: [], overlays: [], adjust: [], cover: null }); setSel(null); setInsideOn(true); tRef.current = 0; setT(0)
   }
   const closeCompound = async (keep: boolean) => {
@@ -1330,7 +1338,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     clearTimeout(saveTimer.current)
     const host = n.outer.clips.find((y) => y.id === n.id)
     const back = () => {
-      inside.current = null; setInsideOn(false); past.current = n.past; future.current = n.future
+      inside.current = null; setInsideOn(false); past.current = n.past; future.current = n.future; tree.current = n.tree
       setSel(host ? { kind: 'clip', id: host.id } : null)
     }
     if (!keep || !host || JSON.stringify(cur.clips) === JSON.stringify(n.orig)) {  // nothing changed (or Discard): the project as it was
@@ -1593,7 +1601,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         const k = p.clips.findIndex((_, j) => st[j] >= now - 0.05)
         clips.splice(k < 0 ? clips.length : k, 0, nc)
       }
-      commit({ ...p, clips }); setSel({ kind: 'clip', id: nc.id })
+      hold({ ...p, clips }); setSel({ kind: 'clip', id: nc.id })
     }
   }
 
@@ -1672,7 +1680,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
       commit(next); setSel(null)
     },
     gaps: () => {
-      const s = freeSel(); if (!s) return toast('Select a text, overlay or sound first. The main track never has gaps.', false)
+      const s = freeSel(); if (!s) { const q = pRef.current; if (q?.clips.some(isGap)) { commit(noGaps(q)); return toast('Gaps closed') } return toast('There are no gaps on the main track. Select a text, overlay or sound to close the gaps of its track.', false) }
       const row = rowOf(s.x), l = sameTrack(s.key).flatMap((k) => ((s.cur as any)[k] || []).filter((o: any) => rowOf(o) === row)).sort((a: any, z: any) => a.start - z.start)
       const at: Record<string, number> = {}; let end = -1
       for (const o of l) { at[o.id] = end >= 0 && o.start > end ? end : o.start; end = Math.max(end, at[o.id] + freeLen(o)) }
@@ -1772,6 +1780,8 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const hide = { ...(hides[mode] || {}), ...(big ? { L: true, R: true } : {}), ...(big === 'cinema' ? { B: true, T: true, V: true } : {}) }, cinema = big === 'cinema'
   // the small mixer beside the timeline, and the second viewer: shown by themselves only where there is room
   const mixOn = !mob && !big && (mode === 'edit' ? !!hides.edit?.MX : mode === 'cut' && (hides.cut?.MX ?? innerWidth >= 1500)), dualOn = !mob && !big && (mode === 'edit' || mode === 'effects') && (hides[mode]?.DV ?? innerWidth >= 1600)
+  const poolProps = { media, setMedia, onAdd: addMedia, onOverlay: addOverlay, onText: addText, onSource: (id: string) => openSource(id), pid }
+  const tear = { scopes: () => <Scopes box={stageBox} t={t} playing={playing} />, pool: () => <MediaBin {...poolProps} />, viewer: () => stageView(true), mixer: slotRef.M }
   const setPanel = (k: string, v: boolean) => { setBig(''); setHides({ ...hides, [mode]: { ...(hides[mode] || {}), [k]: v } }) }
   const stripC: StripCtx = { mode, hide, setHide: setPanel, ltab, setLtab, mixer: mixOn, setMixer: (v) => setPanel('MX', v) }
   const safe = vw.title || vw.action || vw.app, setSafe = (v: boolean) => setVw({ ...vw, title: v, action: v, app: v })
@@ -1829,8 +1839,8 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     const st = starts(p), i = p.clips.findIndex((c, k) => now > st[k] + 0.02 && now < st[k] + clipLen(c) - 0.02)
     if (i < 0) return toast('Move the playhead inside a clip first.', false)
     const c = p.clips[i], local = now - st[i], cut = c.in + local * c.speed
-    commit({ ...p, clips: p.clips.map((y) => (y.id !== c.id ? y : side === 'l' ? { ...y, in: cut, ...trimAt(y, local, false) } : { ...y, out: cut, ...trimAt(y, local, true) })) })
-    if (side === 'l') seek(st[i])
+    hold({ ...p, clips: p.clips.map((y) => (y.id !== c.id ? y : side === 'l' ? { ...y, in: cut, ...trimAt(y, local, false) } : { ...y, out: cut, ...trimAt(y, local, true) })) })
+    if (side === 'l' && vw.tl !== 'lock') seek(st[i])
     setSel({ kind: 'clip', id: c.id })
   }
   acts.current.trim = trimTo
@@ -2029,7 +2039,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
 
   return (
     <motion.div className="nle fixed inset-0 z-[60] flex flex-col pt-safe pb-safe select-none" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-      <MenuHost c={{ count, readAgain: () => { clearTimeout(saveTimer.current); past.current = [...past.current, pRef.current!]; future.current = []; setSel(null); setTry((x) => x + 1); toast('The newer version is open. Undo goes back to yours.') }, p, pid, mode, ids, sel, media, t, tRef, pRef, past, future, pickClip, setSel, setMulti, commit, setP, persist, whole, saveNow, onOpen: onOpen || (() => {}), onClose, onHome, setMedia, setBusy, busy, vw, setVw, flags, setFlags, compound, breakApart, openCompound, insideOn, ATTR_GROUPS, stageView, pickMode, hides, hide: hides[mode] || {}, setHides,
+      <MenuHost c={{ count, tear, tree, hold, readAgain: () => { clearTimeout(saveTimer.current); past.current = [...past.current, pRef.current!]; future.current = []; setSel(null); setTry((x) => x + 1); toast('The newer version is open. Undo goes back to yours.') }, p, pid, mode, ids, sel, media, t, tRef, pRef, past, future, pickClip, setSel, setMulti, commit, setP, persist, whole, saveNow, onOpen: onOpen || (() => {}), onClose, onHome, setMedia, setBusy, busy, vw, setVw, flags, setFlags, compound, breakApart, openCompound, insideOn, ATTR_GROUPS, stageView, pickMode, hides, hide: hides[mode] || {}, setHides,
         scopes, setScopes: (v: boolean) => { localStorage.setItem('nle.scopes', v ? '1' : '0'); setScopes(v) }, big, setBig, tlH, setTlH: setTlHs, pageH, setPageH: (v: Record<string, number>) => { setPageH(v); localStorage.setItem('fulato.pageH', JSON.stringify(v)) }, pz, setPz, keyMap, setKeyMap, keysOpen, setKeysOpen, seek: (v: number) => { setPlaying(false); seek(v) }, runAi, tool, setTool, dyn, toggleDyn, snap, setSnap, dropMedia, posLock, togglePosLock: () => { posFrom.current = null; setPosLock(!posLock) }, loop, setLoop, playing, setPlaying, playToggle, shuttleGo,
         stopAt: () => { until.current = null; setShuttle(1) }, playSpan, grid, setGrid, bypass, setBypass, compare, setCompare, undo, redo, openCut, openSource, reverse, freeze, setLtab, setSheet, setItab, openMarks, jumpMark, proxyOn, setProxy: (v: boolean) => { localStorage.setItem('nle.proxy', v ? '1' : '0'); setProxyOn(v) }, hfPreview, phone: phoneOnly(), remove, trimTo, more, split, swapSel, addText, stageBox, box, setBox, setZoom, live0: before0, zoomBy, zoomFit, switchAngle, mcAt, mob, slot: burger, mixer: mixOn, setMixer: (v: boolean) => setPanel('MX', v), dual: dualOn, setDual: (v: boolean) => setPanel('DV', v), dur, exporting, doExport }} />
       {/* top bar */}
@@ -2120,14 +2130,14 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
             <button className="hud-btn !h-7 whitespace-nowrap" aria-pressed={scopes} onClick={() => { localStorage.setItem('nle.scopes', scopes ? '0' : '1'); setScopes(!scopes) }}
               title="Scopes: waveform, RGB parade, vectorscope and histogram of the picture" aria-label="Scopes"><Activity size={13} /><span className="nle-tbl">Scopes</span></button>
             <select aria-label="Preview zoom" className="nle-tbw field !h-7 !min-h-0 !py-0 !w-20 !text-xs" value={String(pz)} onChange={(e) => setPz(e.target.value === 'fit' ? 'fit' : (+e.target.value as 0.5 | 1))}>
-              <option value="fit">Fit</option><option value="0.25">25%</option><option value="0.5">50%</option><option value="1">100%</option><option value="2">200%</option>
+              <option value="fit">Fit</option><option value="0.25">25%</option><option value="0.5">50%</option><option value="1">100%</option><option value="2">200%</option>{pz !== 'fit' && ![0.25, 0.5, 1, 2].includes(pz) && <option value={String(pz)}>{Math.round(pz * 100)}%</option>}
             </select>
             {!dualOn && <span className="nle-tbw tc text-[12px] text-[var(--nle-t2)] pl-1 whitespace-nowrap">{tc(t)} <span className="nle-tbt text-[var(--nle-t3)]">/ {tc(dur)}</span></span>}
           </div>
           <div className="flex-1 min-h-0 flex">
-            <div className="relative flex-1 min-w-0 min-h-0 flex"><Frame on={mode === 'deliver'} p={shown!}>{(fp, tight) => <Stage p={fp} tight={tight} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={undress(setP)} commit={undress(commit)} grid={grid} pz={pz} flags={vflags} vw={vw} compare={compare} peek={peek}
+            <div className="relative flex-1 min-w-0 min-h-0 flex" style={vw.cb ? { filter: `url(#fl-cb-${vw.cb})` } : undefined}>{vw.cb && <span className="fv-cb">{({ prot: 'Protanopia', deut: 'Deuteranopia', trit: 'Tritanopia' } as any)[vw.cb]}</span>}<Frame on={mode === 'deliver'} p={shown!}>{(fp, tight) => <Stage p={fp} tight={tight} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={undress(setP)} commit={undress(commit)} grid={grid} pz={pz} flags={vflags} vw={vw} compare={compare} peek={peek}
               scan={ai?.status === 'running' ? ai.step || 'Working…' : ''} />}</Frame><div ref={slotRef.O} className="absolute inset-0 pointer-events-none z-[20]" /></div>
-            {scopes && !mob && mode !== 'color' && <Scopes box={stageBox} t={t} playing={playing} />}
+            {scopes && !mob && mode !== 'color' && !scopeFar && <Scopes box={stageBox} t={t} playing={playing} />}
             {!mob && mode !== 'audio' && mode !== 'deliver' && !hide.V && (mode !== 'edit' || !!hide.T) && <VuMeter on={playing} />}
           </div>
           {!mob && mode === 'deliver' && <div ref={slotRef.G} className="shrink-0" />}
@@ -2163,7 +2173,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         {!mob && <div role="separator" aria-orientation="horizontal" aria-label="Resize this part" title="Drag to make this part taller or shorter" className="absolute -top-1.5 inset-x-0 h-3 cursor-row-resize z-10 group" onPointerDown={resizePage}><div className="mx-auto mt-1 w-12 h-1 rounded-full bg-[var(--nle-line)] group-hover:bg-[var(--nle-acc-hi)]" /></div>}
         <div ref={slotRef.B} className="flex-1 min-h-0 min-w-0 flex" /></div>}
       {!own && mode !== 'edit' && mode !== 'photo' && <div ref={slotRef.X} className="shrink-0" hidden={cinema} />}
-      {(mode !== 'edit' || mixOn) && <Suspense fallback={null}><Pages arm={arm} setArm={setArm} recording={recOn} mixer={mixOn} setMixer={(v) => setPanel('MX', v)} setDual={(v) => setPanel('DV', v)} page={mode} slots={slot} p={p} media={media} setMedia={setMedia} pid={pid} t={t} dur={dur} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} pRef={pRef} tRef={tRef} mob={mob} stage={stageBox}
+      {(mode !== 'edit' || mixOn || mixFar) && <Suspense fallback={null}><Pages arm={arm} setArm={setArm} recording={recOn} mixer={mixOn} setMixer={(v) => setPanel('MX', v)} setDual={(v) => setPanel('DV', v)} page={mode} slots={slot} p={p} media={media} setMedia={setMedia} pid={pid} t={t} dur={dur} playing={playing} sel={sel} setSel={setSel} setP={setP} commit={commit} pRef={pRef} tRef={tRef} mob={mob} stage={stageBox}
         seek={(v) => { setPlaying(false); seek(v) }} busy={busy} setBusy={setBusy} derive={derive} addMedia={addMedia} addOverlay={addOverlay} split={() => split()} doExport={doExport} placePart={placePart} setMode={pickMode} play={playToggle} rate={(r) => { startMeter(); setShuttle(r); setPlaying(true) }} openSource={openSource} exporting={exporting} zoomFit={zoomFit} saveNow={saveNow} /></Suspense>}
 
       {/* timeline */}
@@ -2205,6 +2215,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
           <button className="nle-icon" data-marks-btn aria-pressed={!!markList} title="All markers: rename, color, notes, chapters" onClick={() => (markList ? setMarkList(null) : openMarks())}><ListOrdered size={16} /></button>
           <div className="flex-1 min-w-4" />
           <button className="nle-icon" aria-pressed={snap} title="Snap to the playhead, clip edges and markers" onClick={() => setSnap(!snap)}><Magnet size={16} /></button>
+          <button className="nle-icon" aria-pressed={vw.tl === 'lock'} title={vw.tl === 'lock' ? 'Track-locked: a cut leaves a gap and nothing else moves. Click for the magnetic timeline' : 'Magnetic: later clips close the gap. Click for the track-locked timeline'} onClick={() => { posFrom.current = null; setVw({ ...vw, tl: vw.tl === 'lock' ? 'mag' : 'lock' }) }}>{vw.tl === 'lock' ? <Rows3 size={16} /> : <AlignHorizontalJustifyStart size={16} />}</button>
           <button className="nle-icon" aria-pressed={posLock} title="Position lock: clips can be trimmed but not moved" onClick={() => { posFrom.current = null; setPosLock(!posLock) }}><Lock size={15} /></button>
           <button className="nle-icon" aria-pressed={dyn} title="Dynamic trim (Shift+W): play from a cut and stop where the cut should be" onClick={toggleDyn}><FastForward size={16} /></button>
           <button className="nle-icon" aria-pressed={link} title={link ? 'Track linkage on: Split cuts every track at the playhead' : 'Track linkage off: Split cuts only the selected item'} onClick={() => setLink(!link)}>{link ? <Link2 size={16} /> : <Unlink2 size={16} />}</button>
@@ -2214,9 +2225,9 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
           <input aria-label="Timeline zoom" type="range" min={Math.log(6)} max={Math.log(300)} step={0.01} value={Math.log(zoom)} onChange={(e) => setZoom(Math.exp(+e.target.value))} className="w-28 shrink-0" />
           <button className="nle-icon" title="Zoom in" onClick={() => zoomBy(1.4)}><Plus size={15} /></button>
         </div>
-        <div className="flex min-w-0"><div className="flex-1 min-w-0 relative"><Timeline marks={beatMarks(p, beats)} p={p} media={media} t={t} playing={playing} zoom={zoom} sel={sel} setSel={setSel} seek={(v) => { setPlaying(false); seek(v) }} setP={posLock ? ((n) => setP((c) => (c && typeof n !== 'function' && n ? holdPlace((posFrom.current ||= c), n) : (n as any)))) : setP} commit={posLock ? ((n, b) => { const from = b || posFrom.current || p; posFrom.current = null; commit(holdPlace(from, n), b) }) : commit}
+        <div className="flex min-w-0"><div className="flex-1 min-w-0 relative"><Timeline marks={beatMarks(p, beats)} p={p} media={media} t={t} playing={playing} zoom={zoom} sel={sel} setSel={setSel} seek={(v) => { setPlaying(false); seek(v) }} setP={vw.tl === 'lock' && !posLock && tool !== 'trim' ? ((n) => setP((c) => (c && typeof n !== 'function' && n ? holdTime((posFrom.current ||= c), n, media) : (n as any)))) : posLock ? ((n) => setP((c) => (c && typeof n !== 'function' && n ? holdPlace((posFrom.current ||= c), n) : (n as any)))) : setP} commit={vw.tl === 'lock' && !posLock ? ((n, b) => { const from = b || posFrom.current || p; posFrom.current = null; if (tool === 'trim') commit(n, b); else commit(holdTime(from, n, media), b, false, true) }) : posLock ? ((n, b) => { const from = b || posFrom.current || p; posFrom.current = null; commit(holdPlace(from, n), b) }) : commit}
           tool={tool} flags={flags} setFlags={setFlags} snap={snap} onRazor={razor} zoomBy={zoomBy} onDrop={dropMedia} height={mob ? 200 : tlV} onMenu={(x, y) => setMenu({ x, y })} onMark={openMarks} ids={ids} onPick={pickMore} onBox={pickBox} vw={vw} /></div>
-          {mixOn && <div ref={slotRef.M} className="tl-mix" style={{ height: tlV }} />}
+          {mixOn && !mixFar && <div ref={slotRef.M} className="tl-mix" style={{ height: tlV }} />}
           {!mob && mode === 'edit' && !hide.V && <div className="tl-vu" style={{ height: tlV }}><b>Master</b><VuMeter on={playing} /></div>}</div>
         {box && <ToolBox close={() => setBox(false)} groups={(() => {
           const k = (id: string) => (keyMap[id] || []).slice(0, 1).map(keyLabel).join(''), z = 17, c = pickClip(), vid = !!c && media[c.media]?.kind === 'video', free = !!sel && sel.kind !== 'clip' && sel.kind !== 'trans'
@@ -3458,13 +3469,15 @@ function RemovePaint({ p, sel, at, media, busy, onAi }: { p: Project; sel?: Sel;
     const r = cv.current!.getBoundingClientRect()
     return [(e.clientX - r.left) * (cv.current!.width / r.width), (e.clientY - r.top) * (cv.current!.height / r.height)]
   }
-  const dab = (a: [number, number], b: [number, number]) => {
+  const dab = (a: [number, number], b: [number, number], press = 1) => {
     const g = cv.current!.getContext('2d')!, k = cv.current!.width / cv.current!.getBoundingClientRect().width
     g.globalCompositeOperation = erase ? 'destination-out' : 'source-over'
-    g.strokeStyle = '#ff2d55'; g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = size * k
+    g.strokeStyle = '#ff2d55'; g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = Math.max(1, size * k * press)
     g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke()
     if (!erase) setPainted(true)
   }
+  /** a pen paints thinner when it is pressed less */
+  const press = (e: React.PointerEvent) => (e.pointerType === 'pen' ? 0.25 + 0.75 * Math.min(1, e.pressure * 1.3) : 1)
   const clear = () => { const g = cv.current?.getContext('2d'); if (g) g.clearRect(0, 0, cv.current!.width, cv.current!.height); setPainted(false) }
   if (!ok) return <div className="text-[12px] text-[var(--nle-t3)]">Select a video or picture clip on the timeline (or move the playhead onto one).</div>
   return <>
@@ -3472,8 +3485,8 @@ function RemovePaint({ p, sel, at, media, busy, onAi }: { p: Project; sel?: Sel;
       <img src={url} alt="" draggable={false} className="absolute inset-0 w-full h-full object-contain pointer-events-none"
         onLoad={(e) => { const im = e.currentTarget; setNat([im.naturalWidth, im.naturalHeight]); if (cv.current && (cv.current.width !== im.naturalWidth || cv.current.height !== im.naturalHeight)) { cv.current.width = im.naturalWidth; cv.current.height = im.naturalHeight; setPainted(false) } }} />
       <canvas ref={cv} aria-label="Paint over what to remove" className="absolute inset-0 w-full h-full opacity-60 cursor-crosshair" style={{ touchAction: 'none' }}
-        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); const q = pos(e); last.current = q; dab(q, q) }}
-        onPointerMove={(e) => { if (!last.current) return; const q = pos(e); dab(last.current, q); last.current = q }}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); const q = pos(e); last.current = q; dab(q, q, press(e)) }}
+        onPointerMove={(e) => { if (!last.current) return; const q = pos(e); dab(last.current, q, press(e)); last.current = q }}
         onPointerUp={() => { last.current = null }} onPointerCancel={() => { last.current = null }} />
     </div>
     <div className="text-[11px] text-[var(--nle-t3)]">{p.clips.indexOf(c!) + 1}. {m!.name}{m!.kind === 'video' ? ` · frame at ${src.toFixed(1)} s (move the playhead to see another)` : ''}</div>
@@ -3857,7 +3870,7 @@ function MediaBin({ media, setMedia, onAdd, onOverlay, onText, onSource, only, p
             <div key={mid} data-mid={mid} draggable onDragStart={(e) => { e.dataTransfer.setData(MEDIA_DND, mid); e.dataTransfer.effectAllowed = 'copy' }}
               onDoubleClick={() => onAdd(mid, m)} title={`${m.name}: double-click or drag to the timeline`} className="nle-lib group cursor-grab">
               <div className="relative aspect-video rounded overflow-hidden bg-[var(--nle-card)] border border-[var(--nle-line)] group-hover:border-[var(--nle-acc-hi)] grid place-items-center">
-                {m.kind === 'audio' ? <AudioLines size={22} className="text-teal-300" /> : <img src={thumb(mid)} alt="" className="w-full h-full object-cover" loading="lazy" />}
+                {m.kind === 'audio' ? <AudioLines size={22} className="text-teal-300" /> : <HoverPic id={mid} m={m} />}
                 {m.kind !== 'image' && <span className="absolute left-1 bottom-1 px-1 rounded bg-[color:rgba(0,0,0,0.7)] text-white text-[9.5px] tc">{fmt(m.duration).replace(/\.\d$/, '')}</span>}
                 <button className="absolute bottom-1 right-1 w-6 h-6 rounded-md grid place-items-center bg-[color:rgba(0,0,0,0.7)] text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--nle-acc)] hover:text-[var(--nle-ink)]"
                   title="Insert at the playhead" aria-label={`Insert ${m.name}`} onClick={(e) => { e.stopPropagation(); onAdd(mid, m) }}><Plus size={13} /></button>
@@ -3943,7 +3956,7 @@ export const ovlDrawn = (o: { gfx?: Graph; look?: Grade }) => gfxAlive(o.gfx) ||
 export const ovlOpts = (proj: Project, media: Record<string, Media>, o: Ovl, t: number, playing: boolean): LiveOpts => ({
   look: o.look, steps: gfxAlive(o.gfx) ? [{ g: o.gfx!, t: t - o.start, dur: o.dur, gone: o.lt }] : [], share: proj.gshare, t, dur: o.dur, fps: proj.fps || FPS, fit: 'stretch', fx: 0.5, fy: 0.5, playing,
   key: phoneOnly() ? o.key || '' : '', keyStrength: o.keyStrength, audio: (x) => loudAt(proj, media, x), kind: (id) => media[id]?.kind || 'image', url: pic })
-export { rowFlags, setRowFlags, FLAGS0, sendFile, toWav, clipLen, kfCut, clipGeo, fmt, tc, starts, total, uid, tfOf, pic, aspectOf, stagePixels, startMeter, soundUrl, TF0, MARK_COLORS, TRANS, VuMeter }
+export { PRESETS, rowFlags, setRowFlags, FLAGS0, sendFile, toWav, clipLen, kfCut, clipGeo, fmt, tc, starts, total, uid, tfOf, pic, aspectOf, stagePixels, startMeter, soundUrl, OVERLAP, TF0, MARK_COLORS, TRANS, VuMeter }
 
 /** One layer of the main track. Two of these take turns (odd / even clips), so a transition can show both
  *  clips and the next clip is already loaded before the cut. */
@@ -4277,7 +4290,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
         })}
         {flash > 0 && <div className="absolute inset-0 pointer-events-none" style={{ opacity: flash, zIndex: 5, background: '#fff' }} />}
         {(p.adjust || []).filter((x) => !x.off && t >= x.start && t < x.start + x.dur && !rowFlags(flags, 'O', rowOf(x)).hide).map((x) => (
-          <div key={x.id} aria-hidden className="absolute inset-0 pointer-events-none" style={{ zIndex: 5, backdropFilter: adjCss(x, sc), WebkitBackdropFilter: adjCss(x, sc) }} />))}
+          <div key={x.id} aria-hidden data-adj className="absolute inset-0 pointer-events-none" style={{ zIndex: 5, backdropFilter: adjCss(x, sc), WebkitBackdropFilter: adjCss(x, sc) }} />))}
         {/* only overlays near the playhead are mounted (3 s ahead so a video is loaded before it shows): 100+ layers stay light */}
         {out && (p.overlays || []).filter((o) => !o.off && media[o.media] && !rowFlags(flags, 'O', rowOf(o)).hide && t >= o.start && t < o.start + o.dur)
           .map((o) => <OutOverlay key={o.id} o={o} m={media[o.media]} t={t} sc={sc} W={size.w} H={size.h} />)}
@@ -4291,7 +4304,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
             style={{ left: posAt(x, t)[0] * size.w, top: posAt(x, t)[1] * size.h, transform: x.al === 'l' ? 'translate(0,-50%)' : x.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)',
               textAlign: x.al === 'l' ? 'left' : x.al === 'r' ? 'right' : 'center', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10, filter: tfxShadow(x, sc) }}>
             {(() => { const mo = motionStyle(x, t - x.start, x.dur, sc); return (
-              <div style={{ ...textStyle(x), ...mo.outer }}><div style={mo.inner}>{x.anim === 'letters' || x.arc ? letters(x) : x.anim === 'words' ? words(x) : x.text}</div></div>) })()}
+              <div data-words style={{ ...textStyle(x), ...mo.outer }}><div style={mo.inner}>{x.anim === 'letters' || x.arc ? letters(x) : x.anim === 'words' ? words(x) : x.text}</div></div>) })()}
           </div>
         ))}
         {scan && <Scan label={scan} />}
@@ -5518,8 +5531,8 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
               const m = media[c.media]
               const fx = !!(c.look?.preset || (c.motion && c.motion !== 'none') || Object.values(c.look?.adjust || {}).some(Boolean) || Object.values(c.look?.effects || {}).some(Boolean))
               return (
-                <div key={c.id} data-id={c.id} title={m?.lost ? `${m.name} is missing. The Media page can find it again.` : c.off ? 'Deactivated: not shown or heard' : undefined} data-lost={m?.lost || undefined} className={`absolute top-0 bottom-0 nle-vclip ${ring(c.id)} ${c.off ? 'opacity-40 grayscale' : ''}`}
-                  style={{ left: 8 + st[i] * zoom, width: Math.max(6, clipLen(c) * zoom), zIndex: i, backgroundImage: vw.thumbs !== 'none' && m && m.kind !== 'audio' ? `url(${thumb(c.media)})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: vw.thumbs === 'ends' ? 'no-repeat' : 'repeat-x', backgroundPosition: '0 16px' }}
+                <div key={c.id} data-id={c.id} title={isGap(c) ? 'A gap: select it and press Delete to close it' : m?.lost ? `${m.name} is missing. The Media page can find it again.` : c.off ? 'Deactivated: not shown or heard' : undefined} data-lost={m?.lost || undefined} className={`absolute top-0 bottom-0 nle-vclip ${isGap(c) ? 'is-gap' : ''} ${ring(c.id)} ${c.off ? 'opacity-40 grayscale' : ''}`}
+                  style={{ left: 8 + st[i] * zoom, width: Math.max(6, clipLen(c) * zoom), zIndex: i, backgroundImage: vw.thumbs !== 'none' && !isGap(c) && m && m.kind !== 'audio' ? `url(${thumb(c.media)})` : undefined, backgroundSize: 'auto 100%', backgroundRepeat: vw.thumbs === 'ends' ? 'no-repeat' : 'repeat-x', backgroundPosition: '0 16px' }}
                   onPointerDown={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'r')) : tool === 'slip' || (tool === 'trim' && upper(e)) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, (y) => {
                     const d = Math.max(-c.in, Math.min(maxOut(c) - c.out, dt * c.speed))  // the same length, another part of the source
                     return { ...y, in: c.in + d, out: c.out + d }
@@ -5531,13 +5544,14 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
                     d = snapTo(st[i] + d, [st[i]]) - st[i]
                     return { ...b, clips: b.clips.map((y, k) => (k === i - 1 ? { ...y, out: pv.out + d * pv.speed } : k === i + 1 && nx ? startBy(nx, still(nx), d) : y)) }
                   }) : dragging(e, { kind: 'clip', id: c.id }, (b, _dt, cx) => {  // drag to reorder
+                    if (vw?.tl === 'lock') return placeAt(b, c.id, moved(st[i], clipLen(c), _dt), media)
                     const at = toTime(cx), rest = b.clips.filter((y) => y.id !== c.id)
                     let acc = 0, k = 0
                     for (; k < rest.length; k++) { const l = clipLen(rest[k]); if (at < acc + l / 2) break; acc += l }
                     const clips = [...rest]; clips.splice(k, 0, c)
                     return clips.map((y) => y.id).join() === b.clips.map((y) => y.id).join() ? b : { ...b, clips }
                   })}>
-                  <div className="nle-vclip-h">{fx ? 'fx · ' : ''}{c.speed !== 1 ? `${c.speed}× · ` : ''}{m?.name}</div>{mark(c)}
+                  <div className="nle-vclip-h">{isGap(c) ? 'Gap' : <>{fx ? 'fx · ' : ''}{c.speed !== 1 ? `${c.speed}× · ` : ''}{m?.name}</>}</div>{mark(c)}
                   <Handle side="l" on={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'l')) : tool === 'roll' && i > 0 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i - 1, dt))
                     : dragging(e, { kind: 'clip', id: c.id }, (b, dt) => mapC(b, c.id, () => startBy(c, still(c), Math.max(still(c) ? -3600 : -c.in / c.speed, Math.min(clipLen(c) - 0.1, dt)))))} />
                   <Handle side="r" on={(e) => canStretch(c) ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => stretch(b, c, i, dt, 'r')) : tool === 'roll' && i < p.clips.length - 1 ? dragging(e, { kind: 'clip', id: c.id }, (b, dt) => roll(b, i, dt))

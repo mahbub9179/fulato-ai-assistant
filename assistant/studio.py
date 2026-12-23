@@ -974,6 +974,8 @@ def _tag(x: dict) -> dict:
         out["lk"] = x["lk"]
     if x.get("off"):  # switched off: stays on the timeline, is neither shown nor heard
         out["off"] = True
+        if x.get("gap"):  # an empty place of the track-locked timeline
+            out["gap"] = True
     if _num(x.get("lt"), 0, 36000, 0):  # cut from a longer piece: seconds that ran before this part
         out["lt"] = round(_num(x.get("lt"), 0, 36000, 0), 4)
     if _num(x.get("li"), 0, 36000, 0):  # the same, but only for a cut: a start effect goes on there, after a trim it plays from its beginning

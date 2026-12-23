@@ -14,7 +14,7 @@ export type View = {
   win?: number; param?: string
   /** what the next click with the color picker does */
   picked?: (c: [number, number, number], add: 'set' | 'add' | 'sub', at: [number, number]) => void
-  brush?: { m: 'paint' | 'erase' | 'clone' | 'blur' | 'restore'; s: number; c: string; op: number; soft: number; str: number; dx?: number; dy?: number; whole: boolean }
+  brush?: { m: 'paint' | 'erase' | 'clone' | 'blur' | 'restore'; s: number; c: string; op: number; soft: number; str: number; dx?: number; dy?: number; whole: boolean; /** what a pen pressed harder changes */ pr?: 'size' | 'soft' | 'off' }
   /** Deliver: the size of the file, and how the picture is brought to it */
   out?: { w: number; h: number; scale: string } | null
   /** a still wiped over the picture */

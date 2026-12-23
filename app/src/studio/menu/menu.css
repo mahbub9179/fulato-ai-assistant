@@ -153,7 +153,7 @@ html body .nle .fm-win input[type=range] { flex: 1; min-width: 90px; height: 20p
 .nle .nle-rollgrip { position: absolute; top: 0; bottom: 0; z-index: 45; width: 10px; margin-left: -5px; cursor: col-resize; } .nle .nle-rollgrip::before { content: ''; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: var(--fm-amb); }
 .nle .is-trim .nle-vclip { cursor: ew-resize; }
 html body .nle.fm-back { background: rgba(4, 5, 8, .55); }
-html body .nle.fm-root:not(.fm-back) { background: none; }
+html body .nle.fm-root:not(.fm-back, .kt-float, .kt-macbar, .kt-train, .kt-pal) { background: none; }
 .fm-win.is-s .fm-row.is-wide, .fm-win .fm-row.is-wide { grid-template-columns: 1fr; gap: 6px; }
 @media (min-width: 768px) { html body .nle > .src-back { top: 28px; } }
 .fm-win:focus { outline: none; }

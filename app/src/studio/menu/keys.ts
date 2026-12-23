@@ -37,7 +37,7 @@ const R: Row[] = [
   // Color
   ['nSer', 'Add Serial', 'Color', 'alt+s'], ['nPar', 'Add Parallel', 'Color', 'alt+p'], ['nLay', 'Add Layer', 'Color', 'alt+l'], ['nOut', 'Add Outside', 'Color', 'alt+o', 'alt+o', 'alt+o', 'alt+o'], ['autoColor', 'Auto Color', 'Color', 'alt+a'], ['still', 'Grab Still', 'Color', 'ctrl+alt+g'], ['lightbox', 'Lightbox', 'Color', 'alt+shift+f'],
   // Workspace
-  ['pgMedia', 'Media page', 'Workspace', 'shift+2'], ['pgCut', 'Cut page', 'Workspace', 'shift+3'], ['pgEdit', 'Edit page', 'Workspace', 'shift+4'], ['pgFusion', 'Fusion page', 'Workspace', 'shift+5'], ['pgColor', 'Color page', 'Workspace', 'shift+6'], ['pgFair', 'Fairlight page', 'Workspace', 'shift+7'], ['pgDel', 'Deliver page', 'Workspace', 'shift+8'], ['console', 'Console', 'Workspace', 'ctrl+alt+j'],
+  ['pgMedia', 'Media page', 'Workspace', 'shift+2'], ['pgCut', 'Cut page', 'Workspace', 'shift+3'], ['pgEdit', 'Edit page', 'Workspace', 'shift+4'], ['pgFusion', 'Fusion page', 'Workspace', 'shift+5'], ['pgColor', 'Color page', 'Workspace', 'shift+6'], ['pgFair', 'Fairlight page', 'Workspace', 'shift+7'], ['pgDel', 'Deliver page', 'Workspace', 'shift+8'], ['console', 'Console', 'Workspace', 'ctrl+alt+j'], ['palette', 'Command Palette', 'Workspace', 'ctrl+k ctrl+shift+p', 'ctrl+shift+p'], ['macro', 'Record or stop a macro', 'Workspace', ''],
 ]
 export const KEY_ACTIONS = R.map(([id, label, group]) => [id, label, group] as [string, string, string])
 /** Keys that belong to one page only: on that page they win over the same key elsewhere. */
