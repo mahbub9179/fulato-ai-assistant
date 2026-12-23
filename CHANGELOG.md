@@ -13,6 +13,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Clone Tool with checksums, bins, several timelines in a project, Smart Reframe and a synced project folder.
 - Video Studio: choose a part of a video or sound before adding it (scissors on a file), and seven ways to place it: insert,
   overwrite, replace, replace with the full part, fit to fill, on top, at the end.
+- Video Studio: a record button on every sound track with several takes, a separate microphone file lined up by its sound, one frame
+  saved as a picture, and an own window for names.
 - A Home button in the same place in every section.
 - Glass menus, with a switch in Settings, Appearance.
 
@@ -21,6 +23,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The microphone's check for the name FULATO is much lighter: one short try per language for each phrase.
 
 ### Fixed
+- Video Studio: the preview, the PC export and the phone export draw the same picture. Colors, fonts, looks, glow, blur, film styles,
+  transitions, text styles, text movements and clip movements were compared one by one.
+- Effects reach every clip of a film, and texts stay in front however many clips a film has.
+- Linked items move together on the first drag.
+- Number fields in Deliver and in the settings windows select their value on a click, so typing replaces it.
 - Space plays the video right after a project is opened with the keyboard or the mouse.
 - A render that Windows interrupts for a moment is tried once more.
 - Starting FULATO no longer opens many terminal windows (18 were counted before, none now).

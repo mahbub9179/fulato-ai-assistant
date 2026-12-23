@@ -17,7 +17,7 @@ export type Ask = { k: string; arg?: any }
 type P = { E: any; arg?: any; close: () => void }
 const ASPECTS: [string, string][] = [['16:9', '16:9'], ['9:16', '9:16'], ['1:1', '1:1'], ['4:5', '4:5']]
 const err = (e: any) => toast(String(e?.message || e), false)
-const Num = ({ v, set, min, max, step = 1, label, u }: { v: number; set: (n: number) => void; min: number; max: number; step?: number; label: string; u?: string }) => <span className="fm-num"><input type="number" aria-label={tr(label)} value={Number.isFinite(v) ? v : ''} min={min} max={max} step={step} onChange={(e) => set(e.target.value === '' ? NaN : +e.target.value)} />{u && <i>{tr(u)}</i>}</span>
+const Num = ({ v, set, min, max, step = 1, label, u }: { v: number; set: (n: number) => void; min: number; max: number; step?: number; label: string; u?: string }) => <span className="fm-num"><input type="number" onFocus={(e) => e.target.select()} aria-label={tr(label)} value={Number.isFinite(v) ? v : ''} min={min} max={max} step={step} onChange={(e) => set(e.target.value === '' ? NaN : +e.target.value)} />{u && <i>{tr(u)}</i>}</span>
 
 function About({ close }: P) {
   return <Win title="About Fulato Editor" close={close} size="is-s" foot={<Btn l="Close" main on={close} />}>
