@@ -81,13 +81,14 @@ def transcribe(path: Path, lang: str):
     """Returns (words for timing/cuts from large-v3, words for caption text, language)."""
     try:
         import torch  # noqa: F401  (loads the CUDA libraries CTranslate2 needs)
+        gpu = torch.cuda.is_available()
     except ImportError:
-        pass
+        gpu = False  # without torch the CUDA libraries are not there either
     from faster_whisper import WhisperModel
     how = os.environ.get("FULATO_STT", "")  # the Video Studio's choice: fast or exact
 
     def run(model_path: str, language):
-        model = WhisperModel(model_path, device="cuda", compute_type="int8_float16")
+        model = WhisperModel(model_path, device="cuda", compute_type="int8_float16") if gpu else WhisperModel(model_path, device="cpu", compute_type="int8")
         segs, info = model.transcribe(str(path), language=language, word_timestamps=True, vad_filter=True,
                                       beam_size={"fast": 1, "exact": 10}.get(how, 5), condition_on_previous_text=False)
         return [{"w": w.word.strip(), "s": w.start, "e": w.end} for s in segs for w in (s.words or [])
@@ -95,7 +96,10 @@ def transcribe(path: Path, lang: str):
 
     local = ROOT / "models" / "stt" / "faster-whisper-large-v3"
     bangla = ROOT / "models" / "stt" / "whisper-turbo-bn-ct2"  # Bangla fine-tune: far better spelling
-    timing, info = run(str(local) if local.exists() else "large-v3", None if lang == "auto" else lang)
+    small = ROOT / "models" / "stt" / "faster-whisper-small"
+    # large-v3 needs a graphics card: on the processor alone the small model listens (many times faster), unless "exact" is asked
+    first = local if gpu or how == "exact" else small
+    timing, info = run(str(first) if first.exists() else first.name.removeprefix("faster-whisper-"), None if lang == "auto" else lang)
     if info.language == "bn" and bangla.exists():
         text_words, _ = run(str(bangla), "bn")
         return timing, text_words or timing, "bn"

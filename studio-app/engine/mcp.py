@@ -94,6 +94,7 @@ def attach(app, studio_app, wrong, from_here) -> None:
                 return say(mid, {"content": out})
             except ai_tools.KNOWN as e:
                 text = safe_error(e)
+                log.info("tool %s refused: %s", p.get("name"), text[:300])
             except Exception as e:
                 log.exception("tool %s", p.get("name"))
                 text = f"Something went wrong: {safe_error(e)}"

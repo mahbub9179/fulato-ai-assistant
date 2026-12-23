@@ -1,9 +1,10 @@
 /** Editing together with an AI app: its changes come in live, are joined with what the person did meanwhile, and can be undone. */
+import { AiMouse } from './AiMouse'
 import { Bot, Loader2, Play, Undo2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Project } from '../Editor'
 
-export type LiveMsg = { type: string; project?: string; by?: string; label?: string; ids?: string[]; at?: number; text?: string; on?: boolean; name?: string; note?: string; finished?: boolean }
+export type LiveMsg = { type: string; project?: string; by?: string; label?: string; ids?: string[]; at?: number; text?: string; tool?: string; on?: boolean; name?: string; note?: string; finished?: boolean }
 export const onLive = (f: (m: LiveMsg) => void) => { const g = (e: Event) => f((e as CustomEvent).detail); window.addEventListener('fulato-live', g); return () => window.removeEventListener('fulato-live', g) }
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
@@ -42,6 +43,7 @@ export function glow(ids: string[]) {
   const l = ids.filter((x) => /^[\w-]{1,24}$/.test(x)).slice(0, 80); if (!l.length) return
   const s = document.createElement('style'); s.textContent = `${l.map((x) => `[data-id="${x}"]`).join(',')}{animation:ai-glow 2.6s ease-out 1}`
   document.head.append(s); setTimeout(() => s.remove(), 2700)
+  window.dispatchEvent(new CustomEvent('fulato-ai-at', { detail: l }))
 }
 
 /** One quiet line at the top: which AI app is at work, what it just did, and Undo. */
@@ -57,13 +59,13 @@ export function AiBar({ open, onOpen }: { open: string; onOpen: (id: string) => 
       else if (m.type === 'studio_open' && m.project) setAsk(m)
     })
     return () => { off(); clearTimeout(hide) } }, [])
-  const m = ask || busy || did; if (!m) return null
-  return <div className="ai-bar" role="status">
+  const m = ask || busy || did, mouse = open ? <AiMouse pid={open} /> : null; if (!m) return mouse
+  return <>{mouse}<div className="ai-bar" role="status">
     {ask ? <><Play size={15} /><span><b>{ask.by}</b> {ask.finished ? `finished “${ask.name}”` : `wants to show you “${ask.name}”`}</span>
       {ask.finished ? <a className="ai-do" href={`?watch=${ask.project}`} target="_blank" rel="noreferrer" onClick={() => setAsk(null)}>Watch</a> : <button className="ai-do" onClick={() => { onOpen(ask.project!); setAsk(null) }}>Open</button>}
       <button className="ai-x" aria-label="Not now" title="Not now" onClick={() => setAsk(null)}><X size={14} /></button></>
       : busy ? <><Loader2 size={15} className="animate-spin" /><span><b>{busy.by}</b> {busy.text}</span></>
         : <><Bot size={15} /><span><b>{did!.by}</b> {did!.label}</span>
           {did!.type === 'studio_edit' && did!.project === open && <button className="ai-do" onClick={() => { setDid(null); window.dispatchEvent(new Event('fulato-ai-undo')) }}><Undo2 size={13} />Undo</button>}</>}
-  </div>
+  </div></>
 }

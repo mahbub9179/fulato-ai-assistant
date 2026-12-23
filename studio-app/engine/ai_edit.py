@@ -27,7 +27,7 @@ CAPTIONS = {  # the caption looks of the editor
     "yellow-box": {"color": "#111111", "bg": "#facc15", "stroke": False, "anim": "pop", "size": 60},
 }
 OPS = ("add_clip", "add_text", "add_audio", "add_overlay", "add_adjustment", "add_marker", "split", "cut", "delete", "move", "set", "transition",
-       "zoom", "clear_captions", "project")
+       "zoom", "clear_captions", "project", "effect")
 
 
 def new_id() -> str:
@@ -238,9 +238,20 @@ def _look(old: dict, o: dict) -> dict:
     return look
 
 
+def _own_style(v) -> dict | None:
+    if not v or v == "none":
+        return None
+    if not isinstance(v, dict):
+        raise Problem("css is an object such as {\"color\": \"#fff\", \"text-shadow\": \"0 .05em .2em #000\"}.")
+    good = studio.text_css(v)
+    if bad := [k for k in v if ("background-clip" if k == "-webkit-background-clip" else str(k).strip().lower()) not in good]:
+        raise Problem(f"“{bad[0]}: {str(v[bad[0]])[:80]}” can't be used in a text style. Properties: {', '.join(studio.TEXT_CSS)}. No quotes, files, variables or web addresses.")
+    return v
+
+
 LOOKS = ("filter", "filter_amount", "grade", "grade_amount", "adjust", "details", "blur")
 CLIP = {"in", "out", "speed", "volume", "fit", "motion", "fadeIn", "fadeOut", "denoise", "bgblur", "fx", "fy", "off", "ramp", "voice", "lut"}
-TEXT = {"text", "start", "dur", "x", "y", "size", "color", "bg", "font", "anim", "out", "loop", "stroke", "hl", "hbg", "said", "wm", "tfx", "al", "arc", "row", "off", "rd"}
+TEXT = {"text", "start", "dur", "x", "y", "size", "color", "bg", "font", "anim", "out", "loop", "stroke", "hl", "hbg", "said", "wm", "tfx", "css", "al", "arc", "row", "off", "rd"}
 AUDIO = {"start", "in", "out", "volume", "fadeIn", "fadeOut", "duck", "denoise", "row", "off", "voice"}
 OVER = {"start", "dur", "in", "x", "y", "w", "opacity", "round", "anim", "out", "volume", "key", "keyStrength", "row", "off"}
 ADJ = {"start", "dur", "b", "c", "s", "h", "w", "g", "bl", "row", "off"}
@@ -275,6 +286,10 @@ def values(kind: str, x: dict, o: dict) -> dict:
         elif k not in KEYS[kind]:
             raise Problem(f"“{k}” can't be set on this item. It takes: {', '.join(sorted(KEYS[kind] | (set(LOOKS) if kind in ('clips', 'overlays') else set()) | ({'effects', 'animation', 'transform', 'keyframes'} if kind == 'clips' else set())))}.")
         else:
+            if kind == "texts" and k == "css":
+                v = _own_style(v)
+            elif kind == "texts" and k == "tfx":
+                x.pop("css", None)  # a ready style takes the place of a written one
             if kind == "texts" and v:
                 if k == "tfx":
                     pick(v, studio.TEXTFX, "text effect")
@@ -353,6 +368,9 @@ def _add_free(pr: dict, kind: str, o: dict) -> list[str]:
             if it["kind"] == "audio":
                 raise Problem(f"“{it['name']}” is a sound. Use add_audio.")
             x = {"id": new_id(), "media": mid, "start": start, "dur": min(it["duration"], 5) if it["kind"] == "video" else 4, "in": 0, "x": 0.5, "y": 0.5, "w": 0.4, "opacity": 1, "anim": "pop"}
+            if o.get("fill") and it.get("w") and it.get("h"):  # wide enough that no edge of the picture under it shows
+                x.update(w=round(min(4, max(1, it["w"] / it["h"] * pr["h"] / pr["w"])) + 0.002, 3), anim="none")
+            o = {k: v for k, v in o.items() if k != "fill"}
     values(kind, x, {k: v for k, v in o.items() if k not in ("start",)})
     if kind in ("texts", "overlays", "audio") and "row" not in x:  # the first track that is free there
         end = start + item_len(kind, x)
@@ -413,6 +431,9 @@ def step(pr: dict, o: dict) -> list[str]:
             if o.get("track") is not None:
                 pr[kind][k]["row"] = int(num(o, "track"))
         return [i]
+    if op == "effect":
+        from . import ai_more
+        return ai_more.chain(pr, o, ["film"] if o.get("ids", o.get("id")) == "film" else [x["id"] for x in pr["clips"]] if o.get("ids") == "clips" else _ids(o))
     if op == "set":
         ids = [x["id"] for x in pr["clips"]] if o.get("ids") == "clips" else [x["id"] for x in pr["texts"] if x.get("cap")] if o.get("ids") == "captions" else _ids(o)
         for i in ids:
@@ -421,10 +442,14 @@ def step(pr: dict, o: dict) -> list[str]:
             if kind == "clips":
                 was = studio.clip_starts(pr["clips"])[k] + length(x)
             if o.get("style") and kind == "texts":
+                x.pop("css", None)
                 x.update(CAPTIONS[pick(o["style"], CAPTIONS, "caption style")])
             if o.get("media"):
                 x["media"] = media_id(o["media"])
-            values(kind, x, o)
+            values(kind, x, {q: w for q, w in o.items() if q != "more"})
+            if "more" in o:
+                from . import ai_more
+                ai_more.more(x, o["more"])
             if kind == "clips" and x["out"] - x["in"] < 0.05:
                 raise Problem("The clip's out must be after its in.")
             if was is not None and o.get("ripple", True) and k + 1 < len(pr["clips"]):  # a new length moves what comes after it
@@ -484,6 +509,9 @@ def step(pr: dict, o: dict) -> list[str]:
         pr["bg"] = o["background"]
     if o.get("loudness") is not None:
         pr["master"] = {"lufs": num(o, "loudness")}
+    if "more" in o:
+        from . import ai_more
+        ai_more.more(pr, o["more"], True)
     return []
 
 

@@ -246,6 +246,47 @@ def create_app(hub: Hub, studio_app, control=None) -> FastAPI:
         except Exception as e:
             return wsfail(e)
 
+    # ── the Scenes page ──────────────────────────────────────────────────────
+    from . import scenes
+
+    async def scene_do(fn, *args):
+        try:
+            return await asyncio.to_thread(fn, *args)
+        except Exception as e:
+            return wsfail(e)
+
+    @app.get("/api/scenes")
+    async def scene_list():
+        return await scene_do(lambda: {"scenes": [{k: m.get(k) for k in ("id", "name", "w", "h", "seconds", "see_through", "media", "updated", "by")} for m in scenes.every()][:200]})
+
+    @app.get("/api/scenes/blocks")
+    async def scene_blocks(search: str = "", count: int = 40):
+        return await scene_do(scenes.find, search, count)
+
+    @app.post("/api/scenes")
+    async def scene_new(body: dict):
+        return await scene_do(lambda: scenes.write({k: body[k] for k in ("name", "blocks", "files", "see_through", "seconds", "values", "aspect") if k in body}, "You"))
+
+    @app.get("/api/scenes/{sid}")
+    async def scene_read(sid: str, path: str = ""):
+        return await scene_do(lambda: scenes.read(sid, path) if path else scenes.for_page(sid))
+
+    @app.post("/api/scenes/{sid}")
+    async def scene_edit(sid: str, body: dict):
+        return await scene_do(lambda: scenes.write({k: body[k] for k in ("name", "files", "values", "see_through") if k in body}, "You", sid))
+
+    @app.delete("/api/scenes/{sid}")
+    async def scene_drop(sid: str):
+        return await scene_do(scenes.remove, sid)
+
+    @app.post("/api/scenes/{sid}/look")
+    async def scene_look(sid: str, body: dict):
+        return await scene_do(scenes.look, sid, body.get("times") or [])
+
+    @app.post("/api/scenes/{sid}/render")
+    async def scene_render(sid: str):
+        return await scene_do(lambda: {k: v for k, v in scenes.render(sid).items() if k != "was"})
+
     # ── the editor ───────────────────────────────────────────────────────────
     from . import studio_routes
     studio_routes.attach(app, studio_app, fail, wsfail, need_admin)

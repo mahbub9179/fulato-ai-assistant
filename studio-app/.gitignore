@@ -2,7 +2,7 @@
 data/
 logs/
 models/
-tools/
+tools/hyperframes/node_modules/
 .venv/
 __pycache__/
 *.pyc

@@ -1,6 +1,7 @@
-import { Bot, Check, ChevronRight, Copy, KeyRound, Loader2, MonitorSmartphone, Pause, Play, RefreshCw, Trash2 } from 'lucide-react'
+import { Bot, Check, ChevronRight, Copy, KeyRound, Loader2, MonitorSmartphone, MousePointer2, Pause, Play, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, post, toast, useStore } from './api'
+import { mouseOn, setMouseOn } from './studio/AiMouse'
 import { onLive } from './studio/together'
 
 type Client = { id: string; name: string; here: boolean; connected: boolean; how: 'cli' | 'json'; text: string; file: string }
@@ -20,7 +21,7 @@ const CopyBtn = ({ t, what = 'Copy' }: { t: string; what?: string }) => <button 
 
 /** Everything about AI apps: connect them, see what they did, stop them. */
 export default function ConnectAI() {
-  const [s, setS] = useState<State | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(''), [hand, setHand] = useState(''), [name, setName] = useState(''), [key, setKey] = useState('')
+  const [mouse, setMouse] = useState(mouseOn), [s, setS] = useState<State | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(''), [hand, setHand] = useState(''), [name, setName] = useState(''), [key, setKey] = useState('')
   const admin = useStore((x) => x.user?.role === 'admin')
   const load = () => api<State>('/api/connect').then((r) => { setS(r); setErr('') }).catch((e) => setErr(String(e.message || e)))
   useEffect(() => { if (!admin) return; void load(); const id = setInterval(load, 15000), off = onLive((m) => { if (/^ai_|studio_edit/.test(m.type)) void load() }); return () => { clearInterval(id); off() } }, [admin])
@@ -49,6 +50,8 @@ export default function ConnectAI() {
       <section><h2>AI apps on this computer</h2><ul className="ca-list">{here.map(row)}{!here.length && <li className="ca-empty">No AI app was found. Install Claude Code, Codex, Cursor or Antigravity, or connect one by hand.</li>}</ul>
         {rest.length > 0 && <details><summary>Other apps</summary><ul className="ca-list">{rest.map(row)}</ul></details>}</section>
       <section><h2>Then ask it, for example</h2><ul className="ca-try">{TRY.map((t) => <li key={t}><p>{t}</p><CopyBtn t={t} /></li>)}</ul></section>
+      <section><h2>While they work</h2><label className="ca-switch"><input type="checkbox" checked={mouse} onChange={(e) => { setMouse(e.target.checked); setMouseOn(e.target.checked) }} /><MousePointer2 size={16} />Show the AI's mouse in the editor</label>
+        <p className="ca-sub">A second mouse with the app's name goes to everything it changes. It is only a picture: yours stays free.</p></section>
       <section><h2>What they did</h2><ul className="ca-list">{s.apps.map((a) => <li key={a.name}><div className="ca-row"><Bot size={16} /><b>{a.name}</b><span className="ca-state">{a.edits ? `${a.edits} ${a.edits === 1 ? 'change' : 'changes'}` : 'No changes yet'}, {ago(a.last)}</span>
         <button className={a.blocked ? 'ca-go' : 'ca-mini is-w'} disabled={!!busy} onClick={() => act('block', { name: a.name, on: !a.blocked }, a.name)}>{a.blocked ? 'Allow' : 'Switch off'}</button></div>{a.did && <p className="ca-did">{a.did}</p>}</li>)}
         {!s.apps.length && <li className="ca-empty">Nothing yet. An app shows up here the first time it connects.</li>}</ul></section>

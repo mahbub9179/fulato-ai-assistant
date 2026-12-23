@@ -61,6 +61,10 @@ def rename(text: str, rel: str) -> str:
     if rel.endswith(".py"):
         text = re.sub(r"""(["'`])assistant\.(\w)""", r"\1fulato_studio.\2", text)
         text = re.sub(r"-m assistant\.", "-m fulato_studio.", text)
+    if rel.startswith("app/src/"):  # two pages get names of our own here
+        text = re.sub(r"\bFusion FX\b", "Effects", text)
+        text = re.sub(r"\bFusion\b", "Effects", text)
+        text = re.sub(r"\bFairlight\b", "Audio", text)
     text = re.sub(r"(\.\./)assistant/", r"\1fulato_studio/", text)
     text = re.sub(r"\bassistant/(\w+\.(?:json|js|cjs|py))", r"fulato_studio/\1", text)
     text = text.replace("'..', 'assistant')", "'..', 'fulato_studio')").replace("fulato-ai-assistant", "fulato-studio")

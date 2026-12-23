@@ -94,6 +94,14 @@ class Steps(unittest.TestCase):
         k = self.pr["clips"][0]["kf"]["s"]
         self.assertEqual((k[0][0], k[-1][0], k[-1][1]), (3, 4, 1))
 
+    def test_an_extra_clip_can_fill_the_whole_picture(self):
+        self.do("add_clip", media="v1", out=4)
+        self.pr.update(w=1080, h=1920, aspect="9:16")
+        self.do("add_overlay", media="v2", start=1, duration=2, fill=True)
+        o = self.pr["overlays"][0]
+        self.assertGreaterEqual(o["w"] * 1080 * 1080 / 1920, 1920)  # as tall as the frame
+        self.assertNotIn("fill", o)
+
     def test_two_titles_at_once_get_their_own_tracks(self):
         self.do("add_text", text="a", start=0, duration=3)
         self.do("add_text", text="b", start=1, duration=3)

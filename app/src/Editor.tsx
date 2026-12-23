@@ -110,6 +110,8 @@ export type Txt = {
   rd?: number
   /** text effect style from assistant/textfx.json */
   tfx?: string
+  /** its own style: CSS properties with sizes in em, checked by studio.text_css; used in place of the text effect */
+  css?: Record<string, string>
   /** bend along an arc, -1 (a bowl) .. 1 (a rainbow); 0 = straight */
   arc?: number
   /** anchored by its left or right edge at x (centre when unset) */
@@ -866,22 +868,40 @@ const TFX_ALL = TEXTFX_DATA as unknown as Record<string, any>
 const TFX: Record<string, TfxDef> = Object.fromEntries(Object.entries(TFX_ALL).filter(([k]) => !k.startsWith('_')))
 const TFX_CATS = TFX_ALL._cats as [string, string][]
 /** A gradient fill cut to the letters must sit on each letter once the text is split (letters, words, arc). */
-const tfxFill = (x: Txt) => !!x.tfx && TFX[x.tfx]?.css['background-clip'] === 'text' && (x.anim === 'letters' || x.anim === 'words' || !!x.arc)
-const tfxLetter = (x: Txt): React.CSSProperties => (tfxFill(x) ? { ...tfxStyle(x.tfx, x.color), padding: undefined, filter: undefined } : {})
+const cssOf = (x: Txt) => x.css || (x.tfx ? TFX[x.tfx]?.css : undefined)
+const tfxFill = (x: Txt) => cssOf(x)?.['background-clip'] === 'text' && (x.anim === 'letters' || x.anim === 'words' || !!x.arc)
+const tfxLetter = (x: Txt): React.CSSProperties => (tfxFill(x) ? { ...cssStyle(cssOf(x), x.color), padding: undefined, filter: undefined } : {})
 /** The soft shadow of a text effect, for the still box around the text: a movement writes its own filter on the text itself (studio._tfx_shadow). */
-const tfxShadow = (x: Txt, sc: number) => (x.tfx && TFX[x.tfx]?.css.filter)?.split('$c').join(x.color).replace(/(-?[\d.]+)em/g, (_, n) => `${+(+n * x.size * sc).toFixed(2)}px`) || undefined
+const tfxShadow = (x: Txt, sc: number) => cssOf(x)?.filter?.split('$c').join(x.color).replace(/(-?[\d.]+)em/g, (_, n) => `${+(+n * x.size * sc).toFixed(2)}px`) || undefined
 /** How many pictures a CSS background has: the commas that are not inside brackets. */
 const layersOf = (bg: string) => { let d = 0, n = 1; for (const c of bg) { if (c === '(') d++; else if (c === ')') d--; else if (c === ',' && !d) n++ } return n }
-function tfxStyle(k: string | undefined, color: string): React.CSSProperties {
-  const fx = k ? TFX[k] : undefined
-  if (!fx) return {}
+const tfxStyle = (k: string | undefined, color: string) => cssStyle(k ? TFX[k]?.css : undefined, color)
+function cssStyle(css: Record<string, string> | undefined, color: string): React.CSSProperties {
+  if (!css) return {}
+  if (css['background-clip'] === 'text' && !css['-webkit-background-clip']) css = { ...css, '-webkit-background-clip': 'text', ...(css.color ? {} : { color: 'transparent' }) }  // studio._tstyle does the same
   const o: Record<string, string> = {}
-  for (const [p, v] of Object.entries(fx.css)) {
+  for (const [p, v] of Object.entries(css)) {
     const name = p.startsWith('-webkit-') ? 'Webkit' + p.slice(7).replace(/-(\w)/g, (_, c) => c.toUpperCase()) : p.replace(/-(\w)/g, (_, c) => c.toUpperCase())
     o[name] = v.split('$c').join(color)
-    if (p.endsWith('background-clip')) o[name] = Array(layersOf(fx.css.background || '')).fill(v).join(',')  // said for every layer: a copied style keeps it that way
+    if (p.endsWith('background-clip')) o[name] = Array(layersOf(css.background || '')).fill(v).join(',')  // said for every layer: a copied style keeps it that way
   }
   return o as React.CSSProperties
+}
+/** The text's style as code: change any value, or start from the effect it wears. An AI app writes its own styles here too. */
+function OwnStyle({ x, set }: { x: Txt; set: (css: Record<string, string> | undefined) => void }) {
+  const text = (c?: Record<string, string>) => Object.entries(c || {}).filter(([k]) => k !== '-webkit-background-clip').map(([k, v]) => `${k}: ${v};`).join('\n')
+  const now = text(cssOf(x)), [v, setV] = useState(now), [open, setOpen] = useState(!!x.css)
+  useEffect(() => { setV(now); if (x.css) setOpen(true) }, [now])
+  const read = () => {
+    const css: Record<string, string> = {}
+    for (const l of v.split(/[;\n]+/)) { const i = l.indexOf(':'); if (i > 0 && l.slice(i + 1).trim()) css[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim() }
+    if (text(css) !== now) set(Object.keys(css).length ? css : undefined)
+  }
+  return <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+    <summary className="text-[12px] cursor-pointer">Own style{x.css ? ' (in use)' : ''}</summary>
+    <textarea aria-label="Own style" className="field font-mono text-[12px] mt-1.5" style={{ height: 132, resize: 'vertical', lineHeight: 1.5 }} spellCheck={false} value={v} placeholder={'color: #ffffff;\ntext-shadow: 0 .05em .2em #000;'} onChange={(e) => setV(e.target.value)} onBlur={read} />
+    <div className="text-[11px] text-[var(--nle-t3)]">Color, shadow, background, border, outline and letter spacing, as CSS. Sizes in em grow with the text; $c is the text color.</div>
+  </details>
 }
 const clipMo = (c: Clip) => ({ anim: c.ca?.in || 'none', out: c.ca?.out || 'none', loop: c.ca?.loop, lo: c.ca?.lo, li: c.li })
 const easeCache: Record<string, (t: number) => number> = {}
@@ -2171,7 +2191,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
             {!dualOn && <span className="nle-tbw tc text-[12px] text-[var(--nle-t2)] pl-1 whitespace-nowrap">{tc(t)} <span className="nle-tbt text-[var(--nle-t3)]">/ {tc(dur)}</span></span>}
           </div>
           <div className="flex-1 min-h-0 flex">
-            <div className="relative flex-1 min-w-0 min-h-0 flex" style={vw.cb ? { filter: `url(#fl-cb-${vw.cb})` } : undefined}>{vw.cb && <span className="fv-cb">{({ prot: 'Protanopia', deut: 'Deuteranopia', trit: 'Tritanopia' } as any)[vw.cb]}</span>}<Frame on={mode === 'deliver'} p={shown!}>{(fp, tight) => <Stage p={fp} tight={tight} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={undress(setP)} commit={undress(commit)} grid={grid} pz={pz} flags={vflags} vw={vw} compare={compare} peek={peek}
+            <div data-monitor className="relative flex-1 min-w-0 min-h-0 flex" style={vw.cb ? { filter: `url(#fl-cb-${vw.cb})` } : undefined}>{vw.cb && <span className="fv-cb">{({ prot: 'Protanopia', deut: 'Deuteranopia', trit: 'Tritanopia' } as any)[vw.cb]}</span>}<Frame on={mode === 'deliver'} p={shown!}>{(fp, tight) => <Stage p={fp} tight={tight} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={undress(setP)} commit={undress(commit)} grid={grid} pz={pz} flags={vflags} vw={vw} compare={compare} peek={peek}
               scan={ai?.status === 'running' ? ai.step || 'Working…' : ''} />}</Frame><div ref={slotRef.O} className="absolute inset-0 pointer-events-none z-[20]" /></div>
             {scopes && !mob && mode !== 'color' && !scopeFar && <Scopes box={stageBox} t={t} playing={playing} />}
             {!mob && mode !== 'audio' && mode !== 'deliver' && !hide.V && (mode !== 'edit' || !!hide.T) && <VuMeter on={playing} />}
@@ -2550,7 +2570,7 @@ export const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
   ['white-box', 'White box', { color: '#111111', bg: '#ffffff', font: 'bold', stroke: false, anim: 'pop', size: 58 }],
   ['minimal', 'Minimal', { color: '#ffffff', bg: '', font: 'sans', stroke: false, anim: 'fade', size: 46, tfx: 'soft-shadow' }],
 ] as [CapStyle, string, Partial<Txt>][]).map(([k, l, v]) => [k, l, { ...CAP0, ...v }])
-export const capStyle = (s: CapStyle) => (CAP_STYLES.find(([k]) => k === s) || CAP_STYLES[0])[2]
+export const capStyle = (s: CapStyle): Partial<Txt> => ({ css: undefined, ...(CAP_STYLES.find(([k]) => k === s) || CAP_STYLES[0])[2] })
 /** The translated line under a caption: smaller, plain, no per-word moves (keeps the caption's colors and effect). */
 const trLine = (c: Txt, text: string, h: number): Txt => ({ ...c, id: uid(), text, tr: true, size: Math.round(c.size * 0.62), anim: 'fade', wm: 'none', hl: '', hbg: '', said: '',
   y: Math.min(0.97, c.y + (c.size * 1.25) / h), out: '', loop: '' })
@@ -2827,7 +2847,7 @@ function LeftPanel(props: LeftProps & { bare?: boolean }) {
   const active = tab === 'templates' ? 'filters' : tab === 'smart' ? 'cutout' : tab
   const title = tab === 'smart' || tab === 'cutout' ? 'AI Tools' : tab === 'templates' ? 'Templates' : RAIL.find(([k]) => k === tab)?.[1]
   return (
-    <div className={props.bare ? 'flex-1 min-h-0 flex' : 'flex gap-2 shrink-0 min-h-0'}>
+    <div data-library className={props.bare ? 'flex-1 min-h-0 flex' : 'flex gap-2 shrink-0 min-h-0'}>
       {!props.bare && <nav className="nle-rail nle-panel w-[80px] shrink-0 flex flex-col py-1.5 gap-0.5 overflow-y-auto scroll-thin" aria-label="Assets">
         {RAIL.map(([k, l, ic]) => (
           <button key={k} aria-current={active === k ? 'page' : undefined} onClick={() => setTab(k)} title={l}>{ic}<span>{l}</span></button>))}
@@ -4266,9 +4286,9 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
   const textStyle = (x: Txt): React.CSSProperties => ({
     display: 'inline-block', fontFamily: fontCss(x.font), fontWeight: 800, lineHeight: 1.15, whiteSpace: 'pre-wrap',
     fontSize: x.size * sc, color: x.color,
-    ...(x.bg && !x.tfx ? { background: x.bg, padding: '0.15em 0.45em', borderRadius: `${x.rd === undefined ? 0.25 : x.rd * 0.75}em` } : {}),
-    ...(x.stroke && !x.tfx ? { textShadow: '0 0 6px #000, 0 3px 12px #000c', WebkitTextStroke: `${Math.max(1, 2 * sc)}px #000`, paintOrder: 'stroke fill' } : {}),
-    ...(tfxFill(x) ? {} : { ...tfxStyle(x.tfx, x.color), filter: undefined }),
+    ...(x.bg && !cssOf(x) ? { background: x.bg, padding: '0.15em 0.45em', borderRadius: `${x.rd === undefined ? 0.25 : x.rd * 0.75}em` } : {}),
+    ...(x.stroke && !cssOf(x) ? { textShadow: '0 0 6px #000, 0 3px 12px #000c', WebkitTextStroke: `${Math.max(1, 2 * sc)}px #000`, paintOrder: 'stroke fill' } : {}),
+    ...(tfxFill(x) ? {} : { ...cssStyle(cssOf(x), x.color), filter: undefined }),
   })
   // letter by letter, and/or bent along an arc: one span per letter (the export: studio.py "ch" / "lt" spans)
   const letters = (x: Txt) => {
@@ -4697,11 +4717,12 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
         onChange={(v) => set({ arc: Math.abs(v) < 0.025 ? undefined : +v.toFixed(2) })} onCommit={done} />
       {!!x.arc && <div className="text-[11px] text-[var(--nle-t3)]">Bent text is kept on one line.</div>}
     </Section>
-    <Section title="Text effect" onReset={x.tfx ? () => set({ tfx: undefined }, true) : undefined}>
-      <NameGrid label="Text effects" value={x.tfx || ''} set={(k) => set({ tfx: k || undefined }, true)} cats={TFX_CATS}
+    <Section title="Text effect" onReset={x.tfx || x.css ? () => set({ tfx: undefined, css: undefined }, true) : undefined}>
+      <NameGrid label="Text effects" value={x.css ? 'own' : x.tfx || ''} set={(k) => set({ tfx: k || undefined, css: undefined }, true)} cats={TFX_CATS}
         items={[{ k: '', name: 'None' }, ...Object.entries(TFX).map(([k, fx]) => ({ k, name: fx.name, cat: fx.cat,
           icon: <b className="nle-fxicon" style={{ fontFamily: fontCss('bold'), color: '#ffffff', ...tfxStyle(k, x.color === '#ffffff' ? '#ffd84a' : x.color) }}>Aa</b> }))]} />
       {x.tfx && <div className="text-[11px] text-[var(--nle-t3)]">Uses the text color above where the effect has one. Replaces the outline and box.</div>}
+      <OwnStyle key={x.id} x={x} set={(css) => set({ css }, true)} />
     </Section>
     <Section title="Position" onReset={() => set({ x: 0.5, y: 0.3, path: undefined }, true)}>
       {track}

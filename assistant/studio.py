@@ -42,7 +42,8 @@ THUMBS = DATA / "thumbs"
 MEDIA = DATA / "media.json"
 OUT_DIR = Path.home() / "Videos" / "Edited"
 HF_DIR = ROOT / "tools" / "hyperframes"
-HF_BIN = HF_DIR / "node_modules" / ".bin" / ("hyperframes.cmd" if os.name == "nt" else "hyperframes")
+HF_BIN = HF_DIR / "node_modules" / "hyperframes" / "bin" / "hyperframes.mjs"
+HF_CMD = [shutil.which("node") or "node", str(HF_BIN)]  # started directly: through the .cmd file, Windows would read a “&” in a file name as a second command
 GSAP = HF_DIR / "node_modules" / "gsap" / "dist" / "gsap.min.js"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -154,21 +155,49 @@ def _letters(s: str) -> list[str]:
     return out
 
 
-def _tfx_css(k: str, color: str, skip: tuple = ()) -> str:
+# a text's own style, written by hand or by an AI app: these CSS properties, sizes in em (Editor.tsx draws the same)
+TEXT_CSS = ("color", "text-shadow", "filter", "background", "background-clip", "padding", "border", "border-radius", "box-shadow", "-webkit-text-stroke", "paint-order", "letter-spacing",
+            "word-spacing", "line-height", "text-transform", "font-weight", "font-style", "font-stretch", "text-decoration")
+_CSS_FN = {"rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix", "linear-gradient", "radial-gradient", "conic-gradient", "repeating-linear-gradient",
+           "repeating-radial-gradient", "repeating-conic-gradient", "calc", "min", "max", "clamp", "drop-shadow", "blur", "brightness", "contrast", "saturate", "hue-rotate", "invert", "sepia", "grayscale", ""}
+
+
+def text_css(v, size: float = 80) -> dict:
+    """The usable part of a text's own style. Nothing in it can load a file, end the declaration or leave the text."""
+    out = {}
+    for k, x in list(v.items())[:40] if isinstance(v, dict) else []:
+        k, x = str(k).strip().lower(), " ".join(str(x).split())
+        k = "background-clip" if k == "-webkit-background-clip" else k
+        if k not in TEXT_CSS or not x or len(x) > 1200 or not re.fullmatch(r"[\w\s#%.,()+*/$-]+", x) or "/*" in x or "--" in x or x.count("(") != x.count(")") or not {f.lower() for f in re.findall(r"([\w-]*)\(", x)} <= _CSS_FN:
+            continue
+        out[k] = re.sub(r"(-?[\d.]*\d)px\b", lambda m: f"{round(float(m[1]) / size, 4):g}em", x)  # so it grows with the text
+    if out.get("background-clip") != "text":
+        out.pop("background-clip", None)
+    return out
+
+
+def _tstyle(x: dict) -> dict:
+    """The CSS a text wears: its own style, or that of its text effect."""
+    css = x.get("css") or (TEXTFX.get(x.get("tfx")) or {}).get("css") or {}
+    if css.get("background-clip") == "text" and "-webkit-background-clip" not in css:
+        css = {**css, "-webkit-background-clip": "text", **({} if "color" in css else {"color": "transparent"})}
+    return css
+
+
+def _tfx_css(css: dict, color: str, skip: tuple = ()) -> str:
     """CSS for a text effect; $c is the text's own colour."""
-    fx = TEXTFX.get(k)
-    return "".join(f"{p}:{str(v).replace('$c', color)};" for p, v in fx["css"].items() if p not in skip) if fx else ""
+    return "".join(f"{p}:{str(v).replace('$c', color)};" for p, v in css.items() if p not in skip)
 
 
-def _tfx_shadow(k: str, color: str, size: float) -> str:
+def _tfx_shadow(css: dict, color: str, size: float) -> str:
     """The soft shadow of a text effect. It sits on the still box around the text, where no movement writes its own filter over it."""
-    f = ((TEXTFX.get(k) or {}).get("css") or {}).get("filter")
+    f = css.get("filter")
     return "filter:" + re.sub(r"(-?[\d.]+)em", lambda m: f"{round(float(m[1]) * size, 2)}px", f.replace("$c", color)) + ";" if f else ""
 
 
-def _tfx_fill(k: str) -> bool:
+def _tfx_fill(css: dict) -> bool:
     """A gradient or picture fill cut to the letter shapes: it must sit on each letter once the text is split."""
-    return ((TEXTFX.get(k) or {}).get("css") or {}).get("background-clip") == "text"
+    return css.get("background-clip") == "text"
 ANIMS = ("none", "words", "letters", *MOTION["in"])
 OUTS = ("none", *MOTION["out"])
 # how each word comes in when captions go word by word (Editor.tsx WORD_MOVES): seconds, ease, from-state
@@ -1142,7 +1171,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "", **_gone(t.get("lo")),
                           **{k: (t.get(k) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get(k, ""))) else "") for k in ("hl", "hbg", "said")},
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
-                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t), **_path(t.get("path")),
+                          "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **({"css": own} if (own := text_css(t.get("css"), _num(t.get("size"), 12, 400, 72))) else {}), **_row(t), **_path(t.get("path")),
                           **({"arc": round(_num(t.get("arc"), -1, 1, 0), 2)} if _num(t.get("arc"), -1, 1, 0) else {}),
                           **({"rd": round(_num(t.get("rd"), 0, 1, 0.3), 2)} if t.get("rd") is not None else {}),
                           **({"al": t["al"]} if t.get("al") in ("l", "r") else {}), **_tag(t)})
@@ -1168,7 +1197,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                              "start": round(_num(o.get("start"), 0, 36000, 0), 3),
                              "dur": round(_num(o.get("dur"), 0.2, top if it["kind"] == "video" else 36000, min(top, 4)), 3),
                              "in": round(_num(o.get("in"), 0, max(0, top - 0.1), 0), 3),
-                             "x": _num(o.get("x"), 0, 1, 0.5), "y": _num(o.get("y"), 0, 1, 0.5), "w": _num(o.get("w"), 0.05, 1.5, 0.4),
+                             "x": _num(o.get("x"), 0, 1, 0.5), "y": _num(o.get("y"), 0, 1, 0.5), "w": _num(o.get("w"), 0.05, 4, 0.4),
                              "opacity": _num(o.get("opacity"), 0, 1, 1), "round": bool(o.get("round")),
                              "anim": o.get("anim") if o.get("anim") in ANIMS else "pop", **({"out": o["out"]} if o.get("out") in ("none", "fade") else {}), "volume": _num(o.get("volume"), 0, 2, 0),
                              "key": o.get("key") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("key", ""))) else "",
@@ -2075,13 +2104,14 @@ def composition(pr: dict, folder: Path) -> Path:
         if (o.get("out") or ("fade" if o["anim"] != "none" else "none")) == "fade" and o["dur"] + o.get("li", 0) > 0.8:
             tl += _anim_out(f'"#o{i}i"', "fade", o["start"] + o["dur"])
     for i, x in enumerate(pr["texts"]):
+        css = _tstyle(x)
         sty = (f"font-family:{font_css(x['font'])};font-size:{x['size']}px;color:{x['color']};"
-               + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:{0.25 if x.get('rd') is None else round(x['rd'] * 0.75, 3)}em;" if x["bg"] and not x.get("tfx") else "")
-               + ("text-shadow:0 0 6px #000,0 3px 12px #000c;-webkit-text-stroke:2px #000;paint-order:stroke fill;" if x.get("stroke") and not x.get("tfx") else "")
-               + ("" if (fill := _tfx_fill(x.get("tfx", "")) and (x["anim"] in ("letters", "words") or bool(x.get("arc"))))
-                  else _tfx_css(x.get("tfx", ""), x["color"], ("filter",))))
+               + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:{0.25 if x.get('rd') is None else round(x['rd'] * 0.75, 3)}em;" if x["bg"] and not css else "")
+               + ("text-shadow:0 0 6px #000,0 3px 12px #000c;-webkit-text-stroke:2px #000;paint-order:stroke fill;" if x.get("stroke") and not css else "")
+               + ("" if (fill := _tfx_fill(css) and (x["anim"] in ("letters", "words") or bool(x.get("arc"))))
+                  else _tfx_css(css, x["color"], ("filter",))))
         k = x["anim"]
-        pre = f'<style>#t{i} .lt,#t{i} .wd{{{_tfx_css(x["tfx"], x["color"], ("padding", "filter"))}}}</style>' if fill else ""
+        pre = f'<style>#t{i} .lt,#t{i} .wd{{{_tfx_css(css, x["color"], ("padding", "filter"))}}}</style>' if fill else ""
         if k == "letters" or x.get("arc"):  # one span per letter: letter by letter, and/or bent along an arc (layout: _ARC_JS)
             parts, wi, li_ = [], 0, 0
             lines = [" ".join(x["text"].split("\n"))] if x.get("arc") else x["text"].split("\n")
@@ -2112,7 +2142,7 @@ def composition(pr: dict, folder: Path) -> Path:
             body = "<br>".join(html.escape(line) for line in x["text"].split("\n"))
         arca = f' data-arc="{x["arc"]}"' if x.get("arc") else ""
         els.append(pre + f'<div id="t{i}" class="clip txt" data-start="{x["start"]}" data-duration="{x["dur"]}" data-track-index="{10 + i}" '
-                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{tz + i}{ANCHOR.get(x.get("al"), "")};{_tfx_shadow(x.get("tfx", ""), x["color"], x["size"])}">'
+                   f'style="left:{round(x["x"] * w)}px;top:{round(x["y"] * h)}px;z-index:{tz + i}{ANCHOR.get(x.get("al"), "")};{_tfx_shadow(css, x["color"], x["size"])}">'
                    f'<div id="t{i}i" class="ti" style="{sty}"><div id="t{i}l"{arca}>{body}</div></div></div>')
         s0, e = x["start"], x["start"] + x["dur"]
         tl += _follow(f"#t{i}", x, w, h)
@@ -2259,7 +2289,7 @@ def compound(pid: str, ids: list, uid: str, admin: bool, inside: str = "") -> di
     DERIVED.mkdir(parents=True, exist_ok=True)
     out = DERIVED / f"compound {tag}.mp4"
     try:
-        r = subprocess.run([str(HF_BIN), "render", "--quality", "looks", "--gpu", "-o", str(out)], cwd=folder, capture_output=True,
+        r = subprocess.run([*HF_CMD, "render", "--quality", "looks", "--gpu", "-o", str(out)], cwd=folder, capture_output=True,
                            text=True, encoding="utf-8", errors="ignore", env=_hf_env(), creationflags=NO_WINDOW, timeout=3600)
         if r.returncode == 0 and out.is_file():
             studio_mix.finish(folder, out, 0, max(duration(sub), 0.5))
@@ -2472,7 +2502,7 @@ def nest(pid: str, src: str, uid: str, admin: bool) -> dict:
     safe = re.sub(r'[<>:"/\\|?*]+', "", pr["name"]).strip()[:30] or "project"
     out = DERIVED / f"{safe} sequence {tag}.mp4"
     try:
-        r = subprocess.run([str(HF_BIN), "render", "--quality", "looks", "--gpu", "-o", str(out)], cwd=folder, capture_output=True,
+        r = subprocess.run([*HF_CMD, "render", "--quality", "looks", "--gpu", "-o", str(out)], cwd=folder, capture_output=True,
                            text=True, encoding="utf-8", errors="ignore", env=_hf_env(), creationflags=NO_WINDOW, timeout=7200)
         if r.returncode == 0 and out.is_file():
             studio_mix.finish(folder, out, 0, max(duration(pr), 0.5))
@@ -2643,7 +2673,7 @@ def export(pid: str, uid: str, admin: bool, quality: str = "looks", part=None, o
         preset = _res_preset(view["w"], view["h"], o["res"])
         hf_opts = ["--fps", str(o["fps"]), *(["--resolution", preset] if preset else []),
                    *(["--format", "webm"] if o["fmt"] == "webm" else []), *more]
-        proc = subprocess.Popen([str(HF_BIN), "render", "--quality", "draft" if o["fmt"] == "audio" else q, "--gpu", "-o", str(target), *hf_opts,
+        proc = subprocess.Popen([*HF_CMD, "render", "--quality", "draft" if o["fmt"] == "audio" else q, "--gpu", "-o", str(target), *hf_opts,
                                  *(["--start", str(rng[0]), "--end", str(rng[1])] if rng else [])], cwd=folder,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                 errors="ignore", env=_hf_env(), creationflags=NO_WINDOW)
@@ -2840,7 +2870,7 @@ def stop_previews(keep: Path | None = None) -> None:
             continue
         _previews.discard(folder)
         try:
-            subprocess.run([str(HF_BIN), "preview", "--stop"], cwd=folder, capture_output=True, timeout=30, env=_hf_env(), creationflags=NO_WINDOW)
+            subprocess.run([*HF_CMD, "preview", "--stop"], cwd=folder, capture_output=True, timeout=30, env=_hf_env(), creationflags=NO_WINDOW)
         except (OSError, subprocess.SubprocessError):
             pass
 
@@ -2856,7 +2886,7 @@ def preview(pid: str, uid: str, admin: bool) -> str:
         atexit.register(stop_previews)
     port = 3002 + int(pid[:4], 16) % 200
     _previews.add(folder)
-    p = subprocess.Popen([str(HF_BIN), "preview", "--background", "--no-open", "--port", str(port)], cwd=folder,
+    p = subprocess.Popen([*HF_CMD, "preview", "--background", "--no-open", "--port", str(port)], cwd=folder,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="ignore",
                          env=_hf_env(), creationflags=NO_WINDOW)
     from . import sandbox

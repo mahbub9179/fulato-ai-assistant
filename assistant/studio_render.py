@@ -693,7 +693,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
                 if pid in _halt:
                     raise _Stop
                 with log.open("w", encoding="utf-8", errors="ignore") as f:
-                    p = subprocess.Popen([str(studio.HF_BIN), "render", "-o", str(dst), *args, *(["--start", str(round(x0, 3)), "--end", str(round(x1, 3))] if cut else [])], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    p = subprocess.Popen([*studio.HF_CMD, "render", "-o", str(dst), *args, *(["--start", str(round(x0, 3)), "--end", str(round(x1, 3))] if cut else [])], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                          encoding="utf-8", errors="ignore", env=studio._hf_env(), creationflags=NO_WINDOW)
                     studio._renders[pid] = p
                     last = 0.0
