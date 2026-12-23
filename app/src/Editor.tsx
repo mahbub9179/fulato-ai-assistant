@@ -14,6 +14,8 @@ import {
   FlipVertical2, Mic, Link2, Unlink2, MoveHorizontal, Camera, Maximize, Scan as ScanIcon, Diamond, RotateCw, Smile, Wand2, SlidersHorizontal, Film, Image as ImageIcon, ChevronRight, Star, Speech, ZoomIn, ChevronDown, ChevronLeft, Crosshair, RefreshCw, Languages, Check, Zap, Wind, ScanFace, History as HistoryIcon, Keyboard, MoreHorizontal, FastForward, Upload, BetweenVerticalStart, Replace } from 'lucide-react'
 import { Fragment, Suspense, createContext, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, isNative, isStandaloneConn, mediaUrl, post, toast, useStore } from './api'
+import { FONTS, fontCss, loadFonts } from './fonts'
+import { FontPick } from './studio/FontPick'
 import MOTION_DATA from '../../assistant/motion.json'
 import TEXTFX_DATA from '../../assistant/textfx.json'
 import EFX_DATA from '../../assistant/effects.json'
@@ -97,6 +99,8 @@ export type Txt = {
   tr?: boolean
   /** word by word: spoken-word color, its box, color once said, how each word comes in */
   hl?: string; hbg?: string; said?: string; wm?: string
+  /** how round the boxes behind the text and the spoken word are: 0 square .. 1 a pill (unset = a little) */
+  rd?: number
   /** text effect style from assistant/textfx.json */
   tfx?: string
   /** bend along an arc, -1 (a bowl) .. 1 (a rainbow); 0 = straight */
@@ -301,11 +305,6 @@ async function toWav(blob: Blob): Promise<Blob> {
 }
 
 const ASPECTS: [string, number, number][] = [['9:16', 1080, 1920], ['16:9', 1920, 1080], ['1:1', 1080, 1080], ['4:5', 1080, 1350]]
-const FONTS: [string, string][] = [['sans', 'Clean'], ['bold', 'Heavy'], ['serif', 'Serif'], ['mono', 'Mono'], ['bangla', 'Indic scripts']]
-const FONT_CSS: Record<string, string> = {
-  sans: "'Segoe UI', 'Nirmala UI', Arial, sans-serif", bold: "'Arial Black', 'Segoe UI', 'Nirmala UI', sans-serif",
-  serif: "Georgia, 'Times New Roman', 'Nirmala UI', serif", mono: "Consolas, 'Courier New', monospace", bangla: "'Nirmala UI', Vrinda, sans-serif",
-}
 const PRESETS: [string, string][] = [
   ['', 'None'], ['warm-daylight', 'Warm'], ['clean-studio', 'Clean'], ['skin-soft', 'Soft skin'], ['food-pop', 'Food pop'],
   ['night-lift', 'Night'], ['muted-editorial', 'Muted'], ['vintage-wash', 'Vintage'], ['mono-clean', 'B&W'], ['mono-fade', 'B&W fade'],
@@ -1054,7 +1053,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const [p, setP] = useState<Project | null>(null)
   const [media, setMedia] = useState<Record<string, Media>>({})
   const [proxyOn, setProxyOn] = useState(PROXY.on)
-  PROXY.on = proxyOn
+  PROXY.on = proxyOn; useEffect(() => { void loadFonts() }, [])
   PROXY.ready = useMemo(() => new Set(Object.entries(media).filter(([, m]) => m.proxy === 'ready').map(([k]) => k)), [media])
   PROXY.fix = useMemo(() => new Set(Object.entries(media).filter(([, m]) => m.cv && !isBig(m)).map(([k]) => k)), [media])  // the same video with its missing color tags: always shown, else the browser guesses the colors
   const proxyMaking = Object.values(media).some((m) => m.proxy === 'making')
@@ -2631,7 +2630,7 @@ function SmartTools({ p, media, ai, run, commit, beats, seek, part, pick, setMed
     commit({ ...p, texts: texts.map((x) => { const m = x.tr && main.get(`${x.start}`); return m ? { ...trLine(m, x.text, p.h), id: x.id } : x }) })
   }
   const capArt = (s: Partial<Txt>, big = false) => (
-    <span className={`nle-an-${s.anim}`} style={{ fontFamily: FONT_CSS[s.font!], fontSize: big ? 13 : 12, fontWeight: 700, color: s.color, ...(s.bg ? { background: s.bg, padding: '1px 5px', borderRadius: 3 } : { textShadow: '0 1px 3px #000', WebkitTextStroke: s.stroke ? '0.5px #000' : undefined }) }}>
+    <span className={`nle-an-${s.anim}`} style={{ fontFamily: fontCss(s.font!), fontSize: big ? 13 : 12, fontWeight: 700, color: s.color, ...(s.bg ? { background: s.bg, padding: '1px 5px', borderRadius: 3 } : { textShadow: '0 1px 3px #000', WebkitTextStroke: s.stroke ? '0.5px #000' : undefined }) }}>
       <span style={{ ...tfxStyle(s.tfx, s.hl || s.color!), color: s.hl || s.color, background: s.hbg || undefined, padding: s.hbg ? '0 3px' : undefined, borderRadius: 3 }}>Your</span> <span style={tfxStyle(s.tfx, s.color!)}>words</span></span>)
   if (part === 'captions') return (
     <CatPanel label="Captions" cat={ccat} setCat={setCcat} cats={[['auto', 'Auto captions'], ['lyrics', 'Lyrics'], ['bi', 'Bilingual', trs.length || undefined], ...(phoneOnly() ? [] : [['dub', 'Voice translation', dubbed.length || undefined] as [string, string, number?]]), ['styles', 'Styles', CAP_STYLES.length], ['edit', 'Edit words', caps.length]]}>
@@ -2752,7 +2751,7 @@ function Templates({ p, commit }: { p: Project; commit: (p: Project) => void }) 
               <div className="aspect-[4/5] rounded-lg overflow-hidden ring-1 ring-[color:rgba(255,255,255,0.1)] group-hover:ring-cyan-400/60 transition relative bg-black">
                 {first && <img src={thumb(first.media)} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" style={{ filter: lookCss(tp.look) }} />}
                 {vignette(tp.look)}
-                <div className="absolute inset-x-0 bottom-1.5 text-center text-[10px] font-bold" style={{ color: capStyle(tp.cap).color, fontSize: 10, fontFamily: FONT_CSS[capStyle(tp.cap).font!], WebkitTextStroke: capStyle(tp.cap).stroke ? '0.5px #000' : undefined }}>
+                <div className="absolute inset-x-0 bottom-1.5 text-center text-[10px] font-bold" style={{ color: capStyle(tp.cap).color, fontSize: 10, fontFamily: fontCss(capStyle(tp.cap).font!), WebkitTextStroke: capStyle(tp.cap).stroke ? '0.5px #000' : undefined }}>
                   <span style={capStyle(tp.cap).bg ? { background: '#000', padding: '1px 4px', borderRadius: 2 } : { textShadow: '0 1px 3px #000' }}>Aa caption</span></div>
               </div>
               <div className="mt-1 text-[11px] text-[var(--nle-t1)] truncate">{tp.name}</div>
@@ -3044,7 +3043,7 @@ export function TemplateArt({ t, h }: { t: StudioTemplate; h: number }) {
     {t.texts.map((q, i) => (
       <span key={i} style={{ position: 'absolute', whiteSpace: 'pre-wrap', left: `${(q.x ?? 0.5) * 100}%`, top: `${(q.y ?? 0.5) * 100}%`, lineHeight: 1.12, maxWidth: w * 0.9, width: 'max-content',
         transform: (q.al === 'l' ? 'translate(0,-50%)' : q.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)') + (q.arc ? ` perspective(${h}px) rotateX(${q.arc * 25}deg)` : ''),
-        textAlign: q.al === 'l' ? 'left' : q.al === 'r' ? 'right' : 'center', fontFamily: FONT_CSS[q.font || 'bold'], fontWeight: 800, fontSize: Math.max(4, (q.size || 60) * k), color: q.color || '#fff',
+        textAlign: q.al === 'l' ? 'left' : q.al === 'r' ? 'right' : 'center', fontFamily: fontCss(q.font || 'bold'), fontWeight: 800, fontSize: Math.max(4, (q.size || 60) * k), color: q.color || '#fff',
         background: q.bg && !q.tfx ? q.bg : undefined, padding: q.bg && !q.tfx ? '0.15em 0.45em' : undefined, borderRadius: '0.25em',
         WebkitTextStroke: q.stroke && !q.tfx ? '0.4px #000' : undefined, ...tfxStyle(q.tfx, q.color || '#ffffff') }}>{q.text}</span>))}
   </span>
@@ -3054,7 +3053,7 @@ function GraphicArt({ parts }: { parts: GPart[] }) {
   return <span className="nle-pic relative overflow-hidden block" style={{ background: 'linear-gradient(135deg,#334155,#0f172a)' }}>{parts.map((q, i) => (
     <span key={i} className="absolute whitespace-nowrap" style={{ left: `${(q.x ?? 0.5) * 100}%`, top: `${(q.y ?? 0.5) * 100}%`, lineHeight: 1.1,
       transform: (q.al === 'l' ? 'translate(0,-50%)' : q.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)') + (q.arc ? ` perspective(80px) rotateX(${q.arc * 25}deg)` : ''),
-      fontFamily: FONT_CSS[q.font || 'bold'], fontWeight: 800, fontSize: Math.max(5, (q.size || 60) * 0.085), color: q.color || '#fff',
+      fontFamily: fontCss(q.font || 'bold'), fontWeight: 800, fontSize: Math.max(5, (q.size || 60) * 0.085), color: q.color || '#fff',
       background: q.bg && !q.tfx ? q.bg : undefined, padding: q.bg && !q.tfx ? '0.15em 0.45em' : undefined, borderRadius: '0.25em',
       WebkitTextStroke: q.stroke && !q.tfx ? '0.3px #000' : undefined, ...tfxStyle(q.tfx, q.color || '#ffffff') }}>{q.text}</span>))}</span>
 }
@@ -3063,11 +3062,11 @@ function TextPane({ p, commit, at, setSel }: { p: Project; commit: (p: Project) 
     top={<button className="btn btn-primary w-full justify-center !h-8 text-[12.5px]" onClick={() => newText(p, commit, at, setSel, {})}><Plus size={14} />Add text</button>}
     items={TEXT_PRESETS.map(([n, ch]) => ({
       id: n, name: n, cats: TEXT_CAT[n] || [], title: `Add “${n}” at the playhead`, apply: () => newText(p, commit, at, setSel, ch),
-      art: <span className="nle-pic nle-pic-text"><span className={`nle-an-${ch.anim}`} style={{ fontFamily: FONT_CSS[ch.font || 'bold'], color: ch.color || '#fff', background: ch.bg || undefined, WebkitTextStroke: ch.stroke ? '0.6px #000' : undefined }}>{(ch.text || n).slice(0, 14)}</span></span>,
+      art: <span className="nle-pic nle-pic-text"><span className={`nle-an-${ch.anim}`} style={{ fontFamily: fontCss(ch.font || 'bold'), color: ch.color || '#fff', background: ch.bg || undefined, WebkitTextStroke: ch.stroke ? '0.6px #000' : undefined }}>{(ch.text || n).slice(0, 14)}</span></span>,
     })).concat(Object.entries(TFX).map(([k, fx]) => ({
       id: 'fx-' + k, name: fx.name, cats: ['effects', 'fx-' + fx.cat], title: `Add text with the “${fx.name}” effect`,
       apply: () => newText(p, commit, at, setSel, { tfx: k, stroke: false, color: '#ffffff', size: 110, anim: 'pop' }),
-      art: <span className="nle-pic nle-pic-text nle-fxart"><b style={{ fontFamily: FONT_CSS.bold, fontWeight: 900, color: '#ffffff', ...tfxStyle(k, '#ffd84a') }}>ART</b></span>,
+      art: <span className="nle-pic nle-pic-text nle-fxart"><b style={{ fontFamily: fontCss('bold'), fontWeight: 900, color: '#ffffff', ...tfxStyle(k, '#ffd84a') }}>ART</b></span>,
     }))).concat(GRAPHICS.map(([cat, n, parts]) => ({
       id: 'g-' + n, name: n, cats: ['g-' + cat], title: `Add the “${n}” graphic at the playhead (${parts.length} text${parts.length > 1 ? 's' : ''}; edit each one)`,
       apply: () => newGraphic(p, commit, at, setSel, parts), art: <GraphicArt parts={parts} />,
@@ -4215,9 +4214,9 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
   }
 
   const textStyle = (x: Txt): React.CSSProperties => ({
-    display: 'inline-block', fontFamily: FONT_CSS[x.font], fontWeight: 800, lineHeight: 1.15, whiteSpace: 'pre-wrap',
+    display: 'inline-block', fontFamily: fontCss(x.font), fontWeight: 800, lineHeight: 1.15, whiteSpace: 'pre-wrap',
     fontSize: x.size * sc, color: x.color,
-    ...(x.bg && !x.tfx ? { background: x.bg, padding: '0.15em 0.45em', borderRadius: '0.25em' } : {}),
+    ...(x.bg && !x.tfx ? { background: x.bg, padding: '0.15em 0.45em', borderRadius: `${x.rd === undefined ? 0.25 : x.rd * 0.75}em` } : {}),
     ...(x.stroke && !x.tfx ? { textShadow: '0 0 6px #000, 0 3px 12px #000c', WebkitTextStroke: `${Math.max(1, 2 * sc)}px #000`, paintOrder: 'stroke fill' } : {}),
     ...(tfxFill(x) ? {} : { ...tfxStyle(x.tfx, x.color), filter: undefined }),
   })
@@ -4225,7 +4224,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
   const letters = (x: Txt) => {
     const lines = x.arc ? [x.text.split('\n').join(' ')] : x.text.split('\n')
     const all = graphemes(lines.join(' ')).map((c) => (c === ' ' ? '\u00a0' : c))
-    const geo = x.arc ? arcLayout(all, FONT_CSS[x.font], x.size, x.arc) : null
+    const geo = x.arc ? arcLayout(all, fontCss(x.font), x.size, x.arc) : null
     const n = graphemes(x.text).filter((c) => c !== ' ' && c !== '\n').length, local = t - x.start, wm = WORD_MOVES[x.wm || 'pop'] || WORD_MOVES.pop
     const lgap = Math.min(0.1, Math.max(0.02, ((x.dur - 0.5) * 0.5) / Math.max(n, 1)))
     const nw = x.text.split(/\s+/).filter(Boolean).length, wgap = Math.min(0.35, Math.max(0.08, (x.dur - 0.3) / Math.max(nw, 1)))
@@ -4258,7 +4257,7 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
         const cur = { ...REST, clip: [0, 0, 0, 0] }
         if (wm.d) push(cur, wm.from, 1 - easeOf(wm.ease)(Math.min(1, Math.max(0, (local - at) / wm.d))))
         const color = now && x.hl ? x.hl : said && x.said ? x.said : undefined
-        return <Fragment key={wi}>{wi > 0 && ' '}<span style={{ display: 'inline-block', ...fx, ...stateCss(cur, sc), color: color ?? fx.color, background: now && x.hbg ? x.hbg : fx.background, borderRadius: '0.18em', padding: x.hbg ? '0 0.12em' : undefined }}>{w}</span></Fragment>
+        return <Fragment key={wi}>{wi > 0 && ' '}<span style={{ display: 'inline-block', ...fx, ...stateCss(cur, sc), color: color ?? fx.color, background: now && x.hbg ? x.hbg : fx.background, borderRadius: `${x.rd === undefined ? 0.18 : x.rd * 0.6}em`, padding: x.hbg ? `0 ${x.rd ? 0.12 + x.rd * 0.16 : 0.12}em` : undefined }}>{w}</span></Fragment>
       })}</span>
     ))
   }
@@ -4634,7 +4633,8 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
     <Section title="Font">
       <div className="grid grid-cols-3 gap-1.5">{FONTS.map(([f, l]) => (
         <button key={f} className="nle-tile" aria-pressed={x.font === f} onClick={() => set({ font: f }, true)} title={l}>
-          <b style={{ fontFamily: FONT_CSS[f] }}>{f === 'bangla' ? 'অআ' : 'Aa'}</b><span>{l}</span></button>))}</div>
+          <b style={{ fontFamily: fontCss(f) }}>{f === 'bangla' ? 'অআ' : 'Aa'}</b><span>{l}</span></button>))}</div>
+      <FontPick className="field w-full" label="More fonts" v={x.font} set={(v) => set({ font: v }, true)} />
       <Slider label="Size" value={x.size} def={80} min={20} max={260} step={1} fmt={(v) => `${Math.round(v)}`} onChange={(v) => set({ size: v })} onCommit={done} />
     </Section>
     <Section title="Style" onReset={() => set({ color: '#ffffff', bg: '', stroke: true }, true)}>
@@ -4650,7 +4650,7 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
     <Section title="Text effect" onReset={x.tfx ? () => set({ tfx: undefined }, true) : undefined}>
       <NameGrid label="Text effects" value={x.tfx || ''} set={(k) => set({ tfx: k || undefined }, true)} cats={TFX_CATS}
         items={[{ k: '', name: 'None' }, ...Object.entries(TFX).map(([k, fx]) => ({ k, name: fx.name, cat: fx.cat,
-          icon: <b className="nle-fxicon" style={{ fontFamily: FONT_CSS.bold, color: '#ffffff', ...tfxStyle(k, x.color === '#ffffff' ? '#ffd84a' : x.color) }}>Aa</b> }))]} />
+          icon: <b className="nle-fxicon" style={{ fontFamily: fontCss('bold'), color: '#ffffff', ...tfxStyle(k, x.color === '#ffffff' ? '#ffd84a' : x.color) }}>Aa</b> }))]} />
       {x.tfx && <div className="text-[11px] text-[var(--nle-t3)]">Uses the text color above where the effect has one. Replaces the outline and box.</div>}
     </Section>
     <Section title="Position" onReset={() => set({ x: 0.5, y: 0.3, path: undefined }, true)}>
@@ -4673,6 +4673,7 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
         {x.hl && <Swatches value={x.hl} set={(v, now) => set({ hl: v }, now)} done={done} label="Spoken word color" />}
         <Switch on={!!x.hbg} set={(v) => set({ hbg: v ? '#7c3aed' : '' }, true)} label="Box behind the spoken word" />
         {x.hbg && <Swatches value={x.hbg} set={(v, now) => set({ hbg: v }, now)} done={done} label="Box color" />}
+        {x.hbg && <Slider label="Round corners" value={x.rd ?? 0.3} def={0.3} min={0} max={1} step={0.05} fmt={pct} onChange={(v) => set({ rd: v })} onCommit={done} />}
         <Switch on={!!x.said} set={(v) => set({ said: v ? '#ffffff' : '' }, true)} label="New color once said" />
         {x.said && <Swatches value={x.said} set={(v, now) => set({ said: v }, now)} done={done} label="Said color" />}
         {x.arc && x.hbg ? <div className="text-[11px] text-[var(--nle-t3)]">The box behind a word is not drawn on curved text.</div> : null}</>}
@@ -4819,13 +4820,14 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
   const a = sel?.kind === 'audio' ? p.audio.find((y) => y.id === sel.id) : undefined
   const o = sel?.kind === 'overlay' ? (p.overlays || []).find((y) => y.id === sel.id) : undefined
   const j = sel?.kind === 'adjust' ? (p.adjust || []).find((y) => y.id === sel.id) : undefined
+  const jg = j?.gfx?.n.find((n) => n.k === 'show')
   const cm = c ? media[c.media] : o ? media[o.media] : undefined
   const avail: ITab[] = sel?.kind === 'trans' && c ? ['video']
     : c ? ['video', ...(cm?.kind === 'video' ? ['audio' as ITab] : []), 'speed', 'anim', 'color']
       : o ? ['video', 'color', ...(cm?.kind === 'video' && cm.has_audio ? ['audio' as ITab] : [])]
         : x ? ['text'] : a ? ['audio'] : ['video']
   const cur: ITab = avail.includes(tab) ? tab : avail[0]
-  const LABEL: Record<ITab, string> = { video: sel?.kind === 'trans' ? 'Transition' : sel?.kind === 'adjust' ? 'Adjustment' : 'Video', audio: 'Audio', text: 'Text', color: 'Color', speed: 'Speed', anim: 'Animation' }
+  const LABEL: Record<ITab, string> = { video: sel?.kind === 'trans' ? 'Transition' : sel?.kind === 'adjust' ? jg?.name || 'Adjustment' : 'Video', audio: 'Audio', text: 'Text', color: 'Color', speed: 'Speed', anim: 'Animation' }
   const H = ({ children }: { children: React.ReactNode }) => <div className="text-[13px] font-semibold pt-1">{children}</div>
 
   let body: React.ReactNode
@@ -4835,6 +4837,7 @@ function Inspector({ p, media, sel, setP, commit, onSplit, onDelete, onDuplicate
       <Slider label={label} value={j[k]} def={ADJ0[k]} min={min} max={max} step={step} fmt={show} center={ADJ0[k] === 1 || k === 'h'} onChange={(v) => setJ({ [k]: v })} onCommit={done} />
     const pct = (v: number) => `${Math.round((v - 1) * 100) > 0 ? '+' : ''}${Math.round((v - 1) * 100)}`
     body = <>
+      {jg && <button className="hud-btn w-full justify-center" onClick={() => emit('open', ['graphic', { t: { s: 'adj', id: j.id }, n: jg.id }])}><SlidersHorizontal size={14} />Edit the graphic...</button>}
       <div className="text-[11px] text-[var(--nle-t3)] leading-snug">Changes everything below it on screen from {fmt(j.start)} to {fmt(j.start + j.dur)}. Move or stretch it on the timeline.</div>
       <Section title="Presets">
         <div className="grid grid-cols-3 gap-1.5">{ADJ_PRESETS.map(([n, v]) => (
@@ -5499,12 +5502,12 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
             })}
             {(p.adjust || []).filter((j) => rowOf(j) === r).map((j) => (
               <div key={j.id} data-id={j.id} className={`absolute top-0.5 bottom-0.5 nle-item is-adj ${ring(j.id)} ${j.off ? 'is-off' : ''}`}
-                style={{ left: 8 + j.start * zoom, width: Math.max(6, j.dur * zoom) }} title="Adjustment layer"
+                style={{ left: 8 + j.start * zoom, width: Math.max(6, j.dur * zoom) }} title={j.gfx?.n.some((n) => n.k === 'show') ? 'Graphic: double-click to edit it' : 'Adjustment layer'} onDoubleClick={() => { const n = j.gfx?.n.find((x) => x.k === 'show'); if (n) emit('open', ['graphic', { t: { s: 'adj', id: j.id }, n: n.id }]) }}
                 onPointerDown={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt, _x, py) => mapJ(b, j.id, (y) => ({ ...y, start: moved(j.start, j.dur, dt), row: rowTo('O', py, r) })), true)}>
                 <Handle side="l" on={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt) => mapJ(b, j.id, (y) => {
                   const d = Math.max(-j.start, Math.min(j.dur - 0.2, dt)); return { ...y, ...headBy(j as Cuttable, d), start: j.start + d, dur: j.dur - d }
                 }))} />
-                <SlidersHorizontal size={12} className="nle-item-ic" /><span className="truncate">Adjustment</span>{mark(j)}
+                <SlidersHorizontal size={12} className="nle-item-ic" /><span className="truncate">{j.gfx?.n.find((n) => n.k === 'show')?.name || 'Adjustment'}</span>{mark(j)}
                 <Handle side="r" on={(e) => dragging(e, { kind: 'adjust', id: j.id }, (b, dt) => mapJ(b, j.id, (y) => ({ ...y, dur: Math.max(0.2, j.dur + dt) })))} />
               </div>))}
           </div>))}

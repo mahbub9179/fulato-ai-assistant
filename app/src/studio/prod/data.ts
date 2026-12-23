@@ -15,6 +15,7 @@ export type Prod = {
   stage?: string; lock?: { at: number; snap?: string } | null; ver?: number; snaps?: Snap[]; notes?: Note[]; miles?: Record<string, { due?: string; done?: string }>; round?: number; rounds?: { n: number; at: number; note: string }[]; secs?: number
   client?: string; scope?: string; credits?: Credit[]; roll?: Record<string, any>; script?: Line[]; bp?: string; target?: number; roles?: Record<string, Role>; backup?: Record<string, boolean>
   screener?: Record<string, any>; ab?: { a: string; b: string; show: 'a' | 'b' } | null; eye?: Record<string, { i?: [number, number]; o?: [number, number] }>; aitag?: boolean; pal?: { id: string; name: string; l: string[] }[]; lang?: Record<string, any>; rights?: Record<string, any>; check?: Record<string, any>
+  /** the words of the teleprompter, line by line; names and colors of the speakers; the table a template is filled from */ tele?: string[]; spk?: { id: string; name: string; col: string }[]; tpl?: Record<string, any>
 }
 export const prodOf = (p: Project): Prod => ((p as any).prod || {}) as Prod
 export const withProd = (p: Project, c: Partial<Prod>): Project => ({ ...p, prod: { ...prodOf(p), ...c } }) as Project
@@ -136,11 +137,11 @@ export async function pdf(title: string, text: string, name: string) {
   const r = await post(PROD + 'pdf', { title, text }), b = Uint8Array.from(atob(r.pdf), (c) => c.charCodeAt(0)), { save } = await import('../interchange'); save(new Blob([b], { type: 'application/pdf' }), name)
 }
 /** A long job on the PC: its progress, its result, and stopping it. */
-export function useJob(done: (r: any, kind: string) => void) {
+export function useJob(done: (r: any, kind: string) => void, base = PROD) {
   const [job, setJob] = useState<any>(null), id = useRef<any>(0), last = useRef(done); last.current = done
   const poll = () => { api<any>('/api/video/studio/library/job').then((r) => { const j = r.job || {}; setJob(j); if (j.status === 'running') id.current = setTimeout(poll, 500); else if (j.status === 'error') { setJob(null); toast(j.error, false) } else if (j.status === 'done') { setJob(null); last.current(j.result, j.kind) } else setJob(null) }).catch((e) => { setJob(null); oops(e) }) }
   useEffect(() => () => clearTimeout(id.current), [])
-  return { job: job?.status === 'running' ? job : null, start: async (what: string, body: any) => { try { setJob({ status: 'running', pct: 0, step: '' }); const r = await post(PROD + what, body); setJob(r.job); poll() } catch (e) { setJob(null); oops(e) } }, stop: () => void post('/api/video/studio/library/stop', {}).catch(oops) }
+  return { job: job?.status === 'running' ? job : null, start: async (what: string, body: any) => { try { setJob({ status: 'running', pct: 0, step: '' }); const r = await post(base + what, body); setJob(r.job); poll() } catch (e) { setJob(null); oops(e) } }, stop: () => void post('/api/video/studio/library/stop', {}).catch(oops) }
 }
 /** The timing of the picture: Picture Lock holds this. Color, sound, titles and notes stay free. */
 export const timing = (p: Project) => JSON.stringify([p.clips.map((c) => [c.sub ? c.id : c.media, +c.in.toFixed(3), +c.out.toFixed(3), +c.speed.toFixed(4), c.off ? 1 : 0, (c as any).trans?.dur && (c as any).trans.kind !== 'none' ? (c as any).trans.dur : 0]), p.overlays.map((o) => [o.media, +o.start.toFixed(3), +o.dur.toFixed(3), +(o.in || 0).toFixed(3)])])

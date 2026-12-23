@@ -1,9 +1,12 @@
 /** The picture engine for the live preview: loaded only when a project uses nodes, so a simple edit stays light. */
-import { isStandaloneConn, mediaUrl, useStore } from '../api'
+import { api, isStandaloneConn, mediaUrl, useStore } from '../api'
+import { onFont } from '../fonts'
+import { newFonts } from './draw2d'
 import { Grader, LUT_TABLES, gradeOf, readCube, type Grade } from '../grade'
 import { engine, type Env, type Src, type Step } from './engine'
 import type { GNode } from './graph'
 import { lookStep, usedMedia } from './steps'
+import { setSpec, specAt, specReady } from './spec'
 
 type Kind = 'video' | 'audio' | 'image'
 type Held = { el: HTMLVideoElement | HTMLImageElement; mid: string; used: number }
@@ -12,6 +15,7 @@ const held = new Map<string, Held>()
 let poke = 0
 export const touch = (ms = 400) => { poke = Math.max(poke, performance.now() + ms) }
 export const poked = () => performance.now() < poke
+onFont(() => { newFonts(); touch(800) })
 
 function mediaEl(key: string, mid: string, kind: Kind, url: string): Held['el'] {
   let h = held.get(key)
@@ -45,6 +49,14 @@ const sceneHook: NonNullable<Env['scene']> = (...a) => {
   return null
 }
 
+/** The pitches of a sound: asked from the PC once. A phone on its own puts them there itself (see Creator, Audio bars). */
+const askedSpec = new Set<string>()
+export const specLive = (m: string, t: number) => {
+  if (!specReady(m) && !askedSpec.has(m)) { askedSpec.add(m); if (!isStandaloneConn(useStore.getState().conn as any)) api('/api/video/studio/kit/spec', { method: 'POST', body: JSON.stringify({ media: m }) }).then((d: any) => { setSpec(m, d); touch(800) }).catch(() => setTimeout(() => askedSpec.delete(m), 8000)); else specMaker.f?.(m) }
+  return specAt(m, t)
+}
+export const specMaker: { f?: (m: string) => void } = {}
+
 export type LiveOpts = {
   look?: Grade; steps: Step[]; share?: Record<string, Partial<GNode>>; t: number; fps: number; dur: number; fit: 'cover' | 'contain' | 'stretch'; fx: number; fy: number
   playing: boolean; key?: string; keyStrength?: number; lut?: { id: string; amt: number }; split?: number
@@ -77,7 +89,7 @@ export function drawLive(cv: HTMLCanvasElement, src: Src, o: LiveOpts): boolean 
     }
   }
   const env: Env = {
-    t: o.t, dur: o.dur, fps: o.fps, share: o.share, view: o.view, audio: o.audio, scene: sceneHook, lut: cubeOf,
+    t: o.t, dur: o.dur, fps: o.fps, share: o.share, view: o.view, audio: o.audio, spec: specLive, scene: sceneHook, lut: cubeOf,
     media: (_, n) => { const el = at.get(n.id); return !el ? null : el instanceof HTMLVideoElement ? (el.readyState >= 2 ? el : null) : el.complete && el.naturalWidth ? el : null },
   }
   const ok = e.draw(cv, s, steps, env, { fit, fx: o.fx, fy: o.fy })

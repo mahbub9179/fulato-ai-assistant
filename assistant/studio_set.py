@@ -102,6 +102,8 @@ def save_prefs(uid: str, admin: bool, v: dict) -> dict:
         if new.get(k):
             folder(new[k])
     extra = {k: str(v[k])[:20000] for k in ("keys", "keyset", "layouts") if isinstance(v.get(k), str)}
+    if isinstance(v.get("kit"), str) and len(v["kit"]) <= 200_000:  # what the creator windows remember: brand kits, macros, templates
+        extra["kit"] = v["kit"]
     with _lock:
         PREFS.mkdir(parents=True, exist_ok=True)
         studio._write(PREFS / f"{re.sub(r'[^A-Za-z0-9_-]', '', uid) or 'owner'}.json", new | extra)

@@ -1,6 +1,7 @@
 /** Makes the finished video on the phone itself. The preview's own picture (ExportStage in Editor.tsx) is laid out at the video's
  *  size and drawn onto a canvas frame by frame, so colours, effects, text and transitions match the editor. Videos are decoded
  *  and encoded by the phone's video chip (WebCodecs, through mediabunny); nothing is uploaded. */
+import { specAt } from './gfx/spec'
 import { Capacitor } from '@capacitor/core'
 import { Saver, b64, holdSaver, saveBlob } from './saver'
 import * as M from 'mediabunny'
@@ -273,7 +274,7 @@ export class Painter {
       this.grader.draw(src, look || {}, { fit: fit0, fx, fy, seed: Math.floor(this.t * 24) % 997, key: kc, keyStrength: (clip ? c.tf?.keyStrength : c.keyStrength) ?? 0.15, lut: clip && c.lut?.id ? c.lut : undefined }); src = g; fit = 'stretch'
     }
     this.gfxCv ??= canvas(W, H); const cv = this.gfxCv; if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
-    const ok = e.draw(cv, src, steps, { t: this.t, dur: len, fps: 30, share: pr.gshare, scene: this.scene, lut: (id) => LUT_TABLES.get(id), media: (_, n) => got.get(n.id) || null, audio: (x) => this.loud(x) }, { fit, fx, fy })
+    const ok = e.draw(cv, src, steps, { t: this.t, dur: len, fps: 30, share: pr.gshare, scene: this.scene, lut: (id) => LUT_TABLES.get(id), media: (_, n) => got.get(n.id) || null, audio: (x) => this.loud(x), spec: specAt }, { fit, fx, fy })
     return ok ? cv : null
   }
   private loud(x: number) { return forExport.loudAt(this.p as any, this.media, x) }

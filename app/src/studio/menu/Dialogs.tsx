@@ -9,6 +9,7 @@ import { all, find, lenOf, stepName } from './ops'
 import { flat, type Menu } from './MenuBar'
 import { pref, setPrefs, layouts, saveLayouts } from './prefs'
 import { tr } from './i18n'
+import Kit, { KITS } from '../kit'
 import Prod, { PRODS } from '../prod'
 import { Preferences, ProjectSettings } from './Settings'
 import { Btn, Check, Pick, Row, Win } from './Win'
@@ -182,6 +183,7 @@ export default function Dialogs({ d, E, close }: { d: Ask; E: any; close: () => 
   if (d.k === 'revert') return <Sure title="Revert to Last Saved" text="Every change since you opened this project is taken back. Undo brings the changes again." yes="Revert" on={E.revert} close={close} />
   if (d.k === 'inplace') { const c = E.pickClip(); return <Sure title="Render in Place" text="The clip is rendered with its effects into a new video and put in the same place. Decompose in Place brings the original back." yes="Render" on={() => c && E.compound(c, 1)} close={close} /> }
   if (d.k === 'dropcache') return <Sure title="Delete Render Cache" text="Kept frames and proxies of this project are deleted. They are made again when they are needed; your videos are not touched." yes="Delete" on={E.dropCache} close={close} />
+  if (KITS.includes(d.k)) return <Kit key={d.k + JSON.stringify(d.arg ?? '')} k={d.k} E={E} arg={d.arg} close={close} />
   if (PRODS.includes(d.k)) return <Prod key={d.k + String(d.arg ?? '')} k={d.k} E={E} arg={d.arg} close={close} />
   const C = MAP[d.k]; return C ? <C key={d.k + String(d.arg?.kind || '')} E={E} arg={d.arg} close={close} /> : null
 }

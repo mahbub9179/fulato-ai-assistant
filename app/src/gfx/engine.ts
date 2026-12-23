@@ -9,6 +9,9 @@ import { CST_GLSL, gammaIx, gamutMatrix } from './cst'
 import { numAt, pathAt, smoothPts, type GNode, type Graph, type Qual, type Vars, type Win } from './graph'
 import { BLENDS, GLSL, KIND, withDef, type Kind, type Param } from './nodes'
 import { drawText, strokeMask, strokeRuns, type Stroke } from './draw2d'
+import { drawShow, type Spec } from './show'
+import { drawMock } from './mock'
+import { shaderOf } from './custom'
 
 export type Src = TexImageSource & { videoWidth?: number; naturalWidth?: number; width?: any }
 /** one graph with its own clock: a clip's graph counts from the clip's start, the timeline's from 0 */
@@ -19,6 +22,8 @@ export type Env = Vars & {
   /** a picture or a playing video of the project, for the "Picture or video" node */
   media?: (id: string, node: GNode, t: number) => Src | null
   lut?: (id: string) => { n: number; px: Uint8Array } | undefined
+  /** how loud each pitch of a sound file is, for bars that follow it */
+  spec?: Spec
   /** draws a 3D scene node; loaded only when a project has one */
   scene?: (e: Engine, n: GNode, p: Record<string, any>, inputs: (HTMLCanvasElement | null)[], w: number, h: number, env: Env) => Src | null
   /** show one node's result, its key in black and white, or the picture where its key is */
@@ -29,6 +34,10 @@ export type Env = Vars & {
 type Tex = { t: WebGLTexture; f: WebGLFramebuffer; w: number; h: number; busy: boolean }
 type Prog = { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }
 
+const MIXO = 'vec4 fx(vec2 uv){return over(B(uv),A(uv));}'
+const MOCK = `uniform vec4 u_scr;uniform float u_rad,u_bg,u_z;uniform vec3 u_c,u_c2;uniform vec2 u_o;vec4 fx(vec2 uv){vec4 d=tx(tS,uv);vec4 g=u_bg<.5?vec4(0.):u_bg<1.5?vec4(mix(u_c,u_c2,sat1((uv.x+uv.y)*.5)),1.):vec4(tx(tL,uv).rgb*.6,1.);
+vec2 q=(uv-u_scr.xy)/u_scr.zw,sz=u_scr.zw*R;vec2 e=abs((q-.5)*sz)-sz*.5+u_rad;float m=1.-smoothstep(-.75,.75,length(max(e,0.))+min(max(e.x,e.y),0.)-u_rad);
+float ap=(u_scr.z*R.x)/(u_scr.w*R.y),af=R.x/R.y;vec2 k=ap>af?vec2(1.,af/ap):vec2(ap/af,1.);k/=u_z;vec2 s=u_o*(1.-k)+q*k;vec4 p=tx(tA,s);return over(d,over(p*m,g));}`
 const VS = '#version 300 es\nout vec2 v;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);v=p;gl_Position=vec4(p*2.-1.,0.,1.);}'
 const HEAD = `#version 300 es
 precision highp float;precision highp int;precision highp sampler2D;
@@ -180,6 +189,9 @@ export class Engine {
       return HEAD + params(k) + GLSL + SHORT + body + '\nvoid main(){vec4 r=fx(v);outc=r;}'
     })
   }
+  private userProg(src: string) { return this.prog('u:' + src, VS, () => HEAD + params(KIND.glsl) + GLSL + SHORT + shaderOf(src) + '\nvoid main(){vec4 r=fx(v);outc=vec4(max(r.rgb,0.),clamp(r.a,0.,1.));}') }
+  /** Compiles a person's own shader; returns the problem (with its line) or ''. */
+  tryShader(src: string): string { try { this.userProg(src); return '' } catch (e) { this.progs.delete('u:' + src); return String((e as Error).message).replace(/^u:[\s\S]*?: (?=ERROR|WARNING|[A-Z])/, '').trim() } }
   private preProg(k: Kind, i: number) {
     return this.prog(`p:${k.id}${i}`, VS, () => HEAD + params(k) + 'vec2 uvP;' + GLSL + SHORT + k.blur![i].pre + '\nvoid main(){uvP=v;outc=pre(A(v));}')
   }
@@ -373,11 +385,24 @@ export class Engine {
       const cv = drawText(n.id, p, w, h)
       this.run(this.small('fit', FIT), o, { tA: this.up('t' + n.id, cv, (cv as any).stamp) }, { u_f: [1, 1, 0, 0] }, env); return o
     }
+    if (k.own === 'show') {
+      const cv = drawShow(n.id, p, w, h, env.t + (env.gone || 0), env.spec)
+      this.run(this.small('mixo', MIXO), o, { tA: a?.t, tB: this.up('g' + n.id, cv, (cv as any).stamp) }, {}, env); return o
+    }
+    if (k.own === 'mock') {
+      const m = drawMock(n.id, p, w, h), bl = p.bg === 'blur' && a ? this.blur(a.t, w, h, (60 * Math.min(w, h)) / 1080, env) : null
+      this.run(this.small('mock', MOCK), o, { tA: a?.t, tL: bl?.t, tS: this.up('d' + n.id, m.c, m.c.stamp) }, { u_scr: m.scr, u_rad: m.r, u_bg: p.bg === 'none' ? 0 : p.bg === 'blur' ? 2 : 1, u_c: hex(p.col), u_c2: hex(p.c2), u_o: [p.fx, p.fy], u_z: p.z }, env)
+      this.free(bl); return o
+    }
+    if (k.own === 'user') {
+      const src = (Array.isArray(p.src) ? p.src : []).join('\n'); if (!src.trim()) { this.run(this.small('fit', FIT), o, { tA: a?.t }, { u_f: [1, 1, 0, 0] }, env); return o }
+      this.run(this.userProg(src), o, tx, un, env, seed); return o
+    }
     if (k.own === 'scene') {
       const pics = inp.map((x, i) => (x ? this.toCanvas(x, `${n.id}${i}`, env) : null)), s = env.scene?.(this, n, p, pics, w, h, env)
       if (!s) { this.run(this.small('fit', FIT), o, { tA: a?.t }, { u_f: [1, 1, 0, 0] }, env); return o }
       const t = this.up('s' + n.id, s)
-      if (p.bg && (inp[2] || a)) this.run(this.small('mixo', 'vec4 fx(vec2 uv){return over(B(uv),A(uv));}'), o, { tA: (inp[2] || a)!.t, tB: t }, {}, env)
+      if (p.bg && (inp[2] || a)) this.run(this.small('mixo', MIXO), o, { tA: (inp[2] || a)!.t, tB: t }, {}, env)
       else this.run(this.small('fit', FIT), o, { tA: t }, { u_f: [1, 1, 0, 0] }, env)
       return o
     }
@@ -405,6 +430,7 @@ export class Engine {
       if (c) { tx.tS = this.up('c' + n.id, { w: CURVE_N, h: 3, px: curvePx(c) }, JSON.stringify(c)); un.CURVES = 1 }
       if (wp) { tx.tS2 = this.up('g' + n.id, { w: 13, h: 6, px: warpPx(wp) }, JSON.stringify(wp)); un.WARP = 1 }
     }
+    if (k.id === 'eyec') { const r = rowAt(p.trk, env.t), f = new Float32Array(64); if (r) for (let i = 0; i < 2; i++) { f.set(r.slice(i * 6, i * 6 + 4), i * 8); f.set(r.slice(i * 6 + 4, i * 6 + 6), i * 8 + 4) } un.u_pts = f; un.u_n = r ? 2 : 0 }
     if (k.id === 'face') { const r = rowAt(p.trk, env.t), f = new Float32Array(64); if (r) for (let i = 0; i < 12; i++) f.set([r[i * 2], r[i * 2 + 1]], i * 4); un.u_pts = f; un.u_n = r ? 12 : 0 }
     const pts = k.p.find((q) => q.k === 'pts')
     if (pts) {

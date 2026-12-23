@@ -1350,6 +1350,21 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: studio_prod.do(what, body, uid, admin))
 
+    @app.post("/api/video/studio/kit/{what}")
+    async def studio_kit_do(what: str, body: dict, request: Request):
+        """The creator tools: stock, fonts, repairs, small files, watch folders, packs, live input, the phone view and the recording room."""
+        from . import studio_kit
+        uid, admin = _who(request)
+        return await asyncio.to_thread(_sp, lambda: studio_kit.do(what, body, uid, admin, bool(getattr(request.state, "local", False))))
+
+    @app.get("/api/video/studio/kit/font/{fid}")
+    def studio_kit_font(fid: str, request: Request):
+        from . import studio_kit
+        f = studio_kit.font_file(fid, _who(request)[0])
+        if not f:
+            raise HTTPException(404, "Not found.")
+        return FileResponse(f, headers={"Cache-Control": "private, max-age=86400"})
+
     @app.post("/api/video/studio/library/{what}")
     async def studio_library_do(what: str, body: dict, request: Request):
         """Long or heavy work on files: copy a card, gather a project's files, find cuts, look, details, attributes."""

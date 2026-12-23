@@ -48,6 +48,9 @@ def _plain(v, depth: int = 0, left: list | None = None):
     return None
 
 
+_FONT = re.compile(r"[\w .&+'-]{1,60}")  # the name of a font family that is not built in
+
+
 def _param(q: dict, v, m: dict):
     """One setting of a tool, or None when the value is not usable (the tool then uses its own default)."""
     t = q["t"]
@@ -59,7 +62,7 @@ def _param(q: dict, v, m: dict):
     if t == "c":
         return v if isinstance(v, str) and _HEX.fullmatch(v) else None
     if t == "s":
-        return v if v in q.get("o", []) else None
+        return v if v in q.get("o", []) or (q.get("free") and _FONT.fullmatch(str(v or ""))) else None
     if t in ("p", "v"):
         n = len(q["d"])
         return [_n(x, lo, hi, d) for x, d in zip(v, q["d"])] if isinstance(v, list) and len(v) == n else None
@@ -252,7 +255,8 @@ def _graphs(pr: dict) -> list[dict]:
 def media_of(pr: dict) -> set:
     """Files used inside graphs."""
     ns = [n for g in _graphs(pr) for n in _nodes(g)] + list((pr.get("gshare") or {}).values())
-    return {n["p"]["m"] for n in ns if n.get("k") == "media" and (n.get("p") or {}).get("m")}
+    return ({n["p"]["m"] for n in ns if n.get("k") == "media" and (n.get("p") or {}).get("m")}
+            | {str(n["p"]["d"]["media"]) for n in ns if n.get("k") == "show" and (n.get("p") or {}).get("m") == "spec" and isinstance(n["p"].get("d"), dict) and n["p"]["d"].get("media")})
 
 
 def alive(g: dict | None) -> bool:
@@ -374,6 +378,16 @@ class Page:
                     f = studio_shelf.path("model", str((o or {}).get("file") or "")) if isinstance(o, dict) else None
                     if f:
                         shutil.copy2(f, folder / "assets" / f"model_{o['file']}{f.suffix}")
-        data = {"fps": self.pr.get("fps", 30), "share": self.pr.get("gshare") or {}, "luts": self.luts, "items": self.items, "aud": self.sound}
+        spec = {}
+        for m in {str(((n.get("p") or {}).get("d") or {}).get("media") or "") for i in self.items for s in i["steps"] for n in _nodes(s["g"], self.pr.get("gshare") or {}) if n["k"] == "show" and (n.get("p") or {}).get("m") == "spec"}:
+            if m in self.m:
+                from . import studio_kit
+                try:
+                    spec[m] = studio_kit.spectrum(m)
+                except Exception:  # a file without sound: the bars rest
+                    pass
+        from . import studio_kit
+        fams = sorted(studio_kit.fonts_of(self.pr))
+        data = {**({"spec": spec} if spec else {}), **({"fonts": fams} if fams else {}), "fps": self.pr.get("fps", 30), "share": self.pr.get("gshare") or {}, "luts": self.luts, "items": self.items, "aud": self.sound}
         js = json.dumps(data, ensure_ascii=True).replace("<", "\\u003c")
         return f"<script>window.__gfxData={js}</script>" + "".join(f'<script src="assets/{html.escape(f)}"></script>' for f in names)

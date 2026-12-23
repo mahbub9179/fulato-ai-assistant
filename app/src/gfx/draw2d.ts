@@ -1,13 +1,16 @@
 /** Things drawn with the 2D canvas and then used by the engine: text and brush strokes. Each canvas carries a `stamp` that changes with its content. */
 export type Stroke = { m: 'paint' | 'erase' | 'clone' | 'blur' | 'restore'; pts: [number, number][]; s: number; c?: string; op?: number; soft?: number; str?: number; dx?: number; dy?: number; a?: number; b?: number; wr?: number }
+/** A font arrived: what was drawn without it is drawn again. */
+export const newFonts = () => cans.forEach((c) => { c.stamp = '' })
 const cans = new Map<string, HTMLCanvasElement & { stamp?: string }>()
-function canvas(id: string, w: number, h: number) {
+export function canvas(id: string, w: number, h: number) {
   let c = cans.get(id)
   if (!c) { c = document.createElement('canvas'); cans.set(id, c); if (cans.size > 40) cans.delete(cans.keys().next().value!) }
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; c.stamp = '' }
   return c
 }
 const FONT: Record<string, string> = { sans: 'Inter, "Segoe UI", Roboto, "Noto Sans", sans-serif', bold: '"Arial Black", Impact, "Roboto Black", sans-serif', serif: 'Georgia, "Noto Serif", serif', mono: 'Consolas, "Roboto Mono", monospace', bangla: '"Nirmala UI", "Noto Sans Bengali", sans-serif' }
+export const fontOf = (k: string) => FONT[k] || (k ? `"${k.replace(/["\\;{}]/g, '')}", ${FONT.sans}` : FONT.sans)
 const seg = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null
 const letters = (s: string) => (seg ? [...seg.segment(s)].map((x) => x.segment) : [...s])
 
@@ -18,7 +21,7 @@ export function drawText(id: string, p: Record<string, any>, w: number, h: numbe
   const g = c.getContext('2d')!, size = p.s * h
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); g.save()
   g.translate(p.c[0] * w, p.c[1] * h); g.rotate((p.r * Math.PI) / 180)
-  g.font = `${Math.round(p.w)} ${size}px ${FONT[p.fn] || FONT.sans}`; g.textBaseline = 'middle'; g.lineJoin = 'round'
+  g.font = `${Math.round(p.w)} ${size}px ${fontOf(p.fn)}`; g.textBaseline = 'middle'; g.lineJoin = 'round'
   if ('letterSpacing' in g) (g as any).letterSpacing = `${p.ls * size}px`
   const all = String(p.tx || ''), total = letters(all.replace(/\n/g, '')).length, show = Math.round(total * Math.max(0, Math.min(1, p.wr)))
   let left = show

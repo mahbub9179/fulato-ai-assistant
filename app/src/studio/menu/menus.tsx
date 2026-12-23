@@ -3,6 +3,8 @@ import { BEATS, oops, prodOf, swapCuts } from '../prod/data'
 import { toast } from '../../api'
 import type { Mode, Project } from '../host'
 import { ioOf, kept, stepName } from './ops'
+import { showOf } from '../kit/data'
+import { float } from '../kit/store'
 import { tr } from './i18n'
 import { pref, layouts } from './prefs'
 import type { Item, Menu } from './MenuBar'
@@ -148,6 +150,13 @@ export function buildMenus(E: any): Menu[] {
       { l: 'Audio Interface', sub: () => [{ l: 'Microphone and Speakers...', run: () => E.ask('prefs', 'io') }, { l: 'Audio Plugins (VST3, AU)...', run: () => E.ask('prefs', 'plugins') }] }, '-',
       { l: 'Normalize Audio Levels...', off: !E.heard() && !p.audio.length, why: 'Choose a clip or sound with audio.', run: () => E.ask('norm') }, { l: 'Bounce Mix to Track...', ...colorOff, run: () => E.ask('bounce') }, { l: 'Loudness Meter Settings...', run: () => E.ask('pset', 'fairlight') }, { l: 'Batch Fade Settings...', run: () => E.ask('fades') },
     ] },
+    { l: 'Creator', items: () => {
+      const W = (k: string, l: string, arg?: any, more: Partial<Exclude<Item, '-'>> = {}): Item => ({ l, run: () => E.ask(k, arg), ...more }), shown = showOf(p, E.sel), pcOnly = E.phone ? { off: true, why: 'This works on the PC.' } : {}
+      return [
+        { l: 'Record', sub: () => [W('record', 'Screen and Camera...'), { l: 'Teleprompter', run: () => float('tele') }, W('room', 'Guest Room...', undefined, pcOnly), W('live', 'Live Input...', undefined, pcOnly)] }, '-',
+        { l: 'Add Graphic', sub: () => [W('graphic', 'Chart from Numbers...', 'chart'), W('graphic', 'Route on a Map...', 'map'), W('graphic', 'Typed Code...', 'code'), W('graphic', 'Sound Bars...', 'spec'), W('graphic', 'Notes and Spotlight...', 'note'), W('graphic', 'Tracked Card...', 'card'), '-', W('device', 'Device Frame...', undefined, { off: !clip, why: needClip })] }, W('graphic', 'Edit Graphic...', 'edit', { off: !shown, why: 'Choose a graphic on the timeline first.' }),
+      ]
+    } },
     { l: 'Production', items: () => {
       const pr = prodOf(p), two = p.clips.length < 2, W = (k: string, l: string, arg?: any, more: Partial<Exclude<Item, '-'>> = {}): Item => ({ l, run: () => E.ask(k, arg), ...more })
       return [

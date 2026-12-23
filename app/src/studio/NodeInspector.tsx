@@ -8,6 +8,8 @@ import { expr, type GNode, type Mod } from '../gfx/graph'
 import { kfKeys, label, nodeName, setList, setVal, valueOf } from './edit'
 import { Kf, PickBtn, Pop, ResetBtn, Scrub, clamp } from './parts'
 import { hexOf } from './frame'
+import { emit } from './menu/bus'
+import { FontPick } from './FontPick'
 import { getView, setView, useView } from './view'
 import { WindowList } from './Windows'
 import type { Work } from './work'
@@ -51,6 +53,7 @@ export function ParamRow({ w, q, name }: { w: Work; q: Param; name?: string }) {
   }
   if (q.t === 'p') return <div className="st-row"><span>{l}</span>{[0, 1].map((i) => <Scrub key={i} label={'XY'[i]} value={val(`${q.k}.${i}`)} min={q.min} max={q.max} step={0.002} mul={i ? w.p.h : w.p.w} dp={0} onLive={(v) => one(`${q.k}.${i}`, v)} onDone={w.ed.done} />)}
     <button className="nle-icon" aria-pressed={onPic} title="Move it on the picture" onClick={() => setView(onPic ? { tool: '' } : { tool: 'point', param: q.k })}><Crosshair size={14} /></button><Kf w={w} keys={keys} /><ResetBtn label={l} off={q.d.every((d: number, i: number) => val(`${q.k}.${i}`) === d)} onClick={() => w.now(setList(n, q.k, q.d, t, w.fps))} /></div>
+  if (q.t === 's' && q.free) return <label className="st-row"><span>{l}</span><FontPick className="field flex-1 min-w-0" label={l} v={n.p[q.k] ?? q.d} set={(v) => w.now({ p: { ...n.p, [q.k]: v } })} /></label>
   if (q.t === 's') return <label className="st-row"><span>{l}</span><select className="field flex-1 min-w-0" value={n.p[q.k] ?? q.d} onChange={(e) => w.now({ p: { ...n.p, [q.k]: e.target.value } })}>{q.o!.map(([a, b]) => <option key={a} value={a}>{b}</option>)}</select></label>
   if (q.t === 'b') { const on = n.p[q.k] ?? q.d; return <div className="st-row"><span className="flex-1">{l}</span><button role="switch" aria-checked={on} aria-label={l} className="nle-switch" onClick={() => w.now({ p: { ...n.p, [q.k]: !on } })}><span /></button></div> }
   if (q.t === 't') return <div className="space-y-1"><span className="text-[12px]">{l}</span><textarea className="field w-full" rows={3} spellCheck value={n.p[q.k] ?? q.d} onChange={(e) => w.live({ p: { ...n.p, [q.k]: e.target.value } })} onBlur={w.ed.done} /></div>
@@ -62,6 +65,7 @@ export function ParamRow({ w, q, name }: { w: Work; q: Param; name?: string }) {
   if (q.k === 'trk') return <FaceTrack w={w} />
   if (q.k === 'cam') return <CameraTrack w={w} />
   if (q.k === 'id') return <LutPick w={w} />
+  if (q.k === 'd' && n.k === 'show') return <button className="hud-btn w-full justify-center" onClick={() => emit('open', ['graphic', { t: w.target, n: n.id }])}>Edit the content...</button>
   return null
 }
 function Points({ w }: { w: Work }) {

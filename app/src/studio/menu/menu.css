@@ -70,7 +70,7 @@
 .fm-row-c > small { flex-basis: 100%; font-size: 11.5px; line-height: 1.45; color: var(--nle-t3); } .fm-row-c > small:empty { display: none; }
 .fm-win .is-bad, .fm-row-c > small.is-bad { color: #ff9c8f; }
 .fm-win :is(input[type=text], input[type=number], input[type=search], input[type=password], input[type=email], select, textarea) { height: 30px; width: 100%; min-width: 0; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; background: #101116; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07); color: var(--nle-t1); font-size: 12.5px; outline: none; }
-.fm-win textarea { height: auto; padding: 8px 10px; line-height: 1.45; resize: vertical; }
+.nle .fm-win textarea { height: auto; padding: 8px 10px; line-height: 1.45; resize: vertical; }
 html body .fm-old.fresh-page { white-space: normal; background: #1a1c22; color: #f2f4f8; border-color: #3a3d47; bottom: auto; top: calc(56px + env(safe-area-inset-top)); width: max-content; max-width: min(640px, calc(100vw - 24px)); border-radius: 14px; padding: 10px 10px 10px 16px; font-size: 13px; line-height: 1.45; }
 html body .fm-old button { background: #f5a524; color: #1a1205; flex: none; }
 html body .fm-win.fm-win select { appearance: none; -webkit-appearance: none; padding-right: 28px; cursor: pointer; text-overflow: ellipsis; background: #101116 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23a5aab6' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 9px center; }

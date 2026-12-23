@@ -12,7 +12,7 @@ await one('export.ts', 'gfx.js', 'iife', out)
 if (fs.existsSync(path.join(app, 'src/gfx/scene3d.ts'))) await one('scene3d.export.ts', 'gfx3d.js', 'iife', out)
 await one('nodes.ts', 'nodes.mjs', 'es', tmp)
 const { KINDS, BLENDS } = await import(pathToFileURL(path.join(tmp, 'nodes.mjs')).href + '?' + Date.now())
-const kinds = Object.fromEntries(KINDS.map((k) => [k.id, { ins: k.ins ?? 1, name: k.name, p: Object.fromEntries(k.p.map((q) => [q.k, { t: q.t, d: q.d, ...(q.min !== undefined ? { lo: q.min, hi: q.max } : {}), ...(q.n ? { n: q.n } : {}), ...(q.o ? { o: q.o.map((o) => o[0]) } : {}) }])) }]))
+const kinds = Object.fromEntries(KINDS.map((k) => [k.id, { ins: k.ins ?? 1, name: k.name, p: Object.fromEntries(k.p.map((q) => [q.k, { t: q.t, d: q.d, ...(q.min !== undefined ? { lo: q.min, hi: q.max } : {}), ...(q.n ? { n: q.n } : {}), ...(q.free ? { free: true } : {}), ...(q.o ? { o: q.o.map((o) => o[0]) } : {}) }])) }]))
 fs.writeFileSync(path.join(out, 'gfx.json'), JSON.stringify({ blends: BLENDS.map((b) => b[0]), kinds }) + '\n')
 // ── sound ──
 await build({ root: app, configFile: false, logLevel: 'error', publicDir: false, build: { ssr: path.join(app, 'src/sound/render.ts'), outDir: out, emptyOutDir: false, target: 'node20', minify: true, rollupOptions: { output: { format: 'cjs', entryFileNames: 'mix.cjs' } } } })

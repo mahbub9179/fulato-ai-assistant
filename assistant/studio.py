@@ -72,6 +72,12 @@ def _font_faces() -> str:
 
 
 FONT_FACES = _font_faces()
+
+
+def font_css(k: str) -> str:
+    """The family list of a font: a built-in one, or any family by its name with a plain one behind it. Written inside style="…"."""
+    return FONTS.get(k) or f"'{html.escape(k.replace(chr(39), ''))}', {FONTS['sans']}"
+
 # text motion shared with the preview (Editor.tsx reads the same file): in / out / loop
 MOTION = json.loads((Path(__file__).with_name("motion.json")).read_text(encoding="utf-8"))
 TRANSX = {k: v for k, v in json.loads((Path(__file__).with_name("transitions.json")).read_text(encoding="utf-8")).items() if not k.startswith("_")}
@@ -1127,7 +1133,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "x": _num(t.get("x"), 0, 1, 0.5), "y": _num(t.get("y"), 0, 1, 0.5), "size": _num(t.get("size"), 12, 400, 72),
                           "color": t.get("color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("color", ""))) else "#ffffff",
                           "bg": t.get("bg") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("bg", ""))) else "",
-                          "font": t.get("font") if t.get("font") in FONTS else "sans",
+                          "font": t.get("font") if t.get("font") in FONTS or re.fullmatch(r"[\w .&+'-]{1,60}", str(t.get("font") or "")) else "sans",
                           "anim": t.get("anim") if t.get("anim") in ANIMS else "fade", "stroke": bool(t.get("stroke")),
                           "cap": bool(t.get("cap")), **({"tr": True} if t.get("tr") else {}),
                           "out": t.get("out") if t.get("out") in OUTS else "", "loop": t.get("loop") if t.get("loop") in LOOPS else "", **_gone(t.get("lo")),
@@ -1135,6 +1141,7 @@ def save(pid: str, body: dict, uid: str, admin: bool) -> dict:
                           "wm": t.get("wm") if t.get("wm") in WORD_MOVES else "pop",
                           "tfx": t.get("tfx") if t.get("tfx") in TEXTFX else "", **_row(t), **_path(t.get("path")),
                           **({"arc": round(_num(t.get("arc"), -1, 1, 0), 2)} if _num(t.get("arc"), -1, 1, 0) else {}),
+                          **({"rd": round(_num(t.get("rd"), 0, 1, 0.3), 2)} if t.get("rd") is not None else {}),
                           **({"al": t["al"]} if t.get("al") in ("l", "r") else {}), **_tag(t)})
         audio = []
         for a in (body.get("audio") or [])[:100]:
@@ -1896,6 +1903,7 @@ def composition(pr: dict, folder: Path) -> Path:
                if m[c["media"]].get("has_audio") and c["volume"] and not c.get("off")]
         src += [(m[a["media"]]["path"], a["start"], a["in"], a["out"], 1, a["volume"]) for a in pr["audio"] if a["media"] in m]
         return studio_gfx.envelope(src, total, _pcm)
+    from . import studio_kit
     gfx = studio_gfx.Page(pr, w, h, total, asset, m, loudness)
     for i, c in enumerate(clips):
         it, t0 = m[c["media"]], round(st[i], 4)
@@ -2063,8 +2071,8 @@ def composition(pr: dict, folder: Path) -> Path:
         if (o.get("out") or ("fade" if o["anim"] != "none" else "none")) == "fade" and o["dur"] + o.get("li", 0) > 0.8:
             tl += _anim_out(f'"#o{i}i"', "fade", o["start"] + o["dur"])
     for i, x in enumerate(pr["texts"]):
-        sty = (f"font-family:{FONTS[x['font']]};font-size:{x['size']}px;color:{x['color']};"
-               + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:0.25em;" if x["bg"] and not x.get("tfx") else "")
+        sty = (f"font-family:{font_css(x['font'])};font-size:{x['size']}px;color:{x['color']};"
+               + (f"background:{x['bg']};padding:0.15em 0.45em;border-radius:{0.25 if x.get('rd') is None else round(x['rd'] * 0.75, 3)}em;" if x["bg"] and not x.get("tfx") else "")
                + ("text-shadow:0 0 6px #000,0 3px 12px #000c;-webkit-text-stroke:2px #000;paint-order:stroke fill;" if x.get("stroke") and not x.get("tfx") else "")
                + ("" if (fill := _tfx_fill(x.get("tfx", "")) and (x["anim"] in ("letters", "words") or bool(x.get("arc"))))
                   else _tfx_css(x.get("tfx", ""), x["color"], ("filter",))))
@@ -2087,7 +2095,8 @@ def composition(pr: dict, folder: Path) -> Path:
             body = "".join(parts)
         elif k == "words":  # each word appears in turn
             parts = []
-            pad = ' style="padding:0 0.12em"' if x.get("hbg") else ""
+            rd = x.get("rd")
+            pad = f' style="padding:0 {round(0.12 + (rd or 0) * 0.16, 3)}em;border-radius:{0.18 if rd is None else round(rd * 0.6, 3)}em"' if x.get("hbg") else ""
             for li, line in enumerate(x["text"].split("\n")):
                 if li:
                     parts.append("<br>")
@@ -2157,7 +2166,7 @@ def composition(pr: dict, folder: Path) -> Path:
 <title>{html.escape(pr["name"])}</title>
 <script src="assets/gsap.min.js"></script>
 <style>
-{FONT_FACES}
+{FONT_FACES}{studio_kit.font_css(pr, folder)}
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
 html, body {{ width: {w}px; height: {h}px; overflow: hidden; background: {pr["bg"]}; }}
 #root {{ position: relative; width: 100%; height: 100%; overflow: hidden; background: {pr["bg"]}; }}

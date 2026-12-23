@@ -7,9 +7,11 @@ import { engine, type Env, type Src, type Step } from './engine'
 import type { GNode, Graph } from './graph'
 import { Grader, gradeOf, readCube, type Grade } from '../grade'
 import { lookStep } from './steps'
+import { setSpec, specAt } from './spec'
+import { newFonts } from './draw2d'
 
 type Item = { el: string; cv: string; a: number; b: number; w: number; h: number; aud?: boolean; fit: 'cover' | 'contain' | 'stretch'; fx: number; fy: number; look?: Grade; steps: { g: Graph; t0: number; dur: number; gone?: number }[]; media: Record<string, string> }
-type Data = { fps: number; share: Record<string, Partial<GNode>>; luts: Record<string, string>; items: Item[]; aud?: number[] | null }
+type Data = { fps: number; share: Record<string, Partial<GNode>>; luts: Record<string, string>; items: Item[]; aud?: number[] | null; spec?: Record<string, { fps: number; n: number; v: string }>; fonts?: string[] }
 declare global { interface Window { __gfxData?: Data; __gfx3d?: Env['scene']; __gfxErr?: string } }
 
 const luts = new Map<string, ReturnType<typeof readCube>>()
@@ -24,6 +26,8 @@ const now = (id: string): Src | null => {
 }
 let first = true
 async function draw() {
+  // a canvas does not wait for a font by itself
+  const d = window.__gfxData, fs = d?.fonts; if (d && fs) { d.fonts = undefined; await Promise.all(fs.flatMap((f) => ['400', '700'].map((w) => document.fonts.load(`${w} 40px "${f}"`).catch(() => {})))); newFonts() }
   await pass()
   // 3D models load on the first picture that shows them; that picture is then drawn again
   const w = window as any; if (first && w.__gfx3dReady) { first = false; for (let i = 0; i < 3; i++) await w.__gfx3dReady(); await pass() }
@@ -31,6 +35,7 @@ async function draw() {
 async function pass() {
   const d = window.__gfxData, e = engine()
   if (!d || !e) { if (d && !e) window.__gfxErr = 'no WebGL 2'; return }
+  if (d.spec) { for (const [k, v] of Object.entries(d.spec)) setSpec(k, v); d.spec = undefined }
   const t = Number((window as any).__timelines?.main?.time?.() ?? 0)
   for (const it of d.items) {
     const cv = document.getElementById(it.cv) as HTMLCanvasElement | null
@@ -53,7 +58,7 @@ async function pass() {
     }
     const steps: Step[] = [...lookStep(it.look, t - it.a, it.b - it.a), ...it.steps.filter((s) => t >= s.t0 - 1e-4 && t < s.t0 + s.dur + 1e-4).map((s) => ({ g: s.g, t: Math.max(0, t - s.t0), dur: s.dur, gone: s.gone }))]
     const env: Env = {
-      t, dur: it.b - it.a, fps: d.fps, share: d.share, scene: window.__gfx3d,
+      t, dur: it.b - it.a, fps: d.fps, share: d.share, spec: specAt, scene: window.__gfx3d,
       audio: it.aud && d.aud ? (x) => d.aud![Math.min(d.aud!.length - 1, Math.max(0, Math.round(x * 60)))] || 0 : undefined,
       media: (_, n) => (it.media[n.id] ? now(it.media[n.id]) : null),
       lut: (id) => { if (!luts.has(id) && d.luts[id]) luts.set(id, readCube(d.luts[id])); return luts.get(id) },

@@ -9,6 +9,7 @@ import { applyCut, readCut, save, toEdl, toFcpxml, toOtio } from '../interchange
 import { newBin, getLib, setLib, loadLib } from '../lib'
 import { getView, setView } from '../view'
 import { emit, on, useBus } from './bus'
+import { useFloats } from '../kit/store'
 import Dialogs, { transitionNames, type Ask } from './Dialogs'
 import { DRAW, cacheInfo, clearFrames } from './frames'
 import { startMidi } from './midi'
@@ -22,6 +23,7 @@ import { useHere } from '../prod/here'
 import { readScc } from '../prod/subs'
 import { startWork } from '../prod/work'
 import { loadPrefs, useOldEngine, pref, setOf, setPrefs, usePrefs, layouts, saveLayouts } from './prefs'
+const Floats = lazy(() => import('../kit/Floats'))
 
 const P = '/api/video/studio/projects', err = (e: any) => toast(String(e?.message || e), false)
 const old = (e: any) => { const m = String(e?.message || e); toast(/not found|404/i.test(m) ? 'This needs the newest FULATO engine. Close FULATO and open it again.' : m, false) }
@@ -48,7 +50,7 @@ export default function MenuHost({ c }: { c: any }) {
   usePrefs(); useLang()
   const [ask, setAsk] = useState<Ask | null>(null), [sheet, setSheet] = useState(false), [list, setList] = useState<any[]>([]), [feed, setFeed] = useState<'' | 'dual' | 'clean'>(''), [box, setBox] = useState<HTMLElement | null>(null), win = useRef<Window | null>(null), [fullWin, setFullWin] = useState(!!document.fullscreenElement), [, bump] = useState(0), opened = useRef<Project | null>(null)
   if (!opened.current) opened.current = p
-  useEffect(() => { void loadPrefs() }, []); const oldEngine = useOldEngine(), [seen, setSeen] = useState(false)
+  const floats = useFloats((s) => s.l.length > 0); useEffect(() => { void loadPrefs() }, []); const oldEngine = useOldEngine(), [seen, setSeen] = useState(false)
   const fam = (p as any).fam || p.id, loadList = () => api<any>(P).then((r) => setList(r.projects)).catch(() => {})
   useEffect(() => { void loadList() }, [pid])
   useEffect(() => { const f = () => setFullWin(document.fullscreenElement === document.documentElement); document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f) }, [])
@@ -217,7 +219,7 @@ export default function MenuHost({ c }: { c: any }) {
     backTo: (k: number) => { const l = [...c.past.current, cur(), ...[...c.future.current].reverse()] as Project[]; if (!l[k] || k === c.past.current.length) return; c.past.current = l.slice(0, k); c.future.current = l.slice(k + 1).reverse(); const x = { ...l[k], dlv: cur().dlv }; c.setP(x); c.persist(x) },
     revert: () => { c.commit({ ...opened.current!, export: p.export }); c.setSel(null); toast('Back to how it was when you opened it') },
     openSource: c.openSource, pickCut: () => { const i = cutNear(p, now(), null); if (i < 1) return none('There is no cut between two clips yet.'); c.setSel({ kind: 'trans', id: p.clips[i].id }); c.seek(starts(p)[i]) },
-    addMedia: ({ id, ...m }: any) => c.setMedia((x: any) => ({ ...x, [id]: m })), pickOvl: (id: string) => c.setSel({ kind: 'overlay', id }), makeTl, reload: loadList, beat: (name: string, color: string) => { const q = cur(), t = +now().toFixed(4), l = (q.marks || []).filter((m) => Math.abs(m.t - t) >= 0.6 / fps); c.commit({ ...q, marks: [...l, { id: uid(), t, name: tr(name), color }].sort((a, b) => a.t - b.t) }); toast(tr(name)) },
+    addMedia: ({ id, ...m }: any) => c.setMedia((x: any) => ({ ...x, [id]: m })), pickOvl: (id: string) => c.setSel({ kind: 'overlay', id }), pickAdj: (id: string) => c.setSel({ kind: 'adjust', id }), makeTl, reload: loadList, beat: (name: string, color: string) => { const q = cur(), t = +now().toFixed(4), l = (q.marks || []).filter((m) => Math.abs(m.t - t) >= 0.6 / fps); c.commit({ ...q, marks: [...l, { id: uid(), t, name: tr(name), color }].sort((a, b) => a.t - b.t) }); toast(tr(name)) },
     dupTimeline: () => make({ kind: 'timeline', name: `${p.name} copy`.slice(0, 40), empty: false }).then(() => toast('Timeline copied: this is the copy')).catch(err), make, open, clone: async (id: string) => { const r = await api<any>(`${P}/${id}`); await copyTo(r.project, { fam: undefined }, `${r.project.name} copy`.slice(0, 40)); toast('Project duplicated'); void loadList() }, nextTimeline: () => `Timeline ${mates.length + 1}`,
     timelines: (): Item[] => { const l: Item[] = mates.map((x) => ({ l: x.id === pid ? p.name : x.name, raw: true, on: x.id === pid, run: () => { if (x.id !== pid) void open(x.id) } })); return [...(l.length ? l : [{ l: p.name, raw: true, on: true }] as Item[]), '-', { l: 'Create New Timeline...', id: 'newTl', run: () => run.newTl() }] },
     sceneCuts, align, cleanTracks, script: () => { setView({ want: 'script' }); c.pickMode('cut') }, newCompound, compound: c.compound, newFusion: (x?: Clip) => { if (x) { c.setSel({ kind: 'clip', id: x.id }); return go('effects') } const j = { id: uid(), start: +now().toFixed(3), dur: st.fudur, b: 1, c: 1, s: 1, h: 0, w: 0, g: 0, bl: 0, gfx: { n: [], l: [{ a: 'in', b: 'out', i: 0 }] } } as any; c.commit({ ...cur(), adjust: [...(cur().adjust || []), j] }); c.setSel({ kind: 'adjust', id: j.id }); go('effects'); toast(`A composition of ${st.fudur} seconds was added at the playhead`) }, breakApart: c.breakApart, openCompound: c.openCompound, attributes: (x: Clip) => { go('media', { do: 'attr', id: x.media }) },
@@ -315,7 +317,7 @@ export default function MenuHost({ c }: { c: any }) {
     {c.mob ? c.slot && createPortal(<button className="nle-icon" aria-label={tr('Menu')} title={tr('Menu')} onClick={() => setSheet(true)}><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden><path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg></button>, c.slot)
       : c.big !== 'cinema' && <MenuBar menus={menus} keyOf={keyOf} end={<><Others h={here} reload={c.readAgain} /><Chips p={p} ask={(k, arg) => setAsk({ k, arg })} />{others ? <span className="fm-tl"><small>{tr('Timeline')}</small><select aria-label={tr('Switch Timeline')} value={pid} onChange={(e) => void open(e.target.value)}>{(mates.some((x) => x.id === pid) ? mates : [{ id: pid, name: p.name }, ...mates]).map((x) => <option key={x.id} value={x.id}>{x.id === pid ? p.name : x.name}</option>)}</select></span> : null}</>} />}
     {sheet && <MenuSheet menus={menus} close={() => setSheet(false)} />}
-    {ask && <Dialogs d={ask} E={E} close={() => setAsk(null)} />}
+    {ask && <Dialogs d={ask} E={E} close={() => setAsk(null)} />}{floats && <Suspense fallback={null}><Floats E={E} /></Suspense>}
     {box && createPortal(c.stageView(feed === 'dual'), box)}
     {c.vw.mon && <Suspense fallback={null}><Monitor close={() => setVw({ mon: false })} /></Suspense>}
   </>
