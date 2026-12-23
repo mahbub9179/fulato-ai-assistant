@@ -21,7 +21,13 @@ export function Text({ v = '', set, label, ph, max = 200, long, type = 'text', l
   return long ? <textarea dir="auto" rows={3} maxLength={max} aria-label={tr(label)} placeholder={ph && tr(ph)} value={x} onChange={(e) => setX(e.target.value)} onBlur={done} />
     : <input type={type} dir="auto" list={list} maxLength={max} aria-label={tr(label)} placeholder={ph && tr(ph)} value={x} onChange={(e) => setX(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') done() }} />
 }
-export const Tabs = ({ v, l, set, label }: { v: string; l: readonly (readonly [string, string, number?])[]; set: (v: string) => void; label: string }) => <div className="pr-tabs" role="tablist" aria-label={tr(label)}>{l.map(([k, n, c]) => <button key={k} type="button" role="tab" aria-selected={v === k} onClick={() => set(k)}>{tr(n)}{!!c && <i>{c}</i>}</button>)}</div>
+/** Tabs of a window. Where they do not fit in one row, as on a phone, one menu takes their place. */
+export function Tabs({ v, l, set, label }: { v: string; l: readonly (readonly [string, string, number?])[]; set: (v: string) => void; label: string }) {
+  const box = useRef<HTMLDivElement>(null), [tight, setTight] = useState(false)
+  useEffect(() => { const e = box.current; if (!e) return; const see = () => setTight(e.scrollWidth > e.clientWidth + 2), o = new ResizeObserver(see); o.observe(e); see(); return () => o.disconnect() }, [l.length])
+  return <>{tight && <select className="pr-tabsel" aria-label={tr(label)} value={v} onChange={(e) => set(e.target.value)}>{l.map(([k, n, c]) => <option key={k} value={k}>{tr(n)}{c ? ` (${c})` : ''}</option>)}</select>}
+    <div ref={box} className={tight ? 'pr-tabs is-tight' : 'pr-tabs'} role="tablist" aria-label={tr(label)} aria-hidden={tight || undefined}>{l.map(([k, n, c]) => <button key={k} type="button" role="tab" aria-selected={v === k} tabIndex={tight ? -1 : undefined} onClick={() => set(k)}>{tr(n)}{!!c && <i>{c}</i>}</button>)}</div></>
+}
 export const Side = ({ v, l, set, label }: { v: string; l: readonly (readonly [string, string])[]; set: (v: string) => void; label: string }) => <nav className="fm-side" aria-label={tr(label)}>{l.map(([k, n]) => <button key={k} type="button" aria-current={v === k || undefined} onClick={() => set(k)}>{tr(n)}</button>)}</nav>
 /** The running job of a window, in its foot. */
 export const Going = ({ job, stop }: { job: any; stop: () => void }) => <div className="pr-going" role="status"><div><i style={{ transform: `scaleX(${Math.max(0.02, (job.pct || 0) / 100)})` }} /></div><span>{job.step || tr('Working…')}</span><b>{Math.round(job.pct || 0)}%</b><Btn l="Stop" on={stop} /></div>

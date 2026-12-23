@@ -27,7 +27,7 @@ export function Win({ title, sub, head, close, children, foot, size = '', side, 
   }
   return createPortal(<div className="nle fm-root fm-back" onKeyDown={key} onPointerDown={(e) => { if (e.target === e.currentTarget) close() }}>
     <div ref={box} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} className={`fm-win ${size}`}>
-      <header><b id={id}>{tr(title)}</b>{sub && <span className="fm-sub">{sub}</span>}{head && <div className="fm-head">{head}</div>}<button className="nle-icon" aria-label={tr('Close')} title={`${tr('Close')} (Esc)`} onClick={close}><X size={17} /></button></header>
+      <header><b id={id}>{tr(title)}</b>{sub && <span className="fm-sub">{tr(sub)}</span>}{head && <div className="fm-head">{head}</div>}<button className="nle-icon" aria-label={tr('Close')} title={`${tr('Close')} (Esc)`} onClick={close}><X size={17} /></button></header>
       <div className="fm-win-m">{side}<div className="fm-win-b scroll-thin">{children}</div></div>
       {foot && <footer>{foot}</footer>}
     </div></div>, document.body)

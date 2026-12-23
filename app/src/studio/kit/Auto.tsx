@@ -29,7 +29,7 @@ const USE: Record<string, string> = { '16:9': 'YouTube', '9:16': 'Reels, Shorts,
 function Shape({ E, k, on, set, t }: { E: any; k: string; on: boolean; set: () => void; t: number }) {
   const box = useRef<HTMLCanvasElement>(null), [a, b] = k.split(':').map(Number), p = E.p as Project
   useEffect(() => { let ok = true; const w = Math.round((a / Math.max(a, b)) * 300); void filmAt({ ...p, w: a * 120, h: b * 120 } as Project, E.media, t, w).then((c) => { const g = box.current; if (!ok || !g) return; g.width = c.width; g.height = c.height; g.getContext('2d')!.drawImage(c, 0, 0) }); return () => { ok = false } }, [p.clips, t, a, b])
-  return <button type="button" role="checkbox" aria-checked={on} onClick={set}><span><canvas ref={box} style={{ aspectRatio: `${a} / ${b}` }} /></span><b>{k}</b><small>{USE[k]}</small></button>
+  return <button type="button" role="checkbox" aria-checked={on} onClick={set}><span><canvas ref={box} style={{ aspectRatio: `${a} / ${b}` }} /></span><b>{k}</b><small>{tr(USE[k] || '')}</small></button>
 }
 export function ShapesWin({ E, close }: P) {
   const p = E.p as Project, base = jobNow(p), own = shapeOf(...sizeOf(p, base)), [on, setOn] = useKept<string[]>('shapes', SHAPES.map(([k]) => k)), [busy, setBusy] = useState(false), t = E.tRef.current
