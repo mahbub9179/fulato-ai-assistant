@@ -1,5 +1,5 @@
 /** Edits of the Cut page: each takes a project and gives back the changed one (or a sentence that says why not). */
-import { clipLen, cutAt, kfCut, newFit, starts, total, trimAt, uid } from '../Editor'
+import { clipLen, cutAt, kfCut, newFit, startBy, starts, total, uid } from '../Editor'
 import type { Clip, Media, Ovl, Project } from './host'
 
 const isP = (x: Project | string): x is Project => typeof x !== 'string'
@@ -43,7 +43,7 @@ export function trim(p: Project, media: Record<string, Media>, i: number, side: 
   const la = (v: number) => Math.max(MIN - clipLen(A), Math.min((top(A) - A.out) / A.speed, v)), still = media[B.media]?.kind !== 'video', lb = (v: number) => Math.max(still ? -3600 : -B.in / B.speed, Math.min(clipLen(B) - MIN, v))
   const v = side === 'a' ? la(d) : side === 'b' ? lb(d) : la(lb(d)), clips = [...p.clips]
   if (side !== 'b') clips[i - 1] = { ...A, out: +(A.out + v * A.speed).toFixed(4) }
-  if (side !== 'a') clips[i] = still ? { ...B, out: +(B.out - v).toFixed(4) } : { ...B, in: +(B.in + v * B.speed).toFixed(4), ...(v > 0 ? trimAt(B, v, false) : {}) }
+  if (side !== 'a') clips[i] = startBy(B, still, v)
   return { ...p, clips }
 }
 /** Clips from..to of one multicam, shown as planned: [seconds from the first of them, angle]. With `snd`, that angle's sound runs under all. */

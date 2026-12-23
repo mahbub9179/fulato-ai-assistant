@@ -52,7 +52,7 @@ function Speed({ E, close }: P) {
   const go = () => { if (!ok || !l.length) return; E.speed(new Set(l.map((i) => i.x.id)), sp / 100, keep); close() }
   return <Win title="Change Clip Speed" close={close} size="is-s" onEnter={go} foot={<><Btn l="Cancel" on={close} /><Btn l="Change" main off={!ok} on={go} /></>}>
     <Row l="Speed"><Num label="Speed" v={sp} set={setSp} min={25} max={400} u="%" />{!ok && <small className="is-bad">{tr('From 25% to 400%.')}</small>}</Row>
-    <Row l="Quick values"><Pick label="Quick values" v={sp} set={setSp} l={[[25, '25%'], [50, '50%'], [100, '100%'], [150, '150%'], [200, '200%'], [400, '400%']]} /></Row>
+    <Row l="Quick values"><Pick tight label="Quick values" v={sp} set={setSp} l={[[25, '25%'], [50, '50%'], [100, '100%'], [150, '150%'], [200, '200%'], [400, '400%']]} /></Row>
     <Row l="Length"><Check v={keep} set={setKeep} l="Keep the length on the timeline" /><small>{keep ? tr('The clip shows more or less of its file.') : one && ok ? `${tr('New length')}: ${tc((one.end - one.start) * one.x.speed / (sp / 100))}` : ''}</small></Row></Win>
 }
 function Duration({ E, close }: P) {

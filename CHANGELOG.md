@@ -30,6 +30,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Cutting a clip, text, overlay, sound or adjustment layer no longer changes the picture or the sound: repeating movements, noise,
   particles, keyframe curves, start and end animations and fades go on across the cut. Joining the pieces gives back the original,
   also for pictures on an overlay track.
+- Moving the start of a clip, text, overlay, sound or adjustment layer keeps keyframes, tracked paths and noise at their moment, a
+  picture can also grow to the left, and a text or overlay that begins with a clip no longer jumps to the next one.
+- The second window (Clean Feed, Dual Screen) has its name again.
 - A color node after a node with curves no longer turns black.
 - The color picker works on a picture that has no node yet, windows can be dragged by their middle, and the clone brush paints.
 - Number fields in Deliver and in the settings windows select their value on a click, so typing replaces it.

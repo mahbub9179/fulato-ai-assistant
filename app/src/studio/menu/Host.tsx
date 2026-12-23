@@ -188,7 +188,7 @@ export default function MenuHost({ c }: { c: any }) {
   const openFeed = (k: '' | 'dual' | 'clean') => {
     win.current?.close(); win.current = null; setBox(null); setFeed(''); if (!k) return
     const at = String(pref('mon') || '').split(',').map(Number), w = window.open('', 'fulato-feed', at.length === 4 && at.every(Number.isFinite) ? `popup,left=${at[0]},top=${at[1]},width=${at[2]},height=${at[3]}` : 'popup,width=1280,height=760'); if (!w) return toast('The browser blocked the second window. Allow pop-ups for FULATO and try again.', false)
-    w.document.title = `${p.name} - ${k === 'clean' ? 'Clean Feed' : 'Dual Screen'}`; w.document.body.innerHTML = ''; w.document.head.innerHTML = ''
+    w.document.body.innerHTML = ''; w.document.head.innerHTML = ''; w.document.title = `${p.name} - ${k === 'clean' ? 'Clean Feed' : 'Dual Screen'}`
     for (const s of document.querySelectorAll('style,link[rel=stylesheet]')) w.document.head.appendChild(s.cloneNode(true)); for (const a of ['class', 'data-theme', 'style']) { const v = document.documentElement.getAttribute(a); if (v) w.document.documentElement.setAttribute(a, v) }
     const d = w.document.createElement('div'); d.className = 'nle fm-feed'; w.document.body.style.margin = '0'; w.document.body.appendChild(d); w.addEventListener('pagehide', () => { if (win.current === w) { win.current = null; setBox(null); setFeed('') } })
     w.addEventListener('dblclick', () => { if (w.document.fullscreenElement) void w.document.exitFullscreen(); else void w.document.documentElement.requestFullscreen().catch(() => {}) }); win.current = w; setBox(d); setFeed(k)

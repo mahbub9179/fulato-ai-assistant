@@ -929,6 +929,10 @@ def _tag(x: dict) -> dict:
         out["off"] = True
     if _num(x.get("lt"), 0, 36000, 0):  # cut from a longer piece: seconds that ran before this part
         out["lt"] = round(_num(x.get("lt"), 0, 36000, 0), 4)
+    if _num(x.get("li"), 0, 36000, 0):  # the same, but only for a cut: a start effect goes on there, after a trim it plays from its beginning
+        out["li"] = round(_num(x.get("li"), 0, 36000, 0), 4)
+    if _num(x.get("le"), 0, 36000, 0):  # seconds a cut took off its end: a start effect keeps its speed in a short first piece
+        out["le"] = round(_num(x.get("le"), 0, 36000, 0), 4)
     return out
 
 
@@ -1505,7 +1509,7 @@ def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]
         if lp and lp.get("at") in ("in", "out"):  # once at the start or the end of the clip
             to = {k: (v - (1 if k in one else 0)) * a + (1 if k in one else 0) for k, v in lp["to"].items()}
             a0, a1 = (_gs(to), _rest(to)) if lp["at"] == "in" else (_rest(to), _gs(to))
-            tl.append(_once(f"#k{i}_{n}", a0, a1, lp, t0, d, c.get("lt", 0)))
+            tl.append(_once(f"#k{i}_{n}", a0, a1, lp, t0, d, c.get("li", 0), c.get("le", 0)))
         elif lp:
             to = {k: (v - (1 if k in one else 0)) * a + (1 if k in one else 0) for k, v in lp["to"].items()}
             tl.append(_loop(f"#k{i}_{n}", _rest(to), _gs(to), lp, t0, d, lp.get("yoyo", True), c.get("lt", 0)))
@@ -1535,7 +1539,7 @@ def _efx_html(i: int, c: dict, t0: float, d: float, tl: list) -> tuple[str, str]
                 if not a0:
                     continue
                 if once:
-                    tl.append(_once(f"#{sid}", a0, a1, lp, t0, d, c.get("lt", 0)))
+                    tl.append(_once(f"#{sid}", a0, a1, lp, t0, d, c.get("li", 0), c.get("le", 0)))
                 else:
                     tl.append(_loop(f"#{sid}", a0, a1, lp, t0, d, lp.get("yoyo", True), c.get("lt", 0)))
     return op, lay + cl
@@ -1723,9 +1727,9 @@ def _anim_out(sel: str, k: str, end: float) -> list[str]:
     return [f'tl.fromTo({sel},{json.dumps(_rest(a["to"]))},{{...{json.dumps(_gs(a["to"]))},duration:{a["d"]},ease:"{a["ease"]}",immediateRender:false}},{round(max(0, end - a["d"] - 0.02), 3)});']
 
 
-def _once(sel: str, a: dict, b: dict, lp: dict, t0: float, d: float, gone: float) -> str:
+def _once(sel: str, a: dict, b: dict, lp: dict, t0: float, d: float, gone: float, rest: float = 0) -> str:
     """An effect's move at the start or the end of a clip (efxK in Editor.tsx). After a cut (gone) a start move only plays what was left of it."""
-    dd = round(min(lp["d"], d + (gone if lp["at"] == "in" else 0)), 4)
+    dd = round(min(lp["d"], d + (gone + rest if lp["at"] == "in" else 0)), 4)
     if lp["at"] == "out" or not gone:
         return f'tl.fromTo("{sel}",{json.dumps(a)},{{...{json.dumps(b)},duration:{dd},ease:"{lp["ease"]}"}},{t0 if lp["at"] == "in" else round(t0 + d - dd, 4)});'
     left = round(dd - gone, 4)
@@ -1920,7 +1924,7 @@ def composition(pr: dict, folder: Path) -> Path:
         # clip animation: in at the start, out at the end, loop in between (same values as the preview)
         if ca.get("in"):
             tl.extend(_anim_in(f'"#an{i}"', ca["in"], t0))
-        if ca.get("out") and d + c.get("lt", 0) > 0.8:
+        if ca.get("out") and d + c.get("li", 0) > 0.8:
             tl.extend(_anim_out(f'"#an{i}"', ca["out"], t0 + d))
         if ca.get("loop"):
             s0 = MOTION["in"][ca["in"]]["d"] if ca.get("in") else 0
@@ -2004,7 +2008,7 @@ def composition(pr: dict, folder: Path) -> Path:
                    f'z-index:{oz + i};opacity:{o["opacity"]}"><div id="o{i}i" class="ovi">{el}</div></div>')
         tl += _follow(f"#ov{i}", o, w, h)
         tl += _anim_in(f'"#o{i}i"', o["anim"] if o["anim"] != "words" else "pop", o["start"])
-        if (o.get("out") or ("fade" if o["anim"] != "none" else "none")) == "fade" and o["dur"] + o.get("lt", 0) > 0.8:
+        if (o.get("out") or ("fade" if o["anim"] != "none" else "none")) == "fade" and o["dur"] + o.get("li", 0) > 0.8:
             tl += _anim_out(f'"#o{i}i"', "fade", o["start"] + o["dur"])
     for i, x in enumerate(pr["texts"]):
         sty = (f"font-family:{FONTS[x['font']]};font-size:{x['size']}px;color:{x['color']};"
@@ -2087,7 +2091,7 @@ def composition(pr: dict, folder: Path) -> Path:
         else:
             tl += _anim_in(f'"#t{i}i"', k, s0)
         out = x.get("out") or ("fade" if k != "none" else "none")
-        if out != "none" and x["dur"] + x.get("lt", 0) > 0.8:
+        if out != "none" and x["dur"] + x.get("li", 0) > 0.8:
             tl += _anim_out(f'"#t{i}i"', out, e)
         if x.get("loop") and x["loop"] != "none":
             a_in = MOTION["in"].get(k, {"d": 0})["d"] if k not in ("words", "letters") else 0

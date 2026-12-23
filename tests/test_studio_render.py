@@ -246,6 +246,8 @@ class Cut(unittest.TestCase):
         self.assertIn("{time:0.2},{time:0.5,duration:0.3,", studio._once("#a", {}, {}, lp, 1, 2, 0.2))
         self.assertTrue(studio._once("#a", {}, {"opacity": 0}, lp, 1, 2, 0.6).startswith('tl.set('))
         self.assertIn(",1);", studio._once("#a", {}, {}, lp, 1, 2, 0))
+        self.assertIn("duration:0.2,", studio._once("#a", {}, {}, lp, 1, 0.2, 0))
+        self.assertIn("duration:0.5,", studio._once("#a", {}, {}, lp, 1, 0.2, 0, 1.8))
 
     def test_only_sane_values_are_kept(self):
         self.assertEqual(studio._tag({"lt": "x"}), {})

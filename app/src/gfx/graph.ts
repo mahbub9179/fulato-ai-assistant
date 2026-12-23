@@ -32,6 +32,7 @@ export function kfAt(pts: KPt[] | undefined, t: number, d: number) {
 
 /** Keyframes cut `at` seconds in: the part before and the part after. The curve between two keyframes keeps its shape (de Casteljau). */
 export function cutKeys(pts: KPt[], at: number): [KPt[], KPt[]] {
+  if (at < 0) return [[], pts.map((q) => [+(q[0] - at).toFixed(4), ...q.slice(1)] as KPt)]  // the start moves back: everything comes that much later
   const v = +kfAt(pts, at, pts[0]?.[1] ?? 0).toFixed(5), l = pts.filter((q) => q[0] < at), r = pts.filter((q) => q[0] > at).map((q) => [+(q[0] - at).toFixed(4), ...q.slice(1)] as KPt)
   const q = l[l.length - 1], z = pts.find((k) => k[0] > at), exact = pts.find((k) => k[0] === at)
   let a = q, b: KPt = exact ? [0, ...exact.slice(1)] as KPt : [0, v]
