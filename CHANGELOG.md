@@ -57,6 +57,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The microphone's check for the name FULATO is much lighter: one short try per language for each phrase.
 
 ### Fixed
+- An app updated from an older version answers to FULATO too, and the voice says the new name. The old names still work.
 - Video Studio: the preview, the PC export and the phone export draw the same picture. Colors, fonts, looks, glow, blur, film styles,
   transitions, text styles, text movements and clip movements were compared one by one.
 - Effects reach every clip of a film, and texts stay in front however many clips a film has.

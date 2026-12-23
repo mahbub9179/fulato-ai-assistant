@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest import mock
 
-from assistant import studio, studio_ai, studio_tools as st, translate, voice_in, workspace
+from assistant import config, studio, studio_ai, studio_tools as st, translate, voice_in, workspace
 
 
 class Dub(unittest.TestCase):
@@ -73,6 +73,14 @@ class Name(unittest.TestCase):
             self.assertTrue(li.heard_name(s), s)
         for s in ("the potato is hot", "a full auto", "play the flute", "আজ ফুল কিনেছি", "open the folder"):
             self.assertFalse(li.heard_name(s), s)
+        self.assertNotIn("মাহবুব", cfg["name_bn"])  # the voice says the new name
+
+    def test_an_update_brings_the_new_name(self):
+        old = {"name": "MAHBUB", "name_bn": "মাহবুব", "name_say_en": "Mahboob", "wake_words": ["mahbub", "boss"]}
+        c = config.renamed(dict(old))
+        self.assertEqual((c["name"], c["name_bn"], c["name_say_en"]), ("FULATO", "ফুলাতো", "Foolahto"))
+        self.assertTrue({"fulato", "mahbub", "boss"} <= set(voice_in.wake_list(c)))
+        self.assertEqual(config.renamed({"name": "Luna", "wake_words": ["luna"]}), {"name": "Luna", "wake_words": ["luna"]})
 
 
 if __name__ == "__main__":
