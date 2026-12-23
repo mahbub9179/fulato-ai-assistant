@@ -29,11 +29,15 @@ Read `docs/studio-brief.md` first. Update this file after every finished piece.
 - Outside programs are looked for and used when found, never downloaded: DCP-o-matic, asdcplib, braw-decode, REDline, art-cmd, dovi_tool, hdr10plus_tool, pyaaf2. None of them is on the PC this was built on, so those paths were only tested up to the call.
 
 ## Third brief
-`docs/studio-brief-3.md`: 56 more tools. Look at what exists first.
+`docs/studio-brief-3.md`: 56 more tools, all there. AI expand (11) existed and was kept.
+- One menu, Creator, opens the windows. Frontend `app/src/studio/kit/`, backend `assistant/studio_kit.py` (`POST /api/video/studio/kit/<what>`) and `assistant/studio_live.py` for recording.
+- Tried with real material: clock drift (a recording 300 ppm off: found, corrected, 0 ppm left), an uneven phone-style video, own fonts in an export and in the archive, a cutout with words behind the person, the three voice and stereo effects in the mixer, pen pressure, watched folders, exports that go on after a stop.
+- Outside programs are looked for and used when found, never downloaded: lip-sync, eye contact, voice keeping, NDI bridge, rclone, OpenFX host. None is on the PC this was built on.
+- Not tried: messages and uploads to real services, sleep or shutdown after an export (replaced by a note in the tests), a real controller, a real phone, click zoom with real clicks, stock search results dragged from the internet, B-roll with a real match, covers for plates, text and screens on a real picture.
 
 ## Next, in this order
-1. Unit tests in 4 groups, live security test, build `app/dist`, commit on this PC, row in AGENTS.md, CHANGELOG.
-2. Look again for what is missing.
+1. The points under "Not tried" above.
+2. Push and release only when the owner says so.
 
 ## How to test
 Scratchpad `C:/Users/MAHBUB/AppData/Local/Temp/claude/s/436654194689/scratchpad`: `bld.sh` builds to its own `dist`, `eng.py` is the test engine (port 8775), `sx.mjs` drives it. Never build a broken `app/dist`: the owner's engine serves it live.

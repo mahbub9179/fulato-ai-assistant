@@ -23,6 +23,16 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   marked screeners, turnover to effects and sound, masters and a checked archive.
 - Video Studio: broadcast frame rates with drop-frame timecode, interlaced files, film shutter, DPX, 5.1 and 7.1, stems and textless masters.
 - Video Studio: a notice when the same project is open or was changed in another window, and bins that can be locked.
+- Video Studio: a Creator menu: screen and camera recorder, teleprompter, guest recording, captions that move word by word, short clips
+  from a long video, filler and breath removal, private areas covered, bleeps, cuts on the beat, brand kit, own fonts, thumbnails,
+  charts, maps, code typing, sound spectrum, notes and puppet pins.
+- Video Studio: repairs for uneven frame rates and drifting recorder clocks, De-reverb, De-plosive and de-wind, Mid and side EQ, a phase
+  meter and Mono Check.
+- Video Studio: command palette (Ctrl+K), macros, a history with branches, a shortcut trainer, panels in their own window, a phone
+  preview by QR code, color blindness views, pen pressure and controllers.
+- Video Studio: exports in parts that go on after a stop, a file size limit, every shape at once, films from a table, watched folders,
+  loops, GIF and WebP, actions after an export, a file check, a storage view and a speed test.
+- Video Studio: add-on packs with versions and an effect code editor with live preview.
 - A Home button in the same place in every section.
 - Glass menus, with a switch in Settings, Appearance.
 

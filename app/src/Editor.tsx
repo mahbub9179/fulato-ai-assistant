@@ -4672,7 +4672,7 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
     <Section title="Position" onReset={() => set({ x: 0.5, y: 0.3, path: undefined }, true)}>
       {track}
       {x.path ? <div className="text-[11px] text-[var(--nle-t3)]">It follows the tracked motion. Drag it in the preview to move the whole path.</div> : <>
-      <Seg label="Anchor" value={x.al || 'c'} set={(v) => set({ al: v === 'c' ? undefined : v as 'l' | 'r' }, true)} items={[['l', 'Left edge'], ['c', 'Centre'], ['r', 'Right edge']]} />
+      <Seg label="Anchor" value={x.al || 'c'} set={(v) => set({ al: v === 'c' ? undefined : v as 'l' | 'r' }, true)} items={[['l', 'Left edge'], ['c', 'Center'], ['r', 'Right edge']]} />
       <Seg label="Place" value={x.x === 0.5 && [0.15, 0.5, 0.8].includes(x.y) ? String(x.y) : ''} set={(v) => set({ x: 0.5, y: +v }, true)}
         items={[['0.15', 'Top'], ['0.5', 'Middle'], ['0.8', 'Bottom']]} />
       <Slider label="Position X" value={x.x} def={0.5} min={0} max={1} step={0.005} fmt={pct} onChange={(v) => set({ x: v })} onCommit={done} />
