@@ -1264,7 +1264,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         uid, admin = _who(request)
         lines = [x for x in (body.get("lines") or []) if isinstance(x, dict)]
         return await asyncio.to_thread(_sp, lambda: studio_tools.dub(asst, lines, str(body.get("target") or ""), str(body.get("name") or ""),
-                                                                     bool(body.get("man")), uid, admin))
+                                                                     bool(body.get("man")), uid, admin, body.get("ready") is True))
 
     @app.post("/api/video/studio/upload")
     async def studio_upload(request: Request):
@@ -1355,7 +1355,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         """The creator tools: stock, fonts, repairs, small files, watch folders, packs, live input, the phone view and the recording room."""
         from . import studio_kit
         uid, admin = _who(request)
-        return await asyncio.to_thread(_sp, lambda: studio_kit.do(what, body, uid, admin, bool(getattr(request.state, "local", False))))
+        return await asyncio.to_thread(_sp, lambda: studio_kit.do(what, body, uid, admin, bool(getattr(request.state, "local", False)), asst))
 
     @app.get("/api/video/studio/kit/font/{fid}")
     def studio_kit_font(fid: str, request: Request):

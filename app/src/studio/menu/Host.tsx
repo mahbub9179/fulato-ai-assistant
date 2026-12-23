@@ -9,6 +9,7 @@ import { applyCut, readCut, save, toEdl, toFcpxml, toOtio } from '../interchange
 import { newBin, getLib, setLib, loadLib } from '../lib'
 import { getView, setView } from '../view'
 import { emit, on, useBus } from './bus'
+import { copied, isMine } from '../kit/mark'
 import { useFloats } from '../kit/store'
 import Dialogs, { transitionNames, type Ask } from './Dialogs'
 import { DRAW, cacheInfo, clearFrames } from './frames'
@@ -219,7 +220,7 @@ export default function MenuHost({ c }: { c: any }) {
     backTo: (k: number) => { const l = [...c.past.current, cur(), ...[...c.future.current].reverse()] as Project[]; if (!l[k] || k === c.past.current.length) return; c.past.current = l.slice(0, k); c.future.current = l.slice(k + 1).reverse(); const x = { ...l[k], dlv: cur().dlv }; c.setP(x); c.persist(x) },
     revert: () => { c.commit({ ...opened.current!, export: p.export }); c.setSel(null); toast('Back to how it was when you opened it') },
     openSource: c.openSource, pickCut: () => { const i = cutNear(p, now(), null); if (i < 1) return none('There is no cut between two clips yet.'); c.setSel({ kind: 'trans', id: p.clips[i].id }); c.seek(starts(p)[i]) },
-    addMedia: ({ id, ...m }: any) => c.setMedia((x: any) => ({ ...x, [id]: m })), pickOvl: (id: string) => c.setSel({ kind: 'overlay', id }), pickAdj: (id: string) => c.setSel({ kind: 'adjust', id }), makeTl, reload: loadList, beat: (name: string, color: string) => { const q = cur(), t = +now().toFixed(4), l = (q.marks || []).filter((m) => Math.abs(m.t - t) >= 0.6 / fps); c.commit({ ...q, marks: [...l, { id: uid(), t, name: tr(name), color }].sort((a, b) => a.t - b.t) }); toast(tr(name)) },
+    addMedia: ({ id, ...m }: any) => c.setMedia((x: any) => ({ ...x, [id]: m })), pickOvl: (id: string) => c.setSel({ kind: 'overlay', id }), pickAdj: (id: string) => c.setSel({ kind: 'adjust', id }), makeTl, setSel: c.setSel, wait: c.setBusy, dropAt: c.dropMedia, reload: loadList, beat: (name: string, color: string) => { const q = cur(), t = +now().toFixed(4), l = (q.marks || []).filter((m) => Math.abs(m.t - t) >= 0.6 / fps); c.commit({ ...q, marks: [...l, { id: uid(), t, name: tr(name), color }].sort((a, b) => a.t - b.t) }); toast(tr(name)) },
     dupTimeline: () => make({ kind: 'timeline', name: `${p.name} copy`.slice(0, 40), empty: false }).then(() => toast('Timeline copied: this is the copy')).catch(err), make, open, clone: async (id: string) => { const r = await api<any>(`${P}/${id}`); await copyTo(r.project, { fam: undefined }, `${r.project.name} copy`.slice(0, 40)); toast('Project duplicated'); void loadList() }, nextTimeline: () => `Timeline ${mates.length + 1}`,
     timelines: (): Item[] => { const l: Item[] = mates.map((x) => ({ l: x.id === pid ? p.name : x.name, raw: true, on: x.id === pid, run: () => { if (x.id !== pid) void open(x.id) } })); return [...(l.length ? l : [{ l: p.name, raw: true, on: true }] as Item[]), '-', { l: 'Create New Timeline...', id: 'newTl', run: () => run.newTl() }] },
     sceneCuts, align, cleanTracks, script: () => { setView({ want: 'script' }); c.pickMode('cut') }, newCompound, compound: c.compound, newFusion: (x?: Clip) => { if (x) { c.setSel({ kind: 'clip', id: x.id }); return go('effects') } const j = { id: uid(), start: +now().toFixed(3), dur: st.fudur, b: 1, c: 1, s: 1, h: 0, w: 0, g: 0, bl: 0, gfx: { n: [], l: [{ a: 'in', b: 'out', i: 0 }] } } as any; c.commit({ ...cur(), adjust: [...(cur().adjust || []), j] }); c.setSel({ kind: 'adjust', id: j.id }); go('effects'); toast(`A composition of ${st.fudur} seconds was added at the playhead`) }, breakApart: c.breakApart, openCompound: c.openCompound, attributes: (x: Clip) => { go('media', { do: 'attr', id: x.media }) },
@@ -240,6 +241,7 @@ export default function MenuHost({ c }: { c: any }) {
     menus: () => menus,
   }
   const color = (arg: any) => () => go('color', arg), fast = () => pref<number>('nudge') || 5, roll = () => pref<number>('roll') || 2
+  const pasteOwn = () => { const r = paste(p, now(), sel?.kind === 'clip' ? sel.id : '', false); if (!r) return none('Copy something first.'); c.setMedia((x: any) => ({ ...kept()!.media, ...x })); put(r[0], r[1]) }
   const run: Record<string, () => void> = {
     play: c.playToggle, back: () => c.shuttleGo(-1), stop: () => { c.setPlaying(false); c.stopAt(null) }, fwd: () => c.shuttleGo(1), frameL: () => c.seek(now() - 1 / fps), frameR: () => c.seek(now() + 1 / fps), secL: () => c.seek(now() - 1), secR: () => c.seek(now() + 1), home: () => c.seek(0), end: () => c.seek(total(p)), cutP: () => c.more.cut(-1), cutN: () => c.more.cut(1), loop: () => c.setLoop(!c.loop),
     around: () => c.playSpan(Math.max(0, now() - roll()), Math.min(total(p), now() + roll()), now()), playIO: () => { const s = ioOf(p) || [0, total(p)]; c.playSpan(s[0], s[1]) },
@@ -247,7 +249,7 @@ export default function MenuHost({ c }: { c: any }) {
     quit: () => { c.saveNow().catch(() => {}).finally(() => { c.onClose(); c.onHome?.() }) }, import: () => { void pickFile('video/*,image/*,audio/*,.mkv,.mxf,.dng,.cr2,.cr3,.nef,.arw', true).then(bringFiles) }, quick: () => (p.clips.length ? setAsk({ k: 'quick' }) : none('Add a clip to the timeline first.')),
     undo: () => (c.past.current.length ? c.undo() : none('Nothing to undo.')), redo: () => (c.future.current.length ? c.redo() : none('Nothing to redo.')),
     copy: () => { const n = copy(p, chosen(), c.media); if (!n) return none(); toast(n > 1 ? `${n} items copied` : 'Copied') }, cut: () => { const l = chosen(), n = copy(p, l, c.media); if (!n) return none(); c.commit(without(p, l)); c.setSel(null) },
-    paste: () => { const r = paste(p, now(), sel?.kind === 'clip' ? sel.id : '', false); if (!r) return none('Copy something first.'); c.setMedia((x: any) => ({ ...kept()!.media, ...x })); put(r[0], r[1]) }, pasteIns: () => { const r = paste(p, now(), '', true); if (!r) return none('Copy something first.'); c.setMedia((x: any) => ({ ...kept()!.media, ...x })); put(r[0], r[1]) },
+    paste: () => { if (kept()) return pasteOwn(); void import('../kit/clip').then(async (k) => { const g = await k.fromMenu(); if (!g || !(await k.pasteIn(E, g))) none('Copy something first.') }) }, pasteIns: () => { const r = paste(p, now(), '', true); if (!r) return none('Copy something first.'); c.setMedia((x: any) => ({ ...kept()!.media, ...x })); put(r[0], r[1]) },
     attrs: () => (kept() ? setAsk({ k: 'attrs' }) : none('Copy a clip first.')), attrC: () => run.copy(), attrV: () => (from ? pasteLook(groups.map(([g]) => g).filter((g) => g !== 'Speed'), false) : none('Copy a clip first.')),
     del: () => { if (sel?.kind === 'trans') return c.remove(); const l = chosen(); if (!l.size) return none(); c.commit(without(p, l)); c.setSel(null) }, ripple: () => { const l = chosen(); if (!l.size) return none(); c.commit(ripple(p, l)); c.setSel(null) }, dup: () => { const l = chosen(); if (!l.size) return none(); put(...duplicate(p, l)) },
     selAll: () => choose(all(p).map((i) => i.x.id)), desel: () => { if (c.big) return c.setBig(''); c.setSel(null) }, pick: c.more.pick, insert: () => place('insert'), overwrite: () => place('overwrite'), replace: () => place('replace'), ontop: () => place('top'), append: () => place('append'), fitfill: () => place('fit'),
@@ -287,10 +289,17 @@ export default function MenuHost({ c }: { c: any }) {
       if (el?.closest?.('button,[role=button],a') && (combo === 'space' || combo === 'enter') && el.matches(':focus-visible')) return  // the button itself answers
       if (!mod && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key) && c.mcAt()) { e.preventDefault(); return c.switchAngle(+e.key - 1) }
       const id = actionsFor(c.keyMap, combo, mode).find((x) => run[x]); if (!id) return
+      if (id === 'paste' && mod && e.key.toLowerCase() === 'v' && !e.altKey && !e.shiftKey) return  // the paste event below brings what other programs copied
       if (e.repeat && !/^(frame|sec|nudge|cut|zoom|undo|redo)/.test(id)) { e.preventDefault(); return }
       e.preventDefault(); run[id]()
     }
-    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k)
+    const v = (e: ClipboardEvent) => {
+      const el = e.target as HTMLElement; if (c.keysOpen || ask || sheet || e.defaultPrevented || el?.closest?.('input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=color]),textarea,select,[contenteditable="true"]') || !e.clipboardData) return
+      const files = [...e.clipboardData.files], text = e.clipboardData.getData('text/plain') || ''; e.preventDefault()
+      if (kept() && (isMine(text) || !copied.marked || (!files.length && !text.trim()))) return pasteOwn()
+      void import('../kit/clip').then(async (q) => { if (!(await q.pasteIn(E, { files, text }))) none('Copy something first.') })
+    }
+    window.addEventListener('keydown', k); window.addEventListener('paste', v); return () => { window.removeEventListener('keydown', k); window.removeEventListener('paste', v) }
   })
   // ── the selection follows the playhead, when asked ──
   const under = useMemo(() => { const s = starts(p); return p.clips.find((x, i) => c.t >= s[i] && c.t < s[i] + clipLen(x))?.id }, [p.clips, c.t])

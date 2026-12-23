@@ -19,7 +19,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import secure, studio, studio_ai, studio_media, studio_prod
+from . import secure, studio, studio_ai, studio_media, studio_prod, studio_tools
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 Problem, _num, _safe, _ff = studio.Problem, studio._num, studio_prod._safe, studio_prod._ff
@@ -381,7 +381,7 @@ def follow(seen: list[tuple], still: bool = False) -> list[dict]:
         _, x0, y0, w0, h0 = l[0]
         big = max(max(q[3] / w0, q[4] / h0) for q in l) if k["kind"] not in ("face", "plate", "screen") else 1
         path = [[round(t, 3), round(x - x0, 5), round(y - y0, 5), round(max(w / w0, h / h0) if big == 1 else big, 4), 0] for t, x, y, w, h in l]
-        out.append({"kind": k["kind"], "a": round(l[0][0], 3), "b": round(l[-1][0], 3), "n": len(l), "box": [round(v, 5) for v in (x0, y0, w0, h0)], "path": path})
+        out.append({"kind": k["kind"], "a": round(l[0][0], 3), "b": round(l[-1][0], 3), "n": len(l), "box": [round(v, 5) for v in (x0 - w0 / 2, y0 - h0 / 2, w0, h0)], "path": path})
     return sorted(out, key=lambda k: (-(k["b"] - k["a"]), k["a"]))[:40]
 
 
@@ -413,6 +413,203 @@ def breaths(mid: str, uid: str, admin: bool) -> dict:
             out.append([round(i * 0.02, 2), round((k + 1) * 0.02, 2)])
         i = k + 1
     return {"l": out[:2000]}
+
+
+def unsaid(x, words: list, sr: int = 16000) -> list:
+    """Voice between the written words: the speech model leaves "um" and "uh" out, but they can be heard."""
+    import numpy as np
+    n = len(x) // 320
+    if n < 50 or not words:
+        return []
+    db = 20 * np.log10(np.sqrt((x[: n * 320].reshape(n, 320) ** 2).mean(1)) + 1e-7)
+    said = np.zeros(n, bool)
+    for w in words:
+        said[max(0, int(w["s"] / 0.02) - 2): int(w["e"] / 0.02) + 3] = True
+    if not said.any():
+        return []
+    need = max(np.percentile(db[said], 45) - 7, np.percentile(db, 8) + 10)
+    on, out, i = (db > need) & ~said, [], 0
+    first, last = int(words[0]["s"] / 0.02), int(words[-1]["e"] / 0.02)
+    while i < n:
+        if not on[i]:
+            i += 1
+            continue
+        k = i
+        while k + 1 < n and (on[k + 1] or (k + 3 < n and on[k + 2: k + 4].any() and not said[k + 1])):
+            k += 1
+        # right behind a word it is mostly the end of that word
+        if (16 if i and said[i - 1] else 9) <= k - i + 1 <= 60 and first < i < last:
+            out.append([round(i * 0.02, 2), round((k + 1) * 0.02, 2)])
+        i = k + 1
+    return out[:1000]
+
+
+def tell_apart(l: list, count: int, uid: str, admin: bool) -> dict:
+    """Which of `count` people speaks each part: [media, from, to] → numbers from 0, the one heard first is 0."""
+    import librosa
+    import numpy as np
+    from sklearn.cluster import AgglomerativeClustering
+    parts = [(str(q[0]), _num(q[1], 0, 36000, 0), _num(q[2], 0, 36000, 0)) for q in l[:500] if isinstance(q, (list, tuple)) and len(q) == 3]
+    for m in {p[0] for p in parts}:
+        _own(m, uid, admin)
+
+    def work(j):
+        pcm, feats = {}, []
+        for k, (m, a, b) in enumerate(parts):
+            if j["stop"]:
+                return {"l": []}
+            j.update(pct=round(95 * k / max(1, len(parts))), step="Comparing the voices")
+            if m not in pcm:
+                pcm[m] = _pcm(studio.media()[m]["path"], 16000)
+            mid, half = (a + b) / 2, max(0.6, (b - a) / 2)
+            x = pcm[m][int(max(0, mid - half) * 16000): int((mid + half) * 16000)]
+            if len(x) < 4000 or np.abs(x).max() < 1e-4:
+                feats.append(None)
+                continue
+            c = librosa.feature.mfcc(y=x, sr=16000, n_mfcc=20, n_fft=512, hop_length=160)[1:]
+            loud = librosa.feature.rms(y=x, frame_length=512, hop_length=160)[0][: c.shape[1]]
+            c = c[:, : len(loud)][:, loud > np.percentile(loud, 40)]
+            f0 = librosa.yin(x, fmin=70, fmax=400, sr=16000, frame_length=1024, hop_length=160)
+            feats.append(np.concatenate([c.mean(1), c.std(1) * 0.5, [np.median(np.log2(f0)) * 40]]))
+        have = [i for i, f in enumerate(feats) if f is not None]
+        out = [0] * len(parts)
+        n = min(count, len(have))
+        if n > 1:
+            X = np.array([feats[i] for i in have])
+            s = X.std(0) + 1e-6
+            s[-1] = max(s[-1] / 2.5, 1e-6)  # how high a voice is says the most
+            lab, order = AgglomerativeClustering(n_clusters=n).fit_predict((X - X.mean(0)) / s), {}
+            for i, v in zip(have, lab):
+                out[i] = order.setdefault(int(v), len(order))
+        return {"l": out}
+    return studio_media._start(uid, "who", work)
+
+
+def hits(mid: str) -> dict:
+    """The beats of a song and how strong each one is (0..1)."""
+    import numpy as np
+    from . import studio_ai
+    r = studio_ai.beats_of(mid)
+    x = _pcm(studio.media()[mid]["path"], 16000)
+    v = [float(np.sqrt((x[max(0, int(t * 16000) - 400): int(t * 16000) + 1600] ** 2).mean() + 1e-12)) if int(t * 16000) < len(x) else 0.0 for t in r["beats"]]
+    top = max(v or [1]) or 1
+    return {**r, "force": [round(q / top, 3) for q in v]}
+
+
+def spoken(ids: list, lang: str, engine: str, uid: str, admin: bool) -> dict:
+    """What is said in the files, word by word, with the breaths and the sounds that are no words."""
+    from . import studio_ai
+    ids = list(dict.fromkeys(ids))[:60]
+    for i in ids:
+        _own(i, uid, admin)
+    ids = [i for i in ids if studio.media()[i]["kind"] != "image" and (studio.media()[i]["kind"] == "audio" or studio.media()[i].get("has_audio"))]
+    if not ids:
+        raise Problem("Nothing here can be heard.")
+
+    def work(j):
+        w, b, u = {}, {}, {}
+        for k, i in enumerate(ids):
+            if j["stop"]:
+                break
+            j.update(pct=round(100 * k / len(ids)), step=f"Listening to {studio.media()[i]['name'][:60]}")
+            l = studio_ai.words_of(i, lang, engine)
+            w[i] = []
+            for x in l:  # "$10" and ",000" are one word
+                if w[i] and re.match(r"[^\w\s$€£₹৳(\"'“‘-]", x["w"].strip()):
+                    w[i][-1][1:] = [round(x["e"], 3), w[i][-1][2].rstrip() + x["w"].strip()]
+                else:
+                    w[i].append([round(x["s"], 3), round(x["e"], 3), x["w"]])
+            b[i] = [q for q in breaths(i, uid, admin)["l"] if not any(x["s"] < q[1] - 0.06 and x["e"] > q[0] + 0.06 for x in l)]
+            u[i] = [q for q in unsaid(_pcm(studio.media()[i]["path"], 16000), l) if not any(x[0] < q[1] and x[1] > q[0] for x in b[i])]
+        return {"w": w, "b": b, "u": u}
+    return studio_media._start(uid, "spoken", work)
+
+
+def focus(mid: str, a: float, b: float, w: int, h: int, uid: str, admin: bool) -> dict:
+    """Which part of the picture to keep when it is cut to another shape: the face, or what stands out."""
+    from . import studio_ai
+    it = _own(mid, uid, admin)
+    if it["kind"] == "audio":
+        raise Problem("This is a sound.")
+    a = min(max(0.0, a), max(0.0, it.get("duration", 0) - 0.2))
+    x, y, face = studio_ai.subject(Path(it["path"]), a if it["kind"] != "image" else 0, max(a + 0.2, b) if it["kind"] != "image" else 0.2, it["w"], it["h"])
+    fx, fy = studio_ai.focus_for(it["w"], it["h"], w, h, x, y, face)
+    return {"fx": fx, "fy": fy, "face": bool(face)}
+
+
+def beep(hz: float, uid: str) -> dict:
+    """Twenty seconds of an even tone, to put over a word."""
+    folder = studio.DERIVED / "tones"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"Bleep {hz:g} Hz.wav"
+    if not out.exists():
+        studio._ff(["-f", "lavfi", "-i", f"sine=frequency={hz:g}:sample_rate=48000:duration=20", "-af", "volume=-2dB", "-ac", "2", "-c:a", "pcm_s16le"], out, "make the tone")
+    return {"media": _add(out, uid)}
+
+
+def mouth(mid: str, a: float, b: float, uid: str, admin: bool) -> dict:
+    """Where the mouth of the biggest face is: {box, path} like the shapes of `private`."""
+    import cv2
+    import mediapipe as mp
+    from mediapipe.tasks import python as mpt
+    from mediapipe.tasks.python import vision
+    from .studio_fix import MP_DIR
+    it, model = _own(mid, uid, admin), MP_DIR / "face_landmarker.task"
+    if it["kind"] != "video":
+        raise Problem("Choose a video.")
+    if not model.is_file():
+        raise Problem("The face model is not downloaded yet. Open AI Tools, Face & body, and get it there.")
+    det = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(base_options=mpt.BaseOptions(model_asset_path=str(model)), num_faces=3, min_face_detection_confidence=0.4))
+    seen = []
+    try:
+        a = max(0.0, min(a, it["duration"] - 0.05))
+        b = min(max(b, a + 0.05), it["duration"], a + 30)
+        cap = cv2.VideoCapture(it["path"])
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30
+        cap.set(cv2.CAP_PROP_POS_MSEC, a * 1000)
+        while True:
+            ok, fr = cap.read()
+            t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+            if not ok or t > b + 0.5 / fps:
+                break
+            r = det.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(fr, cv2.COLOR_BGR2RGB))).face_landmarks
+            if r:
+                f = max(r, key=lambda q: max(p.x for p in q) - min(p.x for p in q))
+                p = [f[q] for q in (61, 291, 0, 17, 37, 267, 84, 314)]
+                x0, x1, y0, y1 = min(q.x for q in p), max(q.x for q in p), min(q.y for q in p), max(q.y for q in p)
+                w = (x1 - x0) * 1.5
+                h = max(y1 - y0, (x1 - x0) * it["w"] / it["h"] * 0.45) * 1.5
+                seen.append((t, "mouth", (x0 + x1 - w) / 2, (y0 + y1 - h) / 2, w, h))
+        cap.release()
+    finally:
+        det.close()
+    got = follow(seen)
+    if not got:
+        raise Problem("No face was found in this part.")
+    return {"found": got}
+
+
+def titles(asst, texts: list) -> dict:
+    """A short headline for each piece of speech, by the language model on this PC; without one, its first words."""
+    texts = [" ".join(str(x or "").split())[:900] for x in texts][:20]
+    plain = [" ".join(re.split(r"(?<=[.!?।])\s", x)[0].split()[:9]).rstrip(".,;:") for x in texts]
+    try:
+        from . import translate as tr
+        from . import workspace as wsp
+        main = asst.brain.model if asst and asst.brain else ""
+        local = [x["value"] for x in wsp.models(main, online=False) if x["value"] != "auto" and not x.get("online") and "coder" not in x["value"] and "embed" not in x["value"]]
+        use = main if main in local else (local[0] if local else "")
+        if not use or not texts:
+            return {"l": plain, "by": ""}
+        raw = tr._run_chat(asst, use, [{"role": "system", "content": "You write headlines for short vertical videos. For each numbered transcript write one honest, curious headline of at most 8 words, in the language of that transcript, "
+                                        'without hashtags, emoji or quotation marks. Reply ONLY with JSON: {"lines": ["...", "..."]} with one entry per transcript.'},
+                                       {"role": "user", "content": "\n".join(f"{k + 1}. {x}" for k, x in enumerate(texts))}])
+        got = tr._parse_json_reply(raw, "lines").get("lines")
+        if isinstance(got, list) and len(got) == len(texts):
+            return {"l": [" ".join(str(g).split()).strip('"')[:90] or p for g, p in zip(got, plain)], "by": use}
+    except Exception:  # the first words are good enough
+        pass
+    return {"l": plain, "by": ""}
 
 
 def sharp(mid: str, count: int, uid: str, admin: bool) -> dict:
@@ -1485,7 +1682,7 @@ def adapter_run(uid: str, admin: bool, k: str, v: dict) -> dict:
 
 
 # ── the one door ─────────────────────────────────────────────────────────────
-def do(what: str, body: dict, uid: str, admin: bool, local: bool = True) -> dict:
+def do(what: str, body: dict, uid: str, admin: bool, local: bool = True, asst=None) -> dict:
     from . import studio_live
     s = lambda k: str(body.get(k) or "")  # noqa: E731
     n = lambda k, a=0, b=36000, d=0: _num(body.get(k), a, b, d)  # noqa: E731
@@ -1493,6 +1690,10 @@ def do(what: str, body: dict, uid: str, admin: bool, local: bool = True) -> dict
     raw = lambda: base64.b64decode(s("data").split(",")[-1])  # noqa: E731
     table = {
         "spec": lambda: _own(s("media"), uid, admin) and spectrum(s("media")), "eyes": lambda: eyes(s("media"), n("a"), n("b"), uid, admin),
+        "spoken": lambda: spoken(ids, s("lang") or "auto", s("engine") if s("engine") in ("fast", "exact") else "auto", uid, admin), "titles": lambda: titles(asst, body.get("texts") if isinstance(body.get("texts"), list) else []),
+        "who": lambda: tell_apart(body.get("l") if isinstance(body.get("l"), list) else [], int(n("n", 2, 8, 2)), uid, admin), "dubline": lambda: {"wav": base64.b64encode(studio_tools.say_line(s("lang"), s("text"), bool(body.get("man")))).decode()},
+        "focus": lambda: focus(s("media"), n("a"), n("b"), int(n("w", 16, 8192, 1080)), int(n("h", 16, 8192, 1920)), uid, admin), "beep": lambda: beep(n("hz", 200, 4000, 1000), uid),
+        "mouth": lambda: mouth(s("media"), n("a"), n("b"), uid, admin), "beats": lambda: _own(s("media"), uid, admin) and hits(s("media")),
         "private": lambda: private(s("media"), n("a"), n("b"), body.get("want") or [], uid, admin), "breaths": lambda: breaths(s("media"), uid, admin), "sharp": lambda: sharp(s("media"), int(n("n", 1, 24, 8)), uid, admin),
         "stock": lambda: stock(uid, s("who"), s("kind"), s("q"), int(n("page", 1, 50, 1))), "stockstate": lambda: stock_state(uid), "stockkey": lambda: stock_key(uid, s("who"), s("key")), "stockadd": lambda: stock_add(uid, s("id")),
         "fonts": lambda: fonts(uid), "fontadd": lambda: font_add(uid, s("name"), raw()), "fontgone": lambda: font_remove(uid, s("id")), "fontnet": lambda: font_google(uid, s("family")),

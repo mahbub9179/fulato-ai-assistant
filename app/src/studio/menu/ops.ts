@@ -2,6 +2,7 @@
 import { codeSec } from '../tc'
 import { clipLen, cutAt, starts, total, uid } from '../../Editor'
 import type { Clip, Media, Project, Sel } from '../host'
+import { markCopy } from '../kit/mark'
 
 export type Kind = 'clip' | 'text' | 'audio' | 'overlay' | 'adjust'
 export type Item = { kind: Kind; x: any; start: number; end: number; row: number }
@@ -50,7 +51,7 @@ type Kept = { items: { kind: Kind; x: any; at: number }[]; media: Record<string,
 let board: Kept | null = null
 export const kept = () => board
 export function copy(p: Project, ids: Set<string>, media: Record<string, Media>): number {
-  const l = all(p).filter((i) => ids.has(i.x.id)).sort((a, b) => a.start - b.start); if (!l.length) return 0
+  const l = all(p).filter((i) => ids.has(i.x.id)).sort((a, b) => a.start - b.start); if (!l.length) return 0; markCopy()
   const t0 = l[0].start, used: Record<string, Media> = {}
   for (const i of l) for (const m of [i.x.media, ...(i.x.mc?.angles || []).map((a: any) => a.media)]) if (m && media[m]) used[m] = media[m]
   board = { items: l.map((i) => ({ kind: i.kind, x: JSON.parse(JSON.stringify(i.x)), at: i.start - t0 })), media: used }

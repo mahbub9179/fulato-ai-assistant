@@ -190,13 +190,13 @@ def translate_lines(asst, lines: list, target: str, target_name: str = "") -> di
         raw = tr._run_chat(asst, use, msgs)
         got = tr._parse_json_reply(raw, "lines").get("lines")
         if not isinstance(got, list) or len(got) != len(part):
-            import re
             got = [re.sub(r"^\s*\d+[.)]\s*", "", x) for x in raw.splitlines() if re.match(r"^\s*\d+[.)]", x)]
         if len(got) != len(part):  # a small model split or skipped a line: one at a time, nothing can get mixed up
             got = [_translate_one(asst, use, x, name, tgt) for x in part]
         if any(x and not str(g).strip() for x, g in zip(part, got)):
             raise Problem("The translation came back incomplete. Try again.")
-        out += [str(x).strip() for x in got]
+        # the number in front belongs to the list, not to the sentence
+        out += [re.sub(rf"^{k + 1}\s*[.)।]\s+", "", str(x).strip()) if not re.match(rf"{k + 1}\s*[.)]", src) else str(x).strip() for k, (x, src) in enumerate(zip(got, part))]
     return {"lines": out, "by": use}
 
 

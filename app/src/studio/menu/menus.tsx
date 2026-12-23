@@ -49,7 +49,7 @@ export function buildMenus(E: any): Menu[] {
     { l: 'Edit', items: () => [
       K('undo', 'Undo', { off: !E.past.length, why: 'Nothing to undo.' }), K('redo', 'Redo', { off: !E.future.length, why: 'Nothing to redo.' }),
       { l: 'History', sub: () => { const l = [...E.past, p] as Project[], out: Item[] = []; for (let i = l.length - 1; i > 0 && out.length < 12; i--) { const k = i; out.push({ l: stepName(l[i - 1], l[i]), raw: true, on: i === l.length - 1, run: () => E.backTo(k) }) } return [...(out.length ? out : [{ l: 'No changes yet', off: true, why: 'Nothing was changed since you opened this project.' } as Item]), '-', { l: 'Open History...', run: () => E.ask('history') }] } }, '-',
-      K('cut', 'Cut', { off: !some, why: need }), K('copy', 'Copy', { off: !some, why: need }), K('paste', 'Paste', { off: !kept(), why: 'Copy something first.' }), K('pasteIns', 'Paste Insert', { off: !kept(), why: 'Copy something first.' }), K('attrs', 'Paste Attributes...', { off: !kept(), why: 'Copy a clip first.' }), '-',
+      K('cut', 'Cut', { off: !some, why: need }), K('copy', 'Copy', { off: !some, why: need }), K('paste', 'Paste'), K('pasteIns', 'Paste Insert', { off: !kept(), why: 'Copy something first.' }), K('attrs', 'Paste Attributes...', { off: !kept(), why: 'Copy a clip first.' }), '-',
       K('del', 'Delete Selected', { off: !some && E.sel?.kind !== 'trans', why: need }), K('ripple', 'Ripple Delete', { off: !some, why: need }), K('dup', 'Duplicate Timeline Clip', { off: !some, why: need }), '-',
       K('selAll', 'Select All'), K('desel', 'Deselect All', { off: !some && !E.sel, why: 'Nothing is selected.' }), K('pick', 'Select Item at Playhead'), '-',
       { l: 'Insert / Overwrite', sub: () => [K('insert', 'Insert'), K('overwrite', 'Overwrite'), K('replace', 'Replace'), K('fitfill', 'Fit to Fill'), K('ontop', 'Place on Top'), K('append', 'Append at End')] },
@@ -153,8 +153,10 @@ export function buildMenus(E: any): Menu[] {
     { l: 'Creator', items: () => {
       const W = (k: string, l: string, arg?: any, more: Partial<Exclude<Item, '-'>> = {}): Item => ({ l, run: () => E.ask(k, arg), ...more }), shown = showOf(p, E.sel), pcOnly = E.phone ? { off: true, why: 'This works on the PC.' } : {}
       return [
-        { l: 'Record', sub: () => [W('record', 'Screen and Camera...'), { l: 'Teleprompter', run: () => float('tele') }, W('room', 'Guest Room...', undefined, pcOnly), W('live', 'Live Input...', undefined, pcOnly)] }, '-',
-        { l: 'Add Graphic', sub: () => [W('graphic', 'Chart from Numbers...', 'chart'), W('graphic', 'Route on a Map...', 'map'), W('graphic', 'Typed Code...', 'code'), W('graphic', 'Sound Bars...', 'spec'), W('graphic', 'Notes and Spotlight...', 'note'), W('graphic', 'Tracked Card...', 'card'), '-', W('device', 'Device Frame...', undefined, { off: !clip, why: needClip })] }, W('graphic', 'Edit Graphic...', 'edit', { off: !shown, why: 'Choose a graphic on the timeline first.' }),
+        { l: 'Record', sub: () => [W('record', 'Screen and Camera...'), { l: 'Teleprompter', run: () => float('tele') }, W('room', 'Guest Room...', undefined, pcOnly), W('live', 'Live Input...', undefined, pcOnly)] }, { l: 'Stock Library', run: () => float('stock') }, '-',
+        { l: 'Add Graphic', sub: () => [W('graphic', 'Chart from Numbers...', 'chart'), W('graphic', 'Route on a Map...', 'map'), W('graphic', 'Typed Code...', 'code'), W('graphic', 'Sound Bars...', 'spec'), W('graphic', 'Notes and Spotlight...', 'note'), W('graphic', 'Tracked Card...', 'card'), '-', W('device', 'Device Frame...', undefined, { off: !clip, why: needClip })] }, W('graphic', 'Edit Graphic...', 'edit', { off: !shown, why: 'Choose a graphic on the timeline first.' }), '-',
+        W('talk', 'Transcript and Filler Words...', undefined, colorOff), W('caps', 'Animated Captions...', undefined, colorOff), W('shorts', 'Short Clips from a Long Video...', undefined, colorOff), W('broll', 'Automatic B-Roll...', undefined, colorOff), W('dub', 'Translate the Voice...', undefined, colorOff), W('bleep', 'Bleep Words...', undefined, colorOff), '-',
+        W('hide', 'Hide Faces and Private Things...', undefined, colorOff), W('eyes', 'Eye Contact...', undefined, colorOff), W('beat', 'Beat-Sync Montage...', undefined, colorOff),
       ]
     } },
     { l: 'Production', items: () => {

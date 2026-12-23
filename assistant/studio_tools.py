@@ -411,7 +411,33 @@ def dub_place(groups: list[dict], lengths: list[float]) -> list[tuple[float, flo
     return out
 
 
-def dub(asst, lines: list, target: str, name: str, man: bool, uid: str, admin: bool) -> dict:
+def say_line(target: str, text: str, man: bool) -> bytes:
+    """One translated line as sound, to listen to before the whole voice is made."""
+    import io
+    import numpy as np
+    import soundfile as sf
+    from .voice_out import sentences
+    if target not in DUB:
+        raise studio.Problem("There is no on-device voice for this language yet.")
+    text = " ".join(str(text or "").split())[:400]
+    if not text:
+        raise studio.Problem("This line is empty.")
+    sp = _speak_engine()
+    woman, his, code = DUB[target]
+    if target == "bn":
+        sp.bn_ready.wait(240)
+        if sp.bn is None:
+            raise studio.Problem("The on-device voice model is not ready: " + (sp.bn_error or "still loading"))
+        parts = [sp._synth_bn(s) for s in sentences(text)]
+        w, r = np.concatenate([x.reshape(-1) for x, _ in parts]), parts[0][1]
+    else:
+        w, r = sp._load_kokoro().create(text, voice=(man and his) or woman, speed=1, lang=code)
+    b = io.BytesIO()
+    sf.write(b, np.asarray(w, np.float32).reshape(-1), r, format="WAV", subtype="PCM_16")
+    return b.getvalue()
+
+
+def dub(asst, lines: list, target: str, name: str, man: bool, uid: str, admin: bool, ready: bool = False) -> dict:
     """The captions translated and spoken: one sound as long as the video, plus the translated lines."""
     import hashlib
     import numpy as np
@@ -425,7 +451,8 @@ def dub(asst, lines: list, target: str, name: str, man: bool, uid: str, admin: b
         raise studio.Problem("Make captions first: they say what is spoken and when.")
     if groups[-1]["end"] > 3 * 3600:
         raise studio.Problem("The video is too long for this.")
-    said = studio_ai.translate_lines(asst, [g["text"] for g in groups], target, name)
+    # ready: the lines were translated and corrected by the user already
+    said = {"lines": [g["text"] for g in groups], "by": ""} if ready else studio_ai.translate_lines(asst, [g["text"] for g in groups], target, name)
     folder = OUT / "speech"
     folder.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha1(repr((target, man, groups, said["lines"])).encode()).hexdigest()[:12]

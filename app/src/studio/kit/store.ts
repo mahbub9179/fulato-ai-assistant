@@ -12,6 +12,8 @@ export function useKept<T>(k: string, d: T): [T, (v: Partial<T> | T) => void] {
 }
 export { pref }
 
+/** What a find of the stock library carries while it is dragged. */
+export const STOCK_DND = 'application/x-fulato-stock'
 export type Flt = { k: string; arg?: any }
 export const useFloats = create<{ l: Flt[] }>(() => ({ l: [] }))
 /** Opens a window that floats over the editor and stays while other windows come and go. */

@@ -3,7 +3,9 @@ import { lazy, Suspense } from 'react'
 import type { P } from '../prod/ui'
 
 const w = (f: () => Promise<any>, n: string) => lazy(async () => ({ default: (await f())[n] as React.ComponentType<any> }))
-const pics = () => import('./Graphics'), rec = () => import('./Record')
-const ALL: Record<string, React.LazyExoticComponent<any>> = { graphic: w(pics, 'GraphicWin'), device: w(pics, 'DeviceWin'), record: w(rec, 'RecordWin'), room: w(rec, 'RoomWin'), live: w(rec, 'LiveWin') }
+const pics = () => import('./Graphics'), rec = () => import('./Record'), words = () => import('./Words'), priv = () => import('./Private')
+const ALL: Record<string, React.LazyExoticComponent<any>> = { graphic: w(pics, 'GraphicWin'), device: w(pics, 'DeviceWin'), record: w(rec, 'RecordWin'), room: w(rec, 'RoomWin'), live: w(rec, 'LiveWin'),
+  talk: w(words, 'TalkWin'), shorts: w(words, 'ShortsWin'), broll: w(words, 'BrollWin'), bleep: w(words, 'BleepWin'), caps: w(words, 'CapsWin'), dub: w(words, 'DubWin'),
+  hide: w(priv, 'PrivateWin'), eyes: w(priv, 'EyesWin'), beat: w(() => import('./Beat'), 'BeatWin') }
 export const KITS = Object.keys(ALL)
 export default function Kit({ k, ...x }: P & { k: string }) { const C = ALL[k] as any; return <Suspense fallback={null}><C {...x} /></Suspense> }

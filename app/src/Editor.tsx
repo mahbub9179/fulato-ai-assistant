@@ -44,6 +44,7 @@ import ViewOver from './studio/menu/ViewOver'
 import KeysWin from './studio/menu/KeysWin'
 import { keyLabel, loadKeys, saveKeys, type KeyMap } from './studio/menu/keys'
 import { emit } from './studio/menu/bus'
+import { STOCK_DND } from './studio/kit/store'
 import { tr, useLang } from './studio/menu/i18n'
 import { askName } from './studio/menu/ask'
 import { PAGE_NAMES, VW0, type Vw } from './studio/menu/menus'
@@ -2029,7 +2030,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   return (
     <motion.div className="nle fixed inset-0 z-[60] flex flex-col pt-safe pb-safe select-none" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
       <MenuHost c={{ count, readAgain: () => { clearTimeout(saveTimer.current); past.current = [...past.current, pRef.current!]; future.current = []; setSel(null); setTry((x) => x + 1); toast('The newer version is open. Undo goes back to yours.') }, p, pid, mode, ids, sel, media, t, tRef, pRef, past, future, pickClip, setSel, setMulti, commit, setP, persist, whole, saveNow, onOpen: onOpen || (() => {}), onClose, onHome, setMedia, setBusy, busy, vw, setVw, flags, setFlags, compound, breakApart, openCompound, insideOn, ATTR_GROUPS, stageView, pickMode, hides, hide: hides[mode] || {}, setHides,
-        scopes, setScopes: (v: boolean) => { localStorage.setItem('nle.scopes', v ? '1' : '0'); setScopes(v) }, big, setBig, tlH, setTlH: setTlHs, pageH, setPageH: (v: Record<string, number>) => { setPageH(v); localStorage.setItem('fulato.pageH', JSON.stringify(v)) }, pz, setPz, keyMap, setKeyMap, keysOpen, setKeysOpen, seek: (v: number) => { setPlaying(false); seek(v) }, runAi, tool, setTool, dyn, toggleDyn, snap, setSnap, posLock, togglePosLock: () => { posFrom.current = null; setPosLock(!posLock) }, loop, setLoop, playing, setPlaying, playToggle, shuttleGo,
+        scopes, setScopes: (v: boolean) => { localStorage.setItem('nle.scopes', v ? '1' : '0'); setScopes(v) }, big, setBig, tlH, setTlH: setTlHs, pageH, setPageH: (v: Record<string, number>) => { setPageH(v); localStorage.setItem('fulato.pageH', JSON.stringify(v)) }, pz, setPz, keyMap, setKeyMap, keysOpen, setKeysOpen, seek: (v: number) => { setPlaying(false); seek(v) }, runAi, tool, setTool, dyn, toggleDyn, snap, setSnap, dropMedia, posLock, togglePosLock: () => { posFrom.current = null; setPosLock(!posLock) }, loop, setLoop, playing, setPlaying, playToggle, shuttleGo,
         stopAt: () => { until.current = null; setShuttle(1) }, playSpan, grid, setGrid, bypass, setBypass, compare, setCompare, undo, redo, openCut, openSource, reverse, freeze, setLtab, setSheet, setItab, openMarks, jumpMark, proxyOn, setProxy: (v: boolean) => { localStorage.setItem('nle.proxy', v ? '1' : '0'); setProxyOn(v) }, hfPreview, phone: phoneOnly(), remove, trimTo, more, split, swapSel, addText, stageBox, box, setBox, setZoom, live0: before0, zoomBy, zoomFit, switchAngle, mcAt, mob, slot: burger, mixer: mixOn, setMixer: (v: boolean) => setPanel('MX', v), dual: dualOn, setDual: (v: boolean) => setPanel('DV', v), dur, exporting, doExport }} />
       {/* top bar */}
       {!cinema && <header className="nle-head relative z-[700] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-2 h-12 bg-[var(--nle-panel)] border-b border-[var(--nle-line)] shrink-0">
@@ -2463,7 +2464,7 @@ function ExportMenu({ onPick, t, dur, span, cover, setCover, lufs, setLufs, shor
 type AiState = { tool?: string; status?: string; step?: string; result?: any; error?: string } | null
 type CapStyle = string
 const CAP0: Partial<Txt> = { hl: '', hbg: '', said: '', wm: 'pop', out: '', loop: '' }
-const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
+export const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
   ['clean', 'Clean', { color: '#ffffff', bg: '', font: 'bold', stroke: true, anim: 'pop', size: 64 }],
   ['yellow', 'Highlight', { color: '#ffffff', hl: '#facc15', bg: '', font: 'bold', stroke: true, anim: 'words', size: 76 }],
   ['words', 'Word by word', { color: '#ffffff', bg: '', font: 'bold', stroke: true, anim: 'words', size: 72 }],
@@ -2502,13 +2503,13 @@ const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
   ['white-box', 'White box', { color: '#111111', bg: '#ffffff', font: 'bold', stroke: false, anim: 'pop', size: 58 }],
   ['minimal', 'Minimal', { color: '#ffffff', bg: '', font: 'sans', stroke: false, anim: 'fade', size: 46, tfx: 'soft-shadow' }],
 ] as [CapStyle, string, Partial<Txt>][]).map(([k, l, v]) => [k, l, { ...CAP0, ...v }])
-const capStyle = (s: CapStyle) => (CAP_STYLES.find(([k]) => k === s) || CAP_STYLES[0])[2]
+export const capStyle = (s: CapStyle) => (CAP_STYLES.find(([k]) => k === s) || CAP_STYLES[0])[2]
 /** The translated line under a caption: smaller, plain, no per-word moves (keeps the caption's colors and effect). */
 const trLine = (c: Txt, text: string, h: number): Txt => ({ ...c, id: uid(), text, tr: true, size: Math.round(c.size * 0.62), anim: 'fade', wm: 'none', hl: '', hbg: '', said: '',
   y: Math.min(0.97, c.y + (c.size * 1.25) / h), out: '', loop: '' })
 /** languages with a natural voice on the PC (DUB in studio_tools.py) */
-const DUB_LANGS = ['en', 'bn', 'hi', 'es', 'fr', 'it', 'pt']
-const LANGS: [string, string][] = [['en', 'English'], ['bn', 'Bengali'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
+export const DUB_LANGS = ['en', 'bn', 'hi', 'es', 'fr', 'it', 'pt']
+export const LANGS: [string, string][] = [['en', 'English'], ['bn', 'Bengali'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
   ['pt', 'Portuguese'], ['ru', 'Russian'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['ko', 'Korean'], ['id', 'Indonesian'], ['tr', 'Turkish'], ['it', 'Italian']]
 type Tpl = { name: string; note: string; look: Look; motion: 'none' | 'zoom' | 'pan' | 'slow'; trans: Trans; cap: CapStyle; mine?: boolean }
 const TEMPLATES: Tpl[] = [
@@ -5327,8 +5328,8 @@ function Timeline({ p, media, t, zoom, sel, setSel, seek, setP, commit, marks = 
   const cursor = tool === 'trim' ? 'is-trim' : tool === 'razor' ? 'cursor-[crosshair]' : tool === 'hand' ? 'cursor-grab' : tool === 'track' ? 'cursor-e-resize' : tool === 'zoom' ? 'cursor-zoom-in' : ''
   const laneProps = (lane: Lane) => ({
     'data-lane': '1',
-    onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(MEDIA_DND) && !flags[lane].lock) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } },
-    onDrop: (e: React.DragEvent) => { const mid = e.dataTransfer.getData(MEDIA_DND); if (mid) { e.preventDefault(); onDrop(mid, lane, snapTo(toTime(e.clientX))) } },
+    onDragOver: (e: React.DragEvent) => { if ((e.dataTransfer.types.includes(MEDIA_DND) || e.dataTransfer.types.includes(STOCK_DND)) && !flags[lane].lock) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } },
+    onDrop: (e: React.DragEvent) => { const mid = e.dataTransfer.getData(MEDIA_DND), st = e.dataTransfer.getData(STOCK_DND); if (st) { e.preventDefault(); emit('stock', [st, lane, snapTo(toTime(e.clientX))]) } if (mid) { e.preventDefault(); onDrop(mid, lane, snapTo(toTime(e.clientX))) } },
   })
   const flip = (lane: Lane, row: number, k: 'lock' | 'mute' | 'hide' | 'collapse') => setFlags(setRowFlags(flags, lane, row, { [k]: !rowFlags(flags, lane, row)[k] }))
   const dim = (lane: Lane, row = 0) => (rowFlags(flags, lane, row).hide ? 'opacity-40' : '')
