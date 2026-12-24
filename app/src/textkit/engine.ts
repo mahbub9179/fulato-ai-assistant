@@ -10,7 +10,7 @@ export type Look = {
   depth?: [number, number, string]
   glow?: string; shadow?: string; scale?: number; rot?: number; font?: string; italic?: boolean
 }
-export type Deco = { kind: 'marker' | 'box' | 'line' | 'circle' | 'burst' | 'ticks' | 'bars' | 'card'; on: 'key' | 'word' | 'line' | 'block'; fill: string; edge?: string; skew?: number; round?: number; pad?: [number, number]; at?: number }
+export type Deco = { kind: 'marker' | 'box' | 'line' | 'circle' | 'burst' | 'ticks' | 'bars' | 'card' | 'tape' | 'ribbon' | 'bubble' | 'splash' | 'arrow' | 'torn' | 'zig' | 'wave' | 'corners' | 'frame'; on: 'key' | 'word' | 'line' | 'block'; fill: string; edge?: string; skew?: number; round?: number; pad?: [number, number]; at?: number }
 export type Design = {
   name: string; cat: string; font: string; look: Look; key?: Look; a: string; b: string
   /** flow: lines as written; fit: every line as wide as the widest; stack: the key word on a line of its own */
@@ -18,7 +18,7 @@ export type Design = {
   rot?: number; skew?: number; deco?: Deco[]; move: string; keyMove?: string; step?: number; by?: 'word' | 'line'
   /** a caption: words follow the voice. now: the look of the word being said; rest: how the others look */
   say?: { now?: Look; grow?: number; later?: number; blur?: number; pill?: string; sweep?: boolean; one?: boolean }
-  idle?: 'breathe' | 'wobble' | 'float' | 'shine'; size?: number
+  idle?: 'breathe' | 'wobble' | 'float' | 'flicker' | 'glitch' | 'beat' | 'sway'; size?: number
 }
 export type Spec = { text: string; design: Design; dur: number; size: number; max: number; color?: string; accent?: string; key?: string; font?: string; align?: 'l' | 'r' }
 type St = { o: number; x: number; y: number; s: number; sx: number; sy: number; r: number; k: number; b: number; clip: number[] | null }
@@ -40,6 +40,15 @@ export const MOVES: Record<string, [number, (p: number, i: number) => Partial<St
   wipe: [0.45, (p) => ({ clip: p < 1 ? [-0.6, 1 - cube(p), -0.6, -0.4, 1] : null })],
   zoom: [0.55, (p) => { const e = expo(p); return { o: cl(p * 3), s: 0.55 + 0.45 * e, b: 0.3 * (1 - e) } }],
   stretch: [0.5, (p) => { const e = back(p, 2.4); return { o: cl(p * 6), sy: 0.1 + 0.9 * e, sx: 1.35 - 0.35 * e } }],
+  elastic: [0.75, (p) => ({ o: cl(p * 8), s: p >= 1 ? 1 : 1 - 2 ** (-9 * p) * Math.cos(p * 19) })],
+  side: [0.45, (p) => { const e = expo(p); return { o: cl(p * 4), x: -1.6 * (1 - e), k: 14 * (1 - e), b: 0.1 * (1 - e) } }],
+  flip: [0.5, (p) => { const e = back(p, 1.6); return { o: cl(p * 8), sy: Math.max(0.02, e), y: 0.35 * (1 - cl(e)) } }],
+  open: [0.5, (p) => { const e = back(p, 1.1); return { o: cl(p * 5), sx: Math.max(0.02, e) } }],
+  tumble: [0.6, (p, i) => { const e = cube(p); return { o: cl(p * 5), r: (i % 2 ? 70 : -70) * (1 - back(p, 1.2)), y: -0.9 * (1 - e), s: 0.6 + 0.4 * e } }],
+  type: [0.36, (p) => ({ clip: p < 1 ? [-0.6, 1 - Math.floor(p * 6) / 6, -0.6, -0.4, 1] : null })],
+  glitch: [0.42, (p, i) => { const n = Math.floor(p * 9), j = p < 1 ? Math.sin((n + 1) * (i + 3) * 12.9898) : 0; return { o: p < 1 && n % 3 === 1 ? 0.25 : cl(p * 9), x: 0.34 * j * (1 - p), k: 26 * j * (1 - p), sx: 1 + 0.22 * Math.abs(j) * (1 - p) } }],
+  rush: [0.4, (p) => { const e = expo(p); return { o: cl(p * 4), s: 0.12 + 0.88 * back(p, 1.2), b: 0.2 * (1 - e) } }],
+  smoke: [0.95, (p, i) => { const e = cube(p); return { o: cl(p * 1.5), b: 0.4 * (1 - e), y: 0.16 * (1 - e), x: (i % 2 ? 0.14 : -0.14) * (1 - e), s: 1.12 - 0.12 * e } }],
   spin: [0.55, (p) => { const e = back(p, 1.4); return { o: cl(p * 5), r: -160 * (1 - cube(p)), s: 0.2 + 0.8 * e } }],
 }
 const FONTS: Record<string, string> = {
@@ -81,16 +90,35 @@ const el = (cls: string, css: string, kids: (Node | string)[] = []) => { const e
 const SHAPE = {
   marker: 'M1 22C14 12 34 17 52 12S86 6 98 13C101 32 98 58 99 79C82 90 62 84 45 89S12 95 2 85C-1 62 3 45 1 22Z',
   line: 'M2 13C22 5 48 3 70 5S96 9 98 6M14 19C34 13 60 12 86 15',
+  tape: 'M2 3L98 0L100 14L97 28L100 43L97 58L100 72L98 98L3 100L0 86L3 70L0 56L3 41L0 27L3 14Z',
+  ribbon: 'M0 0H100L95 50L100 100H0L5 50Z',
+  bubble: 'M9 0H91Q100 0 100 18V66Q100 84 91 84H34L20 100L22 84H9Q0 84 0 66V18Q0 0 9 0Z',
+  splash: 'M7 31C0 10 20 5 33 10C44 -3 59 2 66 9C82 1 98 11 94 31C104 44 100 60 92 68C94 87 79 97 66 90C56 102 41 99 34 91C18 98 5 87 8 70C-3 58 0 43 7 31Z',
+  arrow: 'M0 0H93L100 50L93 100H0L5 50Z',
+  torn: 'M0 2L100 0L99 93L94 98L88 92L81 99L74 93L67 98L60 92L52 99L45 94L37 99L30 93L22 98L15 92L8 99L1 94Z',
+  zig: 'M1 12L8 4L16 20L24 4L32 20L40 4L48 20L56 4L64 20L72 4L80 20L88 4L99 14',
+  wave: 'M1 12C7 2 11 2 17 12S27 22 33 12S43 2 49 12S59 22 65 12S75 2 81 12S93 21 99 10',
   circle: 'M58 6C24 1 2 20 3 50S30 97 62 94S99 70 96 42S66 2 34 11',
 }
+const PENS = new Set(['line', 'zig', 'wave']), WIPES = new Set(['marker', 'box', 'tape', 'ribbon', 'arrow', 'torn'])
 const star = (n: number, r: number) => Array.from({ length: n * 2 }, (_, i) => { const a = (i * Math.PI) / n, q = i % 2 ? r : 50 - (i % 4 ? 5 : 0); return `${(50 + q * Math.sin(a)).toFixed(1)} ${(50 - q * Math.cos(a)).toFixed(1)}` }).join('L')
+let grads = 0
+/** A CSS gradient as an SVG one: a drawn shape can't take the CSS kind. */
+function svgFill(s: SVGSVGElement, fill: string): string {
+  const m = /^linear-gradient\((.*)\)$/.exec(fill); if (!m) return fill
+  const parts = m[1].split(/,(?![^(]*\))/).map((x) => x.trim()), deg = /deg$/.test(parts[0]) ? parseFloat(parts.shift()!) : 180, r = (deg * Math.PI) / 180, x = Math.sin(r) / 2, y = -Math.cos(r) / 2
+  const NS = 'http://www.w3.org/2000/svg', g = document.createElementNS(NS, 'linearGradient'), id = `fsg${++grads}`; g.id = id
+  Object.entries({ x1: 0.5 - x, y1: 0.5 - y, x2: 0.5 + x, y2: 0.5 + y }).forEach(([k, v]) => g.setAttribute(k, v.toFixed(3)))
+  parts.forEach((q, i) => { const at = /\s([\d.]+)%$/.exec(q), o = document.createElementNS(NS, 'stop'); o.setAttribute('offset', String(at ? +at[1] / 100 : i / Math.max(1, parts.length - 1))); o.style.stopColor = at ? q.slice(0, at.index) : q; g.append(o) })
+  s.append(g); return `url(#${id})`
+}
 function svg(kind: string, fill: string, edge: string) {
   const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path')
-  s.setAttribute('viewBox', kind === 'line' ? '0 0 100 24' : '0 0 100 100'); s.setAttribute('preserveAspectRatio', 'none')
+  s.setAttribute('viewBox', PENS.has(kind) ? '0 0 100 24' : '0 0 100 100'); s.setAttribute('preserveAspectRatio', 'none')
   s.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;overflow:visible'
-  const pen = kind === 'line' || kind === 'circle'
+  const pen = PENS.has(kind) || kind === 'circle'
   p.setAttribute('d', kind === 'burst' ? `M${star(14, 37)}Z` : (SHAPE as any)[kind])
-  p.setAttribute('fill', pen ? 'none' : fill); p.setAttribute('vector-effect', 'non-scaling-stroke')
+  p.setAttribute('fill', pen ? 'none' : svgFill(s, fill)); p.setAttribute('vector-effect', 'non-scaling-stroke')
   if (pen) { p.setAttribute('stroke', fill); p.setAttribute('stroke-linecap', 'round'); p.setAttribute('pathLength', '1'); p.style.strokeWidth = '.085em' }
   else if (edge) { p.setAttribute('stroke', edge); p.style.strokeWidth = '.07em'; p.setAttribute('stroke-linejoin', 'round') }
   s.append(p); return { s, p }
@@ -137,7 +165,7 @@ export function mount(host: HTMLElement, sp: Spec): (t: number) => void {
     if (grad) { front.style.cssText += ';padding:.25em .12em;margin:-.25em -.12em;-webkit-background-clip:text;background-clip:text;color:transparent'; front.style.backgroundImage = fill } else front.style.color = fill
     return { back, front }
   }
-  type W = { box: HTMLElement; now?: HTMLElement; fill?: HTMLElement; key: boolean; i: number; line: number; j: number; w: string; look: Look }
+  type W = { box: HTMLElement; now?: HTMLElement; base?: HTMLElement[]; fill?: HTMLElement; key: boolean; i: number; line: number; j: number; w: string; look: Look }
   type D = { e: HTMLElement; p?: SVGPathElement; d: Deco; w: number }
   const ws: W[] = [], decos: D[] = [], rowEls: HTMLElement[] = []
   const deco = (q: Deco, into: HTMLElement, w: number, i: number) => {
@@ -147,7 +175,9 @@ export function mount(host: HTMLElement, sp: Spec): (t: number) => void {
     else if (q.kind === 'bars') { const g = `linear-gradient(90deg,transparent,${f} 18%,${f} 82%,transparent)`; e.append(el('', `position:absolute;left:0;right:0;top:0;height:.045em;background:${g}`), el('', `position:absolute;left:0;right:0;bottom:0;height:.045em;background:${g}`)) }
     else if (q.kind === 'ticks') { e.style.cssText = 'position:absolute;z-index:2;right:-.62em;top:-.02em;width:.5em;height:.5em;pointer-events:none'
       ;[-24, 14, 52].forEach((r) => e.append(el('', `position:absolute;left:0;bottom:0;width:.07em;height:.3em;border-radius:1em;background:${f};transform-origin:50% 100%;transform:rotate(${r + 12}deg) translateY(-.2em)`))) }
-    else { if (q.kind === 'line') { e.style.top = 'auto'; e.style.bottom = `${tall ? -0.12 : -0.2}em`; e.style.height = '.26em' }
+    else if (q.kind === 'frame') { e.style.border = `.05em solid ${f}`; e.style.borderRadius = `${q.round ?? 0.12}em`; if (ed) e.style.boxShadow = ed }
+    else if (q.kind === 'corners') ['left:0;top:0;border-width:.06em 0 0 .06em', 'right:0;top:0;border-width:.06em .06em 0 0', 'left:0;bottom:0;border-width:0 0 .06em .06em', 'right:0;bottom:0;border-width:0 .06em .06em 0'].forEach((c) => e.append(el('', `position:absolute;width:.42em;height:.42em;border:0 solid ${f};${c}`)))
+    else { if (PENS.has(q.kind)) { e.style.top = 'auto'; e.style.bottom = `${tall ? -0.12 : -0.2}em`; e.style.height = '.26em' }
       if (q.kind === 'burst') { e.style.left = e.style.right = '50%'; e.style.top = e.style.bottom = '50%' }
       const s = svg(q.kind, f, ed); p = s.p; e.append(s.s) }
     if (i) e.style.fontSize = `${i}em`
@@ -160,7 +190,7 @@ export function mount(host: HTMLElement, sp: Spec): (t: number) => void {
       const look = { ...d.look, ...(x.key && d.key ? d.key : {}) } as Look, box = el('', `position:relative;display:inline-block;isolation:isolate;${d.say?.one ? 'grid-area:1/1;justify-self:center;' : ''}font-family:${fontOf(sp.font && sp.font !== 'bold' ? sp.font : look.font || d.font)};font-size:${look.scale || 1}em${look.italic && !tall ? ';font-style:italic' : ''}`)
       const p = paint(look, x.w); box.append(p.back, p.front)
       const w: W = { box, key: x.key, i: ws.length, line: li, j, w: x.w, look }
-      if (d.say?.now) { const q = paint({ ...look, ...d.say.now }, x.w), e = el('', 'position:absolute;inset:0;z-index:2;opacity:0', [q.back, q.front]); w.now = e; box.append(e); e.setAttribute('aria-hidden', 'true') }
+      if (d.say?.now) { const q = paint({ ...look, ...d.say.now }, x.w), e = el('', 'position:absolute;inset:0;z-index:2;opacity:0', [q.back, q.front]); w.now = e; w.base = [p.back, p.front]; box.append(e); e.setAttribute('aria-hidden', 'true') }
       if (j && x.gap && !d.say?.one) (x.key && run ? run : row).append(el('', `display:inline-block;width:${gapw}em`))
       if (!x.key) run = null
       else if (!run) { run = el('', 'position:relative;display:inline-block;isolation:isolate'); row.append(run); for (const q of d.deco || []) if (q.on === 'key') deco(q, run, w.i, look.scale || 1) }
@@ -197,9 +227,11 @@ export function mount(host: HTMLElement, sp: Spec): (t: number) => void {
     last = t; if (seen !== fontsAt || !boxes.length || !boxes[0][2]) layout()
     const gone = cl((t - (sp.dur - 0.2)) / 0.2), quit = said ? 0 : gone, live = cl((t - 0.6) / 0.6)
     let r = d.rot || 0, s = 1, y = 0
-    if (d.idle === 'breathe') s += 0.018 * Math.sin(t * 3.2) * live; if (d.idle === 'wobble') r += 1.6 * Math.sin(t * 4.2) * live; if (d.idle === 'float') y = 0.045 * Math.sin(t * 2.4) * live
-    wrap.style.transform = `translateY(${(y - 0.12 * quit).toFixed(4)}em) rotate(${r.toFixed(2)}deg) skewX(${d.skew || 0}deg) scale(${(fit * s * (1 - 0.1 * quit)).toFixed(4)})`
-    wrap.style.opacity = String(1 - quit); wrap.style.filter = quit > 0 ? `blur(${(0.1 * quit).toFixed(3)}em)` : ''
+    if (d.idle === 'breathe') s += 0.018 * Math.sin(t * 3.2) * live; if (d.idle === 'wobble') r += 1.6 * Math.sin(t * 4.2) * live; if (d.idle === 'beat') s += 0.05 * Math.max(0, 1 - ((t * 2) % 1) * 3.2) * live; if (d.idle === 'sway') r += 2.2 * Math.sin(t * 1.9) * live
+    let jx = 0, dim = 1; if (d.idle === 'glitch') { const g = (t * 0.9) % 1; if (g > 0.86 && live) jx = 0.09 * Math.sin(Math.floor(t * 24) * 78.233) } if (d.idle === 'flicker') { const g = Math.sin(Math.floor(t * 18) * 43.758); dim = g > 0.93 ? 0.45 : g > 0.82 ? 0.78 : 1 }
+    if (d.idle === 'float') y = 0.045 * Math.sin(t * 2.4) * live
+    wrap.style.transform = `translate(${jx.toFixed(4)}em,${(y - 0.12 * quit).toFixed(4)}em) rotate(${r.toFixed(2)}deg) skewX(${d.skew || 0}deg) scale(${(fit * s * (1 - 0.1 * quit)).toFixed(4)})`
+    wrap.style.opacity = String((1 - quit) * dim); wrap.style.filter = quit > 0 ? `blur(${(0.1 * quit).toFixed(3)}em)` : ''
     let cur = -1; if (said) at.forEach((x, i) => { if (t >= x) cur = i })
     ws.forEach((w, i) => {
       const kind = (w.key && d.keyMove) || d.move, [len, f] = MOVES[kind] || MOVES.pop, still = said && (d.say!.later !== undefined), t0 = still ? 0 : at[i], p = len ? cl((t - t0) / len) : t >= t0 ? 1 : 0
@@ -210,7 +242,7 @@ export function mount(host: HTMLElement, sp: Spec): (t: number) => void {
         if (still && !past) q.o *= d.say!.later! + (1 - d.say!.later!) * cl((t - at[i]) / 0.14)
         if (d.say!.blur && !past) q.b += d.say!.blur * (1 - cl((t - at[i]) / 0.16))
         q.s *= 1 + ((d.say!.grow || 1) - 1) * on * (i === cur ? back(cl((t - at[i]) / 0.24), 2.2) : 1)
-        if (w.now) { if (d.say!.sweep) { const e = i < cur ? 1 : i > cur ? 0 : cl((t - at[i]) / Math.max(0.1, (at[i + 1] ?? voice) - at[i])); w.now.style.opacity = e ? '1' : '0'; w.now.style.clipPath = rtl ? `inset(-.5em -.3em -.5em ${((1 - e) * 100).toFixed(1)}%)` : `inset(-.5em ${((1 - e) * 100).toFixed(1)}% -.5em -.12em)` } else w.now.style.opacity = on.toFixed(3) }
+        if (w.now) { if (d.say!.sweep) { const e = i < cur ? 1 : i > cur ? 0 : cl((t - at[i]) / Math.max(0.1, (at[i + 1] ?? voice) - at[i])); w.now.style.opacity = e ? '1' : '0'; w.now.style.clipPath = rtl ? `inset(-.5em -.3em -.5em ${((1 - e) * 100).toFixed(1)}%)` : `inset(-.5em ${((1 - e) * 100).toFixed(1)}% -.5em -.12em)` } else { w.now.style.opacity = on.toFixed(3); w.base!.forEach((e) => (e.style.opacity = (1 - on).toFixed(3))) } }
         w.box.style.zIndex = i === cur ? '3' : ''
       }
       w.box.style.opacity = q.o.toFixed(3); w.box.style.transform = css(q); w.box.style.filter = q.b > 0.002 ? `blur(${q.b.toFixed(3)}em)` : ''
@@ -222,9 +254,11 @@ export function mount(host: HTMLElement, sp: Spec): (t: number) => void {
     for (const q of decos) {
       const t0 = Math.max(0, (at[q.w] || 0) + (q.d.at ?? 0)), k = q.d.kind, p = cl((t - t0) / (k === 'circle' ? 0.5 : k === 'burst' ? 0.45 : 0.34)), e = k === 'burst' ? back(p, 1.6) : expo(p), vis = t >= t0 && p > 0
       q.e.style.visibility = vis || (q.d.on === 'word' && k === 'card') ? '' : 'hidden'
-      if (k === 'marker' || k === 'box') q.e.style.clipPath = p >= 1 ? '' : rtl ? `inset(-.3em -.3em -.3em ${((1 - e) * 104).toFixed(1)}%)` : `inset(-.3em ${((1 - e) * 104).toFixed(1)}% -.3em -.3em)`
-      else if (k === 'line' || k === 'circle') { q.p!.style.strokeDasharray = '1 1'; q.p!.style.strokeDashoffset = (1 - cube(p)).toFixed(4) }
+      if (WIPES.has(k)) q.e.style.clipPath = p >= 1 ? '' : rtl ? `inset(-.3em -.3em -.3em ${((1 - e) * 104).toFixed(1)}%)` : `inset(-.3em ${((1 - e) * 104).toFixed(1)}% -.3em -.3em)`
+      else if (PENS.has(k) || k === 'circle') { q.p!.style.strokeDasharray = '1 1'; q.p!.style.strokeDashoffset = (1 - cube(p)).toFixed(4) }
       else if (k === 'burst') q.e.style.transform = `scale(${Math.max(0, e).toFixed(4)}) rotate(${(-30 * (1 - e) + Math.sin(t * 2.4) * 3).toFixed(2)}deg)`
+      else if (k === 'bubble' || k === 'splash') { q.e.style.transformOrigin = k === 'bubble' ? '20% 100%' : '50% 50%'; q.e.style.transform = `scale(${Math.max(0, back(p, 1.7)).toFixed(4)})` }
+      else if (k === 'corners' || k === 'frame') { q.e.style.opacity = cl(p * 3).toFixed(3); q.e.style.transform = `scale(${(1.25 - 0.25 * e).toFixed(4)})` }
       else if (k === 'bars') q.e.style.transform = `scaleX(${e.toFixed(4)})`
       else if (k === 'ticks') { q.e.style.transformOrigin = '0 100%'; q.e.style.transform = `scale(${(back(p, 3) * (1 + 0.06 * Math.sin(t * 9) * live)).toFixed(4)})` }
     }
