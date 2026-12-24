@@ -10,7 +10,7 @@ from unittest import mock
 
 import numpy as np
 
-from assistant import studio, studio_kit as K, studio_render as R
+from assistant import studio, studio_ai as A, studio_kit as K, studio_render as R, studio_shelf as S
 
 PID = "aabbccddee"
 
@@ -40,6 +40,52 @@ class Own(unittest.TestCase):
             m = mock.patch.object(o, k, d / n)
             m.start()
             self.addCleanup(m.stop)
+
+
+class OwnFiles(Own):
+    """Small files are found only through our own list: never another person's, never by a made-up name."""
+    BAD = ("", "..", "../index", "..\\index", "index", "ffffffffffff", "C:/Windows/win", "a" * 400)
+
+    def setUp(self):
+        super().setUp()
+        for o, k, n in ((S, "ROOT", "shelf"), (K, "FONTS", "fonts"), (A, "LUTS", "luts")):
+            (self.d / n).mkdir()
+            m = mock.patch.object(o, k, self.d / n)
+            m.start()
+            self.addCleanup(m.stop)
+
+    def test_models_and_stills(self):
+        i = S.add("model", "cup.glb", b"x", "me")["id"]
+        self.assertEqual(S.path("model", i, "me").read_bytes(), b"x")
+        self.assertIsNone(S.path("model", i, "you"))
+        self.assertIsNone(S.path("still", i, "me"))
+        self.assertIsNone(S.path("../shelf/model", i, "me"))
+        self.assertRaises(studio.Problem, S.remove, "model", i, "you")
+        for b in self.BAD:
+            self.assertIsNone(S.path("model", b, "me"), b)
+            self.assertRaises(studio.Problem, S.remove, "model", b, "me")
+        self.assertRaises(studio.Problem, S.items, "../model", "me")
+        S.remove("model", i, "me")
+        self.assertIsNone(S.path("model", i, "me"))
+        self.assertEqual([x.name for x in (self.d / "shelf" / "model").iterdir()], ["index.json"])
+
+    def test_fonts(self):
+        (self.d / "fonts" / "0123456789ab.ttf").write_bytes(b"f")
+        (self.d / "fonts" / "index.json").write_text(json.dumps({"0123456789ab": {"owner": "me", "ext": ".ttf"}, "../../x": {"owner": "me", "ext": ".ttf"}}), encoding="utf-8")
+        self.assertEqual(K.font_file("0123456789ab", "me").read_bytes(), b"f")
+        self.assertIsNone(K.font_file("0123456789ab", "you"))
+        for b in (*self.BAD, "../../x", None):
+            self.assertIsNone(K.font_file(b, "me"), b)
+
+    def test_luts(self):
+        cube = "LUT_3D_SIZE 2\n" + "\n".join(f"{r} {g} {b}" for b in (0, 1) for g in (0, 1) for r in (0, 1))
+        i = A.add_lut("look.cube", cube.encode(), "me")["id"]
+        self.assertRaises(studio.Problem, A.delete_lut, i, "you", False)
+        for b in self.BAD:
+            self.assertRaises(studio.Problem, A.delete_lut, b, "me", True)
+        self.assertTrue((self.d / "luts" / f"{i}.cube").is_file())
+        A.delete_lut(i, "me", False)
+        self.assertFalse((self.d / "luts" / f"{i}.cube").exists())
 
 
 class Private(unittest.TestCase):
