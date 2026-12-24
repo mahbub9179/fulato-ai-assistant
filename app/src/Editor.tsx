@@ -62,6 +62,7 @@ import { all as allItems, bare, copy as copyItems, dress, duplicate as dupItems,
 import { micOf, pref, prefs, setOf, usePrefs } from './studio/menu/prefs'
 import { subStyle } from './studio/menu/Host'
 import { RAWS } from './gfx/steps'
+import { Load, busiest, type Use } from './studio/Load'
 
 // ── types ────────────────────────────────────────────────────────────────────
 export type Look = Grade
@@ -145,7 +146,7 @@ export function goTo(el: HTMLMediaElement, want: number, run = false) {
   if (Math.abs(el.currentTime - to) > (run ? 0.3 : 0.004)) { try { el.currentTime = to } catch { /* not loaded yet */ } }
 }
 export type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready'; cv?: 0 | unknown[]; /** the file is no longer where it was */ lost?: boolean }
-export type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string; batch?: { i: number; of: number; files: string[]; aspect?: string } }
+export type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string; use?: Use; peak?: Use; batch?: { i: number; of: number; files: string[]; aspect?: string } }
 export type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null; marks?: Mark[]; master?: { lufs?: number }; fps?: number
   /** nodes shared by several clips, clip groups, and the graph that works on the whole timeline */
   gshare?: Record<string, Partial<GNode>>; groups?: Group[]; gtl?: Graph | null
@@ -2144,7 +2145,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         <motion.div key="exp" initial={{ opacity: 0, y: -12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12 }}
           className="nle-excard fixed right-3 sm:right-5 top-16 z-[80] w-[min(380px,calc(100vw-24px))]">
           {exporting ? <Working compact title={ex.batch ? `Exporting ${ex.batch.aspect || ''} · ${ex.batch.i} of ${ex.batch.of}` : 'Exporting your video'} step={ex.step || 'Getting ready'} pct={ex.pct ?? 0}
-            steps={['Prepare', 'Render frames', 'Encode']} at={(ex.pct || 0) < 3 ? 1 : (ex.pct || 0) < 92 ? 2 : 3} />
+            steps={['Prepare', 'Render frames', 'Encode']} at={(ex.pct || 0) < 3 ? 1 : (ex.pct || 0) < 92 ? 2 : 3}><Load use={ex.use} /></Working>
             : ex.status === 'done' ? (
               <div className="rounded-2xl bg-[color:#14161d] ring-1 ring-emerald-400/30 p-4">
                 <div className="flex items-start gap-3">
@@ -2155,6 +2156,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
                     {ex.batch && ex.batch.of > 1 ? <div className="text-[11px] text-slate-400 space-y-0.5 mt-0.5">{[...ex.batch.files, ex.output || ''].map((f) => (
                       <div key={f} className="truncate" title={f}>{f.split(/[\\/]/).pop()}</div>))}</div>
                       : <div className="text-[11px] text-slate-400 truncate" title={ex.output}>{(ex.output || '').split(/[\\/]/).pop()}{ex.cover ? " + cover picture" : ""}</div>}
+                    {busiest(ex.peak) && <div className="text-[11px] text-slate-500 mt-1">{busiest(ex.peak)}</div>}
                   </div>
                   <button className="p-1 text-slate-500 hover:text-white" onClick={() => setExCard(false)}><X size={15} /></button>
                 </div>

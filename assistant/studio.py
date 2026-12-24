@@ -24,7 +24,7 @@ import unicodedata
 import urllib.parse
 from pathlib import Path
 
-from . import studio_gfx, studio_deliver, studio_mix
+from . import studio_deliver, studio_gfx, studio_load, studio_mix
 from .config import ROOT
 
 DATA = ROOT / "data" / "studio"
@@ -2906,7 +2906,13 @@ def _update(pid: str, **kw) -> None:
         pr = _read(_pp(pid))
         if not pr:
             return
-        pr.setdefault("export", {}).update(kw)
+        x = pr.setdefault("export", {})
+        x.update(kw)
+        if x.get("status") == "running":  # what the video card and the processor do meanwhile, and the most of it so far
+            x["use"] = u = studio_load.now()
+            x["peak"] = {**(x.get("peak") or {}), **{k: v if k == "card" else max(v, (x.get("peak") or {}).get(k, 0)) for k, v in u.items()}}
+        else:
+            x.pop("use", None)
         _write(_pp(pid), pr)
     _emit(pr, project=pid, export=pr["export"])
 

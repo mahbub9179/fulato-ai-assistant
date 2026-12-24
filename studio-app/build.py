@@ -11,7 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-PY = """studio studio_ai studio_deliver studio_fix studio_flow studio_gfx studio_kit studio_live studio_media studio_mix studio_prod studio_render studio_routes studio_set
+PY = """studio studio_ai studio_deliver studio_fix studio_flow studio_gfx studio_kit studio_live studio_load studio_media studio_mix studio_prod studio_render studio_routes studio_set
 studio_shelf studio_smart studio_tools studio_track video cutout asset_packs xxh64 sfx_gen music_gen secure sandbox devices tls hardware voice_out bn_text compat wan_run""".split()
 DATA = """asset_packs.json deliver.json effects.json filters.json gfx.js gfx.json gfx3d.js mix.cjs motion.json sound.json studio_sounds.json studio_templates.json studioset.json
 textdesign.js textdesign.json textfx.json transitions.json voice_fx.json picture_ask.json""".split()

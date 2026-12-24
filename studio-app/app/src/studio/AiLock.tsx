@@ -1,3 +1,4 @@
+import { Load, type Use } from './Load'
 import { Loader2, OctagonX, Play } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, post, useStore } from '../api'
@@ -8,7 +9,7 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60))
 /** While an AI app works, the whole page is locked: nothing can be pressed, typed or played until all of its work is done.
  *  The person sees who works, on what and for how long. The one thing that always works is stopping the AI. */
 export default function AiLock({ children }: { children: ReactNode }) {
-  const [w, setW] = useState<Work>({ on: false }), [paused, setPaused] = useState(false), [pct, setPct] = useState<number | null>(null), [now, setNow] = useState(Date.now() / 1000), [busy, setBusy] = useState(false)
+  const [w, setW] = useState<Work>({ on: false }), [paused, setPaused] = useState(false), [pct, setPct] = useState<number | null>(null), [use, setUse] = useState<Use>(), [now, setNow] = useState(Date.now() / 1000), [busy, setBusy] = useState(false)
   const page = useRef<HTMLDivElement>(null), card = useRef<HTMLDivElement>(null), was = useRef<Element | null>(null)
   useEffect(() => {
     const ask = () => api('/api/status').then((r: any) => { setW(r.work || { on: false }); setPaused(!!r.paused) }).catch(() => {})
@@ -46,7 +47,7 @@ export default function AiLock({ children }: { children: ReactNode }) {
   useEffect(() => {  // how far an export is
     if (!on || !w.project || w.text !== 'is exporting') { setPct(null); return }
     let go = true
-    const look = () => api(`/api/video/studio/projects/${w.project}`).then((r: any) => { const x = r.project?.export; if (go && x?.status === 'running') setPct(x.pct || 0) }).catch(() => {})
+    const look = () => api(`/api/video/studio/projects/${w.project}`).then((r: any) => { const x = r.project?.export; if (go && x?.status === 'running') { setPct(x.pct || 0); setUse(x.use) } }).catch(() => {})
     void look(); const id = setInterval(look, 3000)
     return () => { go = false; clearInterval(id) }
   }, [on, w.project, w.text])
@@ -61,6 +62,7 @@ export default function AiLock({ children }: { children: ReactNode }) {
           <p role="status">{quiet > 20 ? 'is thinking about the next step' : w.text || 'is editing'}{pct !== null && quiet <= 20 ? `, ${Math.round(pct)}%` : ''}</p></div>
         <span className="ai-lock-time">{clock(Math.max(0, now - (w.since || now)))}</span>
         <button className="ai-lock-stop" disabled={busy} onClick={() => halt(true)}><OctagonX size={16} />Stop the AI</button>
+        {pct !== null && quiet <= 20 && <Load use={use} />}
         {pct !== null && <i className="ai-lock-bar" style={{ transform: `scaleX(${pct / 100})` }} />}
       </div>
       <p className="ai-lock-note">The page opens again by itself when all of the work is done.</p>

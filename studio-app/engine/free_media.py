@@ -27,6 +27,17 @@ def free_of(lic: str) -> bool:
     return bool(re.search(r"\bCC ?0\b|public domain|\bPDM\b|pexels|pixabay", lic, re.I))
 
 
+def _ask(uid: str, who: str, kind: str, q: str, page: int) -> list:
+    for wait in (2, 5, 0):  # an AI searches faster than a person: the library may ask for a pause
+        try:
+            return studio_kit.stock(uid, who, kind, q, page)["l"]
+        except Problem as e:
+            if not wait or "wait a little" not in str(e):
+                raise
+            time.sleep(wait)
+    return []
+
+
 def search(uid: str, a: dict) -> dict:
     kind = KINDS.get(str(a.get("kind")))
     if not kind:
@@ -36,7 +47,7 @@ def search(uid: str, a: dict) -> dict:
         q += " music"
     for who in _where(uid, kind, str(a.get("library") or "")):
         try:
-            for x in studio_kit.stock(uid, who, kind, q, int(a.get("page") or 1))["l"]:
+            for x in _ask(uid, who, kind, q, int(a.get("page") or 1)):
                 if re.search(r"\bNC\b|\bND\b|noncommercial|no ?deriv", x["lic"], re.I):  # not free for every film
                     continue
                 long = x["secs"]
