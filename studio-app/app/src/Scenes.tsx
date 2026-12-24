@@ -5,11 +5,11 @@ import { ask } from './ConfirmDialog'
 
 type Scene = { id: string; name: string; w: number; h: number; seconds: number; see_through?: boolean; media?: string; by?: string }
 type Block = { name: string; title: string; kind: string; about: string; size?: string; seconds?: number }
-type Value = { id: string; type: string; label?: string; value: any; min?: number; max?: number; step?: number; options?: ({ value: string; label?: string } | string)[] }
+export type Value = { id: string; type: string; label?: string; value: any; min?: number; max?: number; step?: number; options?: ({ value: string; label?: string } | string)[] }
 type Open = { scene: string; name: string; size: string; seconds: number; see_through: boolean; files: Record<string, number>; 'index.html': string; blocks: Record<string, Value[]>; own: Value[] }
 type Note = { what: string; where?: string; fix?: string }
 const GROUPS = ['title card', 'lower third', 'chart', 'map', 'phone', 'transition', 'background', '3d', 'logo', 'captions', 'cursor', 'social']
-const nice = (s: string) => s.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase())
+export const nice = (s: string) => s.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase())
 
 /** Videos made from code: ready blocks with values to fill in, or a page written by hand or by an AI app. */
 export default function Scenes() {
@@ -97,7 +97,7 @@ function SceneView({ id, onBack }: { id: string; onBack: () => void }) {
   </div>
 }
 
-function Field({ v, now, set }: { v: Value; now: any; set: (x: any) => void }) {
+export function Field({ v, now, set }: { v: Value; now: any; set: (x: any) => void }) {
   const label = v.label || nice(v.id), long = v.type === 'string' && (String(now ?? '').includes('\n') || String(now ?? '').length > 60)
   if (v.type === 'boolean') return <label className="ca-switch"><input type="checkbox" checked={!!now} onChange={(e) => set(e.target.checked)} />{label}</label>
   return <label className="sc-field"><span>{label}</span>

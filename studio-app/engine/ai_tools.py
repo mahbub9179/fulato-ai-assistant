@@ -16,7 +16,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import ai_edit, ai_more, connect, music_gen, review, safety, scenes, studio, studio_ai, work
+from . import ai_edit, ai_more, connect, free_media, music_gen, recipes, review, safety, scenes, studio, studio_ai, studio_kit, work
 from .accounts import Problem
 
 UID, ADMIN = "owner", True
@@ -44,6 +44,8 @@ Good to know:
 - Position x and y go from 0 to 1 (0.5 is the middle). Vertical video: keep text between y 0.12 and 0.8, away from the edges.
 - Text size is in pixels of the project (1080 wide): titles 80 to 130, captions 60 to 84.
 - Names of effects, filters, transitions and animations come from the options tool. Use few of them, and the same transition throughout.
+- Free music, sounds, pictures and videos: find_free_media, then get_free_media. Tell the person whom to name in the description.
+- While you work, the person's page is locked, so finish what you start: show_to_user or read_notes opens it for them.
 - Real footage is cut, captioned, colored and mixed with edit_project. Everything drawn (motion graphics, explainers, launch films, charts, maps, 3D, kinetic text) is a scene written as code: read scene_guide first. One film can hold both.
 - Music under speech: duck 12 to 15 lowers it by that many decibels while someone talks.
 - The person's own files are never changed or deleted. Exports are new files."""
@@ -83,7 +85,8 @@ _SCENE = {"files": {"type": "object", "additionalProperties": _S, "description":
           "media": {"type": "array", "items": _S, "description": "Media ids or names to copy into the scene's assets"}, "site": {"type": "string", "description": "Id from capture_website: its pictures come into assets/site"}}
 
 TOOLS = [
-    _tool("guide", "Read the guide", "How to edit video with Fulato Studio. Read it once before the first edit.", {}, read=True),
+    _tool("guide", "Read the guide", "How to edit video with Fulato Studio, and how a good film of each kind is made. Read it before the first edit, with the kind of film you are making.",
+          {"film": {"type": "string", "enum": list(recipes.FILMS)}}, read=True),
     _tool("options", "Look up names", "Names you can use: transitions, effects, filters, grades, text effects, animations, caption styles, voices, music moods and sound effects. Give a search word to shorten the list.",
           {"kind": {"type": "string", "enum": ["transitions", "effects", "filters", "grades", "text_designs", "text_effects", "animations", "caption_styles", "voices", "music", "sounds", "fonts", "nodes", "settings"]}, "search": _S}, ("kind",), True),
     _tool("list_projects", "List projects", "The video projects on this computer, newest first.", {}, read=True),
@@ -125,6 +128,9 @@ TOOLS = [
     _tool("make_music", "Make music", "Composes an original music track on this computer, free to use, and adds it to Media.",
           {"mood": {"type": "string", "enum": list(music_gen.MOODS)}, "track": {"type": "string", "description": "A track name of that mood, from options kind=music; without it the first"}, "seconds": {"type": "number", "minimum": 5, "maximum": 600}}, ("mood",)),
     _tool("make_sound", "Make a sound effect", "Makes one sound effect (whoosh, click, impact and hundreds more), free to use, and adds it to Media.", {"name": {"type": "string", "description": "From options kind=sounds"}}, ("name",)),
+    _tool("find_free_media", "Search free music, sounds, pictures and videos", "Searches open libraries (Openverse, Wikimedia Commons; Pexels and Pixabay when the person added their free key) for files that may be used and changed in any film. Search in English, with plain words: funny ukulele, crowd laughing, city at night. name_the_maker: true means the film's description has to name the maker; the studio keeps those lines.",
+          {"kind": {"type": "string", "enum": list(free_media.KINDS)}, "search": _S, "library": {"type": "string", "enum": list(studio_kit.STOCK)}, "page": {"type": "integer", "minimum": 1}, "count": {"type": "integer", "minimum": 1, "maximum": 40}}, ("kind", "search"), True),
+    _tool("get_free_media", "Download free media", "Downloads files that find_free_media found and adds them to Media, ready for the timeline.", {"ids": {"type": "array", "items": _S, "minItems": 1, "maxItems": 10}}, ("ids",)),
     _tool("view_project", "Look at the film", "Real frames of the edited film at the given times, with all titles, captions, effects and overlays. Use it to check your work.",
           {"project": _P, "times": {"type": "array", "items": _N, "maxItems": 12, "description": "Seconds on the timeline"}, "count": {"type": "integer", "minimum": 1, "maximum": 12}}, ("project",), True),
     _tool("scene_guide", "How to make video from code", "How to write scenes: videos made of HTML, CSS and GSAP motion, for any drawn or animated picture or a whole film. Without a topic: the working order, a page to start from and the list of topics (motion, look, story, 3d, data, music_video, captions, ready styles).",
@@ -232,7 +238,8 @@ def _change(app, who: dict, pid: str, label: str, fn) -> tuple[dict, list]:
         if not any(new.get(k) for k in ("clips", "texts", "audio", "overlays")) and any(cur.get(k) for k in ("clips", "texts", "audio", "overlays")):
             raise Problem("That would empty the whole project, so nothing was changed.")
         pr = _stamp(studio.save(pid, new, UID, ADMIN))
-    connect.seen(who["app"], who["where"], f"{pr['name']}: {label}")
+    if who["app"] != "You":  # by hand, from the page
+        connect.seen(who["app"], who["where"], f"{pr['name']}: {label}")
     app.hub.emit("studio_edit", project=pid, by=who["app"], label=label, ids=ids[:200], at=pr["ai_at"], dur=studio.duration(pr))
     return pr, ids
 
@@ -326,7 +333,7 @@ def _options(a: dict) -> dict:
             return {k: v for k, v in got.items() if v} or {"found": "nothing", "try": "whoosh, click, pop, impact, riser, bell"}
         return {k: f"{len(v)} sounds, such as {', '.join(v[:4])}" for k, v in got.items()} | {"next": "Search for a word or a group to see the names."}
     elif kind == "text_designs":
-        return {"text_designs": {k: f"{d['name']} ({dict(studio.DESIGN_CATS)[d['cat']]})" for k, d in studio.DESIGNS.items() if not q or q in f"{k} {d['name']} {d['cat']}".lower()},
+        return {"text_designs": {k: f"{d['name']} ({dict(studio.DESIGN_CATS)[d['cat']]})" for k, d in studio.DESIGNS.items() if not q or q in f"{k} {d['name']} {d['cat']} {dict(studio.DESIGN_CATS)[d['cat']]}".lower()},
                 "use": "add_text {design: name, big_word: the word that matters, accent: '#rrggbb'}. For captions pick one of the cap- names and use the same one for the whole film; for titles change the design from one to the next."}
     elif kind == "animations":
         return {"text and overlay in": list(studio.ANIMS), "text out (animation_out)": list(studio.OUTS), "repeating (loop)": list(studio.LOOPS), "word moves (captions, word_move)": list(studio.WORD_MOVES),
@@ -498,6 +505,11 @@ def _encode(src: list, name: str, af: str) -> dict:
         tmp.replace(out)
     m = studio.add_media(out, UID)
     return {"media": _media(m["id"], m), "next": "Place it with edit_project: add_audio."}
+
+
+def _free(a: dict) -> dict:
+    r = free_media.get(UID, a["ids"])
+    return {"media": [{**_media(i, studio.media().get(i) or m), "license": c["lic"], **({"credit": free_media.line(c)} if c["must"] else {})} for i, m, c in r["got"]], **({"not_added": r["bad"]} if r["bad"] else {})}
 
 
 def _music(a: dict) -> dict:
@@ -718,11 +730,12 @@ def _export(app, a: dict) -> dict:
         raise Problem("The export stopped: " + str(ex.get("error") or ex.get("status")))
     f = Path(ex["output"])
     checked = {} if f.is_dir() else {"checked": review.finished(f, None if part else studio.duration(pr))}
-    return {**checked, "file": str(f), "megabytes": round((sum(x.stat().st_size for x in f.rglob("*")) if f.is_dir() else f.stat().st_size) / 1e6, 1), "watch": _link(pid, True), "next": "show_to_user with finished=true opens it."}
+    names = free_media.credits_of(studio.get(pid, UID, ADMIN))
+    return {**checked, **({"credits_for_the_description": names} if names else {}), "file": str(f), "megabytes": round((sum(x.stat().st_size for x in f.rglob("*")) if f.is_dir() else f.stat().st_size) / 1e6, 1), "watch": _link(pid, True), "next": "show_to_user with finished=true opens it."}
 
 
 EXPORTS: set[str] = set()  # the films an AI app is exporting now
-BUSY = {"edit_media": "is working on a file", "follow": "is following something", "cut_cameras": "is cutting the cameras", "dub_captions": "is speaking another language", "view_media": "is looking at a file", "transcript": "is listening", "view_project": "is checking the film", "remove_silence": "is finding the pauses", "add_captions": "is writing captions",
+BUSY = {"edit_media": "is working on a file", "find_free_media": "is searching free media", "get_free_media": "is downloading free media", "follow": "is following something", "cut_cameras": "is cutting the cameras", "dub_captions": "is speaking another language", "view_media": "is looking at a file", "transcript": "is listening", "view_project": "is checking the film", "remove_silence": "is finding the pauses", "add_captions": "is writing captions",
         "keep_subject_in_frame": "is finding the subject", "find_beats": "is finding the beat", "make_voice": "is making a voice", "make_music": "is composing music", "make_sound": "is making a sound",
         "read_notes": "is reading your notes", "check_film": "is checking the film", "export_video": "is exporting", "import_media": "is adding files", "make_scene": "is making a scene", "edit_scene": "is changing a scene", "view_scene": "is looking at a scene",
         "place_scene": "is rendering a scene", "make_versions": "is rendering versions", "capture_website": "is looking at a website", "measure_media": "is measuring a video", "find_blocks": "is choosing a block"}
@@ -753,7 +766,7 @@ def _call(app, who: dict, name: str, a: dict) -> list:
         raise Problem("The arguments must be an object.")
     if name == "guide":
         r = review.rules(app.cfg)
-        return [_text(GUIDE + (f"\n\nThe person's own rules, for every video:\n{r}" if r else "") + ("\n\nThe person approves each video before its final export: export_video waits for that." if app.cfg.get("approve") else ""))]
+        return [_text(GUIDE + "\n\n" + recipes.text(a.get("film")) + (f"\n\nThe person's own rules, for every video:\n{r}" if r else "") + ("\n\nThe person approves each video before its final export: export_video waits for that." if app.cfg.get("approve") else ""))]
     if safety.halted():
         raise Problem("The person has paused AI access in Fulato Studio. Do nothing more, and tell them they can switch it on again on the Connect AI page.")
     if not connect.allowed(app.cfg, who["app"]):
@@ -790,7 +803,7 @@ def _call(app, who: dict, name: str, a: dict) -> list:
     slow = {
         "import_media": lambda: _import(a, who), "view_media": lambda: _view_media(a), "transcript": lambda: _transcript(a), "remove_silence": lambda: _silence(app, who, a),
         "add_captions": lambda: _captions(app, who, a), "keep_subject_in_frame": lambda: _reframe(app, who, a), "find_beats": lambda: studio_ai.beats_of(ai_edit.media_id(a["media"])),
-        "make_voice": lambda: _voice(a), "make_music": lambda: _music(a), "make_sound": lambda: _sound(a), "view_project": lambda: _view_project(a), "export_video": lambda: _export(app, a),
+        "find_free_media": lambda: free_media.search(UID, a), "get_free_media": lambda: _free(a), "make_voice": lambda: _voice(a), "make_music": lambda: _music(a), "make_sound": lambda: _sound(a), "view_project": lambda: _view_project(a), "export_video": lambda: _export(app, a),
         "read_notes": lambda: review.read(_project(a), who["app"], a.get("wait") or 0), "check_film": lambda: _check(a),
         "edit_media": lambda: ai_more.work(a), "follow": lambda: _deep(app, who, a, "Made it follow", ai_more.follow(_project(a), a)), "cut_cameras": lambda: _deep(app, who, a, "Cut the cameras", ai_more.cameras(_project(a), a)),
         "dub_captions": lambda: _deep(app, who, a, f"Dubbed into {a['language']}", ai_more.dub(getattr(app, "assistant", None), _project(a), a)),

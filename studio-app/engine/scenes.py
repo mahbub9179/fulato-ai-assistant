@@ -424,11 +424,39 @@ def _set_values(page: Path, values: dict) -> None:
         if name not in ids:
             raise Problem(f"There is no block “{name}” in index.html. It has: {', '.join(ids) or 'none'}.")
         tag = mounts[ids.index(name)]
+        if words := {k: v for k, v in vals.items() if str(k).startswith("text:")}:
+            _set_words(_place(page.parent, re.search(r"data-composition-src=[\"']([^\"']+)", tag)[1]), words)
+            vals = {k: v for k, v in vals.items() if k not in words}
+            if not vals:
+                continue
         got = re.search(r"\sdata-variable-values=(?:'([^']*)'|\"([^\"]*)\")", tag)
         was = json.loads(html.unescape(got[1] or got[2] or "{}")) if got else {}
         put = f" data-variable-values='{html.escape(json.dumps({**was, **vals}, ensure_ascii=False), quote=True)}'"
         t = t.replace(tag, tag.replace(got[0], put) if got else re.sub(r"\s*/?>$", lambda m: put + ">", tag), 1)
     page.write_text(t, encoding="utf-8", newline="\n")
+
+
+def _words(text: str) -> list[tuple[int, int, str]]:
+    """The words a page shows, with their place in its code: for blocks that have no fields of their own."""
+    out, skip = [], re.compile(r"<!--.*?-->|<(script|style|title|head)\b.*?</\1\s*>|<[^>]+>", re.I | re.S)
+    at = 0
+    for m in [*skip.finditer(text), None]:
+        part = text[at:m.start() if m else len(text)]
+        said = " ".join(html.unescape(part).split())
+        if len(said) > 1 and re.search(r"[^\W_]", said):
+            lead = len(part) - len(part.lstrip())
+            out.append((at + lead, at + lead + len(part.strip()), said))
+        at = m.end() if m else at
+    return out[:30]
+
+
+def _set_words(f: Path, vals: dict) -> None:
+    t = f.read_text(encoding="utf-8")
+    w = _words(t)
+    for i in sorted((int(k[5:]) for k in vals if k[5:].isdigit()), reverse=True):
+        if i < len(w):
+            t = t[:w[i][0]] + html.escape(str(vals[f"text:{i}"])[:2000], quote=False).replace("\n", "<br>") + t[w[i][1]:]
+    f.write_text(t, encoding="utf-8", newline="\n")
 
 
 QUIET = {"nested_structure_needs_subcomposition"}  # about HyperFrames' own editor, which is not used here
@@ -481,7 +509,8 @@ def for_page(sid: str) -> dict:
         src, name = (re.search(rf"data-composition-{k}=[\"']([^\"']+)", tag) for k in ("src", "id"))
         if src and name and (folder / src[1]).is_file():
             was = json.loads(html.unescape(got[1] or got[2] or "{}")) if got else {}
-            now[name[1]] = [{**v, "value": was.get(v["id"], v.get("default"))} for v in _variables(folder / src[1])]
+            now[name[1]] = [{**v, "value": was.get(v["id"], v.get("default"))} for v in _variables(folder / src[1])] \
+                or [{"id": f"text:{i}", "type": "string", "label": f"Text {i + 1}", "value": w[2]} for i, w in enumerate(_words((folder / src[1]).read_text(encoding="utf-8")))]
     return {**r, "blocks": {k: v for k, v in now.items() if v}, "own": [{**v, "value": v.get("default")} for v in _variables(folder / "index.html")]}
 
 
@@ -711,6 +740,25 @@ def find(q: str, count: int = 12) -> dict:
     got = sorted((b for b in l if score(b)), key=lambda b: -score(b))[:max(1, min(40, count))]
     return {"found": [{"name": b["name"], "title": b.get("title") or b["name"], "kind": b["type"], "about": str(b.get("description") or "")[:200], "size": f"{b['dimensions']['width']}x{b['dimensions']['height']}" if b.get("dimensions") else "any",
                        **({"seconds": b["duration"]} if b.get("duration") else {})} for b in got], "next": "make_scene or edit_scene with blocks: [name] brings one in and tells its values."}
+
+
+# the library in the editor: what a person looks for, and the tags it is made of
+GROUPS = {"Titles": {"title-card", "typography", "text", "text-effects"}, "Names": {"lower-third"}, "Captions": {"captions", "caption-style"}, "Charts and maps": {"data", "chart", "map", "ranking"}, "Phones and social": {"social", "chat", "mock-ui", "ui-props", "cursor", "phone"},
+          "Overlays": {"overlay", "particles", "light", "media-treatment-overlay"}, "Transitions": {"transition", "transition-primitive", "wipe"}, "Backgrounds": {"background", "gradient", "shader"}, "3D": {"3d", "3d-motion", "object", "webgl"},
+          "Pictures": {"carousel", "gallery", "images", "video-primitive"}, "Hand drawn": {"handwritten", "annotation"}, "Logos": {"logo"}, "Code": {"code", "developer", "code-animation"}, "Reveals": {"reveal", "morph"}, "Movement": {"motion-primitive", "camera", "orbit", "loop"}}
+OVER = {"lower-third", "overlay", "captions", "caption-style", "annotation", "media-treatment-overlay", "cursor"}
+
+
+def library() -> dict:
+    """Every block for the page: its groups, its moving preview, and whether it lies over a video."""
+    out = []
+    for b in catalog():
+        tags, d = set(b.get("tags") or []), b.get("dimensions") or {}
+        video = str((b.get("preview") or {}).get("video") or "")
+        out.append({"name": b["name"], "title": b.get("title") or b["name"], "about": str(b.get("description") or "")[:400], "w": d.get("width") or 0, "h": d.get("height") or 0, "seconds": b.get("duration") or 0,
+                    "groups": [g for g, t in GROUPS.items() if t & tags], "over": bool(OVER & tags), "video": video if video.startswith("https://static.heygen.ai/hyperframes-oss/") else ""})
+    out.sort(key=lambda x: (not x["video"], x["title"].lower()))
+    return {"blocks": out, "groups": [g for g in GROUPS if any(g in x["groups"] for x in out)]}
 
 
 TOPICS = {"format": "hyperframes/references/format.md", "motion": "hyperframes/references/motion.md", "look": "hyperframes/references/look.md", "story": "hyperframes/references/story.md",

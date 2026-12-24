@@ -53,7 +53,7 @@ export function AiBar({ open, onOpen }: { open: string; onOpen: (id: string) => 
     const say = (m: LiveMsg) => { setDid(m); clearTimeout(hide); hide = window.setTimeout(() => setDid(null), 9000) }
     const off = onLive((m) => {
       if (m.type === 'studio_busy') setBusy(m.on ? m : null)
-      else if (m.type === 'studio_edit') say(m)
+      else if (m.type === 'studio_edit') { if (m.by !== 'You') say(m) }  // “You”: put there by hand from the motion library
       else if (m.type === 'ai_hello') say({ ...m, label: 'Connected' })
       else if (m.type === 'studio_open' && m.project && !m.finished) { if (!now.current) onOpen(m.project); else if (now.current !== m.project) setAsk(m); if (m.note) say({ ...m, label: m.note }) }
       else if (m.type === 'studio_open' && m.project) setAsk(m)

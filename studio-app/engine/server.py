@@ -224,7 +224,7 @@ def create_app(hub: Hub, studio_app, control=None) -> FastAPI:
     mcp.attach(app, studio_app, wrong, from_here)
 
     # ── the finished video, on a page of its own ─────────────────────────────
-    from . import ai_tools, studio
+    from . import ai_tools, free_media, studio
     from fastapi.responses import FileResponse
 
     def finished(pid: str, request: Request):
@@ -239,7 +239,7 @@ def create_app(hub: Hub, studio_app, control=None) -> FastAPI:
     def watch(pid: str, request: Request):
         try:
             pr, f = finished(pid, request)
-            return {"name": pr["name"], "file": f.name, "at": int(f.stat().st_mtime), "w": pr["w"], "h": pr["h"], "sound": f.suffix.lower() in studio.AUDIO_EXT}
+            return {"name": pr["name"], "file": f.name, "at": int(f.stat().st_mtime), "w": pr["w"], "h": pr["h"], "sound": f.suffix.lower() in studio.AUDIO_EXT, "credits": free_media.credits_of(pr)}
         except Exception as e:
             return wsfail(e)
 
@@ -301,6 +301,20 @@ def create_app(hub: Hub, studio_app, control=None) -> FastAPI:
     @app.get("/api/scenes")
     async def scene_list():
         return await scene_do(lambda: {"scenes": [{k: m.get(k) for k in ("id", "name", "w", "h", "seconds", "see_through", "media", "updated", "by")} for m in scenes.every()][:200]})
+
+    @app.get("/api/scenes/library")
+    async def scene_library():
+        return await scene_do(scenes.library)
+
+    @app.post("/api/scenes/{sid}/place")
+    async def scene_place(sid: str, body: dict):
+        """The person puts a motion graphic on the timeline: on a track of its own, at the playhead."""
+        def go():
+            m, pr = scenes.get(sid), studio.get(str(body.get("project") or ""), ai_tools.UID, ai_tools.ADMIN)
+            same = abs(m["w"] / m["h"] - pr["w"] / pr["h"]) < 0.06  # another shape is shown whole, not cut off at the sides
+            fit = {} if same else {"width": min(1.0, m["w"] / m["h"] * pr["h"] / pr["w"]), "x": 0.5, "y": 0.72 if body.get("low") else 0.5}
+            return {"ids": ai_tools._place_scene(studio_app, {"app": "You", "where": "This computer"}, {"scene": sid, "project": pr["id"], "start": max(0.0, float(body.get("start") or 0)), "as": "overlay", **fit})["ids"]}
+        return await scene_do(go)
 
     @app.get("/api/scenes/blocks")
     async def scene_blocks(search: str = "", count: int = 40):

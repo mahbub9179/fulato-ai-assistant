@@ -48,7 +48,7 @@ export function AiMouse({ pid }: { pid: string }) {
       going.current = false; rest()
     }
     const visit = (ids: string[]) => {
-      const { by, label } = who.current; if (!by || !mouseOn()) return
+      const { by, label } = who.current; if (!by || by === 'You' || !mouseOn()) return
       const few = ids.length > 5 ? [0, 1, 2, 3, 4].map((i) => ids[Math.round(i * (ids.length - 1) / 4)]) : ids  // a long list: a few of them, first to last
       queue.current = [async () => {
         await nap(90); setM((o) => ({ ...o, by, text: label, off: false }))
