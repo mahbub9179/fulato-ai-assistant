@@ -60,9 +60,12 @@ def _step(pid: str, text: str) -> None:
 
 
 # ── captions ─────────────────────────────────────────────────────────────────
+LANGS = "auto en ar bn zh fr de hi id it ja ko pt ru es tr ur".split()  # the page offers the same (app/src/studio/langs.ts)
+
+
 def words_of(mid: str, lang: str = "auto", engine: str = "auto") -> list[dict]:
     """Every spoken word of a media file with its time in the file (made once, then kept)."""
-    lang = lang if lang in ("auto", "bn", "en", "hi", "ar", "ur") else "auto"
+    lang = lang if lang in LANGS else "auto"
     out = WORDS / f"{mid}-{lang}{'-' + engine if engine in ('fast', 'exact') else ''}.json"
     if out.exists():
         return json.loads(out.read_text(encoding="utf-8"))["words"]
@@ -556,7 +559,8 @@ def add_lut(name: str, data: bytes, uid: str) -> dict:
 def delete_lut(lid: str, uid: str, admin: bool) -> None:
     with _lut_lock:
         idx = _lut_index()
-        if lid not in idx or not (admin or idx[lid]["owner"] == uid):
+        lid = next((k for k in idx if k == lid), None)
+        if not lid or not (admin or idx[lid]["owner"] == uid):
             raise Problem("LUT not found.")
         idx.pop(lid)
         (LUTS / "index.json").write_text(json.dumps(idx, indent=1), encoding="utf-8")

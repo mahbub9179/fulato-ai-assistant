@@ -9,6 +9,8 @@ import { api, getSession, isStandaloneConn, mediaUrl, post, toast, useStore, vid
 import Editor, { TemplateArt, type StudioTemplate } from './Editor'
 import { Scan, Wave, Working } from './Working'
 import { loadPrefs, pref } from './studio/menu/prefs'
+import { EDITION } from './edition'
+import { AiBar, onLive } from './studio/together'
 
 type Proj = { id: string; name: string; duration: number; updated: number; created?: number; thumb?: string; clips?: number; w?: number; h?: number; folder?: string; trashed?: number; locked?: boolean }
 const err = (e: any) => toast(String(e?.message || e), false)
@@ -32,7 +34,7 @@ const QUICK: [string, string, string, React.ReactNode, 'smart'][] = [
   ['Auto reframe', 'Change the shape', 'Keeps the subject in the picture in any shape', <Crop size={18} key="c" />, 'smart'],
   ['Cut to the beat', 'Music sync', 'Moves every cut onto the beat of your music', <Activity size={18} key="d" />, 'smart'],
 ]
-type View = 'home' | 'projects' | 'ai' | 'trash' | 'storage'
+type View = 'home' | 'projects' | 'ai' | 'trash' | 'storage' | (string & {})
 
 /** Upload one file to the editor's media library on the PC. */
 async function uploadMedia(f: File, onPct?: (n: number) => void): Promise<{ id: string; w: number; h: number }> {
@@ -85,6 +87,10 @@ export default function Studio({ onClose }: { onClose: () => void }) {
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   }, [])
+  useEffect(() => { let id = 0; const off = onLive((m) => { if (m.type === 'studio_new' || m.type === 'studio_edit') { clearTimeout(id); id = window.setTimeout(loadProjects, 400) } }); return () => { off(); clearTimeout(id) } }, [])
+  useEffect(() => {  // Fulato Studio: a link from an AI app opens its project
+    const id = EDITION.alone && new URLSearchParams(location.search).get('project'); if (id && /^[0-9a-f]{6,16}$/.test(id)) { setEditing(id); history.replaceState(null, '', location.pathname) }
+  }, [])
   useEffect(() => {  // live updates from the engine
     if (live) setJobs((js) => [live, ...js.filter((j) => j.id !== live.id)].sort((a, b) => b.created - a.created))
   }, [live])
@@ -123,17 +129,18 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
   const s = q.trim().toLowerCase()
   const projs = projects.filter((p) => !s || p.name.toLowerCase().includes(s) || (p.folder || '').toLowerCase().includes(s))
   const edits = jobs.filter((j) => !s || (j.name || '').toLowerCase().includes(s) || (j.request || '').toLowerCase().includes(s))
-  const nav: [View, string, React.ReactNode][] = [['home', 'Start', <LayoutGrid size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />], ['storage', 'Storage', <HardDrive size={17} key="s" />]]
+  const nav: [View, string, React.ReactNode][] = [['home', 'Start', <LayoutGrid size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />], ['storage', 'Storage', <HardDrive size={17} key="s" />], ...EDITION.pages.map((x) => [x.key, x.label, x.icon] as [View, string, React.ReactNode])]
+  const Extra = EDITION.pages.find((x) => x.key === view)?.Page
 
   return (
     <motion.div className="nle fixed inset-0 z-50 flex flex-col pt-safe pb-safe" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <input ref={pick} type="file" multiple accept="video/*,image/*,audio/*" className="hidden" onChange={(e) => { startWith([...(e.target.files || [])], pickFor.current); e.target.value = '' }} />
       <header className="flex items-center gap-2 sm:gap-3 px-2 sm:px-4 h-14 sm:h-16 border-b border-[var(--nle-line)] shrink-0">
-        <HomeButton onClick={onClose} />
+        {!EDITION.alone && <HomeButton onClick={onClose} />}
         {job && <BackTo onClick={() => setOpen('')} label="Studio" />}
         <div className="flex items-center gap-2.5">
-          <Clapperboard size={20} className="text-[var(--nle-acc-hi)] hidden sm:block" />
-          <span className="font-semibold text-[16px] hidden sm:inline">Video Studio</span>
+          {EDITION.alone ? <img src="./logo.svg" alt="" className="w-9 h-9 -my-1" /> : <Clapperboard size={20} className="text-[var(--nle-acc-hi)] hidden sm:block" />}
+          <span className="font-semibold text-[16px] hidden sm:inline">{EDITION.name}</span>
         </div>
         <div className="flex-1 flex justify-center px-2">
           {!job && <div className="relative w-full max-w-xl">
@@ -184,7 +191,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
               </motion.div>
             ) : (
               <motion.div key={view} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="p-4 sm:p-8 max-w-[1500px] mx-auto">
-                {view === 'storage' ? <StorageView projects={[...projects, ...trashed]} phone={phone} />
+                {Extra ? <Extra /> : view === 'storage' ? <StorageView projects={[...projects, ...trashed]} phone={phone} />
                   : view === 'trash' ? <TrashView list={trashed.filter((p) => !s || p.name.toLowerCase().includes(s))} onRestore={restoreProject} onForever={deleteForever} />
                   : view === 'projects' ? <ProjectsView loading={!listed} projects={projs} folders={folders} onOpen={(id) => { setStartTab('media'); setEditing(id) }} onDelete={removeProject} acts={cardActs} onNew={() => newProject({ aspect: '9:16' })} />
                     : <Recent only="ai" projects={projs} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob} />}
@@ -199,7 +206,8 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
             className={`h-14 flex flex-col items-center justify-center gap-1 text-[12px] ${view === k ? 'text-white [&_svg]:text-[var(--nle-acc-hi)] font-semibold' : 'text-[var(--nle-t2)]'}`}>{ic}{k === 'projects' ? 'Projects' : l}</button>))}
       </nav>}
       {meta && <MetaDialog pr={meta.pr} what={meta.what} folders={folders} onSave={(b) => saveMeta(meta.pr, b)} onClose={() => setMeta(null)} />}
-      {editing && <div data-editor><Editor key={editing} pid={editing} startTab={startTab} onOpen={setEditing} onClose={() => { setEditing(''); loadProjects() }} onHome={onClose} /></div>}
+      {editing && <div data-editor><Editor key={editing} pid={editing} startTab={startTab} onOpen={setEditing} onClose={() => { setEditing(''); loadProjects() }} onHome={EDITION.alone ? undefined : onClose} /></div>}
+      <AiBar open={editing} onOpen={(id) => { setStartTab('media'); setEditing(id) }} />
     </motion.div>
   )
 }

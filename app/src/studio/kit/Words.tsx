@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Play, Square } from 'lucide-react'
 import { api, post, toast } from '../../api'
+import { spoken } from '../langs'
 import { CAP_STYLES, clipLen, DUB_LANGS, LANGS, starts, total, uid, type Txt } from '../../Editor'
 import { fontCss } from '../../fonts'
 import type { Media, Project } from '../host'
@@ -18,7 +19,7 @@ import { bare, bitsOf, cutsFor, FILLERS, hush, lay, only, sentences, stutters, t
 import { hideIn } from './Private'
 import { Hue, Slide } from './ui'
 
-const TALK: [string, string][] = [['auto', 'Language: automatic'], ['en', 'English'], ['bn', 'Bengali'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['ur', 'Urdu']]
+const TALK: [string, string][] = spoken('Language: automatic')
 const had = new Map<string, { w: any; b: any; u: any }>()
 /** What is said on this timeline. The files are listened to once; the engine keeps the words. */
 export function useSaid(E: any) {

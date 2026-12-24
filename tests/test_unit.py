@@ -300,6 +300,16 @@ class Studio(unittest.TestCase):
         self.assertNotIn("a<script>", page)
         self.assertNotIn("cdn.", page)  # works offline: gsap is a local file
 
+    def test_a_text_can_wear_its_own_style(self):
+        from assistant import studio
+        self.assertEqual(studio.text_css({"color": "#fff", "text-shadow": "0 8px 0 #000"}, 80), {"color": "#fff", "text-shadow": "0 0.1em 0 #000"})
+        for bad in ({"background": "url(https://a.b/c)"}, {"color": "red;}</style><script>"}, {"position": "fixed"}, {"color": "var(--x)"}, {"background": "ur\\6c(x)"}, {"filter": "url(#x)"}):
+            self.assertEqual(studio.text_css(bad), {}, bad)
+
+    def test_the_renderer_is_not_started_through_a_command_file(self):
+        from assistant import studio  # Windows would read a “&” in a project's name as a second command
+        self.assertFalse(any(x.lower().endswith((".cmd", ".bat")) for x in studio.HF_CMD))
+
     def test_effects_are_checked(self):
         img = Path(self.tmp.name) / "s.png"
         img.write_bytes(b"x")
@@ -319,7 +329,7 @@ class Studio(unittest.TestCase):
         self.assertEqual(a["look"]["adjust"], {"contrast": 1})
         self.assertEqual((a["motion"], b["look"]["preset"]), ("none", "mono-clean"))
         o1, o2 = out["overlays"]
-        self.assertEqual((o1["key"], o1["anim"], o1["w"]), ("", "pop", 1.5))
+        self.assertEqual((o1["key"], o1["anim"], o1["w"]), ("", "pop", 4))  # wide enough for a 16:9 picture to cover a tall frame
         self.assertEqual((o2["key"], o2["keyStrength"]), ("#00FF00", 0.6))
 
     def test_effects_reach_the_page(self):

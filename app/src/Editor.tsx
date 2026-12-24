@@ -23,9 +23,13 @@ import { FONTS, fontCss, loadFonts } from './fonts'
 import { FontPick } from './studio/FontPick'
 import MOTION_DATA from '../../assistant/motion.json'
 import TEXTFX_DATA from '../../assistant/textfx.json'
+import { Designed, DesignArt, DESIGNS, DESIGN_CATS } from './textkit/Designed'
 import EFX_DATA from '../../assistant/effects.json'
 import TRANSX_DATA from '../../assistant/transitions.json'
 import { Scan, Working } from './Working'
+import { EDITION } from './edition'
+import { LANGS } from './studio/langs'
+import { glow, handsOff, idleFor, join, onLive, sameCut } from './studio/together'
 import { ColorPanel, type CTab } from './ColorPanel'
 import { COLOR_PRESETS, FILTERS, Grader, PRESET_CSS, gradeOf, gradeThumb, isGraded, withFilter, type Grade } from './grade'
 import { VEC_TARGETS, renderScope, vecPoint, type ScopeKind } from './scopes'
@@ -59,6 +63,7 @@ import { all as allItems, bare, copy as copyItems, dress, duplicate as dupItems,
 import { micOf, pref, prefs, setOf, usePrefs } from './studio/menu/prefs'
 import { subStyle } from './studio/menu/Host'
 import { RAWS } from './gfx/steps'
+import { Load, busiest, type Use } from './studio/Load'
 
 // ── types ────────────────────────────────────────────────────────────────────
 export type Look = Grade
@@ -109,6 +114,10 @@ export type Txt = {
   rd?: number
   /** text effect style from assistant/textfx.json */
   tfx?: string
+  /** its own style: CSS properties with sizes in em, checked by studio.text_css; used in place of the text effect */
+  css?: Record<string, string>
+  /** a whole design (assistant/textdesign.json) with its own letters, shapes and movement; big: the words it makes big, acc: its accent color */
+  dz?: string; big?: string; acc?: string
   /** bend along an arc, -1 (a bowl) .. 1 (a rainbow); 0 = straight */
   arc?: number
   /** anchored by its left or right edge at x (centre when unset) */
@@ -138,7 +147,7 @@ export function goTo(el: HTMLMediaElement, want: number, run = false) {
   if (Math.abs(el.currentTime - to) > (run ? 0.3 : 0.004)) { try { el.currentTime = to } catch { /* not loaded yet */ } }
 }
 export type Media = { name: string; kind: 'video' | 'audio' | 'image'; duration: number; w: number; h: number; has_audio: boolean; proxy?: '' | 'none' | 'making' | 'ready'; cv?: 0 | unknown[]; /** the file is no longer where it was */ lost?: boolean }
-export type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string; batch?: { i: number; of: number; files: string[]; aspect?: string } }
+export type Exp = { status?: string; pct?: number; step?: string; output?: string; error?: string; cover?: string; use?: Use; peak?: Use; batch?: { i: number; of: number; files: string[]; aspect?: string } }
 export type Project = { id: string; name: string; w: number; h: number; bg: string; clips: Clip[]; texts: Txt[]; audio: Aud[]; overlays: Ovl[]; adjust?: Adj[]; export: Exp; tracks?: Flags; cover?: number | null; marks?: Mark[]; master?: { lufs?: number }; fps?: number
   /** nodes shared by several clips, clip groups, and the graph that works on the whole timeline */
   gshare?: Record<string, Partial<GNode>>; groups?: Group[]; gtl?: Graph | null
@@ -417,7 +426,7 @@ export type Flags = Record<Lane, { lock: boolean; mute: boolean; hide: boolean }
 /** One track of text, overlays or sound: its name, color, collapse and (from the second track on) its own switches. */
 type RowMeta = { name?: string; color?: string; lock?: boolean; hide?: boolean; mute?: boolean; collapse?: boolean }
 type RowLane = 'T' | 'O' | 'A'
-const MAX_ROWS = 50
+const MAX_ROWS = 1000
 const rowOf = (x: { row?: number }) => x.row || 0
 /** A track's switches: the first track of a kind uses the lane switches (as before), the others their own. */
 const rowFlags = (f: Flags, lane: Lane, row: number) => {
@@ -865,22 +874,40 @@ const TFX_ALL = TEXTFX_DATA as unknown as Record<string, any>
 const TFX: Record<string, TfxDef> = Object.fromEntries(Object.entries(TFX_ALL).filter(([k]) => !k.startsWith('_')))
 const TFX_CATS = TFX_ALL._cats as [string, string][]
 /** A gradient fill cut to the letters must sit on each letter once the text is split (letters, words, arc). */
-const tfxFill = (x: Txt) => !!x.tfx && TFX[x.tfx]?.css['background-clip'] === 'text' && (x.anim === 'letters' || x.anim === 'words' || !!x.arc)
-const tfxLetter = (x: Txt): React.CSSProperties => (tfxFill(x) ? { ...tfxStyle(x.tfx, x.color), padding: undefined, filter: undefined } : {})
+const cssOf = (x: Txt) => x.css || (x.tfx ? TFX[x.tfx]?.css : undefined)
+const tfxFill = (x: Txt) => cssOf(x)?.['background-clip'] === 'text' && (x.anim === 'letters' || x.anim === 'words' || !!x.arc)
+const tfxLetter = (x: Txt): React.CSSProperties => (tfxFill(x) ? { ...cssStyle(cssOf(x), x.color), padding: undefined, filter: undefined } : {})
 /** The soft shadow of a text effect, for the still box around the text: a movement writes its own filter on the text itself (studio._tfx_shadow). */
-const tfxShadow = (x: Txt, sc: number) => (x.tfx && TFX[x.tfx]?.css.filter)?.split('$c').join(x.color).replace(/(-?[\d.]+)em/g, (_, n) => `${+(+n * x.size * sc).toFixed(2)}px`) || undefined
+const tfxShadow = (x: Txt, sc: number) => cssOf(x)?.filter?.split('$c').join(x.color).replace(/(-?[\d.]+)em/g, (_, n) => `${+(+n * x.size * sc).toFixed(2)}px`) || undefined
 /** How many pictures a CSS background has: the commas that are not inside brackets. */
 const layersOf = (bg: string) => { let d = 0, n = 1; for (const c of bg) { if (c === '(') d++; else if (c === ')') d--; else if (c === ',' && !d) n++ } return n }
-function tfxStyle(k: string | undefined, color: string): React.CSSProperties {
-  const fx = k ? TFX[k] : undefined
-  if (!fx) return {}
+const tfxStyle = (k: string | undefined, color: string) => cssStyle(k ? TFX[k]?.css : undefined, color)
+function cssStyle(css: Record<string, string> | undefined, color: string): React.CSSProperties {
+  if (!css) return {}
+  if (css['background-clip'] === 'text' && !css['-webkit-background-clip']) css = { ...css, '-webkit-background-clip': 'text', ...(css.color ? {} : { color: 'transparent' }) }  // studio._tstyle does the same
   const o: Record<string, string> = {}
-  for (const [p, v] of Object.entries(fx.css)) {
+  for (const [p, v] of Object.entries(css)) {
     const name = p.startsWith('-webkit-') ? 'Webkit' + p.slice(7).replace(/-(\w)/g, (_, c) => c.toUpperCase()) : p.replace(/-(\w)/g, (_, c) => c.toUpperCase())
     o[name] = v.split('$c').join(color)
-    if (p.endsWith('background-clip')) o[name] = Array(layersOf(fx.css.background || '')).fill(v).join(',')  // said for every layer: a copied style keeps it that way
+    if (p.endsWith('background-clip')) o[name] = Array(layersOf(css.background || '')).fill(v).join(',')  // said for every layer: a copied style keeps it that way
   }
   return o as React.CSSProperties
+}
+/** The text's style as code: change any value, or start from the effect it wears. An AI app writes its own styles here too. */
+function OwnStyle({ x, set }: { x: Txt; set: (css: Record<string, string> | undefined) => void }) {
+  const text = (c?: Record<string, string>) => Object.entries(c || {}).filter(([k]) => k !== '-webkit-background-clip').map(([k, v]) => `${k}: ${v};`).join('\n')
+  const now = text(cssOf(x)), [v, setV] = useState(now), [open, setOpen] = useState(!!x.css)
+  useEffect(() => { setV(now); if (x.css) setOpen(true) }, [now])
+  const read = () => {
+    const css: Record<string, string> = {}
+    for (const l of v.split(/[;\n]+/)) { const i = l.indexOf(':'); if (i > 0 && l.slice(i + 1).trim()) css[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim() }
+    if (text(css) !== now) set(Object.keys(css).length ? css : undefined)
+  }
+  return <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+    <summary className="text-[12px] cursor-pointer">Own style{x.css ? ' (in use)' : ''}</summary>
+    <textarea aria-label="Own style" className="field font-mono text-[12px] mt-1.5" style={{ height: 132, resize: 'vertical', lineHeight: 1.5 }} spellCheck={false} value={v} placeholder={'color: #ffffff;\ntext-shadow: 0 .05em .2em #000;'} onChange={(e) => setV(e.target.value)} onBlur={read} />
+    <div className="text-[11px] text-[var(--nle-t3)]">Color, shadow, background, border, outline and letter spacing, as CSS. Sizes in em grow with the text; $c is the text color.</div>
+  </details>
 }
 const clipMo = (c: Clip) => ({ anim: c.ca?.in || 'none', out: c.ca?.out || 'none', loop: c.ca?.loop, lo: c.ca?.lo, li: c.li })
 const easeCache: Record<string, (t: number) => number> = {}
@@ -1094,7 +1121,9 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const [saved, setSaved] = useState<'saved' | 'saving' | 'unsaved'>('saved')
   const past = useRef<Project[]>([]); const future = useRef<Project[]>([]), tree = useRef(new Tree()), mixFar = useFloats((s) => s.l.some((x) => x.k === 'mixer')), scopeFar = useFloats((s) => s.l.some((x) => x.k === 'scopes'))
   const tRef = useRef(0); const pRef = useRef<Project | null>(null)
-  const saveTimer = useRef<any>(null)
+  const saveTimer = useRef<any>(null), holdRef = useRef(() => {})
+  /** the project as it was last read or saved here, and the last AI change that is in it */
+  const sync = useRef<{ base: Project | null; at: number }>({ base: null, at: 0 }), aiRun = useRef<Promise<any>>(Promise.resolve()), aiFrom = useRef<Project | null>(null), undoRef = useRef(() => {}), playRef = useRef(false)
   const evt = useStore((s) => s.studioEvt)
   const [ai, setAi] = useState<AiState>(null)
   const [beats, setBeats] = useState<{ media: string; bpm: number; beats: number[] } | null>(null)
@@ -1155,11 +1184,11 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   useEffect(() => { const f = () => { setLtab('cutout'); setSheet('left') }; window.addEventListener('nle-ai-open', f); return () => window.removeEventListener('nle-ai-open', f) }, [])
   const [peek, setPeek] = useState<Peek>(null)
   const [itab, setItab] = useState<ITab>('video'), [tryN, setTry] = useState(0), [count, setCount] = useState({ saves: 0, loads: 0 }), wrote = () => setCount((x) => ({ ...x, saves: x.saves + 1 }))
-  pRef.current = p
+  pRef.current = p; playRef.current = playing
   FPS = p?.fps || 30; DROP = !!p && dropOf(p)
 
   useEffect(() => {
-    api(`/api/video/studio/projects/${pid}`).then((r) => { setP(packRows({ ...r.project, overlays: r.project.overlays || [] })); setMedia(r.media); setCount((x) => ({ ...x, loads: x.loads + 1 })); const n = [...usedIn(r.project)].filter((k) => r.media[k]?.lost).length; if (n) toast(`${n === 1 ? 'A file' : `${n} files`} of this project ${n === 1 ? 'is' : 'are'} missing. The Media page can find ${n === 1 ? 'it' : 'them'} again.`, false) }).catch(async (e) => {
+    api(`/api/video/studio/projects/${pid}`).then((r) => { const got = packRows({ ...r.project, overlays: r.project.overlays || [] }); sync.current = { base: got, at: r.project.ai_at || 0 }; setP(got); setMedia(r.media); setCount((x) => ({ ...x, loads: x.loads + 1 })); const n = [...usedIn(r.project)].filter((k) => r.media[k]?.lost).length; if (n) toast(`${n === 1 ? 'A file' : `${n} files`} of this project ${n === 1 ? 'is' : 'are'} missing. The Media page can find ${n === 1 ? 'it' : 'them'} again.`, false) }).catch(async (e) => {
       // a project with a password asks for it here
       if (/locked with a password/.test(String(e?.message))) { const { openLocked } = await import('./studio/prod/Key'); if (await openLocked(pid)) return setTry((x) => x + 1); return onClose() }
       err(e); onClose()
@@ -1184,6 +1213,37 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     const n = inside.current, q = n ? { ...n.outer, clips: n.outer.clips.map((y) => (y.id === n.id ? { ...y, sub: x.clips } : y)), prod: x.prod } : x
     return { ...q, aspect: aspectOf(q) }
   }
+  /** Saves a version. When an AI app changed the project meanwhile, its change is taken in first, so neither side is lost. */
+  const store = async (x: Project): Promise<any> => {
+    for (let n = 0; ; n++) {
+      try { const r = await post(`/api/video/studio/projects/${pid}`, { ...whole(x), seen: sync.current.at }); sync.current = { ...sync.current, base: x }; return r }
+      catch (e: any) { if (n > 4 || !/changed by an AI app/i.test(String(e?.message))) throw e; x = await takeAi() }
+    }
+  }
+  const takeAi = (): Promise<Project> => (aiRun.current = aiRun.current.catch(() => {}).then(async () => {
+    const r = await api(`/api/video/studio/projects/${pid}`); await handsOff()
+    const cur = pRef.current!, theirs: Project = packRows({ ...r.project, overlays: r.project.overlays || [] }), at = r.project.ai_at || 0, n = inside.current
+    setMedia((x) => ({ ...x, ...r.media }))
+    if (n) { n.past.push(n.outer); n.outer = theirs; sync.current = { ...sync.current, at }; return cur }  // inside a compound clip: the project around it is renewed
+    const next = join(sync.current.base, cur, theirs)
+    sync.current = { base: theirs, at }
+    if (sameCut(cur, next)) return cur
+    past.current.push(cur); if (past.current.length > 100) past.current.shift(); future.current = []; tree.current.add(cur, next); aiFrom.current = cur
+    pRef.current = next; setP(next)
+    if (next !== theirs) persist(next)
+    return next
+  }))
+  useEffect(() => {
+    const off = onLive((m) => {
+      if (m.type !== 'studio_edit' || m.project !== pid || !pRef.current || (m.at || 0) <= sync.current.at) return
+      void takeAi().then((x) => { const ids = m.ids || []; glow(ids)
+        const i = x.clips.findIndex((c) => ids.includes(c.id)), row: any = [...x.texts, ...x.overlays, ...x.audio, ...(x.adjust || [])].find((y) => ids.includes(y.id))
+        if (!playRef.current && idleFor(6000) && ids.length) { tRef.current = Math.max(0, Math.min((i >= 0 ? starts(x)[i] : row?.start ?? tRef.current) + 0.05, total(x))); setT(tRef.current) } }).catch(() => {})
+    })
+    const back = () => { if (aiFrom.current && past.current.at(-1) === aiFrom.current) undoRef.current(); else toast('You changed something after that. Use Undo or the History menu to go back step by step.', false) }
+    const hold = () => holdRef.current()  // an AI app starts to work: stop playing and keep what the person did last
+    window.addEventListener('fulato-ai-undo', back); window.addEventListener('fulato-hold', hold); return () => { off(); window.removeEventListener('fulato-ai-undo', back); window.removeEventListener('fulato-hold', hold) }
+  }, [pid])
   const persist = useCallback((next: Project) => {
     setSaved('unsaved')
     clearTimeout(saveTimer.current)
@@ -1191,7 +1251,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     saveTimer.current = setTimeout(async () => {
       setSaved('saving')
       try {
-        const r = await post(`/api/video/studio/projects/${pid}`, whole(next))
+        const r = await store(next)
         setP((cur) => (cur ? { ...cur, export: r.project.export } : cur)); setSaved('saved'); wrote()
       } catch (e) { err(e); setSaved('unsaved') }
     }, 700)
@@ -1214,6 +1274,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   // the Deliver page's settings and presets are not steps of the edit: they stay as they are
   const withDlv = (x: Project): Project => ({ ...x, dlv: p?.dlv })
   const undo = () => { const q = past.current.pop(), x = q && withDlv(q); if (x && p) { future.current.push(p); tree.current.at(x); setP(x); persist(x) } }
+  undoRef.current = undo
   const redo = () => { const q = future.current.pop(), x = q && withDlv(q); if (x && p) { past.current.push(p); tree.current.at(x); setP(x); persist(x) } }
   /** A change of the main track. In Track-Locked mode the rest keeps its time. */
   const hold = (next: Project, before?: Project) => { const from = before || pRef.current; if (vw.tl === 'lock' && from && from.clips !== next.clips) commit(holdTime(from, next, media), before, false, true); else commit(next, before) }
@@ -1317,7 +1378,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     if (!group.length) return
     setBusy(n > 1 ? 'Making the compound clip…' : 'Rendering the clip…')
     try {
-      await post(`/api/video/studio/projects/${pid}`, whole(cur))  // the server renders what is saved
+      await store(cur)  // the server renders what is saved
       const r = await post(`/api/video/studio/projects/${pid}/compound`, { ids: group.map((y) => y.id) })
       const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m }))
       const now = pRef.current!, j = now.clips.findIndex((y) => y.id === c.id)
@@ -1349,7 +1410,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
     if (!cur.clips.length) return toast('A compound clip needs at least one clip. Add one, or choose Discard.', false)
     setBusy('Rendering the compound clip again…')
     try {
-      await post(`/api/video/studio/projects/${pid}`, whole(cur))
+      await store(cur)
       const r = await post(`/api/video/studio/projects/${pid}/compound`, { inside: n.id })
       const { id, ...m } = r.media; setMedia((x) => ({ ...x, [id]: m }))
       const next = { ...n.outer, clips: n.outer.clips.map((y) => (y.id === n.id ? { ...y, media: id, in: 0, out: m.duration, sub: cur.clips, orig: '', ramp: null } : y)) }
@@ -1630,7 +1691,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const runAi = async (tool: string, args: Record<string, any>) => {
     try {
       clearTimeout(saveTimer.current)
-      if (pRef.current) await post(`/api/video/studio/projects/${pid}`, whole(pRef.current))
+      if (pRef.current) await store(pRef.current)
       if (tool === 'captions' && pRef.current) { const s = setOf(pRef.current); args = { engine: s.treng, ...args, lang: args.lang || s.trlang, ...(args.limits ? { chars: s.subchars, lines: s.sublines, least: s.submin, gap: s.subgap / (pRef.current.fps || FPS) } : {}) } }
       const r = await post(`/api/video/studio/projects/${pid}/ai`, { tool, ...args }); setAi(r.ai)
       const poll = async () => {
@@ -1758,18 +1819,19 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
       : sel.kind === 'overlay' ? p.overlays.find((y) => y.id === sel.id) : sel.kind === 'adjust' ? (p.adjust || []).find((y) => y.id === sel.id) : null
     return x ? [x.start, x.start + (x.dur ?? x.out - x.in)] : null
   }
-  const saveNow = async () => { clearTimeout(saveTimer.current); await post(`/api/video/studio/projects/${pid}`, whole(pRef.current!)); setSaved('saved'); wrote() }
+  holdRef.current = () => { setPlaying(false); if (saved === 'unsaved' && pRef.current) void saveNow().catch(() => {}) }
+  const saveNow = async () => { clearTimeout(saveTimer.current); await store(pRef.current!); setSaved('saved'); wrote() }
   const doExport = async (quality: string, range?: [number, number], opts?: ExpOpts, shapes?: string[]) => {
     clearTimeout(saveTimer.current)
     try {
-      await post(`/api/video/studio/projects/${pid}`, whole(p)); setSaved('saved'); wrote()
+      await store(p); setSaved('saved'); wrote()
       const r = await post(`/api/video/studio/projects/${pid}/${shapes && shapes.length ? 'versions' : 'export'}`, { quality, opts, aspects: shapes, ...(range ? { range: [+range[0].toFixed(3), +Math.min(range[1], dur).toFixed(3)] } : {}) }); setP({ ...p, export: r.export }); setExCard(true)
     } catch (e) { err(e) }
   }
   const hfPreview = async () => {
     const w = window.open('', '_blank')
     try {
-      await post(`/api/video/studio/projects/${pid}`, whole(p))
+      await store(p)
       const r = await post(`/api/video/studio/projects/${pid}/preview`, {})
       if (w) w.location.href = r.url; else window.open(r.url, '_blank')
     } catch (e) { w?.close(); err(e) }
@@ -2065,6 +2127,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         <div className="nh-hist hidden md:flex items-center shrink-0">
           <HistoryMenu pid={pid} onRestore={(q) => { commit(q, p); toast(`Went back to that version. ${say('Ctrl+Z', 'Undo')} brings your edit back.`) }} />
         </div>
+        {EDITION.Review && !insideOn && <EDITION.Review pid={pid} t={t} ids={multi.length ? multi : sel ? [sel.id] : []} seek={(v) => { setPlaying(false); seek(v) }} />}
         {mob && <HistoryMenu pid={pid} onRestore={(q) => { commit(q, p); toast(`Went back to that version. ${say('Ctrl+Z', 'Undo')} brings your edit back.`) }} />}
         {exporting
           ? <button className="hud-btn" onClick={() => post(`/api/video/studio/projects/${pid}/cancel`, {}).catch(err)}><XCircle size={15} />Stop export</button>
@@ -2081,9 +2144,9 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
       {keysOpen && <KeysWin map={keyMap} set={(m, k) => { saveKeys(m, k); setKeyMap(loadKeys()) }} close={() => setKeysOpen(false)} />}
       <AnimatePresence>{(mob || mode !== 'deliver') && (exporting || (exCard && (ex.status === 'done' || ex.status === 'error'))) && (
         <motion.div key="exp" initial={{ opacity: 0, y: -12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12 }}
-          className="nle-excard fixed right-3 sm:right-5 top-16 z-[80] w-[min(380px,calc(100vw-24px))]">
+          className={`nle-excard fixed right-3 sm:right-5 ${mob ? 'top-16' : 'top-[86px]'} z-[80] w-[min(380px,calc(100vw-24px))]`}>
           {exporting ? <Working compact title={ex.batch ? `Exporting ${ex.batch.aspect || ''} · ${ex.batch.i} of ${ex.batch.of}` : 'Exporting your video'} step={ex.step || 'Getting ready'} pct={ex.pct ?? 0}
-            steps={['Prepare', 'Render frames', 'Encode']} at={(ex.pct || 0) < 3 ? 1 : (ex.pct || 0) < 92 ? 2 : 3} />
+            steps={['Prepare', 'Render frames', 'Encode']} at={(ex.pct || 0) < 3 ? 1 : (ex.pct || 0) < 92 ? 2 : 3}><Load use={ex.use} /></Working>
             : ex.status === 'done' ? (
               <div className="rounded-2xl bg-[color:#14161d] ring-1 ring-emerald-400/30 p-4">
                 <div className="flex items-start gap-3">
@@ -2094,6 +2157,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
                     {ex.batch && ex.batch.of > 1 ? <div className="text-[11px] text-slate-400 space-y-0.5 mt-0.5">{[...ex.batch.files, ex.output || ''].map((f) => (
                       <div key={f} className="truncate" title={f}>{f.split(/[\\/]/).pop()}</div>))}</div>
                       : <div className="text-[11px] text-slate-400 truncate" title={ex.output}>{(ex.output || '').split(/[\\/]/).pop()}{ex.cover ? " + cover picture" : ""}</div>}
+                    {busiest(ex.peak) && <div className="text-[11px] text-slate-500 mt-1">{busiest(ex.peak)}</div>}
                   </div>
                   <button className="p-1 text-slate-500 hover:text-white" onClick={() => setExCard(false)}><X size={15} /></button>
                 </div>
@@ -2137,7 +2201,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
             {!dualOn && <span className="nle-tbw tc text-[12px] text-[var(--nle-t2)] pl-1 whitespace-nowrap">{tc(t)} <span className="nle-tbt text-[var(--nle-t3)]">/ {tc(dur)}</span></span>}
           </div>
           <div className="flex-1 min-h-0 flex">
-            <div className="relative flex-1 min-w-0 min-h-0 flex" style={vw.cb ? { filter: `url(#fl-cb-${vw.cb})` } : undefined}>{vw.cb && <span className="fv-cb">{({ prot: 'Protanopia', deut: 'Deuteranopia', trit: 'Tritanopia' } as any)[vw.cb]}</span>}<Frame on={mode === 'deliver'} p={shown!}>{(fp, tight) => <Stage p={fp} tight={tight} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={undress(setP)} commit={undress(commit)} grid={grid} pz={pz} flags={vflags} vw={vw} compare={compare} peek={peek}
+            <div data-monitor className="relative flex-1 min-w-0 min-h-0 flex" style={vw.cb ? { filter: `url(#fl-cb-${vw.cb})` } : undefined}>{vw.cb && <span className="fv-cb">{({ prot: 'Protanopia', deut: 'Deuteranopia', trit: 'Tritanopia' } as any)[vw.cb]}</span>}<Frame on={mode === 'deliver'} p={shown!}>{(fp, tight) => <Stage p={fp} tight={tight} media={media} t={t} playing={playing && shuttle === 1} sel={sel} setSel={setSel} setP={undress(setP)} commit={undress(commit)} grid={grid} pz={pz} flags={vflags} vw={vw} compare={compare} peek={peek}
               scan={ai?.status === 'running' ? ai.step || 'Working…' : ''} />}</Frame><div ref={slotRef.O} className="absolute inset-0 pointer-events-none z-[20]" /></div>
             {scopes && !mob && mode !== 'color' && !scopeFar && <Scopes box={stageBox} t={t} playing={playing} />}
             {!mob && mode !== 'audio' && mode !== 'deliver' && !hide.V && (mode !== 'edit' || !!hide.T) && <VuMeter on={playing} />}
@@ -2476,7 +2540,7 @@ function ExportMenu({ onPick, t, dur, span, cover, setCover, lufs, setLufs, shor
 // ── smart tools & templates ──────────────────────────────────────────────────
 type AiState = { tool?: string; status?: string; step?: string; result?: any; error?: string } | null
 type CapStyle = string
-const CAP0: Partial<Txt> = { hl: '', hbg: '', said: '', wm: 'pop', out: '', loop: '' }
+const CAP0: Partial<Txt> = { dz: undefined, big: undefined, acc: undefined, hl: '', hbg: '', said: '', wm: 'pop', out: '', loop: '' }
 export const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
   ['clean', 'Clean', { color: '#ffffff', bg: '', font: 'bold', stroke: true, anim: 'pop', size: 64 }],
   ['yellow', 'Highlight', { color: '#ffffff', hl: '#facc15', bg: '', font: 'bold', stroke: true, anim: 'words', size: 76 }],
@@ -2514,16 +2578,16 @@ export const CAP_STYLES: [CapStyle, string, Partial<Txt>][] = ([
   ['cyan', 'Cyan pop', { color: '#ffffff', hl: '#22d3ee', wm: 'pop', bg: '', font: 'bold', stroke: true, anim: 'words', size: 76 }],
   ['news', 'News bar', { color: '#ffffff', bg: '#1d4ed8', font: 'sans', stroke: false, anim: 'fade', size: 52 }],
   ['white-box', 'White box', { color: '#111111', bg: '#ffffff', font: 'bold', stroke: false, anim: 'pop', size: 58 }],
+  ...Object.entries(DESIGNS).filter(([, d]) => d.cat === 'caption').map(([k, d]) => [k, d.name, { color: '#ffffff', bg: '', font: 'bold', stroke: false, anim: 'none', size: 76, dz: k }] as [string, string, Partial<Txt>]),
   ['minimal', 'Minimal', { color: '#ffffff', bg: '', font: 'sans', stroke: false, anim: 'fade', size: 46, tfx: 'soft-shadow' }],
 ] as [CapStyle, string, Partial<Txt>][]).map(([k, l, v]) => [k, l, { ...CAP0, ...v }])
-export const capStyle = (s: CapStyle) => (CAP_STYLES.find(([k]) => k === s) || CAP_STYLES[0])[2]
+export const capStyle = (s: CapStyle): Partial<Txt> => ({ css: undefined, ...(CAP_STYLES.find(([k]) => k === s) || CAP_STYLES[0])[2] })
 /** The translated line under a caption: smaller, plain, no per-word moves (keeps the caption's colors and effect). */
 const trLine = (c: Txt, text: string, h: number): Txt => ({ ...c, id: uid(), text, tr: true, size: Math.round(c.size * 0.62), anim: 'fade', wm: 'none', hl: '', hbg: '', said: '',
   y: Math.min(0.97, c.y + (c.size * 1.25) / h), out: '', loop: '' })
 /** languages with a natural voice on the PC (DUB in studio_tools.py) */
 export const DUB_LANGS = ['en', 'bn', 'hi', 'es', 'fr', 'it', 'pt']
-export const LANGS: [string, string][] = [['en', 'English'], ['bn', 'Bengali'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
-  ['pt', 'Portuguese'], ['ru', 'Russian'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['ko', 'Korean'], ['id', 'Indonesian'], ['tr', 'Turkish'], ['it', 'Italian']]
+export { LANGS }
 type Tpl = { name: string; note: string; look: Look; motion: 'none' | 'zoom' | 'pan' | 'slow'; trans: Trans; cap: CapStyle; mine?: boolean }
 const TEMPLATES: Tpl[] = [
   { name: 'Reel Pop', note: 'Punchy color, zooms, word-by-word captions', look: { preset: 'bright-pop', intensity: 0.8 }, motion: 'zoom', trans: { kind: 'zoom', dur: 0.3 }, cap: 'yellow' },
@@ -2793,7 +2857,7 @@ function LeftPanel(props: LeftProps & { bare?: boolean }) {
   const active = tab === 'templates' ? 'filters' : tab === 'smart' ? 'cutout' : tab
   const title = tab === 'smart' || tab === 'cutout' ? 'AI Tools' : tab === 'templates' ? 'Templates' : RAIL.find(([k]) => k === tab)?.[1]
   return (
-    <div className={props.bare ? 'flex-1 min-h-0 flex' : 'flex gap-2 shrink-0 min-h-0'}>
+    <div data-library className={props.bare ? 'flex-1 min-h-0 flex' : 'flex gap-2 shrink-0 min-h-0'}>
       {!props.bare && <nav className="nle-rail nle-panel w-[80px] shrink-0 flex flex-col py-1.5 gap-0.5 overflow-y-auto scroll-thin" aria-label="Assets">
         {RAIL.map(([k, l, ic]) => (
           <button key={k} aria-current={active === k ? 'page' : undefined} onClick={() => setTab(k)} title={l}>{ic}<span>{l}</span></button>))}
@@ -3071,16 +3135,23 @@ function GraphicArt({ parts }: { parts: GPart[] }) {
       background: q.bg && !q.tfx ? q.bg : undefined, padding: q.bg && !q.tfx ? '0.15em 0.45em' : undefined, borderRadius: '0.25em',
       WebkitTextStroke: q.stroke && !q.tfx ? '0.3px #000' : undefined, ...tfxStyle(q.tfx, q.color || '#ffffff') }}>{q.text}</span>))}</span>
 }
+/** The first whole words of a style's text, and a size at which the longest of them fits its tile. */
+const tileWords = (s: string, max = 16) => s.split(/\s+/).reduce((a, w) => (a && (a + ' ' + w).length > max ? a : a ? a + ' ' + w : w), '')
+const tileFont = (s: string, line = false) => Math.min(13, 50 / (Math.max(...(line ? [tileWords(s, 10)] : tileWords(s).split(' ')).map(w => w.length)) * (line ? 0.62 : 0.72)))
 function TextPane({ p, commit, at, setSel }: { p: Project; commit: (p: Project) => void; at: number; setSel: (s: Sel) => void }) {
-  return <Library store="text" cols={2} cats={[...GRAPHICS_CATS.map(([k, l]) => ['g-' + k, l] as [string, string]), ['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels'], ['bold', 'Bold'], ['elegant', 'Elegant'], ['effects', 'Text effects'], ...TFX_CATS.map(([k, l]) => ['fx-' + k, '· ' + l] as [string, string])]}
+  return <Library store="text" cols={2} cats={[['designs', 'Designs'], ...GRAPHICS_CATS.map(([k, l]) => ['g-' + k, l] as [string, string]), ['titles', 'Titles'], ['captions', 'Captions'], ['labels', 'Labels'], ['bold', 'Bold'], ['elegant', 'Elegant'], ['effects', 'Text effects'], ...TFX_CATS.map(([k, l]) => ['fx-' + k, '· ' + l] as [string, string])]}
     top={<button className="btn btn-primary w-full justify-center !h-8 text-[12.5px]" onClick={() => newText(p, commit, at, setSel, {})}><Plus size={14} />Add text</button>}
     items={TEXT_PRESETS.map(([n, ch]) => ({
       id: n, name: n, cats: TEXT_CAT[n] || [], title: `Add “${n}” at the playhead`, apply: () => newText(p, commit, at, setSel, ch),
-      art: <span className="nle-pic nle-pic-text"><span className={`nle-an-${ch.anim}`} style={{ fontFamily: fontCss(ch.font || 'bold'), color: ch.color || '#fff', background: ch.bg || undefined, WebkitTextStroke: ch.stroke ? '0.6px #000' : undefined }}>{(ch.text || n).slice(0, 14)}</span></span>,
+      art: <span className="nle-pic nle-pic-text"><span className={`nle-an-${ch.anim}`} style={{ fontFamily: fontCss(ch.font || 'bold'), color: ch.color || '#fff', background: ch.bg || undefined, WebkitTextStroke: ch.stroke ? '0.6px #000' : undefined, fontSize: tileFont(ch.text || n, ch.anim === 'words'), whiteSpace: ch.anim === 'words' ? 'nowrap' : undefined }}>{tileWords(ch.text || n, ch.anim === 'words' ? 10 : 16)}</span></span>,
     })).concat(Object.entries(TFX).map(([k, fx]) => ({
       id: 'fx-' + k, name: fx.name, cats: ['effects', 'fx-' + fx.cat], title: `Add text with the “${fx.name}” effect`,
       apply: () => newText(p, commit, at, setSel, { tfx: k, stroke: false, color: '#ffffff', size: 110, anim: 'pop' }),
       art: <span className="nle-pic nle-pic-text nle-fxart"><b style={{ fontFamily: fontCss('bold'), fontWeight: 900, color: '#ffffff', ...tfxStyle(k, '#ffd84a') }}>ART</b></span>,
+    }))).concat(Object.entries(DESIGNS).map(([k, d]) => ({
+      id: 'dz-' + k, name: d.name, cats: ['designs', 'dz-' + d.cat], title: `Add text with the “${d.name}” design`,
+      apply: () => newText(p, commit, at, setSel, { dz: k, stroke: false, color: '#ffffff', size: d.cat === 'caption' ? 80 : 120, anim: 'none' }),
+      art: <DesignArt k={k} />,
     }))).concat(GRAPHICS.map(([cat, n, parts]) => ({
       id: 'g-' + n, name: n, cats: ['g-' + cat], title: `Add the “${n}” graphic at the playhead (${parts.length} text${parts.length > 1 ? 's' : ''}; edit each one)`,
       apply: () => newGraphic(p, commit, at, setSel, parts), art: <GraphicArt parts={parts} />,
@@ -4232,9 +4303,9 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
   const textStyle = (x: Txt): React.CSSProperties => ({
     display: 'inline-block', fontFamily: fontCss(x.font), fontWeight: 800, lineHeight: 1.15, whiteSpace: 'pre-wrap',
     fontSize: x.size * sc, color: x.color,
-    ...(x.bg && !x.tfx ? { background: x.bg, padding: '0.15em 0.45em', borderRadius: `${x.rd === undefined ? 0.25 : x.rd * 0.75}em` } : {}),
-    ...(x.stroke && !x.tfx ? { textShadow: '0 0 6px #000, 0 3px 12px #000c', WebkitTextStroke: `${Math.max(1, 2 * sc)}px #000`, paintOrder: 'stroke fill' } : {}),
-    ...(tfxFill(x) ? {} : { ...tfxStyle(x.tfx, x.color), filter: undefined }),
+    ...(x.bg && !cssOf(x) ? { background: x.bg, padding: '0.15em 0.45em', borderRadius: `${x.rd === undefined ? 0.25 : x.rd * 0.75}em` } : {}),
+    ...(x.stroke && !cssOf(x) ? { textShadow: '0 0 6px #000, 0 3px 12px #000c', WebkitTextStroke: `${Math.max(1, 2 * sc)}px #000`, paintOrder: 'stroke fill' } : {}),
+    ...(tfxFill(x) ? {} : { ...cssStyle(cssOf(x), x.color), filter: undefined }),
   })
   // letter by letter, and/or bent along an arc: one span per letter (the export: studio.py "ch" / "lt" spans)
   const letters = (x: Txt) => {
@@ -4304,8 +4375,8 @@ function Stage({ p, media, t, playing, sel, setSel, setP, commit, scan, grid, pz
           <div key={x.id} data-txt="" onPointerDown={(e) => drag(e, 'text', x.id, ...posAt(x, t))}
             className={`absolute cursor-move text-center ${sel?.id === x.id ? 'outline outline-2 outline-cyan-400/80 outline-offset-4' : ''}`}
             style={{ left: posAt(x, t)[0] * size.w, top: posAt(x, t)[1] * size.h, transform: x.al === 'l' ? 'translate(0,-50%)' : x.al === 'r' ? 'translate(-100%,-50%)' : 'translate(-50%,-50%)',
-              textAlign: x.al === 'l' ? 'left' : x.al === 'r' ? 'right' : 'center', width: 'max-content', maxWidth: size.w * 0.9, zIndex: 10, filter: tfxShadow(x, sc) }}>
-            {(() => { const mo = motionStyle(x, t - x.start, x.dur, sc); return (
+              textAlign: x.al === 'l' ? 'left' : x.al === 'r' ? 'right' : 'center', width: 'max-content', maxWidth: x.dz ? undefined : size.w * 0.9, zIndex: 10, filter: x.dz ? undefined : tfxShadow(x, sc) }}>
+            {x.dz && DESIGNS[x.dz] ? <Designed x={x} t={t - x.start} sc={sc} max={size.w * 0.9} /> : (() => { const mo = motionStyle(x, t - x.start, x.dur, sc); return (
               <div data-words style={{ ...textStyle(x), ...mo.outer }}><div style={mo.inner}>{x.anim === 'letters' || x.arc ? letters(x) : x.anim === 'words' ? words(x) : x.text}</div></div>) })()}
           </div>
         ))}
@@ -4663,11 +4734,22 @@ function TextBody({ x, set, done, tools, onAllCaps, track }: {
         onChange={(v) => set({ arc: Math.abs(v) < 0.025 ? undefined : +v.toFixed(2) })} onCommit={done} />
       {!!x.arc && <div className="text-[11px] text-[var(--nle-t3)]">Bent text is kept on one line.</div>}
     </Section>
-    <Section title="Text effect" onReset={x.tfx ? () => set({ tfx: undefined }, true) : undefined}>
-      <NameGrid label="Text effects" value={x.tfx || ''} set={(k) => set({ tfx: k || undefined }, true)} cats={TFX_CATS}
+    <Section title="Design" onReset={x.dz ? () => set({ dz: undefined, big: undefined, acc: undefined }, true) : undefined}>
+      <NameGrid label="Text designs" value={x.dz || ''} set={(k) => set(k ? { dz: k } : { dz: undefined }, true)} cats={DESIGN_CATS}
+        items={[{ k: '', name: 'None' }, ...Object.entries(DESIGNS).map(([k, d]) => ({ k, name: d.name, cat: d.cat, icon: <DesignArt k={k} text="Aa" /> }))]} />
+      {x.dz && <><label className="flex items-center gap-2 text-[11.5px] text-[var(--nle-t2)]">Big word
+        <input className="flex-1 min-w-0 h-7 px-2 rounded bg-[var(--nle-card)] border border-[var(--nle-line)] text-[12px]" aria-label="Big word" placeholder="Chosen by itself" defaultValue={x.big || ''} key={x.id + (x.big || '')}
+          onBlur={(e) => { if (e.target.value !== (x.big || '')) set({ big: e.target.value.trim() || undefined }, true) }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} /></label>
+        <div className="text-[11.5px] text-[var(--nle-t3)]">Accent color</div>
+        <Swatches value={x.acc || DESIGNS[x.dz]?.a || '#ffe14d'} set={(v, now) => set({ acc: v }, now)} done={done} label="Accent color" />
+        <div className="text-[11px] text-[var(--nle-t3)]">A design brings its own letters, shapes and movement, in any language. The effect and animation below rest while it is on.</div></>}
+    </Section>
+    <Section title="Text effect" onReset={x.tfx || x.css ? () => set({ tfx: undefined, css: undefined }, true) : undefined}>
+      <NameGrid label="Text effects" value={x.css ? 'own' : x.tfx || ''} set={(k) => set({ tfx: k || undefined, css: undefined }, true)} cats={TFX_CATS}
         items={[{ k: '', name: 'None' }, ...Object.entries(TFX).map(([k, fx]) => ({ k, name: fx.name, cat: fx.cat,
           icon: <b className="nle-fxicon" style={{ fontFamily: fontCss('bold'), color: '#ffffff', ...tfxStyle(k, x.color === '#ffffff' ? '#ffd84a' : x.color) }}>Aa</b> }))]} />
       {x.tfx && <div className="text-[11px] text-[var(--nle-t3)]">Uses the text color above where the effect has one. Replaces the outline and box.</div>}
+      <OwnStyle key={x.id} x={x} set={(css) => set({ css }, true)} />
     </Section>
     <Section title="Position" onReset={() => set({ x: 0.5, y: 0.3, path: undefined }, true)}>
       {track}

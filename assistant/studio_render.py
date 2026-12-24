@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import studio, studio_deliver, studio_mix, studio_set
+from . import studio, studio_deliver, studio_load, studio_mix, studio_set
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 D = json.loads((Path(__file__).parent / "deliver.json").read_text(encoding="utf-8"))
@@ -657,7 +657,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
     ext = D["containers"][s["fmt"]]["ext"] if s["on"] else D["sound"][s["ac"]]
     out = _unique(d, base, ext)
     seq, gif = s["on"] and s["fmt"] == "seq", s["on"] and s["fmt"] == "gif"
-    studio._update(pid, status="running", pct=0, step="Getting ready", output=str(out), started=time.time(), error="", batch=None, range=[a, b], opts={"fmt": s["fmt"], "fps": fps})
+    studio._update(pid, status="running", pct=0, step="Getting ready", output=str(out), started=time.time(), error="", batch=None, peak=None, range=[a, b], opts={"fmt": s["fmt"], "fps": fps})
 
     seen = []  # the last seconds of drawing, for the speed
 
@@ -665,7 +665,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
         n, now = round(secs * fps * min(1, pct / 90)), time.time()
         seen[:] = [x for x in seen if now - x[0] < 6 and x[1] <= n] + [(now, n)] if step == "Drawing frames" else []
         rate = (n - seen[0][1]) / (now - seen[0][0]) if len(seen) > 1 and now - seen[0][0] > 0.8 else 0
-        _job(pid, j["id"], pct=round(pct, 1), step=step, frame=n, fps=fps, frames=round(secs * fps), rate=round(rate, 1))
+        _job(pid, j["id"], pct=round(pct, 1), step=step, frame=n, fps=fps, frames=round(secs * fps), rate=round(rate, 1), use=studio_load.now())
         studio._update(pid, pct=round(pct, 1), step=step)
 
     made, note = [], ""
@@ -693,7 +693,7 @@ def _render(pid: str, uid: str, admin: bool, j: dict) -> dict:
                 if pid in _halt:
                     raise _Stop
                 with log.open("w", encoding="utf-8", errors="ignore") as f:
-                    p = subprocess.Popen([str(studio.HF_BIN), "render", "-o", str(dst), *args, *(["--start", str(round(x0, 3)), "--end", str(round(x1, 3))] if cut else [])], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    p = subprocess.Popen([*studio.HF_CMD, "render", "-o", str(dst), *args, *(["--start", str(round(x0, 3)), "--end", str(round(x1, 3))] if cut else [])], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                          encoding="utf-8", errors="ignore", env=studio._hf_env(), creationflags=NO_WINDOW)
                     studio._renders[pid] = p
                     last = 0.0
@@ -924,4 +924,4 @@ def reveal(pid: str, uid: str, admin: bool, jid: str) -> None:
     p = Path((j or {}).get("out") or "")
     if not j or not j.get("out") or not p.exists():
         raise studio.Problem("The file is no longer there.")
-    subprocess.Popen(["explorer", "/select,", str(p)])
+    studio.show_file(p)

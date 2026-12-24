@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CALLS = {"run", "Popen", "call", "check_call", "check_output"}
 # Windows programs with a window of their own, or a program the user asked to open
-OWN_WINDOW = ("explorer", "[exe]", "cmds[action]")
+OWN_WINDOW = ("explorer", '"open"', '"xdg-open"', "[exe]", "cmds[action]")
 
 
 class NoTerminals(unittest.TestCase):

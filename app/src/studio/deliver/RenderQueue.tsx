@@ -6,6 +6,7 @@ import { tr } from '../menu/i18n'
 import { SITES } from '../menu/Settings'
 import { pref } from '../menu/prefs'
 import { bytes, codecName, coverOf, fpsOf, frames, hms, sizeOf } from './jobs'
+import { Load } from '../Load'
 import { doQueue, nameOf, type RJob, useQueue } from './queue'
 
 const WORD: Record<RJob['st'], string> = { ready: 'Ready', waiting: 'Waiting in Queue', running: 'Rendering...', done: 'Completed', failed: 'Failed', cancelled: 'Stopped' }
@@ -31,7 +32,7 @@ function Card({ h, j, n, edit, editing, drag }: { h: Host; j: RJob; n: number; e
         {up && <button type="button" className="dv-link" onClick={send}><ExternalLink size={13} />{tr('Upload to')} {site!.name}</button>}
         {(j.st === 'failed' || j.st === 'cancelled') && <button type="button" className="dv-link" onClick={() => go('start')}><RotateCcw size={12} />{tr('Retry')}</button>}</div></div>
     {on && <><div className="dv-prog" role="progressbar" aria-valuenow={Math.round(j.pct || 0)} aria-valuemin={0} aria-valuemax={100}><i style={{ transform: `scaleX(${(j.pct || 0) / 100})` }} /></div>
-      <dl><dt>{tr('Step')}</dt><dd>{tr(j.step || 'Getting ready')}</dd><dt>{tr('Speed')}</dt><dd>{s.on && x!.speed ? `${x!.speed < 10 ? x!.speed.toFixed(1) : Math.round(x!.speed)} fps` : '–'}</dd><dt>{tr('Time remaining')}</dt><dd>{x!.left === null ? '–' : hms(x!.left)}</dd><dt>{tr('Elapsed')}</dt><dd>{hms(x!.el)}</dd></dl></>}
+      <dl><dt>{tr('Step')}</dt><dd>{tr(j.step || 'Getting ready')}</dd><dt>{tr('Speed')}</dt><dd>{s.on && x!.speed ? `${x!.speed < 10 ? x!.speed.toFixed(1) : Math.round(x!.speed)} fps` : '–'}</dd><dt>{tr('Time remaining')}</dt><dd>{x!.left === null ? '–' : hms(x!.left)}</dd><dt>{tr('Elapsed')}</dt><dd>{hms(x!.el)}</dd></dl><Load use={j.use} /></>}
     {j.st === 'failed' && j.err && <p className="is-bad">{j.err}</p>}{j.note && <p>{j.note}</p>}
   </article>
 }

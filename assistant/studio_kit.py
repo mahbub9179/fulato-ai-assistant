@@ -730,6 +730,8 @@ def stock(uid: str, who: str, kind: str, q: str, page: int) -> dict:
     elif who == "commons":
         r = _get("https://commons.wikimedia.org/w/api.php", {"action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 20, "gsroffset": (page - 1) * 20, "gsrsearch": f"{q} filetype:{'bitmap' if kind == 'image' else kind}",
                                                              "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 320, "iiextmetadatafilter": "Artist|LicenseShortName"})
+        if r.get("error"):  # the search is busy, which comes as a good answer without results
+            raise Problem("The library asks to wait a little before the next search.")
         for x in sorted((r.get("query") or {}).get("pages", {}).values(), key=lambda x: x.get("index", 0)):
             i = (x.get("imageinfo") or [{}])[0]
             m, plain = i.get("extmetadata") or {}, lambda v: re.sub(r"<[^>]+>", "", str((v or {}).get("value") or "")).strip()
@@ -933,9 +935,12 @@ def font_google(uid: str, family: str) -> dict:
 
 
 def font_file(i: str, uid: str | None = None) -> Path | None:
-    v = (studio._read(FONTS / "index.json") or {}).get(i) if _ID.fullmatch(i or "") else None
-    f = FONTS / (i + v["ext"]) if v and (uid is None or v.get("owner") == uid) else None
-    return f if f and f.is_file() else None
+    """A person's own font. The file's name comes from our list, never from the request."""
+    for k, v in (studio._read(FONTS / "index.json") or {}).items():
+        if k == i and _ID.fullmatch(k) and (uid is None or v.get("owner") == uid):
+            f = FONTS / (k + v["ext"])
+            return f if f.is_file() else None
+    return None
 
 
 def fonts_of(pr: dict) -> set[str]:
@@ -1218,7 +1223,7 @@ def show(path: str, admin: bool, local: bool) -> dict:
         raise Problem("The folder can only be opened at the PC itself.")
     if not p.is_file() or not p.is_relative_to(home):
         raise Problem("The file is no longer there.")
-    subprocess.Popen(["explorer", "/select,", str(p)], creationflags=NO_WINDOW)
+    studio.show_file(p)
     return {"ok": True}
 
 
@@ -1627,8 +1632,8 @@ def after(uid: str, admin: bool, job: dict, last: bool, name: str) -> str:
                    {"event": "export.done", "project": name, "file": out.name, "bytes": job.get("size", 0), "seconds": round(job.get("secs", 0), 1), "text": f"{out.name} is ready ({size}), from the project {name}."})
         if no:
             said.append(no)
-    if last and c.get("open") and there and os.name == "nt":
-        subprocess.Popen(["explorer", "/select,", str(out)] if out.is_file() else ["explorer", str(out)])
+    if last and c.get("open") and there:
+        studio.show_file(out)
     if last and c.get("power"):
         _power.update(what=c["power"], at=time.time() + 60)
         threading.Thread(target=_switch, args=(_power["at"],), daemon=True).start()
