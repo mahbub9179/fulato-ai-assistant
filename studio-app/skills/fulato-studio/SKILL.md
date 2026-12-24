@@ -12,13 +12,15 @@ If the only tool you have is `studio_setup`, the studio is not installed or not 
 
 ## Work in this order
 
-1. **Read `guide` once.** It holds the current step names and value ranges.
+1. **Read `guide` once**, with `film` when the job is a vlog, reel, talk, ad, explainer, gaming, news, cinema, wedding, sport or faith film. It holds the current step names, value ranges and a plan for that kind of film.
 2. **Get the material.** `import_media` takes absolute paths of files or folders. Use only files the user named or pointed at.
 3. **Look before you cut.** `view_media` for what is in the picture, `transcript` for what is said and when. Never guess what a file holds from its name.
 4. **Make the project and call `show_to_user`** so they can follow from the start.
 5. **Edit in meaningful groups.** One `edit_project` call is one Undo for the user, so put steps that belong together in one call, with a `summary` they would understand ("Cut the false starts").
 6. **Check with `view_project`** after each group: real frames of the edit, at the times that matter (each title, each cut you made, the first and last second).
-7. **Finish** with `show_to_user`. Run `export_video` when they asked for a finished file.
+7. **Finish**: `check_film`, fix what it finds, then `show_to_user`. `read_notes` gives what the user wrote in the editor. Run `export_video` when they asked for a finished file. If its answer names makers to credit, give the user those lines.
+
+The user's page is locked while you change things. `show_to_user` and `read_notes` open it again, so call one of them whenever you stop.
 
 Read each answer before the next call. It contains the new timeline: ids and times change after a cut.
 
@@ -40,9 +42,19 @@ For scenes:
 5. Make several short scenes, one idea each, instead of a single long one. Each can then be replaced alone.
 6. To change a placed scene: `edit_scene`, `view_scene`, `place_scene` again. It takes the place of the old one.
 
+## Words on the picture
+
+- Never plain text. Give every title a `design` (131 of them: `options` kind=text_designs) and a big word, or make a scene.
+- One family of designs for the whole film. Never the same entrance, transition or sound twice in a row.
+- One text never lies over another, a face, or words that are already in the footage.
+
+## Music, sounds and pictures you don't have
+
+`find_free_media` searches open libraries, `get_free_media` downloads. Listen or look before you use a file. `make_music` and `make_sound` compose new ones that need no credit.
+
 ## Changing how something looks
 
-- **"I don't like this text."** Design the style yourself: `set` with `css` on the text or on `"captions"` (color, gradient, shadow, box, outline, spacing). It stays normal text that the user can retype and restyle. The 70 ready styles (`text_effect`) are the quick way.
+- **"I don't like this text."** Design the style yourself: `set` with `css` on the text or on `"captions"` (color, gradient, shadow, box, outline, spacing). It stays normal text that the user can retype and restyle. Another `design` is the quick way.
 - **An effect on the picture** (glow, light, film, glass, 3D, keying, your own shader): the step `effect`. Search `options kind=nodes`.
 - **A setting you do not see in `guide`** (masks, green screen, blend modes, easing curves, channel strips): `options kind=settings`, then `set` with `more`. Read `not_used` in the answer.
 

@@ -57,9 +57,9 @@ class Package(unittest.TestCase):
                     self.assertRegex(line, r"^[A-Za-z0-9_.-]+(\[[a-z]+\])?==[0-9][0-9.]*$")
 
     def test_nothing_personal_is_in_the_package(self):
-        bad = re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+(?!you\b|me\b|name\b)\w+|[\w.]+@gmail\.com", re.I)
+        bad = re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+(?!you\b|me\b|name\b)\w+|[\w.]+@gmail\.com|\bmahbub\b|\bjarvis\b", re.I)
         for rel in read(".shared.json"):
-            if Path(rel).suffix in (".png", ".cube", ".bin"):
+            if Path(rel).suffix in (".png", ".cube", ".bin", ".webp", ".mp4", ".woff2"):
                 continue
             hit = bad.search((ROOT / rel).read_text(encoding="utf-8", errors="ignore"))
             self.assertIsNone(hit, f"{rel}: {hit and hit[0]}")

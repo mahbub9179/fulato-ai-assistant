@@ -10,7 +10,7 @@ Nothing here is bundled unless it says so. The setup or the studio downloads it 
 | [React](https://react.dev), [three.js](https://threejs.org), [three-stdlib](https://github.com/pmndrs/three-stdlib), [zustand](https://github.com/pmndrs/zustand), [Motion](https://motion.dev) | The editor page. React, React DOM and three.js also draw scenes written in React | MIT |
 | [mediabunny](https://github.com/Vanilagy/mediabunny) (unmodified) | Reads and writes video in the browser | MPL-2.0 |
 | [Lucide](https://lucide.dev) | Icons | ISC |
-| [Inter](https://rsms.me/inter), [Noto Sans Bengali](https://fonts.google.com/noto) | Fonts of the editor | OFL-1.1 |
+| [Inter](https://rsms.me/inter), [Noto Sans and Serif](https://fonts.google.com/noto), [Baloo](https://fonts.google.com/specimen/Baloo+Da+2), [Galada](https://fonts.google.com/specimen/Galada) (bundled) | Letters of the editor and the text designs | OFL-1.1 |
 | [FastAPI](https://github.com/fastapi/fastapi), [Uvicorn](https://github.com/encode/uvicorn) | The local server | MIT, BSD-3-Clause |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and its Whisper models | Captions and transcripts | MIT |
 | [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx), [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) voices | Voice-over | MIT, Apache-2.0 |

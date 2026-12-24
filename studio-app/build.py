@@ -68,6 +68,7 @@ def rename(text: str, rel: str) -> str:
     text = re.sub(r"(\.\./)assistant/", r"\1fulato_studio/", text)
     text = re.sub(r"\bassistant/(\w+\.(?:json|js|cjs|py))", r"fulato_studio/\1", text)
     text = text.replace("'..', 'assistant')", "'..', 'fulato_studio')").replace("fulato-ai-assistant", "fulato-studio")
+    text = text.replace("owner_name: 'Mahbub'", "owner_name: ''").replace('"Music" / "MAHBUB"', '"Music" / "Fulato Studio"').replace('d.name == "MAHBUB"', 'd.name == "Fulato Studio"')
     return text
 
 
