@@ -139,7 +139,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
         {!EDITION.alone && <HomeButton onClick={onClose} />}
         {job && <BackTo onClick={() => setOpen('')} label="Studio" />}
         <div className="flex items-center gap-2.5">
-          {EDITION.alone ? <img src="./icon.png" alt="" className="w-7 h-7 rounded-lg" /> : <Clapperboard size={20} className="text-[var(--nle-acc-hi)] hidden sm:block" />}
+          {EDITION.alone ? <img src="./logo.svg" alt="" className="w-9 h-9 -my-1" /> : <Clapperboard size={20} className="text-[var(--nle-acc-hi)] hidden sm:block" />}
           <span className="font-semibold text-[16px] hidden sm:inline">{EDITION.name}</span>
         </div>
         <div className="flex-1 flex justify-center px-2">

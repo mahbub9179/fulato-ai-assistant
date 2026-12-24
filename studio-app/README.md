@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icon.png" width="96" alt="Fulato Studio logo">
+<img src="assets/logo.svg" width="132" alt="Fulato Studio logo">
 
 # Fulato Studio
 
@@ -13,9 +13,9 @@ Ask Claude Code, Codex, Cursor, Antigravity or Gemini for a video, and watch it 
 
 [Install](#install) · [Connect your AI](#connect-your-ai) · [What the AI can do](#what-the-ai-can-do) · [Edit by hand](#edit-by-hand) · [Safety](#safety) · [Questions](#questions)
 
-<a href="https://github.com/mahbub9179/fulato-studio/raw/main/assets/intro.mp4"><img src="assets/intro.webp" width="860" alt="Fulato Studio in 27 seconds: a request typed to an AI, the edit appearing on the timeline, text designs in four languages, motion graphics, the color page and the mixer"></a>
+<a href="https://github.com/mahbub9179/fulato-studio/raw/main/assets/intro.mp4"><img src="assets/intro.webp" width="860" alt="Fulato Studio in 50 seconds: a pile of clips and one request, the edit appearing on the timeline, text designs, the color page, the mixer, effect nodes, motion graphics and the finished film"></a>
 
-<sub>Made in Fulato Studio, by an AI, with its own scenes, text designs and music. Click for the version with sound.</sub>
+<sub>Scenes written in HTML, put together and exported in Fulato Studio. Click for the version with sound.</sub>
 
 </div>
 
@@ -87,7 +87,7 @@ The AI also gets a plan for the kind of film you ask for: vlog, reel, podcast, a
 
 ### Text the way you want it
 
-![24 of the 131 text designs, in English and Bengali](assets/text-designs.webp)
+![24 of the 131 text designs](assets/text-designs.webp)
 
 Say "I don't like this caption style" and the AI writes a new one in CSS. The caption stays normal text on the timeline, so you can still retype it, move it or change the style yourself.
 
@@ -157,7 +157,7 @@ During an export you see how hard your video card, its video encoder and your pr
 
 **Can I use it without AI?** Yes. It is a complete editor.
 
-**Which languages work?** Text can be written in any language your fonts cover. Letters for English, other Latin, Greek and Cyrillic languages, and Bengali are included. Other scripts use the fonts of your computer.
+**Which languages work?** Text can be written in any language your fonts cover. Letters for Latin, Greek and Cyrillic languages are included; every other script uses the fonts of your computer, or a font you add.
 
 **Can I use the videos commercially?** The studio puts no limits on your videos. Free media you download has its own license, which the studio shows and keeps for you.
 

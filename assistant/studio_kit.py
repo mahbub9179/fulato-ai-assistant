@@ -730,6 +730,8 @@ def stock(uid: str, who: str, kind: str, q: str, page: int) -> dict:
     elif who == "commons":
         r = _get("https://commons.wikimedia.org/w/api.php", {"action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 20, "gsroffset": (page - 1) * 20, "gsrsearch": f"{q} filetype:{'bitmap' if kind == 'image' else kind}",
                                                              "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 320, "iiextmetadatafilter": "Artist|LicenseShortName"})
+        if r.get("error"):  # the search is busy, which comes as a good answer without results
+            raise Problem("The library asks to wait a little before the next search.")
         for x in sorted((r.get("query") or {}).get("pages", {}).values(), key=lambda x: x.get("index", 0)):
             i = (x.get("imageinfo") or [{}])[0]
             m, plain = i.get("extmetadata") or {}, lambda v: re.sub(r"<[^>]+>", "", str((v or {}).get("value") or "")).strip()

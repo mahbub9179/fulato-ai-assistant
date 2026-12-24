@@ -60,9 +60,12 @@ def _step(pid: str, text: str) -> None:
 
 
 # ── captions ─────────────────────────────────────────────────────────────────
+LANGS = "auto en ar bn zh fr de hi id it ja ko pt ru es tr ur".split()  # the page offers the same (app/src/studio/langs.ts)
+
+
 def words_of(mid: str, lang: str = "auto", engine: str = "auto") -> list[dict]:
     """Every spoken word of a media file with its time in the file (made once, then kept)."""
-    lang = lang if lang in ("auto", "bn", "en", "hi", "ar", "ur") else "auto"
+    lang = lang if lang in LANGS else "auto"
     out = WORDS / f"{mid}-{lang}{'-' + engine if engine in ('fast', 'exact') else ''}.json"
     if out.exists():
         return json.loads(out.read_text(encoding="utf-8"))["words"]

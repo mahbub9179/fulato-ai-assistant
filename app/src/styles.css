@@ -1543,7 +1543,7 @@ html body .nle input[type=range][aria-label="Timeline zoom"] { accent-color: #9a
 .nle .nle-pic img, .nle .nle-pic canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .nle .nle-pic-ph { position: absolute; inset: 0; background: linear-gradient(135deg,#2b2f3a,#151515); }
 .nle .nle-pic-text { display: grid; place-items: center; aspect-ratio: 16/9; padding: 0 6px; background: repeating-conic-gradient(#1b1b1b 0 25%, #151515 0 50%) 0 0/12px 12px; }
-.nle .nle-pic-text span { font-size: 13px; font-weight: 700; padding: 0 4px; border-radius: 2px; white-space: nowrap; max-width: 100%; overflow: hidden; }
+.nle .nle-pic-text span:not([data-words] span) { font-size: 13px; font-weight: 700; padding: 0 4px; border-radius: 2px; line-height: 1.12; text-align: center; max-width: 100%; }
 .nle .nle-pic-emoji { display: grid; place-items: center; font-size: 26px; background: #1d1d1d; }
 .nle .nle-pic-emoji img { position: static; width: 80%; height: 80%; }
 .nle .fx-vig::after { content: ''; position: absolute; inset: 0; background: radial-gradient(circle, transparent 35%, rgba(0,0,0,.85) 100%); }

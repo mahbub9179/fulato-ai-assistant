@@ -23,6 +23,12 @@ class Free(unittest.TestCase):
         with self.assertRaises(studio.Problem):
             free_media.search("admin", {"kind": "film", "search": "x"})
 
+    def test_a_busy_library_is_asked_again(self):
+        good = {"query": {"pages": {"7": {"pageid": 7, "title": "File:Surf.webm", "index": 1, "imageinfo": [{"url": "https://example.org/s.webm", "width": 1920, "height": 1080, "duration": 9, "extmetadata": {"LicenseShortName": {"value": "CC0"}}}]}}}}
+        with mock.patch.object(studio_kit, "_get", side_effect=[{"error": {"code": "cirrussearch-too-busy-error"}}, good]) as g, mock.patch.object(free_media.time, "sleep"):
+            r = free_media.search("admin", {"kind": "video", "search": "surfing", "library": "commons"})["found"]
+        self.assertEqual(([x["name"] for x in r], g.call_count), (["Surf"], 2))
+
     def test_a_download_reaches_media_and_the_credits(self):
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)

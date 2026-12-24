@@ -429,7 +429,7 @@ def edit_video(path: str, style: str = "vlog", request: str = "") -> str:
     Args:
         path: The video's full path, or just its name (searched on Desktop, Videos, Downloads, Documents).
         style: vlog, 2d (cartoon look), cinematic, reel (9:16 vertical), podcast or clean.
-        request: Any extra wishes in the user's own words, e.g. "no music, big captions, title: Dhaka trip".
+        request: Any extra wishes in the user's own words, e.g. "no music, big captions, title: Summer trip".
     """
     s = style_from(style) or style_from(request) or "vlog"
     try:

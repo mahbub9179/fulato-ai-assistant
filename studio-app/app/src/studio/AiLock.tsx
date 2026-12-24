@@ -1,5 +1,5 @@
 import { Load, type Use } from './Load'
-import { Loader2, OctagonX, Play } from 'lucide-react'
+import { OctagonX, Play } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, post, useStore } from '../api'
 
@@ -57,7 +57,7 @@ export default function AiLock({ children }: { children: ReactNode }) {
     <div ref={page} style={{ display: 'contents' }} inert={on}>{children}</div>
     {on && <div className="ai-lock" role="dialog" aria-modal="true" aria-labelledby="ai-lock-t">
       <div className="ai-lock-card" ref={card} tabIndex={-1}>
-        <span className="ai-lock-ring" aria-hidden="true"><Loader2 size={22} className="animate-spin" /></span>
+        <img className="ai-lock-ring" src="./logo.svg" alt="" />
         <div className="ai-lock-say"><h2 id="ai-lock-t">{w.by} is working</h2>
           <p role="status">{quiet > 20 ? 'is thinking about the next step' : w.text || 'is editing'}{pct !== null && quiet <= 20 ? `, ${Math.round(pct)}%` : ''}</p></div>
         <span className="ai-lock-time">{clock(Math.max(0, now - (w.since || now)))}</span>

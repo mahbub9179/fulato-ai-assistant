@@ -10,7 +10,7 @@ export default function Watch({ id }: { id: string }) {
   useEffect(() => { void load(); return onLive((m) => { if (m.type === 'studio_open' && m.project === id) void load() }) }, [id])
   const src = v ? mediaUrl(`/api/watch/${id}/file?at=${v.at}`) : ''
   return <div className="ca-watch">
-    <header><img src="./icon.png" alt="" /><h1>{v?.name || 'Fulato Studio'}</h1>
+    <header><img src="./logo.svg" alt="" /><h1>{v?.name || 'Fulato Studio'}</h1>
       {v && <button className="btn" onClick={() => post(`/api/video/studio/projects/${id}/reveal`, {}).catch((e) => toast(String(e.message || e), false))}><FolderOpen size={15} />Show in folder</button>}
       <a className="btn btn-primary" href={`?project=${id}`}><Pencil size={15} />Open in the editor</a></header>
     <main>{err ? <p role="alert">{err}</p> : !v ? <p>Loading…</p> : v.sound ? <audio src={src} controls /> : /\.gif$/i.test(v.file) ? <img src={src} alt={v.name} /> : <video src={src} controls autoPlay playsInline />}</main>

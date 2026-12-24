@@ -15,7 +15,7 @@ PY = """studio studio_ai studio_deliver studio_fix studio_flow studio_gfx studio
 studio_shelf studio_smart studio_tools studio_track video cutout asset_packs xxh64 sfx_gen music_gen secure sandbox devices tls hardware voice_out bn_text compat wan_run""".split()
 DATA = """asset_packs.json deliver.json effects.json filters.json gfx.js gfx.json gfx3d.js mix.cjs motion.json sound.json studio_sounds.json studio_templates.json studioset.json
 textdesign.js textdesign.json textfx.json transitions.json voice_fx.json picture_ask.json""".split()
-LEFT_OUT = {"pictureAsk.ts", "cloudAuth.ts", "Connect.tsx", "localModels.ts"}  # accounts, chat and phone models of FULATO
+LEFT_OUT = {"studio/menu/lang/bn.ts", "pictureAsk.ts", "cloudAuth.ts", "Connect.tsx", "localModels.ts"}  # accounts, chat and phone models of FULATO
 TEXT = {".py", ".ts", ".tsx", ".css", ".json", ".mjs", ".js", ".cjs", ".html", ".md", ".txt", ".toml", ".yml", ".ps1", ".sh", ".cmd", ".mdc", ""}
 
 
@@ -33,7 +33,8 @@ def pages() -> set[str]:
         seen.add(rel)
         if f.suffix not in (".ts", ".tsx", ".css"):
             continue
-        for m in re.finditer(r"""(?:from\s*|import\s*\(\s*|import\s+|new URL\(\s*|@import\s+)['"](\.[^'"]+)['"]""", f.read_text(encoding="utf-8")):
+        text = plain(f.read_text(encoding="utf-8"), rel)
+        for m in re.finditer(r"""(?:from\s*|import\s*\(\s*|import\s+|new URL\(\s*|@import\s+)['"](\.[^'"]+)['"]""", text):
             base = (Path("/", rel).parent / m[1].split("?")[0]).as_posix()
             parts: list[str] = []
             up = 0
@@ -53,6 +54,20 @@ def pages() -> set[str]:
                 raise SystemExit(f"{rel} needs {m[1]}, which was not found")
             todo.append(hit)
     return seen
+
+
+def plain(text: str, rel: str) -> str:
+    """Fulato Studio is for every country: its own words are English only, and letters that are only looked for are written as codes."""
+    if rel.endswith("menu/i18n.ts"):
+        text = re.sub(r"= \{ bn: \(\) => import\('\./lang/bn'\) \}", "= {}", text)
+        text = re.sub(r"(LANGS: \[string, string\]\[\] = \[\['en', 'English'\]), \['bn', '[^']+'\]\]", r"\1]", text)
+    if rel.endswith("studioset.json"):  # one language of the page needs no choice
+        a, b = text.index('{"name": "Interface", "items": [\n        {"k": "ui"'), text.index('{"name": "Working", "items": [')
+        text = (text[:a] + text[b:]).replace('"name": "UI Language"', '"name": "Working"')
+    if rel.endswith(("Editor.tsx", "Brand.tsx")):
+        text = text.replace("'\u09b6\u09bf\u09b0\u09cb\u09a8\u09be\u09ae'", "'\u0936\u0940\u0930\u094d\u0937\u0915'").replace("'\u0985\u0986'", "'\u0905\u0906'").replace(" \u0985\u0986 ", " ")
+    text = re.sub(r"\bBangla\b", "Bengali", text)
+    return re.sub("[\u0980-\u09ff]", lambda m: f"\\u{ord(m[0]):04x}", text)
 
 
 def rename(text: str, rel: str) -> str:
@@ -84,7 +99,7 @@ def main() -> None:
         b = f.read_bytes()
         if f.suffix.lower() in TEXT:
             t = b.decode("utf-8").replace("\r\n", "\n")
-            b = (rename(t, rel) if shared else t).encode("utf-8")
+            b = (plain(rename(t, rel), rel) if shared else plain(t, rel)).encode("utf-8")
         out[rel] = b
 
     for n in PY:

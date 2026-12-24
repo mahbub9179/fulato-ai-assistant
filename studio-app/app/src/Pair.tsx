@@ -15,7 +15,7 @@ export default function Pair() {
     } finally { setBusy(false) }
   }
   return <div className="ca-pair"><form onSubmit={go}>
-    <img src="./icon.png" alt="" /><h1>Connect to Fulato Studio</h1>
+    <img src="./logo.svg" alt="" /><h1>Connect to Fulato Studio</h1>
     <p>On the computer that runs Fulato Studio, open <b>Connect AI</b>, then <b>Other devices</b>. Type the six numbers you see there.</p>
     <label>Pair code<input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="off" autoFocus /></label>
     {err && <p className="is-bad" role="alert">{err}</p>}

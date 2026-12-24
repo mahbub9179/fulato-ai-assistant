@@ -61,8 +61,10 @@ class Package(unittest.TestCase):
         for rel in read(".shared.json"):
             if Path(rel).suffix in (".png", ".cube", ".bin", ".webp", ".mp4", ".woff2"):
                 continue
-            hit = bad.search((ROOT / rel).read_text(encoding="utf-8", errors="ignore"))
+            t = (ROOT / rel).read_text(encoding="utf-8", errors="ignore")
+            hit = bad.search(t)
             self.assertIsNone(hit, f"{rel}: {hit and hit[0]}")
+            self.assertIsNone(re.search("[\u0980-\u09ff]", t), f"{rel}: the words of the package are English")
 
 
 if __name__ == "__main__":

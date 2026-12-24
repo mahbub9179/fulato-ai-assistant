@@ -1,11 +1,10 @@
-"""bn_text.py - Bangla text normalisation for TTS (own code, MIT-style, no third-party text).
+"""bn_text.py - Bengali text made ready for speech (own code, no third-party text).
 
-normalize(text) -> text ready for the Bangla Chatterbox model:
-  * NFC, stray ZWJ/ZWNJ cleanup, '|' -> '।', spaces collapsed
-  * numbers (Bangla or ASCII digits) -> Bangla words, with হাজার / লাখ / কোটি grouping
-  * years 1100-1999 followed by সাল/সালে/খ্রিস্টাব্দ, or 4-digit numbers in that range on their own,
-    read as "উনিশশো একাত্তর"
-  * decimals "৩.৫" -> "তিন দশমিক পাঁচ", ৳ / টাকা, % -> শতাংশ
+normalize(text) -> text ready for the Bengali voice model:
+  * NFC, stray joiners cleaned up, spaces collapsed
+  * numbers, in either kind of digits, read as words, grouped the Indian way
+  * years 1100-1999, marked as years or standing alone, read as years
+  * decimals, percent and money read as words
 """
 import re
 import unicodedata

@@ -1,5 +1,6 @@
 /** Subtitles: reading speed and line rules, sounds for hard of hearing viewers, several languages. */
 import { useMemo, useState } from 'react'
+import { LANGS } from '../langs'
 import { post, toast } from '../../api'
 import { rowFlags, setRowFlags, uid } from '../../Editor'
 import type { Media, Project } from '../host'
@@ -13,7 +14,7 @@ import { Drop, Empty, Sel, Tabs, type P } from './ui'
 
 type Set1 = { start: number; dur: number; text: string }[]
 type Lang = { on?: string; sets?: Record<string, Set1>; a?: Record<string, string> }
-export const LANG: [string, string][] = [['en', 'English'], ['bn', 'Bengali'], ['hi', 'Hindi'], ['ur', 'Urdu'], ['ar', 'Arabic'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['pt', 'Portuguese'], ['ru', 'Russian'], ['tr', 'Turkish'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['ko', 'Korean'], ['id', 'Indonesian']]
+const LANG = LANGS
 const nameOf = (k: string) => LANG.find(([x]) => x === k)?.[1] || k
 /** Shows the subtitles of another language and lets only the sound of that language be heard. The ones that were there are kept. */
 export function speak(p: Project, to: string): Project {
