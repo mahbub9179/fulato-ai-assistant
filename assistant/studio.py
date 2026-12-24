@@ -17,6 +17,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -2910,11 +2911,64 @@ def _update(pid: str, **kw) -> None:
     _emit(pr, project=pid, export=pr["export"])
 
 
+def show_file(p: Path) -> None:
+    """Opens the folder with the file selected, in front of the browser: Windows leaves a window opened by a background program behind."""
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(p)])
+        return
+    if os.name != "nt":
+        subprocess.Popen(["xdg-open", str(p if p.is_dir() else p.parent)])
+        return
+    old = set(_folders())
+    subprocess.Popen(["explorer", str(p)] if p.is_dir() else ["explorer", "/select,", str(p)])
+    threading.Thread(target=_to_front, args=(p.name if p.is_dir() else p.parent.name, old), daemon=True).start()
+
+
+def _folders() -> list[int]:
+    """The open folder windows, the top one first."""
+    import ctypes
+    from ctypes import wintypes
+    u, found = ctypes.WinDLL("user32"), []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):
+        name = ctypes.create_unicode_buffer(64)
+        u.GetClassNameW(wintypes.HWND(h), name, 64)
+        if name.value == "CabinetWClass" and u.IsWindowVisible(wintypes.HWND(h)):
+            found.append(h)
+        return True
+    u.EnumWindows(each, 0)
+    return found
+
+
+def _to_front(folder: str, old: set) -> None:
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.WinDLL("user32")
+
+    def title(h):
+        t = ctypes.create_unicode_buffer(260)
+        u.GetWindowTextW(wintypes.HWND(h), t, 260)
+        return t.value
+    for i in range(40):
+        time.sleep(0.1)
+        now = _folders()
+        h = next((x for x in now if x not in old), None) or (next((x for x in now if title(x).startswith(folder)), None) if i > 7 else None)  # an open window of the folder is used again
+        if h:
+            w = wintypes.HWND(h)
+            if u.IsIconic(w):
+                u.ShowWindow(w, 9)
+            for z in (-1, -2):  # above everything for a moment, then a normal window on top
+                u.SetWindowPos(w, wintypes.HWND(z), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+            u.SetForegroundWindow(w)
+            return
+
+
 def reveal(pid: str, uid: str, admin: bool) -> None:
     out = Path(get(pid, uid, admin).get("export", {}).get("output", ""))
     if not out.is_file():
         raise Problem("Export the video first.")
-    subprocess.Popen(["explorer", "/select,", str(out)])
+    show_file(out)
 
 
 def cancel(pid: str, uid: str, admin: bool) -> None:

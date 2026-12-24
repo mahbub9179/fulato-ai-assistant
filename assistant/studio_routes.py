@@ -813,7 +813,7 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
         j = video.get(jid)
         if not j or not Path(j["output"]).exists():
             return fail(Problem("That file isn't ready."), 404)
-        subprocess.Popen(["explorer", "/select,", j["output"]])
+        studio.show_file(Path(j["output"]))
         return {"ok": True}
 
     @app.get("/api/video/{jid}/{which}")

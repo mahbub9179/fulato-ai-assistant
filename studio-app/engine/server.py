@@ -177,7 +177,7 @@ def create_app(hub: Hub, studio_app, control=None) -> FastAPI:
 
     @app.get("/api/status")
     def status(request: Request):
-        return {"name": hub.name, "version": VERSION, "local": request.state.local, "paused": safety.halted()}
+        return {"name": hub.name, "version": VERSION, "local": request.state.local, "paused": safety.halted(), "work": work.state()}
 
     @app.get("/api/auth/me")
     def me(request: Request):
@@ -188,7 +188,7 @@ def create_app(hub: Hub, studio_app, control=None) -> FastAPI:
         return {"token": devices.pair(str(body.get("name") or ""), request.client.host if request.client else "")}
 
     # ── the Connect page ─────────────────────────────────────────────────────
-    from . import connect, mcp
+    from . import connect, mcp, work
 
     @app.get("/api/connect")
     async def connect_state():
@@ -214,6 +214,10 @@ def create_app(hub: Hub, studio_app, control=None) -> FastAPI:
     def pause(body: dict):
         """Stop (or let go on) every connected AI app. Works from a paired phone too: stopping must always be easy."""
         safety.halt(bool(body.get("on")))
+        if body.get("on"):
+            work.free()
+            for pid in list(ai_tools.EXPORTS):  # an export an AI app started stops too
+                studio.cancel(pid, ai_tools.UID, ai_tools.ADMIN)
         hub.emit("ai_access", paused=safety.halted())
         return {"paused": safety.halted()}
 
@@ -344,7 +348,7 @@ def create_app(hub: Hub, studio_app, control=None) -> FastAPI:
         await sock.accept()
         hub.loop = asyncio.get_running_loop()
         hub.clients.add(sock)
-        await sock.send_text(json.dumps({"type": "hello", "name": hub.name, "paused": safety.halted()}))
+        await sock.send_text(json.dumps({"type": "hello", "name": hub.name, "paused": safety.halted(), "work": work.state()}))
         try:
             while True:
                 await sock.receive_text()

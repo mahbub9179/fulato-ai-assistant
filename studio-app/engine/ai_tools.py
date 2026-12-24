@@ -16,7 +16,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import ai_edit, ai_more, connect, music_gen, review, safety, scenes, studio, studio_ai
+from . import ai_edit, ai_more, connect, music_gen, review, safety, scenes, studio, studio_ai, work
 from .accounts import Problem
 
 UID, ADMIN = "owner", True
@@ -705,6 +705,7 @@ def _export(app, a: dict) -> dict:
             raise Problem("end must be after start.")
     if a.get("see_through") and fmt not in ("webm", "prores", "png", "tiff", "exr"):
         raise Problem("A see-through export is webm, prores, png, tiff or exr.")
+    EXPORTS.add(pid)
     studio.export(pid, UID, ADMIN, a.get("quality") or "looks", part, {"fmt": fmt, "res": a.get("resolution") or "project", "fps": a.get("fps") or pr.get("fps", 30), "alpha": bool(a.get("see_through")), "name": a.get("file_name") or ""},
                   aspect=a.get("aspect"), deliver=True)
     while True:
@@ -712,6 +713,7 @@ def _export(app, a: dict) -> dict:
         ex = (studio._read(studio._pp(pid)) or {}).get("export") or {}
         if ex.get("status") != "running":
             break
+    EXPORTS.discard(pid)
     if ex.get("status") != "done":
         raise Problem("The export stopped: " + str(ex.get("error") or ex.get("status")))
     f = Path(ex["output"])
@@ -719,6 +721,7 @@ def _export(app, a: dict) -> dict:
     return {**checked, "file": str(f), "megabytes": round((sum(x.stat().st_size for x in f.rglob("*")) if f.is_dir() else f.stat().st_size) / 1e6, 1), "watch": _link(pid, True), "next": "show_to_user with finished=true opens it."}
 
 
+EXPORTS: set[str] = set()  # the films an AI app is exporting now
 BUSY = {"edit_media": "is working on a file", "follow": "is following something", "cut_cameras": "is cutting the cameras", "dub_captions": "is speaking another language", "view_media": "is looking at a file", "transcript": "is listening", "view_project": "is checking the film", "remove_silence": "is finding the pauses", "add_captions": "is writing captions",
         "keep_subject_in_frame": "is finding the subject", "find_beats": "is finding the beat", "make_voice": "is making a voice", "make_music": "is composing music", "make_sound": "is making a sound",
         "read_notes": "is reading your notes", "check_film": "is checking the film", "export_video": "is exporting", "import_media": "is adding files", "make_scene": "is making a scene", "edit_scene": "is changing a scene", "view_scene": "is looking at a scene",
@@ -726,7 +729,24 @@ BUSY = {"edit_media": "is working on a file", "follow": "is following something"
 
 
 def call(app, who: dict, name: str, a: dict) -> list:
-    """Runs one tool and gives MCP content. Errors meant for the AI are Problem."""
+    """Runs one tool and keeps the person's page locked for as long as the AI app is at work (work.py)."""
+    if name in ("show_to_user", "read_notes"):  # done, or waiting for the person
+        try:
+            return _call(app, who, name, a)
+        finally:
+            work.free(who["app"])
+    text = str(a.get("summary") or "") if isinstance(a, dict) and name in ("edit_project", "create_project") else ""
+    ok = not safety.halted() and connect.allowed(app.cfg, who["app"])
+    on = ok and name in NAMES and work.begin(app.hub, who["app"], " ".join(text.split())[:120] or BUSY.get(name, ""), str(a.get("project") or "")[:20] if isinstance(a, dict) else "", name not in READ and name != "answer_note")
+    try:
+        return _call(app, who, name, a)
+    finally:
+        if on:
+            work.end(who["app"])
+
+
+def _call(app, who: dict, name: str, a: dict) -> list:
+    """One tool, giving MCP content. Errors meant for the AI are Problem."""
     if name not in NAMES:
         raise Problem(f"Unknown tool “{str(name)[:40]}”.")
     if not isinstance(a, dict):

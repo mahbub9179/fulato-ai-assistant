@@ -10,6 +10,7 @@ import { connectLive, useStore } from './api'
 import Pair from './Pair'
 import Studio from './Studio'
 import Watch from './Watch'
+import AiLock from './studio/AiLock'
 
 const watch = new URLSearchParams(location.search).get('watch') || ''
 
@@ -18,7 +19,7 @@ function App() {
   useEffect(() => connectLive(), [])
   useEffect(() => { if (!toast) return; const id = setTimeout(() => useStore.getState().set({ toast: null }), 5000); return () => clearTimeout(id) }, [toast])
   return <>
-    {pair ? <Pair /> : watch ? <Watch id={watch} /> : user ? <Studio onClose={() => {}} /> : <div className="ca-wait" role="status">Opening Fulato Studio…</div>}
+    {pair ? <Pair /> : watch ? <Watch id={watch} /> : user ? <AiLock><Studio onClose={() => {}} /></AiLock> : <div className="ca-wait" role="status">Opening Fulato Studio…</div>}
     {toast && <div className={`ca-toast ${toast.ok ? '' : 'is-bad'}`} role="status">{toast.text}</div>}
   </>
 }

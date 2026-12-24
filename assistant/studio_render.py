@@ -924,4 +924,4 @@ def reveal(pid: str, uid: str, admin: bool, jid: str) -> None:
     p = Path((j or {}).get("out") or "")
     if not j or not j.get("out") or not p.exists():
         raise studio.Problem("The file is no longer there.")
-    subprocess.Popen(["explorer", "/select,", str(p)])
+    studio.show_file(p)

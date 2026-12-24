@@ -1119,7 +1119,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
   const [saved, setSaved] = useState<'saved' | 'saving' | 'unsaved'>('saved')
   const past = useRef<Project[]>([]); const future = useRef<Project[]>([]), tree = useRef(new Tree()), mixFar = useFloats((s) => s.l.some((x) => x.k === 'mixer')), scopeFar = useFloats((s) => s.l.some((x) => x.k === 'scopes'))
   const tRef = useRef(0); const pRef = useRef<Project | null>(null)
-  const saveTimer = useRef<any>(null)
+  const saveTimer = useRef<any>(null), holdRef = useRef(() => {})
   /** the project as it was last read or saved here, and the last AI change that is in it */
   const sync = useRef<{ base: Project | null; at: number }>({ base: null, at: 0 }), aiRun = useRef<Promise<any>>(Promise.resolve()), aiFrom = useRef<Project | null>(null), undoRef = useRef(() => {}), playRef = useRef(false)
   const evt = useStore((s) => s.studioEvt)
@@ -1239,7 +1239,8 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
         if (!playRef.current && idleFor(6000) && ids.length) { tRef.current = Math.max(0, Math.min((i >= 0 ? starts(x)[i] : row?.start ?? tRef.current) + 0.05, total(x))); setT(tRef.current) } }).catch(() => {})
     })
     const back = () => { if (aiFrom.current && past.current.at(-1) === aiFrom.current) undoRef.current(); else toast('You changed something after that. Use Undo or the History menu to go back step by step.', false) }
-    window.addEventListener('fulato-ai-undo', back); return () => { off(); window.removeEventListener('fulato-ai-undo', back) }
+    const hold = () => holdRef.current()  // an AI app starts to work: stop playing and keep what the person did last
+    window.addEventListener('fulato-ai-undo', back); window.addEventListener('fulato-hold', hold); return () => { off(); window.removeEventListener('fulato-ai-undo', back); window.removeEventListener('fulato-hold', hold) }
   }, [pid])
   const persist = useCallback((next: Project) => {
     setSaved('unsaved')
@@ -1816,6 +1817,7 @@ export default function Editor({ pid, onClose, onHome, onOpen, startTab = 'media
       : sel.kind === 'overlay' ? p.overlays.find((y) => y.id === sel.id) : sel.kind === 'adjust' ? (p.adjust || []).find((y) => y.id === sel.id) : null
     return x ? [x.start, x.start + (x.dur ?? x.out - x.in)] : null
   }
+  holdRef.current = () => { setPlaying(false); if (saved === 'unsaved' && pRef.current) void saveNow().catch(() => {}) }
   const saveNow = async () => { clearTimeout(saveTimer.current); await store(pRef.current!); setSaved('saved'); wrote() }
   const doExport = async (quality: string, range?: [number, number], opts?: ExpOpts, shapes?: string[]) => {
     clearTimeout(saveTimer.current)

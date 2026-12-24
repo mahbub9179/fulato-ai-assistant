@@ -83,4 +83,8 @@ rl.on('line', (line) => {
   const p = m.method === 'initialize' ? (first = go()) : first.then(go)
   open.add(p); p.finally(() => open.delete(p))
 })
-rl.on('close', async () => { while (open.size) await Promise.all(open); process.exit(0) })
+rl.on('close', async () => {
+  while (open.size) await Promise.all(open)
+  if (who.name) await Promise.race([send({ jsonrpc: '2.0', method: 'notifications/closed' }).catch(() => {}), wait(1500)])  // its work is over: the page opens again
+  process.exit(0)
+})

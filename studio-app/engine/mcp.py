@@ -13,7 +13,7 @@ from urllib.parse import unquote
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
-from . import VERSION, connect
+from . import VERSION, connect, work
 from .workspace import safe_error
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -64,6 +64,8 @@ def attach(app, studio_app, wrong, from_here) -> None:
         if not isinstance(m, dict) or m.get("jsonrpc") != "2.0":
             return say(None, error={"code": -32600, "message": "One JSON-RPC 2.0 message at a time"}, status=400)
         method, mid, p = m.get("method"), m.get("id"), m.get("params") if isinstance(m.get("params"), dict) else {}
+        if method == "notifications/closed" and key["id"] == "local":  # the AI app was closed: the bridge says goodbye
+            work.free(connect.title(unquote(request.headers.get("x-ai-app") or "")))
         if "id" not in m or not isinstance(method, str):
             return Response(status_code=202)  # a notification, or an answer nobody waits for
         sid = request.headers.get("mcp-session-id") or ""

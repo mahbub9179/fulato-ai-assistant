@@ -1218,7 +1218,7 @@ def show(path: str, admin: bool, local: bool) -> dict:
         raise Problem("The folder can only be opened at the PC itself.")
     if not p.is_file() or not p.is_relative_to(home):
         raise Problem("The file is no longer there.")
-    subprocess.Popen(["explorer", "/select,", str(p)], creationflags=NO_WINDOW)
+    studio.show_file(p)
     return {"ok": True}
 
 
@@ -1627,8 +1627,8 @@ def after(uid: str, admin: bool, job: dict, last: bool, name: str) -> str:
                    {"event": "export.done", "project": name, "file": out.name, "bytes": job.get("size", 0), "seconds": round(job.get("secs", 0), 1), "text": f"{out.name} is ready ({size}), from the project {name}."})
         if no:
             said.append(no)
-    if last and c.get("open") and there and os.name == "nt":
-        subprocess.Popen(["explorer", "/select,", str(out)] if out.is_file() else ["explorer", str(out)])
+    if last and c.get("open") and there:
+        studio.show_file(out)
     if last and c.get("power"):
         _power.update(what=c["power"], at=time.time() + 60)
         threading.Thread(target=_switch, args=(_power["at"],), daemon=True).start()
