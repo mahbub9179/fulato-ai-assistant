@@ -136,7 +136,7 @@ jobs:
           # The signed provenance travels with the release, so anyone can check where the files came from
           jq -c . "${{ steps.attest.outputs.bundle-path }}" > out/FULATO.intoto.jsonl
           (cd out && sha256sum FULATO.exe FULATO.apk web-bundle.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ needs.tests.outputs.tag }}
           name: FULATO ${{ needs.tests.outputs.tag }}
