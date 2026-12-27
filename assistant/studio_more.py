@@ -303,9 +303,10 @@ def attach(app: FastAPI, asst, hub, port: int, tls_port: int, from_here, lan_ips
     @app.get("/api/video/scenes/see/{name}")
     def scene_see(name: str):
         """The small moving preview of a ready block."""
-        if name not in scenes.ready.everything():
+        known = next((n for n in scenes.ready.everything() if n == name), None)
+        if not known:
             raise HTTPException(404)
-        return FileResponse(scenes.ready.HERE / "see" / f"{name}.webm", media_type="video/webm", headers={"Cache-Control": "private, max-age=86400"})
+        return FileResponse(scenes.ready.HERE / "see" / f"{known}.webm", media_type="video/webm", headers={"Cache-Control": "private, max-age=86400"})
 
     @app.post("/api/video/scenes/{sid}/place")
     async def scene_place(sid: str, body: dict):

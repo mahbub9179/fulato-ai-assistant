@@ -274,8 +274,9 @@ class Job:
 
     def file(self, rel: str) -> Path | None:
         """A file of this page and nothing else on the computer."""
-        p = self.folder / urllib.parse.unquote(rel.split("?")[0].split("#")[0]).lstrip("/")
-        return p if ".." not in p.relative_to(self.folder).parts and p.is_file() else None
+        root = os.path.realpath(self.folder)
+        p = os.path.realpath(os.path.join(root, urllib.parse.unquote(rel.split("?")[0].split("#")[0]).lstrip("/")))
+        return Path(p) if p.startswith(root + os.sep) and os.path.isfile(p) else None
 
     # ── what is drawn how ──
     def recipe(self, n: int) -> tuple:
