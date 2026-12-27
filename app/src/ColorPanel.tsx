@@ -1,13 +1,17 @@
-/** Lightroom-style colour grading panel. Every control writes the HyperFrames grade payload (see grade.ts). */
+/** Lightroom-style colour grading panel. Every control writes a part of the grade (see grade.ts). */
 import { useEffect, useMemo, useState } from 'react'
 import { Aperture, Bookmark, Circle, CircleDot, Copy, Clipboard, LayoutGrid, Palette, RotateCcw, Sun, Trash2, Wand2 } from 'lucide-react'
-import { COLOR_PRESETS, DETAIL_ID, HSL_CH, gradeThumb, isGraded, mixerGet, mixerSet, type AdjKey, type CurveCh, type Grade, type HueCh, type Pt, type Zone } from './grade'
+import { COLOR_PRESETS, lookId, DETAIL_ID, HSL_CH, gradeOf, gradeThumb, isGraded, mixerGet, mixerSet, type AdjKey, type CurveCh, type Grade, type HueCh, type Pt, type Zone } from './grade'
+import { toast } from './api'
+import { dropLook, saveLook, useLooks, type Look } from './studio/looks'
+import type { Graph } from './gfx/graph'
 import { CurveEditor, HUE_TRACK, IconTabs, Menu, Section, Seg, Slider, Wheel, hueColor } from './ui'
 
 export type CTab = 'auto' | 'light' | 'color' | 'effects' | 'presets'
 type Props = {
   look: Grade | undefined; live: (g: Grade) => void; done: () => void; now: (g: Grade) => void
   thumb: string; others: [string, string][]; thumbOf: (key: string) => string; onAll?: (g: Grade) => void
+  nodes?: Graph; onUse?: (l: Look) => void
   tab: CTab; setTab: (t: CTab) => void
 }
 
@@ -59,7 +63,7 @@ function stats(img: HTMLImageElement) {
 }
 const cl = (v: number, a = 1) => +Math.max(-a, Math.min(a, v)).toFixed(3)
 
-export function ColorPanel({ look, live, done, now, thumb, others, thumbOf, onAll, tab, setTab }: Props) {
+export function ColorPanel({ look, live, done, now, thumb, others, thumbOf, onAll, tab, setTab, nodes, onUse }: Props) {
   const g: Grade = look || {}
   const img = useImg(thumb)
   const a = g.adjust || {}, d = { ...DETAIL_ID, ...(g.details || {}) }
@@ -118,7 +122,7 @@ export function ColorPanel({ look, live, done, now, thumb, others, thumbOf, onAl
         </Section>
         <p className="text-[12px] text-[var(--fx-t2)] leading-relaxed">Blur, glow and pixelate are in the Effects library on the left.</p>
       </>}
-      {tab === 'presets' && <Presets g={g} img={img} now={now} live={live} done={done} onAll={onAll} />}
+      {tab === 'presets' && <Presets g={g} img={img} now={now} live={live} done={done} onAll={onAll} nodes={nodes} onUse={onUse} />}
     </div>
   )
 }
@@ -134,7 +138,7 @@ function CurvePane({ g, live, done, now }: { g: Grade; live: (g: Grade) => void;
   return <div className="space-y-2">
     <Seg<CurveCh> label="Curve channel" value={ch} set={setCh} items={[['master', 'RGB'], ['red', <span key="r" className="text-[#ff7b7b]">Red</span>], ['green', <span key="g" className="text-[#5be38f]">Green</span>], ['blue', <span key="b" className="text-[#7cb6ff]">Blue</span>]]} />
     <CurveEditor points={g.curves?.[ch]} color={col[ch]} onChange={(p) => set(p)} onCommit={done} />
-    <div className="flex items-center justify-between text-[11.5px] text-[var(--fx-t2)]">
+    <div className="flex items-center justify-between text-[12px] text-[var(--fx-t2)]">
       <span>Click to add a point. Drag a point out to remove it.</span>
       <button className="fx-ico" title="Reset this curve" onClick={() => set([[0, 0], [1, 1]], true)} disabled={!g.curves?.[ch]}><RotateCcw size={13} /></button>
     </div>
@@ -184,7 +188,7 @@ function Grading({ g, live, done, now }: { g: Grade; live: (g: Grade) => void; d
     const v = w(z)
     return <div className="space-y-1.5">
       <Wheel label={z} hue={v.hue} amount={v.amount} size={size} onChange={(h, am) => set(z, { hue: h, amount: am })} onCommit={done} />
-      <div className="flex items-center gap-2 justify-center text-[11.5px] text-[var(--fx-t2)]">
+      <div className="flex items-center gap-2 justify-center text-[12px] text-[var(--fx-t2)]">
         <span className="w-3 h-3 rounded-sm ring-1 ring-[color:rgba(255,255,255,0.25)]" style={{ background: v.amount ? hueColor(v.hue, v.amount * 100, 50) : '#777' }} />
         {ZONES.find(([k]) => k === z)![1]}
       </div>
@@ -254,24 +258,25 @@ function AutoTab({ g, img, now, others, thumbOf, onAll }: { g: Grade; img: HTMLI
   </div>
 }
 
-type Saved = { name: string; g: Grade }
-function Presets({ g, img, now, live, done, onAll }: { g: Grade; img: HTMLImageElement | null; now: (g: Grade) => void; live: (g: Grade) => void; done: () => void; onAll?: (g: Grade) => void }) {
-  const [mine, setMine] = useState<Saved[]>(() => { try { return JSON.parse(localStorage.getItem('fulato.gradePresets') || '[]') } catch { return [] } })
+const NONE: Look[] = []
+function Presets({ g, img, now, live, done, onAll, nodes, onUse }: { g: Grade; img: HTMLImageElement | null; now: (g: Grade) => void; live: (g: Grade) => void; done: () => void; onAll?: (g: Grade) => void; nodes?: Graph; onUse?: (l: Look) => void }) {
+  const mine = useLooks() || NONE
   const [q, setQ] = useState('')
-  const keep = (m: Saved[]) => { setMine(m); localStorage.setItem('fulato.gradePresets', JSON.stringify(m)) }
+  const bad = (e: Error) => toast(e.message, false)
   const colorOnly = (x: Grade): Grade => ({ adjust: x.adjust, wheels: x.wheels, curves: x.curves, hueCurves: x.hueCurves, details: x.details })
   const builtIn = useMemo(() => COLOR_PRESETS.map(([id, name, adj, det]) => ({ id, name, g: { adjust: adj, details: det } as Grade })), [])
-  const all = [...mine.map((m, i) => ({ id: 'mine' + i, name: m.name, g: m.g, mine: i })), ...builtIn]
+  const own = (p: object): Look | undefined => ('mine' in p ? p.mine as Look : undefined)
+  const all = [...mine.map((m) => ({ id: m.id, name: m.name, g: gradeOf(m.look) || m.look, mine: m })), ...builtIn]
   const thumbs = useMemo(() => img ? Object.fromEntries(all.map((p) => [p.id, gradeThumb(img, p.g)])) : {}, [img, mine])
   const list = all.filter((p) => !q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()))
-  const film = COLOR_PRESETS.some(([id]) => id === g.preset) ? undefined : g.preset
+  const film = COLOR_PRESETS.some(([id]) => id === lookId(g.preset)) ? undefined : g.preset
   const apply = (x: Grade) => now({ ...colorOnly(x), intensity: g.intensity ?? 1, preset: film, effects: g.effects })
   const same = (x: Grade) => JSON.stringify(colorOnly(x).adjust || {}) === JSON.stringify(g.adjust || {}) && !!hasAny(x.adjust) === !!hasAny(g.adjust)
   return <div className="space-y-3">
     <div className="flex gap-2">
       <input className="field !h-8 flex-1" placeholder="Search presets" aria-label="Search presets" value={q} onChange={(e) => setQ(e.target.value)} />
-      <button className="fx-ico !w-8 !h-8" title="Save the current grade as a preset" disabled={!isGraded(g)}
-        onClick={() => { const name = `My grade ${mine.length + 1}`; keep([{ name, g: colorOnly(g) }, ...mine]) }}><Bookmark size={15} /></button>
+      <button className="fx-ico !w-8 !h-8" title="Save the current grade as a preset" disabled={!isGraded(g) && !nodes?.n.length}
+        onClick={() => saveLook('My look', g, nodes).then((x) => toast(`Look “${x.name}” saved`), bad)}><Bookmark size={15} /></button>
       <button className="fx-ico !w-8 !h-8" title="Copy this grade" onClick={() => localStorage.setItem('fulato.gradeClip', JSON.stringify(colorOnly(g)))} disabled={!isGraded(g)}><Copy size={14} /></button>
       <button className="fx-ico !w-8 !h-8" title="Paste a copied grade" disabled={!localStorage.getItem('fulato.gradeClip')}
         onClick={() => { try { apply(JSON.parse(localStorage.getItem('fulato.gradeClip') || '{}')) } catch { /* nothing copied */ } }}><Clipboard size={14} /></button>
@@ -280,11 +285,11 @@ function Presets({ g, img, now, live, done, onAll }: { g: Grade; img: HTMLImageE
     <Slider label="Amount" value={g.intensity ?? 1} def={1} min={0} max={1} onChange={(v) => live({ ...g, intensity: v })} onCommit={done} hint="How strongly the whole grade is applied" />
     <div className="grid grid-cols-2 gap-2">{list.map((p) => (
       <div key={p.id} className="relative group">
-        <button className="fx-card w-full" aria-pressed={same(p.g)} onClick={() => apply(p.g)} title={`Apply ${p.name}`}>
+        <button className="fx-card w-full" aria-pressed={same(p.g)} onClick={() => (own(p) && onUse ? onUse(own(p)!) : apply(p.g))} title={`Apply ${p.name}`}>
           {thumbs[p.id] ? <img src={thumbs[p.id]} alt="" /> : <div className="fx-card-ph" />}<span>{p.name}</span>
         </button>
-        {'mine' in p && p.mine != null && <button className="absolute top-1 right-1 fx-ico !w-6 !h-6 bg-[color:rgba(0,0,0,0.7)] opacity-0 group-hover:opacity-100 focus:opacity-100" title="Delete preset"
-          onClick={() => keep(mine.filter((_, i) => i !== p.mine))}><Trash2 size={12} /></button>}
+        {own(p) && <button className="absolute top-1 right-1 fx-ico !w-6 !h-6 bg-[color:rgba(0,0,0,0.7)] opacity-0 group-hover:opacity-100 focus:opacity-100" title="Delete preset"
+          onClick={() => dropLook(p.id).catch(bad)}><Trash2 size={12} /></button>}
       </div>))}</div>
     {onAll && <button className="hud-btn justify-center !h-9 w-full" onClick={() => onAll(g)} disabled={!isGraded(g)}>Apply to every clip</button>}
   </div>

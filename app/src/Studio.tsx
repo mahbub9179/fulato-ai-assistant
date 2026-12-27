@@ -1,3 +1,4 @@
+import { ask } from './ConfirmDialog'
 import { HomeButton, BackTo } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -6,13 +7,18 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, getSession, isStandaloneConn, mediaUrl, post, toast, useStore, videoUrl, type VideoJob } from './api'
-import Editor, { TemplateArt, type StudioTemplate } from './Editor'
+import { later } from './later'
+import type { StudioTemplate } from './edit/library'
 import { Scan, Wave, Working } from './Working'
 import { loadPrefs, pref } from './studio/menu/prefs'
-import { EDITION } from './edition'
+import { EDITION, link, useMore } from './edition'
 import { AiBar, onLive } from './studio/together'
 
 type Proj = { id: string; name: string; duration: number; updated: number; created?: number; thumb?: string; clips?: number; w?: number; h?: number; folder?: string; trashed?: number; locked?: boolean }
+// The editor is loaded in a quiet moment after the start page, or at once when a project is opened.
+const editor = () => import('./Editor')
+const Editor = later<React.ComponentProps<typeof import('./Editor').default>>(editor, 'default', <div className="ca-wait" role="status">Opening the project…</div>)
+const TemplateArt = later<{ t: StudioTemplate; h: number }>(() => import('./edit/library'), 'TemplateArt')
 const err = (e: any) => toast(String(e?.message || e), false)
 const secs = (n?: number) => (n ? `${Math.floor(n / 60)}:${String(Math.round(n % 60)).padStart(2, '0')}` : '0:00')
 const STEP = (s: string) => (s.startsWith('[1/3]') ? 1 : s.startsWith('[2/3]') ? 2 : s.startsWith('[3/3]') ? 3 : 0)
@@ -55,7 +61,14 @@ async function uploadMedia(f: File, onPct?: (n: number) => void): Promise<{ id: 
 }
 
 /** Video Studio home: start a manual edit (timeline editor). Automatic editing is switched off for now. */
-export default function Studio({ onClose }: { onClose: () => void }) {
+const AiLock = later<{ children: React.ReactNode }>(() => import('./studio/AiLock'))
+/** The Video Studio. While an AI app of an admin works, the page is locked and shows what it does. */
+export default function Studio(x: { onClose: () => void }) {
+  return useMore() ? <AiLock><Home {...x} /></AiLock> : <Home {...x} />
+}
+
+function Home({ onClose }: { onClose: () => void }) {
+  const more = useMore()
   const live = useStore((s) => s.video)
   const phone = isStandaloneConn(useStore((s) => s.conn))
   const [jobs, setJobs] = useState<VideoJob[]>([])
@@ -88,16 +101,17 @@ export default function Studio({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', k)
   }, [])
   useEffect(() => { let id = 0; const off = onLive((m) => { if (m.type === 'studio_new' || m.type === 'studio_edit') { clearTimeout(id); id = window.setTimeout(loadProjects, 400) } }); return () => { off(); clearTimeout(id) } }, [])
-  useEffect(() => {  // Fulato Studio: a link from an AI app opens its project
-    const id = EDITION.alone && new URLSearchParams(location.search).get('project'); if (id && /^[0-9a-f]{6,16}$/.test(id)) { setEditing(id); history.replaceState(null, '', location.pathname) }
+  useEffect(() => {  // a link from an AI app opens its project
+    const id = link.project; link.project = ''; if (id) { setEditing(id); if (location.search) history.replaceState(history.state, '', location.pathname) }
+    else if (EDITION.alone && (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming)?.type === 'reload') { const o = sessionStorage.getItem('fulato.open'); if (o) setEditing(o) }  // loaded again, by hand or after an update: back to the same project
   }, [])
+  const opened = useRef(false)
+  useEffect(() => { if (editing) { opened.current = true; sessionStorage.setItem('fulato.open', editing) } else if (opened.current) sessionStorage.removeItem('fulato.open') }, [editing])
   useEffect(() => {  // live updates from the engine
     if (live) setJobs((js) => [live, ...js.filter((j) => j.id !== live.id)].sort((a, b) => b.created - a.created))
   }, [live])
-  const removeJob = (j: VideoJob) => {
-    if (!confirm(`Delete the edit "${j.name}"${(j.version || 1) > 1 ? ` v${j.version}` : ''}?
-
-The edited video goes to the Recycle Bin. Your original video is not touched.`)) return
+  const removeJob = async (j: VideoJob) => {
+    if (!await ask({ title: `Delete the edit "${j.name}"${(j.version || 1) > 1 ? ` v${j.version}` : ''}?`, text: 'The edited video goes to the Recycle Bin. Your original video is not touched.', yes: 'Delete', danger: true })) return
     api(`/api/video/${j.id}`, { method: 'DELETE' }).then(() => { setJobs((js) => js.filter((x) => x.id !== j.id)); setOpen((o) => (o === j.id ? '' : o)); toast('Edit deleted') }).catch(err)
   }
   const [trashed, setTrashed] = useState<Proj[]>([])
@@ -106,7 +120,7 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
   /** Delete = to the trash, kept 30 days; Delete forever only from the trash. */
   const removeProject = (pr: Proj) => post(`/api/video/studio/projects/${pr.id}/trash`, {}).then(() => { loadProjects(); loadTrash(); toast(`"${pr.name}" is in the trash for 30 days`) }).catch(err)
   const restoreProject = (pr: Proj) => post(`/api/video/studio/projects/${pr.id}/untrash`, {}).then(() => { loadProjects(); loadTrash(); toast(`"${pr.name}" is back`) }).catch(err)
-  const deleteForever = (pr: Proj) => confirm(`Delete "${pr.name}" for good? This cannot be undone. Your video files are not deleted.`)
+  const deleteForever = async (pr: Proj) => await ask({ title: `Delete "${pr.name}" for good?`, text: 'This cannot be undone. Your video files are not deleted.', yes: 'Delete', danger: true })
     && api(`/api/video/studio/projects/${pr.id}`, { method: 'DELETE' }).then(loadTrash).catch(err)
   const saveMeta = (pr: Proj, body: { name?: string; folder?: string }) => post(`/api/video/studio/projects/${pr.id}/meta`, body).then(() => { setMeta(null); loadProjects() }).catch(err)
   const folders = [...new Set(projects.map((p) => p.folder || '').filter(Boolean))].sort((a, b) => a.localeCompare(b))
@@ -129,13 +143,14 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
   const s = q.trim().toLowerCase()
   const projs = projects.filter((p) => !s || p.name.toLowerCase().includes(s) || (p.folder || '').toLowerCase().includes(s))
   const edits = jobs.filter((j) => !s || (j.name || '').toLowerCase().includes(s) || (j.request || '').toLowerCase().includes(s))
-  const nav: [View, string, React.ReactNode][] = [['home', 'Start', <LayoutGrid size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />], ['storage', 'Storage', <HardDrive size={17} key="s" />], ...EDITION.pages.map((x) => [x.key, x.label, x.icon] as [View, string, React.ReactNode])]
-  const Extra = EDITION.pages.find((x) => x.key === view)?.Page
+  const nav: [View, string, React.ReactNode][] = [['home', 'Start', <LayoutGrid size={17} key="h" />], ['projects', 'All projects', <Folder size={17} key="p" />], ['ai', 'AI edits', <Wand2 size={17} key="a" />], ['trash', 'Trash', <Trash2 size={17} key="t" />], ['storage', 'Storage', <HardDrive size={17} key="s" />], ...(more ? EDITION.pages : []).map((x) => [x.key, x.label, x.icon] as [View, string, React.ReactNode])]
+  useEffect(() => { const id = setTimeout(() => void editor().catch(() => {}), 1200); return () => clearTimeout(id) }, [])
+  const Extra = more ? EDITION.pages.find((x) => x.key === view)?.Page : undefined
 
   return (
     <motion.div className="nle fixed inset-0 z-50 flex flex-col pt-safe pb-safe" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <input ref={pick} type="file" multiple accept="video/*,image/*,audio/*" className="hidden" onChange={(e) => { startWith([...(e.target.files || [])], pickFor.current); e.target.value = '' }} />
-      <header className="flex items-center gap-2 sm:gap-3 px-2 sm:px-4 h-14 sm:h-16 border-b border-[var(--nle-line)] shrink-0">
+      <header className="win-pad flex items-center gap-2 sm:gap-3 px-2 sm:px-4 h-14 sm:h-16 border-b border-[var(--nle-line)] shrink-0">
         {!EDITION.alone && <HomeButton onClick={onClose} />}
         {job && <BackTo onClick={() => setOpen('')} label="Studio" />}
         <div className="flex items-center gap-2.5">
@@ -153,10 +168,10 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
 
       <div className="flex-1 min-h-0 flex">
         <aside className="hidden lg:flex w-[260px] shrink-0 border-r border-[var(--nle-line)] flex-col p-5 gap-2">
-          <button className="btn btn-primary !h-11 !rounded-xl text-[14px] justify-center mb-3" onClick={() => newProject({ aspect: '9:16' })}><Plus size={17} />New project</button>
+          <button className="btn !h-11 !rounded-xl text-[14px] justify-center mb-3" onClick={() => newProject({ aspect: '9:16' })}><Plus size={17} />New project</button>
           {nav.map(([k, l, ic]) => (
             <button key={k} onClick={() => { setOpen(''); setView(k) }} aria-current={!job && view === k ? 'page' : undefined}
-              className={`h-11 px-3.5 rounded-xl flex items-center gap-3 text-[14px] transition ${!job && view === k ? 'bg-[var(--nle-acc)] text-white' : 'text-[var(--nle-t2)] hover:bg-[var(--nle-card)] hover:text-white'}`}>
+              className={`h-11 px-3.5 rounded-xl flex items-center gap-3 text-[14px] transition ${!job && view === k ? 'bg-[rgba(242,169,59,.16)] text-[var(--nle-acc-hi)]' : 'text-[var(--nle-t2)] hover:bg-[var(--nle-card)] hover:text-white'}`}>
               {ic}{l}{k === 'ai' && jobs.length > 0 && <span className="ml-auto text-[11px] opacity-70">{jobs.length}</span>}{k === 'projects' && projects.length > 0 && <span className="ml-auto text-[11px] opacity-70">{projects.length}</span>}{k === 'trash' && trashed.length > 0 && <span className="ml-auto text-[11px] opacity-70">{trashed.length}</span>}
             </button>))}
         </aside>
@@ -176,13 +191,13 @@ The edited video goes to the Recycle Bin. Your original video is not touched.`))
                 {(projs.length > 1 || edits.length > 0) && <Recent projects={projs.slice(1, 13)} jobs={edits} onOpenProject={(id) => { setStartTab('media'); setEditing(id) }} onDeleteProject={removeProject} onOpenJob={setOpen} onDeleteJob={removeJob} acts={cardActs} />}
                 {tpls.length > 0 && <Templates list={tpls} onPick={(t) => newProject({ template: t.id })} />}
                 {!phone && <section>
-                  <h2 className="text-[18px] font-semibold mb-3">Smart tools</h2>
+                  <h2 className="text-[16px] font-semibold mb-3">Smart tools</h2>
                   <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">{QUICK.map(([t, sub, note, ic, tab]) => (
                     <button key={t} onClick={() => { pickFor.current = tab; pick.current?.click() }} disabled={!!up}
                       className="text-left rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)] hover:border-[color:#3a3f55] hover:bg-[color:#181b25] p-5 transition disabled:opacity-50">
                       <div className="flex items-start gap-3">
                         <div className="w-10 h-10 rounded-lg grid place-items-center bg-[var(--nle-card)] border border-[var(--nle-line)] text-[var(--nle-t2)] shrink-0">{ic}</div>
-                        <div className="min-w-0"><div className="text-[15px] font-semibold">{t}</div><div className="text-[12px] text-[var(--nle-t3)]">{sub}</div></div>
+                        <div className="min-w-0"><div className="text-[14px] font-semibold">{t}</div><div className="text-[12px] text-[var(--nle-t3)]">{sub}</div></div>
                       </div>
                       <div className="text-[13px] text-[var(--nle-t2)] mt-3">{note}</div>
                     </button>))}</div>
@@ -221,7 +236,7 @@ function Templates({ list, onPick }: { list: StudioTemplate[]; onPick: (t: Studi
   return (
     <section>
       <div className="flex items-center gap-2 mb-3 overflow-x-auto no-scrollbar [&>button]:shrink-0">
-        <h2 className="text-[18px] font-semibold mr-2">Templates</h2>
+        <h2 className="text-[16px] font-semibold mr-2">Templates</h2>
         {cats.map((c) => <button key={c} onClick={() => setCat(c)} className={`h-7 px-3 rounded-full text-[12px] border transition ${cat === c ? 'bg-[var(--nle-acc)] border-transparent text-white' : 'border-[var(--nle-line)] text-[var(--nle-t2)] hover:text-white'}`}>{c}</button>)}
       </div>
       <div className="flex gap-4 overflow-x-auto scroll-thin pb-2">{shown.map((t) => (
@@ -249,10 +264,10 @@ function StartPanel({ up, phone, onPick, onDrop, onShape }: { up: { name: string
       className={`rounded-2xl border bg-[var(--nle-panel)] p-4 sm:p-6 flex flex-col transition-colors ${drag ? 'border-[var(--nle-acc-hi)]' : 'border-[var(--nle-line)]'}`}>
       <h1 className="text-[22px] sm:text-[26px] font-semibold leading-tight text-balance">New video</h1>
       {up ? <div className="mt-4"><Working compact title={`Adding ${up.name}`} step={phone ? 'Copying it into the editor on this phone' : 'Sending it to the editor on this PC'} pct={up.pct < 0 ? undefined : up.pct} /></div> : <>
-        <button onClick={onPick} className="mt-4 w-full min-h-[64px] rounded-xl bg-[var(--nle-acc)] hover:bg-[var(--nle-acc-hi)] active:scale-[.99] transition text-white flex items-center gap-3.5 px-4 text-left">
+        <button onClick={onPick} className="mt-4 w-full min-h-[64px] rounded-xl bg-[var(--nle-acc)] hover:bg-[var(--nle-acc-hi)] active:scale-[.99] transition text-[#1c1304] flex items-center gap-3.5 px-4 text-left">
           <Plus size={24} className="shrink-0" />
           <span className="min-w-0"><span className="block text-[16px] font-semibold">Choose videos or photos</span>
-            <span className="block text-[13px] text-white/80">{drag ? 'Let go to add them' : phone ? 'They stay on this phone' : 'Or drop them here'}</span></span>
+            <span className="block text-[13px] text-[#1c1304]/80">{drag ? 'Let go to add them' : phone ? 'They stay on this phone' : 'Or drop them here'}</span></span>
         </button>
         <div className="mt-5 text-[13px] text-[var(--nle-t2)]">Start empty</div>
         <div className="mt-2 grid grid-cols-4 gap-2 sm:gap-3">{SHAPES.map(([k, l]) => (
@@ -294,7 +309,7 @@ function Recent({ projects, jobs, onOpenProject, onDeleteProject, onOpenJob, onD
   return (
     <section>
       <div className="flex flex-wrap items-center gap-2 mb-4">
-        <h2 className="text-[18px] font-semibold mr-2">{only === 'ai' ? 'AI edits' : only === 'timeline' ? 'All projects' : 'Recent projects'}</h2>
+        <h2 className="text-[16px] font-semibold mr-2">{only === 'ai' ? 'AI edits' : only === 'timeline' ? 'All projects' : 'Recent projects'}</h2>
         {!only && jobs.length > 0 && ([['all', 'All'], ['timeline', 'Timeline edits'], ['ai', 'AI edits']] as const).map(([k, l]) => (
           <button key={k} onClick={() => setF(k)} className={`h-8 px-3.5 rounded-full text-[13px] border transition ${f === k ? 'bg-[var(--nle-acc)] border-transparent text-white' : 'border-[var(--nle-line)] text-[var(--nle-t2)] hover:text-white'}`}>{l}</button>))}
         <div className="flex-1" />
@@ -386,7 +401,7 @@ function StorageView({ projects, phone }: { projects: Proj[]; phone: boolean }) 
   function tot(u: Use) { return u.edit + u.cache + u.made }
   const sum = (k: keyof Use) => rows.reduce((n, r) => n + (r.u?.[k] || 0), 0)
   const tile = (label: string, n: number, note: string) => <div className="rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)] p-4">
-    <div className="text-[12px] text-[var(--nle-t3)]">{label}</div><div className="text-[22px] font-semibold mt-0.5">{bytes(n)}</div><div className="text-[11.5px] text-[var(--nle-t3)] mt-1">{note}</div></div>
+    <div className="text-[12px] text-[var(--nle-t3)]">{label}</div><div className="text-[22px] font-semibold mt-0.5">{bytes(n)}</div><div className="text-[12px] text-[var(--nle-t3)] mt-1">{note}</div></div>
   return (
     <section>
       <h2 className="text-[20px] font-semibold">Storage</h2>
@@ -406,9 +421,9 @@ function StorageView({ projects, phone }: { projects: Proj[]; phone: boolean }) 
         <div className="grid gap-1.5">{rows.map(({ p, u }) => (
           <div key={p.id} className="flex items-center gap-3 px-3 py-2 rounded-xl bg-[var(--nle-panel)] border border-[var(--nle-line)]">
             <div className="min-w-0 flex-1"><div className="text-[14px] truncate" title={p.name}>{p.name}{p.trashed ? <span className="ml-2 text-[11px] text-amber-300/80">in the trash</span> : null}</div>
-              <div className="text-[11.5px] text-[var(--nle-t3)]">{!phone && `cache ${bytes(u!.cache)} · `}made {bytes(u!.made)} · edit {bytes(u!.edit)} · uses {bytes(u!.originals)} of your files{u!.export ? ` · export ${bytes(u!.export)}` : ''}</div></div>
+              <div className="text-[12px] text-[var(--nle-t3)]">{!phone && `cache ${bytes(u!.cache)} · `}made {bytes(u!.made)} · edit {bytes(u!.edit)} · uses {bytes(u!.originals)} of your files{u!.export ? ` · export ${bytes(u!.export)}` : ''}</div></div>
             <div className="text-[14px] font-medium tabular-nums w-20 text-right">{bytes(tot(u!))}</div>
-            {!phone && <button className="btn !h-8 text-[12.5px]" disabled={!u!.cache || !!busy} onClick={() => clear(p.id)}>{busy === p.id ? 'Clearing…' : 'Clear cache'}</button>}
+            {!phone && <button className="btn !h-8 text-[12px]" disabled={!u!.cache || !!busy} onClick={() => clear(p.id)}>{busy === p.id ? 'Clearing…' : 'Clear cache'}</button>}
           </div>))}</div>
       </>}
     </section>
@@ -480,7 +495,7 @@ function ProjectCard({ pr, onOpen, onDelete, list, acts }: { pr: Proj; onOpen: (
           <span className="absolute bottom-2 left-2 text-[11px] tc text-white bg-black/70 rounded px-1.5 py-0.5">{secs(pr.duration)}</span>
           {r && <span className="absolute bottom-2 right-2 text-[11px] text-white bg-black/70 rounded px-1.5 py-0.5">{r}</span>}
         </div>
-        <div className="p-3.5"><div className="text-[15px] font-medium truncate" title={pr.name}>{pr.locked && <Lock size={13} className="inline -mt-0.5 mr-1.5" aria-label="Locked with a password" />}{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{pr.folder && <><Folder size={11} className="inline -mt-0.5 mr-1" />{pr.folder} · </>}{meta}</div></div>
+        <div className="p-3.5"><div className="text-[14px] font-medium truncate" title={pr.name}>{pr.locked && <Lock size={13} className="inline -mt-0.5 mr-1.5" aria-label="Locked with a password" />}{pr.name}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{pr.folder && <><Folder size={11} className="inline -mt-0.5 mr-1" />{pr.folder} · </>}{meta}</div></div>
       </button>
       <CardMenu pr={pr} acts={acts} onDelete={onDelete} className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition" />
     </div>
@@ -514,10 +529,10 @@ function JobCard({ j, onOpen, onDelete, list }: { j: VideoJob; onOpen: () => voi
         <div className="aspect-video bg-black relative overflow-hidden">
           {pic}
           {!busy && j.status === 'done' && <span className="absolute bottom-2 left-2 text-[11px] tc text-white bg-black/70 rounded px-1.5 py-0.5">{secs(j.duration_out)}</span>}
-          <span className="absolute top-2 left-2 text-[10px] text-white bg-indigo-500/80 rounded px-1.5 py-0.5 flex items-center gap-1"><Wand2 size={10} />AI</span>
+          <span className="absolute top-2 left-2 text-[11px] text-white bg-indigo-500/80 rounded px-1.5 py-0.5 flex items-center gap-1"><Wand2 size={10} />AI</span>
           {busy && <div className="absolute bottom-0 inset-x-0 h-1 bg-white/10"><div className="h-full bg-indigo-400 vs-bar transition-all" style={{ width: `${PCT(j.step) >= 0 ? PCT(j.step) : STEP(j.step) * 30}%` }} /></div>}
         </div>
-        <div className="p-3.5"><div className="text-[15px] font-medium truncate">{j.name}{(j.version || 1) > 1 && <span className="text-[var(--nle-t3)]"> · v{j.version}</span>}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{sub}</div></div>
+        <div className="p-3.5"><div className="text-[14px] font-medium truncate">{j.name}{(j.version || 1) > 1 && <span className="text-[var(--nle-t3)]"> · v{j.version}</span>}</div><div className="text-[12px] text-[var(--nle-t3)] mt-0.5 truncate">{sub}</div></div>
       </button>
       {!busy && <button className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/70 text-slate-300 hover:text-rose-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition" title="Delete this edit" onClick={onDelete}><Trash2 size={13} /></button>}
     </div>

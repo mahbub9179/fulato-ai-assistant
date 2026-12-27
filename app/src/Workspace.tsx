@@ -146,7 +146,7 @@ export function Workspace() {
   if (!canEnv(env)) return null
   return (
     <div className="studio-shell fixed inset-0 z-[55] flex flex-col pt-safe pb-safe" role="dialog" aria-label={env.label}>
-      <header className="studio-topbar shrink-0 flex items-center gap-2.5 h-14 px-3 sm:px-4">
+      <header className="studio-topbar win-pad shrink-0 flex items-center gap-2.5 h-14 px-3 sm:px-4">
         <HomeButton onClick={() => set({ open: null })} />
 
         <div className="hidden md:flex items-center gap-2 text-[14px] min-w-0">

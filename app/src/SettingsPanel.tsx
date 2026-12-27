@@ -10,7 +10,7 @@ import { askSignOut } from './ConfirmDialog'
 import { openTranslate } from './overlays'
 import { useMedia } from './hooks'
 import { applyTheme, getGlass, getTheme, setGlass, ThemeMode } from './theme'
-import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, UpdateInfo } from './updater'
+import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, NEEDS_APK, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
 import { ProviderLogo } from './ProviderLogos'
 
@@ -200,7 +200,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
         transition={{ duration: 0.18 }}
       >
         <div role="dialog" aria-modal="true" aria-label="Settings" className="settings stg-content h-full flex flex-col pt-safe pb-safe">
-          <div className="stg-header flex items-center gap-2 px-3 h-14 shrink-0">
+          <div className="stg-header win-pad flex items-center gap-2 px-3 h-14 shrink-0">
             <HomeButton onClick={onClose} />
             <h2 className="text-[16px] font-semibold text-[var(--text-1)]">Settings</h2>
             <span role="status" className="text-[12px] text-[var(--text-3)] ml-2 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
@@ -606,9 +606,9 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
         <p className="text-[12px] text-[var(--text-3)] leading-snug">
           Automatic live updates keep your app, AI providers, and security fixes current.
         </p>
-        {app && isNewerVersion(APP_VERSION, app) && (
+        {app && isNewerVersion(NEEDS_APK, app) && (
           <p className="text-[12px] text-amber-300 leading-snug">
-            The installed Android app is still v{app}; only its pages are v{APP_VERSION}. For everything new, install the newest <a className="underline" href="https://github.com/mahbub9179/fulato-ai-assistant/releases/latest" target="_blank" rel="noreferrer">FULATO.apk</a>.
+            The pages are up to date. The Android app itself is v{app}, and v{NEEDS_APK} added parts that only a new app has. Install <a className="underline" href="https://github.com/mahbub9179/fulato-ai-assistant/releases/latest/download/FULATO.apk" target="_blank" rel="noreferrer">FULATO.apk</a> once over it; this note then goes away.
           </p>
         )}
         {info?.applied_now && (

@@ -4,6 +4,7 @@ import { spoken } from '../langs'
 import { Check as Tick, Copy, Plus, Search, Trash2 } from 'lucide-react'
 import { api, post, toast } from '../../api'
 import { MARK_COLORS, rowFlags, setRowFlags, tc, total, TRANS, uid } from '../../Editor'
+import { About } from '../About'
 import { APP_VERSION, checkAppUpdate, isNewerVersion } from '../../updater'
 import type { Project } from '../host'
 import { all, find, lenOf, stepName } from './ops'
@@ -22,10 +23,6 @@ const ASPECTS: [string, string][] = [['16:9', '16:9'], ['9:16', '9:16'], ['1:1',
 const err = (e: any) => toast(String(e?.message || e), false)
 const Num = ({ v, set, min, max, step = 1, label, u }: { v: number; set: (n: number) => void; min: number; max: number; step?: number; label: string; u?: string }) => <span className="fm-num"><input type="number" onFocus={(e) => e.target.select()} aria-label={tr(label)} value={Number.isFinite(v) ? v : ''} min={min} max={max} step={step} onChange={(e) => set(e.target.value === '' ? NaN : +e.target.value)} />{u && <i>{tr(u)}</i>}</span>
 
-function About({ close }: P) {
-  return <Win title="About Fulato Editor" close={close} size="is-s" foot={<Btn l="Close" main on={close} />}>
-    <div className="fm-about"><b>Fulato Editor</b><span>{tr('Version')} {APP_VERSION}</span><p>{tr('A free video editor that works on your own PC. No account, no watermark, no upload.')}</p><p>{tr('Free Edition, MIT license.')}</p></div></Win>
-}
 function Update({ close }: P) {
   const [r, setR] = useState<any>(null)
   const look = () => { setR(null); checkAppUpdate(true).then(setR).catch((e) => setR({ error: String(e?.message || e) })) }
@@ -182,7 +179,7 @@ export { uid }
 const MAP: Record<string, (x: P) => React.ReactNode> = { pset: ProjectSettings, prefs: Preferences, about: About, update: Update, new: New, speed: Speed, clipDur: Duration, reframe: Reframe, goTime: GoTime, marker: Marker, attrs: Attributes, norm: Norm, fades: Fades, subs: Subs, bounce: Bounce, burn: Burn, tracks: Tracks, buses: Buses, layout: Layout, manual: Manual, pm: Manager, console: Console, quick: QuickExport }
 export default function Dialogs({ d, E, close }: { d: Ask; E: any; close: () => void }) {
   if (d.k === 'revert') return <Sure title="Revert to Last Saved" text="Every change since you opened this project is taken back. Undo brings the changes again." yes="Revert" on={E.revert} close={close} />
-  if (d.k === 'inplace') { const c = E.pickClip(); return <Sure title="Render in Place" text="The clip is rendered with its effects into a new video and put in the same place. Decompose in Place brings the original back." yes="Render" on={() => c && E.compound(c, 1)} close={close} /> }
+  if (d.k === 'inplace') { const c = E.pickClip(); return <Sure title="Render in Place" text="The clip is rendered with its effects into a new video and put in the same place. Decompose in Place brings the original back." yes="Render" on={() => c && E.compound([c.id])} close={close} /> }
   if (d.k === 'dropcache') return <Sure title="Delete Render Cache" text="Kept frames and proxies of this project are deleted. They are made again when they are needed; your videos are not touched." yes="Delete" on={E.dropCache} close={close} />
   if (KITS.includes(d.k)) return <Kit key={d.k + JSON.stringify(d.arg ?? '')} k={d.k} E={E} arg={d.arg} close={close} />
   if (PRODS.includes(d.k)) return <Prod key={d.k + String(d.arg ?? '')} k={d.k} E={E} arg={d.arg} close={close} />

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from assistant import studio, studio_ai, studio_render as R, studio_set as X
+from assistant import studio, studio_ai, studio_film, studio_render as R, studio_set as X
 
 
 class Spec(unittest.TestCase):
@@ -156,7 +156,7 @@ class Settings(unittest.TestCase):
 
     def test_workers_follow_the_memory_limit(self):
         with mock.patch.object(X, "prefs", lambda u: {"ram": 4}):
-            self.assertEqual(X.workers("u"), ["--workers", "2", "--low-memory-mode"])
+            self.assertEqual(X.workers("u"), ["--tabs", "2"])
         with mock.patch.object(X, "prefs", lambda u: {}):
             self.assertEqual(X.workers("u"), [])
 
@@ -193,7 +193,7 @@ class Settings(unittest.TestCase):
         big = {"duration": 3, "has_audio": False, "w": 3840, "h": 2160}
         for on in (True, False):
             with tempfile.TemporaryDirectory() as d, mock.patch.object(studio, "MEDIA", Path(d) / "m.json"), \
-                    mock.patch.object(studio, "probe", lambda p: big), mock.patch.object(studio, "make_proxy") as made, \
+                    mock.patch("assistant.studio_files.probe", lambda p: big), mock.patch("assistant.studio_files.make_proxy") as made, \
                     mock.patch.object(X, "full", lambda u, on=on: {"autoproxy": on}):
                 f = Path(d) / "big.mp4"
                 f.write_bytes(b"x")
@@ -223,7 +223,8 @@ class Fonts(unittest.TestCase):
     """The renderer replaces a system font the page does not declare, so every font of a text must be declared."""
     def test_every_font_of_a_text_is_declared(self):
         import re
-        have = set(re.findall(r"font-family:'([^']+)'", studio.FONT_FACES))
+        with tempfile.TemporaryDirectory() as d:
+            have = set(re.findall(r"font-family:'([^']+)'", studio.FONT_FACES + studio._own_fonts(Path(d))))
         want = {f.strip(" '") for v in studio.FONTS.values() for f in v.split(",")} - {"sans-serif", "serif", "monospace"}
         self.assertEqual(want - have, set())
 
@@ -232,22 +233,22 @@ class Cut(unittest.TestCase):
     """A clip cut in two looks the same as before: what repeats goes on where it was."""
     def test_a_repeating_move_goes_on(self):
         lp = {"d": 0.4, "ease": "none"}
-        whole, rest = studio._loop("#a", {}, {}, lp, 0, 2, True), studio._loop("#a", {}, {}, lp, 0.7, 1.3, True, 0.7)
+        whole, rest = studio_film._loop("#a", {}, {}, lp, 0, 2, True), studio_film._loop("#a", {}, {}, lp, 0.7, 1.3, True, 0.7)
         self.assertIn("{totalTime:0},{totalTime:2,", whole)
         self.assertIn("{totalTime:0.7},{totalTime:2.0,", rest)
         self.assertIn("repeat:5,", rest)
 
     def test_a_move_that_has_not_begun_starts_later(self):
         k = next(iter(studio.MOTION["loop"]))
-        self.assertTrue(studio._anim_loop('"#a"', k, 1, 2, -0.05)[0].endswith(",1.05);"))
+        self.assertTrue(studio_film._anim_loop('"#a"', k, 1, 2, -0.05)[0].endswith(",1.05);"))
 
     def test_a_start_effect_plays_only_what_was_left(self):
         lp = {"d": 0.5, "ease": "none", "at": "in"}
-        self.assertIn("{time:0.2},{time:0.5,duration:0.3,", studio._once("#a", {}, {}, lp, 1, 2, 0.2))
-        self.assertTrue(studio._once("#a", {}, {"opacity": 0}, lp, 1, 2, 0.6).startswith('tl.set('))
-        self.assertIn(",1);", studio._once("#a", {}, {}, lp, 1, 2, 0))
-        self.assertIn("duration:0.2,", studio._once("#a", {}, {}, lp, 1, 0.2, 0))
-        self.assertIn("duration:0.5,", studio._once("#a", {}, {}, lp, 1, 0.2, 0, 1.8))
+        self.assertIn("{time:0.2},{time:0.5,duration:0.3,", studio_film._once("#a", {}, {}, lp, 1, 2, 0.2))
+        self.assertTrue(studio_film._once("#a", {}, {"opacity": 0}, lp, 1, 2, 0.6).startswith('tl.set('))
+        self.assertIn(",1);", studio_film._once("#a", {}, {}, lp, 1, 2, 0))
+        self.assertIn("duration:0.2,", studio_film._once("#a", {}, {}, lp, 1, 0.2, 0))
+        self.assertIn("duration:0.5,", studio_film._once("#a", {}, {}, lp, 1, 0.2, 0, 1.8))
 
     def test_only_sane_values_are_kept(self):
         self.assertEqual(studio._tag({"lt": "x"}), {})

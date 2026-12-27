@@ -30,13 +30,15 @@ function mediaEl(key: string, mid: string, kind: Kind, url: string): Held['el'] 
 }
 setInterval(() => { const now = performance.now(); held.forEach((h, k) => { if (now - h.used > 15000) { if (h.el instanceof HTMLVideoElement) { h.el.pause(); h.el.removeAttribute('src'); h.el.load() } held.delete(k) } }) }, 8000)
 
-const cubes = new Map<string, { n: number; px: Uint8Array } | null>()
+const cubes = new Map<string, { n: number; px: Uint8Array } | null>(), coming = new Set<Promise<unknown>>()
+/** Waits for the LUTs that were asked for a moment ago; false when there were none. */
+export const cubesHere = async () => { if (!coming.size) return false; await Promise.race([Promise.all(coming), new Promise((r) => setTimeout(r, 3000))]); return true }
 /** A LUT's table by id: from the phone's own store, or fetched once from the PC. */
 export function cubeOf(id: string) {
   const t = LUT_TABLES.get(id) as any; if (t) return t
   if (!cubes.has(id)) {
     cubes.set(id, null)
-    if (!isStandaloneConn(useStore.getState().conn as any)) { fetch(mediaUrl(`/api/video/studio/luts/${id}/cube`)).then((r) => (r.ok ? r.text() : Promise.reject())).then((x) => { cubes.set(id, readCube(x)); touch() }).catch(() => { setTimeout(() => cubes.delete(id), 5000) }) }
+    if (!isStandaloneConn(useStore.getState().conn as any)) { const w: Promise<unknown> = fetch(mediaUrl(`/api/video/studio/luts/${id}/cube`)).then((r) => (r.ok ? r.text() : Promise.reject())).then((x) => { cubes.set(id, readCube(x)); touch() }).catch(() => { setTimeout(() => cubes.delete(id), 5000) }).finally(() => coming.delete(w)); coming.add(w) }
   }
   return cubes.get(id) || undefined
 }
@@ -59,7 +61,7 @@ export const specMaker: { f?: (m: string) => void } = {}
 
 export type LiveOpts = {
   look?: Grade; steps: Step[]; share?: Record<string, Partial<GNode>>; t: number; fps: number; dur: number; fit: 'cover' | 'contain' | 'stretch'; fx: number; fy: number
-  playing: boolean; key?: string; keyStrength?: number; lut?: { id: string; amt: number }; split?: number
+  playing: boolean; key?: string; keyStrength?: number; lut?: { id: string; amt: number }; /** a LUT that the studio puts into the file itself, before look and nodes: single pictures have to do it themselves */ under?: { id: string; amt: number }; split?: number
   view?: Env['view']; /** the clip, and whether it was marked for the frame cache */ id?: string; keep?: boolean; audio?: (t: number) => number; kind: (mid: string) => Kind; url: (mid: string) => string
 }
 let grader: Grader | null = null
@@ -71,7 +73,7 @@ export function drawLive(cv: HTMLCanvasElement, src: Src, o: LiveOpts): boolean 
   let s: Src = src, fit = o.fit
   const look = gradeOf(o.look)
   if (look || o.key || o.lut) {
-    grader ||= new Grader(document.createElement('canvas'))
+    if (!grader || grader.lost) grader = new Grader(document.createElement('canvas'))
     const g = grader.canvas; if (g.width !== cv.width || g.height !== cv.height) { g.width = cv.width; g.height = cv.height }
     if (!grader.draw(src as any, look || {}, { fit, fx: o.fx, fy: o.fy, seed: Math.floor(o.t * 24) % 997, key: o.key || '', keyStrength: o.keyStrength ?? 0.15, lut: o.lut })) return false
     s = g; fit = 'stretch'
@@ -104,7 +106,7 @@ export function drawLive(cv: HTMLCanvasElement, src: Src, o: LiveOpts): boolean 
 /** Waits (a second at most) until the other videos a picture uses show the asked frame; true when there were any to wait for. */
 export async function settled(o: LiveOpts): Promise<boolean> {
   const l = usedMedia(o.steps, o.share).map((u) => mediaEl(u.id, u.m, o.kind(u.m), o.url(u.m))), end = performance.now() + 1200, busy = () => l.some((e) => (e instanceof HTMLVideoElement ? e.seeking || e.readyState < 2 : !e.complete))
-  if (!l.length) return false
+  const lut = await cubesHere(); if (!l.length) return lut
   do await new Promise((r) => setTimeout(r, 30)); while (busy() && performance.now() < end)
   return true
 }

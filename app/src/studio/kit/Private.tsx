@@ -53,14 +53,13 @@ export function PrivateWin({ E, close }: P) {
     {o.how !== 'solid' && <Row l="Strength"><Slide label="Strength" v={o.size} set={(v) => set({ size: v })} /></Row>}
     <Row l="Margin"><Slide label="Margin" v={o.grow} max={1} set={(v) => set({ grow: v })} /></Row>
     {got && (rows.length ? <><h4 className="pr-h">{tr('Found')}</h4><div className="kt-list is-shots">{rows.map((x) => <div key={x.id}><input type="checkbox" checked={!no[x.id]} aria-label={tr(NAMES[x.f.kind] || 'Hidden')} onChange={(e) => setNo({ ...no, [x.id]: !e.target.checked })} /><Shot E={E} c={x.c} f={x.f} /><b>{tr(NAMES[x.f.kind] || x.f.kind)}</b><time>{hms(x.t)} – {hms(x.e)}</time><Btn l="Show" on={() => { E.seek(x.t + 0.05); close() }} /></div>)}</div></> : <Empty>{tr('Nothing of this kind was found.')}</Empty>)}
-    <p className="kt-hint">{tr('Watch the film once before you share it: a face from behind or a very small number can be missed. Every cover is a node on the clip and can be moved on the Color and Fusion pages.')}</p>
+    <p className="kt-hint">{tr('Watch the film once before you share it: a face from behind or a very small number can be missed. Every cover is a node on the clip and can be moved on the Color and Effects pages.')}</p>
   </Win>
 }
 
 /** The eye rows of the engine (places in the file) as the node wants them (places in the frame, seconds of the clip). */
 export function eyesFor(p: Project, c: Clip, m: Media, trk: number[][]): number[][] {
-  const q = cover(p, c, m), X = (v: number) => +(q.ox + v * q.sw).toFixed(5), Y = (v: number) => +(q.oy + v * q.sh).toFixed(5)
-  return trk.map(([t, ...v]) => [+((t - c.in) / c.speed).toFixed(3), ...v.map((x, i) => { const k = i % 6; return k === 4 ? +(x * q.sw).toFixed(5) : k === 5 ? +(x * q.sh).toFixed(5) : k % 2 ? Y(x) : X(x) })])
+  return trk.map(([t, ...v]) => { const q = cover(p, c, m, (t - c.in) / c.speed), X = (x: number) => +(q.ox + x * q.sw).toFixed(5), Y = (x: number) => +(q.oy + x * q.sh).toFixed(5); return [+((t - c.in) / c.speed).toFixed(3), ...v.map((x, i) => { const k = i % 6; return k === 4 ? +(x * q.sw).toFixed(5) : k === 5 ? +(x * q.sh).toFixed(5) : k % 2 ? Y(x) : X(x) })] })
 }
 export function EyesWin({ E, close }: P) {
   const p = E.p as Project, media = E.media as Record<string, Media>, one = useRef(pickOf(E)).current, had = one && getG(p, { s: 'clip', id: one.id }).n.find((n) => n.k === 'eyec'), [o, set] = useKept('eyes', { amt: 0.7, whole: false, out: false }), [amt, setAmt] = useState<number>(had?.p.amt ?? o.amt), [busy, setBusy] = useState(''), [ad, setAd] = useState(false), [trk, setTrk] = useState<number[][] | null>(null), a = useRef<HTMLCanvasElement>(null), b = useRef<HTMLCanvasElement>(null)

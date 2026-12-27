@@ -40,15 +40,15 @@ The last line starts with `DONE` and the output path.
 In the app: Video Studio → **New project**, or **Edit by hand** on a finished auto edit (its cuts and captions open
 on the timeline). Timeline with video, text and music tracks: trim, split (S), reorder, speed 0.25–4×, volume,
 text with fonts, colours, outline and animations, music. Captions follow the video when clips change. Export renders
-with HyperFrames on this PC (`tools\hyperframes`, GPU); "HyperFrames preview" opens the exact frame preview on localhost.
+with FULATO's own render engine on this PC (GPU when there is one).
 
 Effects (per clip, from the inspector): 17 colour looks with strength, brightness/contrast/saturation/warmth/
 vibrance/highlights/shadows, vignette, film grain, blur, pixelate, glow; movement (zoom in/out, pan); blurred
 background behind a "whole picture" clip. Transitions: click the diamond between two clips — crossfade, dip to
 black, flash, slide, slide up, zoom, wipe. Overlays (the layers button in Media): stickers, logos, picture-in-picture,
 with position, size, see-through, rounded corners, animation, and green/blue/any-colour background removal.
-Text animations: fade, pop, slide, zoom, bounce, blur, word by word. The editor preview is close; the HyperFrames
-preview and the export use the real colour shaders.
+Text animations: fade, pop, slide, zoom, bounce, blur, word by word. The preview and the export use the same
+colour engine.
 
 Video Studio home: drop a video and say what you want in your own words ("cut the silences, add captions, no
 music"). There are no style buttons; the style is read from the words. Edits show live progress and can be deleted

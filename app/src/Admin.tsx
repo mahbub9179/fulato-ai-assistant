@@ -47,7 +47,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
   return (
     <motion.div className="fixed inset-0 z-50 bg-[#050912]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <header className="flex items-center gap-3 px-4 sm:px-6 h-14 border-b border-[var(--color-line)] shrink-0">
+      <header className="win-pad flex items-center gap-3 px-4 sm:px-6 h-14 border-b border-[var(--color-line)] shrink-0">
         <HomeButton onClick={onClose} />
         <ShieldCheck size={19} className="text-emerald-400 shrink-0" />
         <span className="font-semibold text-white">Admin</span>

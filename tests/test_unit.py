@@ -242,7 +242,7 @@ class Compat(unittest.TestCase):
 
 
 class Studio(unittest.TestCase):
-    """The hand editor: saved values are checked, and the HyperFrames page follows the contract."""
+    """The hand editor: saved values are checked, and the page the film is drawn from says what it should."""
 
     def setUp(self):
         from assistant import studio
@@ -285,9 +285,7 @@ class Studio(unittest.TestCase):
         with self.assertRaises(self.s.Problem):
             self.s.get("../../etc", "u1", False)
 
-    def test_composition_follows_the_hyperframes_contract(self):
-        if not self.s.GSAP.exists():
-            self.skipTest("HyperFrames is not installed")
+    def test_the_page_of_a_film(self):
         pr = self.s.create("u1", "T", mids=["m1"])
         pr = self.s.save(pr["id"], {**pr, "clips": [{**pr["clips"][0], "in": 2, "out": 6, "speed": 2}],
                                     "texts": [{"text": "a<script>", "start": 0, "dur": 1, "anim": "pop"}]}, "u1", False)
@@ -298,17 +296,13 @@ class Studio(unittest.TestCase):
         self.assertIn('window.__timelines["main"] = tl', page)
         self.assertIn("a&lt;script&gt;", page)
         self.assertNotIn("a<script>", page)
-        self.assertNotIn("cdn.", page)  # works offline: gsap is a local file
+        self.assertNotIn("cdn.", page)  # works offline
 
     def test_a_text_can_wear_its_own_style(self):
         from assistant import studio
         self.assertEqual(studio.text_css({"color": "#fff", "text-shadow": "0 8px 0 #000"}, 80), {"color": "#fff", "text-shadow": "0 0.1em 0 #000"})
         for bad in ({"background": "url(https://a.b/c)"}, {"color": "red;}</style><script>"}, {"position": "fixed"}, {"color": "var(--x)"}, {"background": "ur\\6c(x)"}, {"filter": "url(#x)"}):
             self.assertEqual(studio.text_css(bad), {}, bad)
-
-    def test_the_renderer_is_not_started_through_a_command_file(self):
-        from assistant import studio  # Windows would read a “&” in a project's name as a second command
-        self.assertFalse(any(x.lower().endswith((".cmd", ".bat")) for x in studio.HF_CMD))
 
     def test_effects_are_checked(self):
         img = Path(self.tmp.name) / "s.png"
@@ -327,14 +321,12 @@ class Studio(unittest.TestCase):
         self.assertLessEqual(b["trans"]["dur"], 1.95)          # can't be longer than the clips
         self.assertNotIn("preset", a["look"])
         self.assertEqual(a["look"]["adjust"], {"contrast": 1})
-        self.assertEqual((a["motion"], b["look"]["preset"]), ("none", "mono-clean"))
+        self.assertEqual((a["motion"], b["look"]["preset"]), ("none", self.s.LOOKS["_old"]["mono-clean"]))
         o1, o2 = out["overlays"]
         self.assertEqual((o1["key"], o1["anim"], o1["w"]), ("", "pop", 4))  # wide enough for a 16:9 picture to cover a tall frame
         self.assertEqual((o2["key"], o2["keyStrength"]), ("#00FF00", 0.6))
 
     def test_effects_reach_the_page(self):
-        if not self.s.GSAP.exists():
-            self.skipTest("HyperFrames is not installed")
         pr = self.s.create("u1", "T")
         c = {"media": "m1", "in": 0, "out": 3, "look": {"preset": "warm-daylight", "details": {"vignette": 0.5}}, "motion": "zoom-in"}
         pr = self.s.save(pr["id"], {"clips": [c, {**c, "trans": {"kind": "white", "dur": 0.6}}, {**c, "trans": {"kind": "fade", "dur": 0.5}}]},
@@ -343,7 +335,7 @@ class Studio(unittest.TestCase):
         page = self.s.composition(pr, Path(self.tmp.name) / "r" / pr["id"]).read_text(encoding="utf-8")
         self.assertIn("__gfxData=", page)                        # looks are drawn by the same engine as the preview
         self.assertIn("tl.to({}, { duration: 8.5 }, 0)", page)   # its clock runs to the end of the film
-        self.assertIn("warm-daylight", page)
+        self.assertIn(self.s.LOOKS["_old"]["warm-daylight"], page)
         self.assertIn('class="clip flash"', page)
         self.assertIn('scale:1.18', page)
         self.assertNotRegex(page, r'style="[^"]*filter')         # not by CSS filters

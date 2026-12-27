@@ -361,11 +361,10 @@ export function connectLive(): () => void {
       }
       else if (m.type === 'video') st.set({ video: m.job })
       else if (m.type === 'video_done') st.set({ video: m.job, studio: true })
-      else if (m.type === 'hello') st.set({ halted: !!m.halted })
+      else if (m.type === 'hello') { st.set({ halted: !!m.halted }); if ('work' in m) window.dispatchEvent(new CustomEvent('fulato-live', { detail: { type: 'studio_hello' } })) }
       else if (m.type === 'halt') st.set({ halted: !!m.on, ...(m.on ? { approvals: [] } : {}) })
       else if (m.type === 'approval') st.set({ approvals: [...useStore.getState().approvals, { ...m, t: Date.now() }] })
       else if (m.type === 'approval_done') st.set({ approvals: useStore.getState().approvals.filter((a) => a.id !== m.id) })
-      else if (m.type === 'hello' && 'work' in m) window.dispatchEvent(new CustomEvent('fulato-live', { detail: { type: 'studio_hello' } }))
       else if (/^(studio_|ai_)/.test(m.type)) window.dispatchEvent(new CustomEvent('fulato-live', { detail: m }))  // an AI app at work: studio/together.tsx
       else if (m.type === 'studio') st.set({ studioEvt: { project: m.project, export: m.export, t: Date.now() } })
       else if (m.type === 'update_installed') {

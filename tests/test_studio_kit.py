@@ -10,7 +10,7 @@ from unittest import mock
 
 import numpy as np
 
-from assistant import studio, studio_ai as A, studio_kit as K, studio_render as R, studio_shelf as S
+from assistant import studio, studio_ai as A, studio_kit as K, studio_kit_auto as AUTO, studio_kit_stock as STOCK, studio_render as R, studio_shelf as S
 
 PID = "aabbccddee"
 
@@ -48,7 +48,7 @@ class OwnFiles(Own):
 
     def setUp(self):
         super().setUp()
-        for o, k, n in ((S, "ROOT", "shelf"), (K, "FONTS", "fonts"), (A, "LUTS", "luts")):
+        for o, k, n in ((S, "ROOT", "shelf"), (STOCK, "FONTS", "fonts"), (A, "LUTS", "luts")):
             (self.d / n).mkdir()
             m = mock.patch.object(o, k, self.d / n)
             m.start()
@@ -181,12 +181,12 @@ class After(Own):
 
     def test_each_service_in_its_words(self):
         d = {"event": "test", "text": "Hi"}
-        u, b = K._said(self.BOT, d)
+        u, b = AUTO._said(self.BOT, d)
         self.assertEqual((u, b), (self.BOT.split("?")[0], {"chat_id": "7", "text": "Hi"}))
-        self.assertRaises(studio.Problem, K._said, self.BOT.split("?")[0], d)
-        self.assertEqual(K._said("https://discord.com/api/webhooks/1/a", d)[1], {"content": "Hi"})
-        self.assertEqual(K._said("https://hooks.slack.com/services/a", d)[1], {"text": "Hi"})
-        self.assertEqual(K._said("https://example.com/x", d)[1], d)
+        self.assertRaises(studio.Problem, AUTO._said, self.BOT.split("?")[0], d)
+        self.assertEqual(AUTO._said("https://discord.com/api/webhooks/1/a", d)[1], {"content": "Hi"})
+        self.assertEqual(AUTO._said("https://hooks.slack.com/services/a", d)[1], {"text": "Hi"})
+        self.assertEqual(AUTO._said("https://example.com/x", d)[1], d)
 
     def test_copy_upload_and_message(self):
         f, to = self.d / "out" / "film.mp4", self.d / "copies"
@@ -197,11 +197,11 @@ class After(Own):
         up = self.d / "cloud"
         up.mkdir()
         K._keep("u1", adapt={"cloud": f'"{sys.executable}" "{tool}" {{file}} {{to}}'}, after={"copy": str(to), "up": f"drive:{up}", "hook": "https://example.com/x"})
-        with mock.patch.object(K, "_hook", return_value="") as h:
+        with mock.patch("assistant.studio_kit_auto._hook", return_value="") as h:
             self.assertEqual(K.after("u1", True, {"out": str(f), "size": 4}, False, "T"), "")
         self.assertEqual(((to / "film.mp4").read_bytes(), (up / "film.mp4").read_bytes()), (b"film", b"film"))
         self.assertEqual(h.call_args[0][1]["event"], "export.done")
-        with mock.patch.object(K, "_hook", return_value="") as h:
+        with mock.patch("assistant.studio_kit_auto._hook", return_value="") as h:
             K.after("u1", True, {"err": "full"}, False, "T")
             self.assertEqual(h.call_args[0][1]["event"], "export.failed")
             self.assertEqual(K.after("u1", False, {"out": str(f)}, True, "T"), "")

@@ -49,6 +49,11 @@ class Assistant:
         self.hub.emit("status", text=msg)
 
     def load(self) -> None:
+        try:  # first of all: the editor can be used while the models still load, and an export started meanwhile must be seen
+            from . import studio
+            studio.start(self.hub)
+        except Exception:
+            log.exception("studio start")
         try:
             from .brain import Brain
             self.status("Starting the AI brain...")
@@ -90,8 +95,6 @@ class Assistant:
             self.tasks = Engine(self)
             from . import video
             video.start(self)
-            from . import studio
-            studio.start(self.hub)
             if self.cfg.get("auto_update", True):
                 def _bg_update():
                     from . import updater

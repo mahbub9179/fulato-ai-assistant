@@ -40,7 +40,7 @@ const putLinked = (p: Project, k: string, s: Strip): Project => {
 }
 const putItem = (p: Project, key: 'clips' | 'audio' | 'overlays', id: string, x: any): Project => ({ ...p, [key]: (p[key] as any[]).map((y) => (y.id === id ? { ...y, ...x } : y)) })
 
-/** The Fairlight page, or with `dock` only the small mixer beside another page's timeline. */
+/** The Audio page, or with `dock` only the small mixer beside another page's timeline. */
 export default function AudioPage({ h, dock }: { h: Host; dock?: boolean }) {
   const { p, media } = h, d = useDraft(h), [win, setWin] = useState(''), [tab, setTab] = useState('eq'), [own, setOwn] = useState(false), [write, setWrite] = useState(false), [cur, setCur] = useState('V'), [adr0, setAdr0] = useTab<string>('au.adr', ''), adr = adr0 === '1', setAdr = (v: boolean) => setAdr0(v ? '1' : ''), [ela, setEla] = useState(false), loud = (useView().tabs?.['au.loud'] ?? '1') === '1'
   const flags = { ...FLAGS0, ...p.tracks }, rows = Math.max(1, ...p.audio.map((a) => (a.row || 0) + 1), ...Object.keys(flags.rows || {}).filter((k) => k[0] === 'A').map((k) => +k.slice(1)))

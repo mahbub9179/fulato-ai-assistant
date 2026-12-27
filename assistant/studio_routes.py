@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from . import workspace as wsp
 from .accounts import Problem
@@ -59,8 +59,8 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
         except Exception as e:
             return fail(Problem(wsp.safe_error(e)))
 
-    # ── Video Studio editor (edit by hand; export with HyperFrames) ──────────
-    from . import studio
+    # ── Video Studio editor (edit by hand, and export) ──────────
+    from . import rescue, studio
 
     def _who(request: Request):
         u = request.state.user
@@ -152,6 +152,14 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
     def studio_queue(pid: str, body: dict, request: Request):
         return _sp(lambda: {"export": studio.export_jobs(pid, *_who(request), body.get("jobs"))})
 
+    @app.get("/api/video/studio/projects/{pid}/autosave")
+    def studio_rescue(pid: str, request: Request):
+        return _sp(lambda: rescue.found(pid, *_who(request)))
+
+    @app.post("/api/video/studio/projects/{pid}/autosave")
+    def studio_rescue_keep(pid: str, body: dict, request: Request):
+        return _sp(lambda: (rescue.done if "done" in body else rescue.keep)(pid, *_who(request), body))
+
     @app.get("/api/video/studio/projects/{pid}/history")
     def studio_history(pid: str, request: Request):
         return _sp(lambda: {"versions": studio.history(pid, *_who(request))})
@@ -172,10 +180,6 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
     @app.post("/api/video/studio/projects/{pid}/cancel")
     def studio_cancel(pid: str, request: Request):
         return _sp(lambda: studio.cancel(pid, *_who(request)) or {"ok": True})
-
-    @app.post("/api/video/studio/projects/{pid}/preview")
-    async def studio_preview(pid: str, request: Request):
-        return await asyncio.to_thread(_sp, lambda: {"url": studio.preview(pid, *_who(request))})
 
     @app.get("/api/video/studio/media")
     def studio_media(request: Request):
@@ -302,11 +306,12 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
             return wsfail(e)
 
     @app.get("/api/video/studio/tools")
-    async def studio_tools_status():
+    async def studio_tools_status(request: Request):
         """AI tools on this PC: which models are downloaded, and the voices for text to speech."""
-        from . import studio_tools
+        from . import cloud_voices, studio_tools
+        uid, _ = _who(request)
         return {**await asyncio.to_thread(studio_tools.status),
-                "voices": [{"id": k, "name": v[0]} for k, v in studio_tools.VOICES.items()]}
+                "voices": [{"id": k, "name": v[0]} for k, v in studio_tools.VOICES.items()] + await asyncio.to_thread(cloud_voices.voices, uid)}
 
     @app.post("/api/video/studio/tools/{name}/install")
     async def studio_tools_install(name: str, request: Request):
@@ -379,9 +384,9 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
 
     @app.post("/api/video/studio/projects/{pid}/compound")
     async def studio_compound(pid: str, body: dict, request: Request):
-        """Clips next to each other rendered into one video (compound clip)."""
+        """Clips next to each other, with the titles, sounds and overlays chosen with them, as one video (compound clip)."""
         uid, admin = _who(request)
-        return await asyncio.to_thread(_sp, lambda: {"media": studio.compound(pid, list(body.get("ids") or []), uid, admin, str(body.get("inside") or ""))})
+        return await asyncio.to_thread(_sp, lambda: studio.compound(pid, list(body.get("ids") or []), uid, admin, str(body.get("inside") or "")))
 
     @app.post("/api/video/studio/projects/{pid}/bounce")
     async def studio_bounce(pid: str, body: dict, request: Request):
@@ -527,6 +532,15 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
         uid, admin = _who(request)
         return await asyncio.to_thread(_sp, lambda: studio_kit.do(what, body, uid, admin, bool(getattr(request.state, "local", False)), asst))
 
+    @app.get("/api/video/studio/kit/lib/{fid}")
+    async def studio_kit_lib(fid: str, request: Request):
+        """A small picture of a file of My Libraries."""
+        from . import libraries
+        b = await asyncio.to_thread(libraries.picture, _who(request)[0], fid)
+        if not b:
+            raise HTTPException(404, "Not found.")
+        return Response(b, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
     @app.get("/api/video/studio/kit/font/{fid}")
     def studio_kit_font(fid: str, request: Request):
         from . import studio_kit
@@ -645,7 +659,13 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
         own = next((x["id"] for x in studio_ai.luts(uid, admin) if x["id"] == lid), None)  # the name from our list, not from the request
         if not own:
             return fail(Problem("LUT not found."), 404)
-        return FileResponse(studio_ai.LUTS / f"{own}.cube", media_type="text/plain")
+        f = await asyncio.to_thread(studio_ai.lut_file, own)
+        return FileResponse(f, media_type="text/plain") if f else fail(Problem("LUT not found."), 404)
+
+    @app.get("/api/video/studio/luts/small")
+    async def studio_luts_small(request: Request):
+        from . import studio_ai
+        return await asyncio.to_thread(_sp, lambda: {"luts": studio_ai.small_luts(*_who(request))})
 
     @app.delete("/api/video/studio/luts/{lid}")
     async def studio_lut_del(lid: str, request: Request):
@@ -745,6 +765,17 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
         body = await request.json()
         return await asyncio.to_thread(_sp, lambda: {"ai": studio_ai.start(pid, uid, admin, body)})
 
+    @app.post("/api/video/studio/camera")
+    async def studio_camera(request: Request):
+        """One more camera move on a clip: its keyframes with the move in them. Nothing is saved here."""
+        from . import camera
+        _who(request)
+        b = await request.json()
+        o = b.get("move") if isinstance(b.get("move"), dict) else {}
+        d = studio._num(b.get("length"), 0, 36000, 0)
+        clip = {"kf": studio._kf(b.get("kf"), d), "tf": studio._tf(b.get("tf"))}
+        return _sp(lambda: {"kf": camera.move(clip, d, studio._num(b.get("at"), 0, 36000, 0), o)})
+
     @app.post("/api/video/studio/match")
     async def studio_match(request: Request):
         """Colour match: the grade that makes one clip look like another (worked out on this PC)."""
@@ -754,6 +785,21 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
         f = lambda k: float(b.get(k) or 0)  # noqa: E731
         return await asyncio.to_thread(_sp, lambda: {"adjust": studio_fix.match(str(b.get("media", "")), f("in"), f("out"), str(b.get("ref", "")),
                                                                                  f("ref_in"), f("ref_out"), b.get("ref_adjust") if isinstance(b.get("ref_adjust"), dict) else {}, uid, admin)})
+
+    @app.post("/api/video/studio/match_look")
+    async def studio_match_look(request: Request):
+        """The grade that makes clips look like a reference: something in Media or a file of My Libraries."""
+        from . import looks
+        uid, admin = _who(request)
+        b = await request.json()
+
+        def go():
+            clips = [c for c in b.get("clips") or [] if isinstance(c, dict) and c.get("id") and studio.may_use(str(c.get("media")), uid, admin)][:500]
+            if not clips:
+                raise Problem("Pick a video or picture clip first.")
+            got, said = looks.match({"clips": clips}, [c["id"] for c in clips], looks.source(uid, admin, str(b.get("ref") or "")), float(b.get("strength") if b.get("strength") is not None else 1))
+            return {"looks": got, "said": said}
+        return await asyncio.to_thread(_sp, go)
 
     @app.post("/api/video/studio/translate-lines")
     async def studio_translate_lines(request: Request):
@@ -771,6 +817,12 @@ def attach(app: FastAPI, asst, fail, wsfail, need_admin) -> None:
     @app.get("/api/video/studio/media/{mid}/thumb")
     async def studio_thumb(mid: str, request: Request):
         own_media(request, mid)
+        try:
+            at = float(request.query_params["at"])
+        except (KeyError, ValueError):
+            at = -1.0
+        if at >= 0 and (jpg := await asyncio.to_thread(studio.picture_at, mid, at)):  # the picture at one moment, for the viewer until the film is loaded
+            return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
         return await asyncio.to_thread(_sp, lambda: FileResponse(studio.thumb(mid), media_type="image/jpeg"))
 
     @app.post("/api/video/upload")
