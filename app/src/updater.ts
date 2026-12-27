@@ -1,9 +1,12 @@
 /** Shared GitHub Releases auto-updater for Windows PC and Android (APK + Google Play live OTA). */
 import { registerPlugin } from '@capacitor/core'
 import { version } from '../package.json'
+import phone from '../android/native.json'
 import { api, isNative, isStandaloneConn, post, useStore } from './api'
 
 export const APP_VERSION: string = version
+/** The last version that changed the Android app itself, not only its pages (tests/test_updater.py keeps it right). An app from then on needs no new APK. */
+export const NEEDS_APK: string = phone.version
 const REPO = 'mahbub9179/fulato-ai-assistant'
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`
 
