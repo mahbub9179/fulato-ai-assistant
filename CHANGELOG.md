@@ -8,8 +8,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 - The window buttons (minimize, maximize, close) are on every page of the desktop app, in the Video Studio and its editor too.
-- Video Studio: exports are drawn by FULATO's own engine. There is nothing extra to install, and the video card of NVIDIA, Intel, AMD
-  or Apple helps with the encoding. When it fails in the middle, the processor takes over.
+- Video Studio: exports are drawn by FULATO's own engine. There is nothing extra to install, and an NVIDIA, Intel or AMD video card
+  helps with the encoding. When it fails in the middle, the processor takes over.
 - An export that was interrupted by a crash or a power cut goes on with the parts that are finished.
 - Every export is checked before it is called finished: black or frozen pictures, captions that are cut off and sound that is too loud
   are listed with their time.
