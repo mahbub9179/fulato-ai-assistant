@@ -1,7 +1,0 @@
-* text=auto
-*.bat text eol=crlf
-*.sh text eol=lf
-*.png binary
-*.webp binary
-*.mp4 binary
-*.woff2 binary
