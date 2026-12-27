@@ -11,6 +11,8 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import sandbox
+
 SOUNDS = {".wav": "wav", ".mp3": "mp3", ".flac": "flac", ".m4a": "audio"}
 FILMS = {".mp4": "mp4", ".mov": "mov", ".webm": "webm"}
 
@@ -76,7 +78,7 @@ def draw(folder: Path, out: Path, a, w: int, h: int, fps: float, loud=None, clea
         os.replace(part, out)
     finally:
         if p.poll() is None:
-            p.kill()
+            sandbox.kill(p)
             p.wait()
         part.unlink(missing_ok=True)
 

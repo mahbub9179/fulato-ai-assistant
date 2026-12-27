@@ -35,10 +35,13 @@ jobs:
         run: mkdir -p tools && cp -r setup/scenes tools/scenes && npm ci --no-audit --no-fund --prefix tools/scenes
       - name: Tests (what draws films runs alone, the rest three files at a time; a file that fails says so at the end)
         shell: bash
-        env: { PYTHONUTF8: '1' }
+        env:
+          PYTHONUTF8: '1'
+          # a test that stands still ends after 25 minutes and says where
+          WATCHED: "import faulthandler, sys, unittest; faulthandler.dump_traceback_later(1500, exit=True); unittest.main(None, argv=['tests', 'tests.' + sys.argv[1]])"
         run: |
           mkdir -p logs/tests
-          one() { s=$SECONDS; if timeout 2400 python -m unittest -v "tests.$1" > "logs/tests/$1.log" 2>&1; then echo "ok     $1  $((SECONDS - s)) s  $(tail -1 "logs/tests/$1.log")"
+          one() { s=$SECONDS; if python -c "$WATCHED" "$1" > "logs/tests/$1.log" 2>&1; then echo "ok     $1  $((SECONDS - s)) s  $(tail -1 "logs/tests/$1.log")"
             else echo "WRONG  $1  $((SECONDS - s)) s"; touch "logs/tests/$1.bad"; fi; }
           export -f one
           heavy="test_stress test_engine test_encoders test_browsers test_editor_page test_exchange test_window_bar test_viewer test_beatcut test_camera"

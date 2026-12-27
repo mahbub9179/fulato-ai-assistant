@@ -44,6 +44,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The progress of an export was missing in the editor while FULATO was still starting, and that export was then marked as stopped.
 - The phone asked for a new APK after every update. It now asks only when the Android app itself has changed.
 - A project name with an & could run a command while exporting.
+- An export could stand still for ever: with the FFmpeg of Chocolatey or Scoop, and when one part of a film took much longer than the
+  others. An export that really gets no further now ends by itself and says why.
 
 ## [1.6.0] - 2026-12-23
 
