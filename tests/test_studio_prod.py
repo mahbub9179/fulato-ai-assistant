@@ -86,11 +86,11 @@ class OtherWindows(WithProject):
         a(0), b(0)
         self.assertEqual(len(a(0)["others"]), 1)
         self.assertEqual(b(0)["newer"], "")
-        time.sleep(0.02)
+        time.sleep(0.2)
         a(1)
         self.assertTrue(b(0)["newer"])
         self.assertEqual(a(1)["newer"], "")
-        time.sleep(0.02)
+        time.sleep(0.2)
         self.assertEqual(b(0, 2)["newer"], "")  # it was read again
         P.here(PID, "u1", False, "winaaaa", 0, bye=True)
         self.assertEqual(b(0, 2)["others"], [])

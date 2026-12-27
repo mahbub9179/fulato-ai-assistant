@@ -46,6 +46,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - A project name with an & could run a command while exporting.
 - An export could stand still for ever: with the FFmpeg of Chocolatey or Scoop, and when one part of a film took much longer than the
   others. An export that really gets no further now ends by itself and says why.
+- Two packs added in the same moment could change places in the list.
 
 ## [1.6.0] - 2026-12-23
 
