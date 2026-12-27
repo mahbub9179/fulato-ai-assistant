@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -184,6 +186,21 @@ class ProgramFile(unittest.TestCase):
         self.assertTrue(updater._apply_state["error"])
         updater._apply_state = {"running": False, "step": "", "done": False, "error": ""}
         self.assertEqual(self.exe.read_bytes(), b"old")
+
+
+
+class PhoneApp(unittest.TestCase):
+    def test_a_changed_android_app_is_announced(self):
+        """The phone brings itself new pages, but not a new app. The note "install FULATO.apk" follows app/android/native.json: once the
+        Android part changes, this test asks for the version that brings the change. Then write that version and the new sum there."""
+        app = Path(__file__).resolve().parent.parent / "app"
+        main = app / "android" / "app" / "src" / "main"
+        parts = [main / "AndroidManifest.xml", *sorted((main / "java").rglob("*.java")), app / "android" / "app" / "capacitor.build.gradle"]
+        text = "\n".join(f.read_text(encoding="utf-8").replace("\r\n", "\n") for f in parts)
+        text += re.sub(r"version(Code|Name) .*", "", (app / "android" / "app" / "build.gradle").read_text(encoding="utf-8").replace("\r\n", "\n"))
+        known = json.loads((app / "android" / "native.json").read_text(encoding="utf-8"))
+        self.assertEqual(known["sum"], hashlib.sha256(text.encode()).hexdigest(), "The Android app changed: raise the version in app/android/native.json")
+        self.assertFalse(updater.is_newer(known["version"], updater.APP_VERSION))
 
 
 if __name__ == "__main__":

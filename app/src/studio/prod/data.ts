@@ -1,4 +1,5 @@
 /** What a project knows about its making: story beats, templates, cut stages, notes, roles of the sound tracks. Plain data and plain functions. */
+import { save } from '../saveFile'
 import { useEffect, useRef, useState } from 'react'
 import { api, post, toast } from '../../api'
 import { clipLen, starts, total, uid } from '../../Editor'
@@ -11,7 +12,10 @@ export type Line = { id: string; k: 'scene' | 'line'; who?: string; text: string
 export type Note = { id: string; t: number; text: string; role: string; who?: string; done?: boolean; at: number }
 export type Credit = { id: string; sec: 'main' | 'cast' | 'crew' | 'thanks' | 'legal'; role: string; name: string; note?: string }
 export type Snap = { id: string; name: string; stage: string; at: number }
+export type Scene = { id: string; secs: number; find: string; head: string; say: string; move: string; media?: string; note?: string }
+export type Board = { topic: string; mood: string; voice: string; captions: boolean; music: boolean; pictures: 'mine' | 'free'; scenes: Scene[] }
 export type Prod = {
+  board?: Board
   stage?: string; lock?: { at: number; snap?: string } | null; ver?: number; snaps?: Snap[]; notes?: Note[]; miles?: Record<string, { due?: string; done?: string }>; round?: number; rounds?: { n: number; at: number; note: string }[]; secs?: number
   client?: string; scope?: string; credits?: Credit[]; roll?: Record<string, any>; script?: Line[]; bp?: string; target?: number; roles?: Record<string, Role>; backup?: Record<string, boolean>
   screener?: Record<string, any>; ab?: { a: string; b: string; show: 'a' | 'b' } | null; eye?: Record<string, { i?: [number, number]; o?: [number, number] }>; aitag?: boolean; pal?: { id: string; name: string; l: string[] }[]; lang?: Record<string, any>; rights?: Record<string, any>; check?: Record<string, any>
@@ -134,7 +138,7 @@ export const csv = (rows: (string | number)[][]) => '\ufeff' + rows.map((r) => r
 export const PROD = '/api/video/studio/prod/'
 export const oops = (e: any) => { const m = String(e?.message || e); toast(/^not found$|404/i.test(m) ? 'This needs the newest FULATO engine. Close FULATO and open it again.' : m, false) }
 export async function pdf(title: string, text: string, name: string) {
-  const r = await post(PROD + 'pdf', { title, text }), b = Uint8Array.from(atob(r.pdf), (c) => c.charCodeAt(0)), { save } = await import('../interchange'); save(new Blob([b], { type: 'application/pdf' }), name)
+  const r = await post(PROD + 'pdf', { title, text }), b = Uint8Array.from(atob(r.pdf), (c) => c.charCodeAt(0)); save(new Blob([b], { type: 'application/pdf' }), name)
 }
 /** A long job on the PC: its progress, its result, and stopping it. */
 export function useJob(done: (r: any, kind: string) => void, base = PROD) {

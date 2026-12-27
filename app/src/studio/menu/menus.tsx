@@ -1,17 +1,20 @@
 /** The menus of the Video Studio, as data. `E` is the open editor (Editor.tsx): every line runs one of its functions or changes its state. */
+import { emit } from './bus'
 import { setMono, useMono } from '../../sound/live'
 import { BEATS, oops, prodOf, swapCuts } from '../prod/data'
 import { toast } from '../../api'
 import type { Mode, Project } from '../host'
 import { ioOf, kept, stepName } from './ops'
+import { MAKER, SITE, SOURCE } from '../maker'
 import { showOf } from '../kit/data'
 import { float } from '../kit/store'
 import { tr } from './i18n'
 import { pref, layouts } from './prefs'
 import type { Item, Menu } from './MenuBar'
 
+const out = (to: string) => window.open(to, '_blank', 'noopener')
 /** Page names in one place: change them here and they change in the page bar, the menus and the shortcuts. */
-export const PAGE_NAMES: Record<Mode, string> = { media: 'Media', photo: 'Photo', cut: 'Cut', edit: 'Edit', effects: 'Fusion', color: 'Color', audio: 'Fairlight', deliver: 'Deliver' }
+export const PAGE_NAMES: Record<Mode, string> = { media: 'Media', photo: 'Photo', cut: 'Cut', edit: 'Edit', effects: 'Effects', color: 'Color', audio: 'Audio', deliver: 'Deliver' }
 export const PAGE_ID: Record<Mode, string> = { media: 'pgMedia', photo: '', cut: 'pgCut', edit: 'pgEdit', effects: 'pgFusion', color: 'pgColor', audio: 'pgFair', deliver: 'pgDel' }
 export const FLAG_COLORS: [string, string][] = [['#3b82f6', 'Blue'], ['#22d3ee', 'Cyan'], ['#22c55e', 'Green'], ['#eab308', 'Yellow'], ['#ef4444', 'Red']]
 export const CLIP_COLORS: [string, string][] = [['#f97316', 'Orange'], ['#f59e0b', 'Apricot'], ['#eab308', 'Yellow'], ['#84cc16', 'Lime'], ['#6b8e23', 'Olive'], ['#22c55e', 'Green'], ['#14b8a6', 'Teal'], ['#1e40af', 'Navy'], ['#3b82f6', 'Blue'], ['#a855f7', 'Purple'], ['#8b5cf6', 'Violet'], ['#ec4899', 'Pink'], ['#d2b48c', 'Tan'], ['#d6d3c4', 'Beige'], ['#92400e', 'Brown'], ['#7c4a32', 'Chocolate']]
@@ -43,7 +46,7 @@ export function buildMenus(E: any): Menu[] {
       { l: 'New Project', run: () => E.ask('new', { kind: 'project' }) }, K('newBin', 'New Bin'), K('newTl', 'New Timeline'), '-',
       K('save', 'Save Project'), K('saveAs', 'Save Project As...'), { l: 'Revert to Last Saved', off: !E.dirty, why: 'Nothing was changed since you opened this project.', run: () => E.ask('revert') }, '-',
       K('pm', 'Project Manager'), K('pset', 'Project Settings...'), '-',
-      { l: 'Import', sub: () => [files, '-', { l: 'Timeline (XML, FCPXML)...', run: () => E.importCut('.xml,.fcpxml') }, { l: 'Timeline (EDL)...', run: () => E.importCut('.edl') }, { l: 'Timeline (OTIO)...', run: () => E.importCut('.otio') }, { l: 'Timeline (AAF)...', off: true, why: 'AAF can be written here, but not read. In the other editor choose FCPXML, XML, EDL or OTIO.' }, '-', { l: 'LUTs (.cube)...', run: () => E.importLut() }, { l: 'Subtitles (SRT, VTT, SCC)...', run: () => E.importSubs() }, { l: 'Project file (.fulato)...', run: () => E.importProject() }] },
+      { l: 'Import', sub: () => [files, '-', { l: 'Timeline (XML, FCPXML)...', run: () => E.importCut('.xml,.fcpxml') }, { l: 'Timeline (EDL)...', run: () => E.importCut('.edl') }, { l: 'Timeline (OTIO)...', run: () => E.importCut('.otio') }, '-', { l: 'LUTs (.cube)...', run: () => E.importLut() }, { l: 'Subtitles (SRT, VTT, SCC)...', run: () => E.importSubs() }, { l: 'Project file (.fulato)...', run: () => E.importProject() }] },
       { l: 'Export', sub: () => [{ l: 'Timeline XML (FCPXML)...', ...colorOff, run: () => E.exportCut('fcpxml') }, { l: 'Timeline EDL...', ...colorOff, run: () => E.exportCut('edl') }, { l: 'Timeline OTIO...', ...colorOff, run: () => E.exportCut('otio') }, { l: 'Timeline AAF...', ...colorOff, run: () => E.ask('hand', 'sound') }, '-', { l: 'LUT of this grade (.cube)...', ...colorOff, run: page('color', { do: 'lutfile' }) }, { l: 'Subtitles (SRT)...', off: !p.texts.some((x) => x.cap), why: 'There are no subtitles yet.', run: () => E.exportCut('srt') }, { l: 'Subtitles (VTT, SCC)...', off: !p.texts.some((x) => x.cap), why: 'There are no subtitles yet.', run: () => E.ask('subs', 'lang') }, { l: 'Project file (.fulato)...', run: () => E.exportCut('project') }, { l: 'Current frame as a picture...', ...colorOff, run: () => E.snapshotFile() }] }, '-',
       K('quick', 'Quick Export...', colorOff), { l: 'Media Management...', run: page('media', { do: 'tools' }) }, '-', { l: 'Close Window', run: () => E.close() },
     ] },
@@ -63,8 +66,7 @@ export function buildMenus(E: any): Menu[] {
       { l: 'Ripple', sub: () => [K('trimL', 'Start to Playhead'), K('trimR', 'End to Playhead')] },
       K('trimL', 'Trim Start', colorOff), K('trimR', 'Trim End', colorOff), K('extend', 'Extend Edit', { off: !some, why: need }), { l: 'Split Edit (J-Cut, L-Cut)...', off: p.clips.length < 2, why: 'There is no cut between two clips yet.', run: () => E.ask('split') }, '-',
       { l: 'Edit Tools', sub: () => [K('roll', 'Roll', { on: E.tool === 'roll' }), K('slip', 'Slip', { on: E.tool === 'slip' }), K('slide', 'Slide', { on: E.tool === 'slide' }), K('stretch', 'Rate Stretch', { on: E.tool === 'stretch' }), K('track', 'Track Forward', { on: E.tool === 'track' })] },
-      { l: 'Slip Eye Opposite Eye', off: true, why: 'This works on stereoscopic 3D clips only. This project has no left and right eye footage.' },
-      { l: 'Nudge', sub: () => [K('nudgeL', 'One Frame Left'), K('nudgeR', 'One Frame Right'), '-', K('nudgeLL', 'Fast Nudge Left'), K('nudgeRR', 'Fast Nudge Right')] },
+            { l: 'Nudge', sub: () => [K('nudgeL', 'One Frame Left'), K('nudgeR', 'One Frame Right'), '-', K('nudgeLL', 'Fast Nudge Left'), K('nudgeRR', 'Fast Nudge Right')] },
     ] },
     { l: 'Timeline', items: () => [
       { l: 'Create New Timeline...', id: 'newTl', run: () => E.run('newTl') }, { l: 'Duplicate Timeline', run: () => E.dupTimeline() }, { l: 'Switch Timeline', sub: () => E.timelines() }, '-',
@@ -80,7 +82,7 @@ export function buildMenus(E: any): Menu[] {
     { l: 'Clip', items: () => {
       const x = E.pickAny(), col = x?.x.col, busy = !!E.busy
       return [
-        { l: 'New Compound Clip...', off: busy || !clip || E.inside, why: busy ? 'Something is still being made. Wait until it is done.' : needClip, run: () => E.newCompound() }, { l: 'New Fusion Clip...', run: () => E.newFusion(E.sel?.kind === 'clip' ? clip : undefined) }, { l: 'New Adjustment Clip...', run: () => E.addAdjust() }, '-',
+        { l: 'New Compound Clip...', off: busy || !clip || E.inside, why: busy ? 'Something is still being made. Wait until it is done.' : needClip, run: () => E.newCompound() }, { l: 'New Effects Clip...', run: () => E.newFusion(E.sel?.kind === 'clip' ? clip : undefined) }, { l: 'New Adjustment Clip...', run: () => E.addAdjust() }, '-',
         { l: 'Decompose in Place', off: !clip?.sub?.length || busy, why: 'Choose a compound clip first.', run: () => E.breakApart(clip) }, { l: 'Open Compound Clip', off: !clip?.sub?.length || busy || E.inside, why: 'Choose a compound clip first.', run: () => E.openCompound(clip) }, '-',
         { l: 'Clip Attributes...', off: !clip, why: needClip, run: () => E.attributes(clip) }, { l: 'Clip Color', off: !x, why: need, sub: () => [{ l: 'None', on: !col, run: () => E.mark({ col: undefined }) }, ...CLIP_COLORS.map(([c, l]) => ({ l, dot: c, on: col === c, run: () => E.mark({ col: c }) }) as Item)] }, '-',
         K('retime', 'Retime Controls', { off: kind !== 'video', why: needClip }), K('speed', 'Change Clip Speed...', { off: kind !== 'video', why: needClip }), { l: 'Slow Motion Calculator...', run: () => E.ask('slow') }, K('clipDur', 'Change Clip Duration...', { off: !x, why: need }), K('freeze', 'Freeze Frame', { off: kind !== 'video' || busy, why: needClip }), { l: 'Reverse Clip', off: kind !== 'video' || busy, why: needClip, run: () => E.reverse() }, '-',
@@ -109,7 +111,7 @@ export function buildMenus(E: any): Menu[] {
       { l: 'Color Vision', sub: () => ([['', 'Normal'], ['prot', 'Protanopia (no red)'], ['deut', 'Deuteranopia (no green)'], ['trit', 'Tritanopia (no blue)']] as const).map(([k, l]) => ({ l, on: (vw.cb || '') === k, run: () => E.setVw({ cb: k }) }) as Item) },
       { l: 'Split Screen', sub: () => E.splitItems() },
       { l: 'Timeline Thumbnail View', sub: () => [...([['strip', 'Filmstrip'], ['ends', 'First Frame Only'], ['none', 'None']] as const).map(([k, l]) => ({ l, on: vw.thumbs === k, run: () => E.setVw({ thumbs: k }) }) as Item), '-', V('wave', 'Audio Waveforms')] }, { l: 'Run Through Files with the Mouse', on: E.hover, run: () => E.setHover(!E.hover) }, '-',
-      K('bypass', 'Bypass Color Grades & Fusion FX', { on: E.bypass }), K('compare', 'Before / After', { on: E.compare }),
+      K('bypass', 'Bypass Color Grades & Effects', { on: E.bypass }), K('compare', 'Before / After', { on: E.compare }),
     ] },
     { l: 'Playback', items: () => [
       K('play', 'Play / Stop', { on: E.playing }), K('loop', 'Loop', { on: E.loop }), { l: 'Mono Check', on: useMono.getState().on, run: () => setMono(!useMono.getState().on) },
@@ -117,18 +119,18 @@ export function buildMenus(E: any): Menu[] {
       { l: 'Proxy Handling', sub: () => [{ l: 'Prefer Proxies', on: E.proxyOn, run: () => E.setProxy(true) }, { l: 'Disable All Proxies', on: !E.proxyOn, run: () => E.setProxy(false) }, '-', { l: 'Make Proxies for Every Video', run: () => E.allProxies() }] },
       { l: 'Timeline Proxy Resolution', sub: () => [S('proxy', 'full', 'Full'), S('proxy', 'half', 'Half'), S('proxy', 'quarter', 'Quarter')] },
       { l: 'Render Cache', sub: () => [S('fucache', 'none', 'None'), S('fucache', 'smart', 'Smart'), S('fucache', 'user', 'User')] },
-      { l: 'Fusion Memory Cache', sub: () => { const c = E.cacheInfo(); return [{ l: `${c.n} ${tr('frames kept')}, ${c.mb} / ${c.max} MB`, raw: true, off: true, why: 'This line only shows how much is kept.' }, '-', ...[512, 1024, 2048, 4096].map((m) => ({ l: `${tr('Up to')} ${m >= 1024 ? m / 1024 + ' GB' : m + ' MB'}`, raw: true, on: pref('fmem') === m, run: () => E.setMem(m) }) as Item), '-', { l: 'Clear Memory Cache', run: () => E.clearCache() }] } },
+      { l: 'Effects Memory Cache', sub: () => { const c = E.cacheInfo(); return [{ l: `${c.n} ${tr('frames kept')}, ${c.mb} / ${c.max} MB`, raw: true, off: true, why: 'This line only shows how much is kept.' }, '-', ...[512, 1024, 2048, 4096].map((m) => ({ l: `${tr('Up to')} ${m >= 1024 ? m / 1024 + ' GB' : m + ' MB'}`, raw: true, on: pref('fmem') === m, run: () => E.setMem(m) }) as Item), '-', { l: 'Clear Memory Cache', run: () => E.clearCache() }] } },
       { l: 'Delete Render Cache', sub: () => [{ l: 'All...', run: () => E.ask('dropcache') }, { l: 'Selected Clips', off: !clip, why: needClip, run: () => E.clearCache(clip.id) }] }, '-',
       V('skip', 'Skip Frames to Keep Time'), V('stopDrop', 'Stop on Dropped Frames'),
     ] },
-    { l: 'Fusion', items: () => {
+    { l: 'Effects', items: () => {
       const T = (l: string, l2: [string, string][]): Item => ({ l, sub: l2.map(([k, n2]) => ({ l: n2, off: !has, why: empty, run: page('effects', { do: 'add', k }) })) }), fu = E.mode === 'effects'
       return [
-        { l: 'Fusion Settings...', run: () => E.ask('pset', 'fusion') }, '-',
+        { l: 'Effects Settings...', run: () => E.ask('pset', 'fusion') }, '-',
         { l: 'Bins', on: fu && !E.hide.L, run: () => (fu ? E.panel('L') : E.go('effects', {})) }, { l: 'Spline Editor', run: page('effects', { do: 'tab', k: 'curve' }) }, { l: 'Keyframes', run: page('effects', { do: 'tab', k: 'sheet' }) }, { l: 'Nodes', run: page('effects', { do: 'tab', k: 'graph' }) }, { l: 'Inspector', on: fu && !E.hide.R, run: () => (fu ? E.panel('R') : E.go('effects', {})) }, '-',
         { l: 'Tool', sub: () => [T('Color', [['corr', 'Color'], ['cst', 'Color Space'], ['lut', 'LUT'], ['split', 'Split Tone'], ['duo', 'Duotone'], ['inv', 'Invert']]), T('Composite', [['merge', 'Merge'], ['media', 'Picture or Video'], ['lay', 'Layer Mixer'], ['par', 'Parallel Mixer'], ['chan', 'Channel'], ['comb', 'Combiner']]), T('Blur', [['gblur', 'Gaussian Blur'], ['dblur', 'Directional Blur'], ['rblur', 'Radial Blur'], ['zblur', 'Zoom Blur'], ['lblur', 'Lens Blur'], ['sharp', 'Sharpen'], ['glow', 'Glow']]), T('Mask', [['rect', 'Rectangle'], ['ell', 'Ellipse'], ['poly', 'Free Shape'], ['ckey', 'Chroma Keyer'], ['lkey', 'Luma Keyer'], ['matte', 'Matte Control']]), T('Generator', [['text', 'Text+'], ['colgen', 'Background'], ['noise', 'Fast Noise'], ['grad', 'Gradient'], ['paint', 'Paint']]), T('Transform', [['xform', 'Transform'], ['cropn', 'Crop'], ['pin', 'Corner Pin'], ['disp', 'Displace']]), T('3D', [['scene', '3D Scene'], ['parts', 'Particles']])] },
         { l: 'Macro', sub: () => [{ l: 'Save Chosen Nodes as Macro', run: page('effects', { do: 'macro' }) }, { l: 'Make a Group of the Chosen Nodes', run: page('effects', { do: 'group' }) }, { l: 'My Macros', run: page('effects', { do: 'mine' }) }] },
-        { l: 'Script', sub: () => [{ l: 'Run a Fulato Script (.txt)...', run: () => E.runScript() }, { l: 'Open the Console', id: 'console', run: () => E.run('console') }, '-', { l: 'Lua / Python Script...', off: true, why: 'Lua and Python scripts of other programs could change files on your PC. The Console and .txt scripts can run every menu command instead.' }] }, '-',
+        { l: 'Script', sub: () => [{ l: 'Run a Fulato Script (.txt)...', run: () => E.runScript() }, { l: 'Open the Console', id: 'console', run: () => E.run('console') }, '-'] }, '-',
         { l: 'Arrange Tools', sub: () => [{ l: 'Clean Up Nodes', off: !has, why: empty, run: page('effects', { do: 'tidy' }) }, { l: 'Show All Nodes', off: !has, why: empty, run: page('effects', { do: 'fit' }) }] }, { l: 'Clean Up Nodes', off: !has, why: empty, run: page('effects', { do: 'tidy' }) }, '-',
         { l: 'Memory Cache...', run: () => E.ask('prefs', 'mem') }, { l: 'Reset Composition', off: !has, why: empty, run: page('effects', { do: 'reset' }) },
       ]
@@ -141,23 +143,24 @@ export function buildMenus(E: any): Menu[] {
         C('Auto Color', { do: 'auto' }, 'autoColor'), C('Shot Match to the Clip Before', { do: 'match' }), C('Grab Still', { do: 'still' }, 'still'), { l: 'Apply Grade', sub: () => [C('From the Chosen Still', { do: 'apply' }), C('From One Clip Prior', { do: 'prior', k: 1 }), C('From Two Clips Prior', { do: 'prior', k: 2 }), C('To Every Clip', { do: 'every' })] }, '-',
         { l: 'Versions', sub: () => { const vs = ((clip as any)?.vers || []) as { id: string; name: string }[], cur = (clip as any)?.ver || vs[0]?.id; return [C('Add Version', { do: 'ver', k: 'new' }), { ...(C('Next Version', { do: 'ver', k: 1 }) as any), off: vs.length < 2, why: 'This clip has only one version.' }, { ...(C('Previous Version', { do: 'ver', k: -1 }) as any), off: vs.length < 2, why: 'This clip has only one version.' }, ...(vs.length ? ['-' as Item, ...vs.map((v) => ({ l: v.name, raw: true, on: v.id === cur, run: page('color', { do: 'ver', k: v.id }) }) as Item)] : [])] } },
         { l: 'Color Management', sub: () => [S('cm', 'yrgb', 'Standard (Rec.709)'), S('cm', 'managed', 'Managed Wide Gamut'), S('cm', 'aces', 'ACES'), '-', { l: 'Color Management Settings...', run: () => E.ask('pset', 'color') }] },
+        C('Looks and Color Match...', { do: 'side', k: 'looks' }),
         { l: 'LUTs', sub: () => [C('Open the LUT Browser', { do: 'side', k: 'luts' }), { l: 'Import LUT (.cube)...', run: () => E.importLut() }, C('Save This Grade as a LUT', { do: 'lutkeep' }), C('Export This Grade as a File...', { do: 'lutfile' })] },
         { l: 'Memories', sub: () => { const m = E.memories(); return [...['A', 'B', 'C', 'D'].map((k) => ({ l: `${tr('Load Memory')} ${k}`, off: !m[k] || !has, why: 'This memory is empty. Save a grade in it first.', run: page('color', { do: 'mem', k }) }) as Item), '-', ...['A', 'B', 'C', 'D'].map((k) => C(`${tr('Save Memory')} ${k}`, { do: 'memsave', k }))] } }, '-',
         { l: 'Split Screen', sub: () => E.splitItems() }, C('Lightbox', { do: 'light' }, 'lightbox'), C('Tracker', { do: 'open', k: 'track' }), { l: 'Color Palette of the Scene...', off: !has, why: empty, run: () => E.ask('palette') }, { l: 'Magic Mask', off: !clip, why: needClip, run: E.magic },
       ]
     } },
-    { l: 'Fairlight', items: () => [
+    { l: 'Audio', items: () => [
       { l: 'Audio Timeline Tools', sub: () => [K('select', 'Selection Mode', { on: E.tool === 'select' }), K('razor', 'Blade', { on: E.tool === 'razor' }), K('stretch', 'Rate Stretch', { on: E.tool === 'stretch' }), '-', { l: 'Elastic Wave', run: page('audio', { do: 'ela' }) }, { l: 'Next Sound', run: page('audio', { do: 'jump', k: 1 }) }, { l: 'Previous Sound', run: page('audio', { do: 'jump', k: -1 }) }] },
       { l: 'Track Management...', run: () => E.ask('tracks') }, '-', { l: 'Bus Format...', run: () => E.ask('buses') }, { l: 'Bus Assign...', run: () => E.ask('buses', 'assign') }, { l: 'Link Group...', run: () => E.ask('buses', 'link') }, '-',
       { l: 'ADR...', run: page('audio', { do: 'adr' }) }, { l: 'Room Tone...', run: () => E.ask('dlg', 'tone') }, { l: 'Checkerboard Dialogue...', ...colorOff, run: () => E.ask('dlg', 'check') }, { l: '2-Pop and Leader...', ...colorOff, run: () => E.ask('dlg', 'pop') }, { l: 'Bars and Phrases of the Music...', run: () => E.ask('dlg', 'bars') }, { l: 'Sound Library', run: () => E.soundLib() },
-      { l: 'Immersive Audio', sub: () => [{ l: 'Dolby Atmos...', off: true, why: 'Dolby Atmos needs a licence from Dolby. A 5.1 or 7.1 file is possible: choose it under Audio on the Deliver page.' }, { l: '3D Audio Format...', run: () => E.ask('pset', 'fairlight') }] },
+      { l: 'Immersive Audio', sub: () => [{ l: '3D Audio Format...', run: () => E.ask('pset', 'fairlight') }] },
       { l: 'Audio Interface', sub: () => [{ l: 'Microphone and Speakers...', run: () => E.ask('prefs', 'io') }, { l: 'Audio Plugins (VST3, AU)...', run: () => E.ask('prefs', 'plugins') }] }, '-',
       { l: 'Normalize Audio Levels...', off: !E.heard() && !p.audio.length, why: 'Choose a clip or sound with audio.', run: () => E.ask('norm') }, { l: 'Bounce Mix to Track...', ...colorOff, run: () => E.ask('bounce') }, { l: 'Loudness Meter Settings...', run: () => E.ask('pset', 'fairlight') }, { l: 'Batch Fade Settings...', run: () => E.ask('fades') },
     ] },
     { l: 'Creator', items: () => {
       const W = (k: string, l: string, arg?: any, more: Partial<Exclude<Item, '-'>> = {}): Item => ({ l, run: () => E.ask(k, arg), ...more }), shown = showOf(p, E.sel), pcOnly = E.phone ? { off: true, why: 'This works on the PC.' } : {}
       return [
-        { l: 'Record', sub: () => [W('record', 'Screen and Camera...'), { l: 'Teleprompter', run: () => float('tele') }, W('room', 'Guest Room...', undefined, pcOnly), W('live', 'Live Input...', undefined, pcOnly)] }, { l: 'Stock Library', run: () => float('stock') }, '-',
+        { l: 'Record', sub: () => [W('record', 'Screen and Camera...'), { l: 'Teleprompter', run: () => float('tele') }, W('room', 'Guest Room...', undefined, pcOnly), W('live', 'Live Input...', undefined, pcOnly)] }, { l: 'My Libraries', run: () => float('mylib'), ...pcOnly }, { l: 'Stock Library', run: () => float('stock') }, { l: 'Motion Graphics...', off: E.inside, run: () => emit('motion') }, '-',
         { l: 'Add Graphic', sub: () => [W('graphic', 'Chart from Numbers...', 'chart'), W('graphic', 'Route on a Map...', 'map'), W('graphic', 'Typed Code...', 'code'), W('graphic', 'Sound Bars...', 'spec'), W('graphic', 'Notes and Spotlight...', 'note'), W('graphic', 'Tracked Card...', 'card'), '-', W('device', 'Device Frame...', undefined, { off: !clip, why: needClip })] }, W('graphic', 'Edit Graphic...', 'edit', { off: !shown, why: 'Choose a graphic on the timeline first.' }), '-',
         W('talk', 'Transcript and Filler Words...', undefined, colorOff), W('caps', 'Animated Captions...', undefined, colorOff), W('shorts', 'Short Clips from a Long Video...', undefined, colorOff), W('broll', 'Automatic B-Roll...', undefined, colorOff), W('dub', 'Translate the Voice...', undefined, colorOff), W('bleep', 'Bleep Words...', undefined, colorOff), '-',
         W('hide', 'Hide Faces and Private Things...', undefined, colorOff), W('eyes', 'Eye Contact...', undefined, colorOff), W('beat', 'Beat-Sync Montage...', undefined, colorOff), '-',
@@ -171,7 +174,7 @@ export function buildMenus(E: any): Menu[] {
     { l: 'Production', items: () => {
       const pr = prodOf(p), two = p.clips.length < 2, W = (k: string, l: string, arg?: any, more: Partial<Exclude<Item, '-'>> = {}): Item => ({ l, run: () => E.ask(k, arg), ...more })
       return [
-        W('paper', 'Script and Paper Edit...'), W('story', 'Formats and Story Templates...'), W('story', 'Make Cutdowns (60, 30, 15, 6 s)...', 'cut', colorOff), W('shots', 'Shot Log...'), W('shots', 'Rename Many Clips...', 'name'), W('shots', 'Stringout and Selects Reel...', 'reel'), W('takes', 'Split-Screen Performance...', undefined, { off: !p.clips.length, why: empty }), W('credits', 'Credits and Billing...'), '-',
+        W('board', 'Storyboard...'), W('paper', 'Script and Paper Edit...'), W('story', 'Formats and Story Templates...'), W('story', 'Make Cutdowns (60, 30, 15, 6 s)...', 'cut', colorOff), W('shots', 'Shot Log...'), W('shots', 'Rename Many Clips...', 'name'), W('shots', 'Stringout and Selects Reel...', 'reel'), W('takes', 'Split-Screen Performance...', undefined, { off: !p.clips.length, why: empty }), W('credits', 'Credits and Billing...'), '-',
         W('cutpoint', 'Compare the Cut...', undefined, { off: two, why: 'There is no cut between two clips yet.' }), W('stages', 'Cut Stages and Versions...'), { l: 'Picture Lock', on: !!pr.lock, ...(pr.lock ? {} : colorOff), run: () => E.ask('stages') }, W('stages', 'Change List...', 'list'), W('stages', 'Compare Cut A and Cut B...', 'ab'), { l: 'Swap Cut A and Cut B', off: !pr.ab, why: 'Choose a second cut first: Compare Cut A and Cut B.', run: () => void swapCuts(E).catch(oops) }, W('stages', 'Project Password...', 'key'), '-',
         W('plan', 'Milestones and Revisions...'), W('plan', 'Review Notes...', 'notes'), W('plan', 'Screeners...', 'screen'), W('plan', 'Working Time and Breaks...', 'time'), W('plan', 'Client Summary...', 'paper'), '-',
         W('subs', 'Check Subtitles...', 'rules'), W('subs', 'Sounds and Speakers for SDH...', 'sdh'), W('subs', 'Languages...', 'lang'), W('check', 'Quality Check...', 'film', colorOff), W('check', 'Check a Finished File...', 'file'), W('rights', 'Rights and Releases...'), W('rights', 'Music Cue Sheet...', 'cue'), W('rights', 'Where AI Helped...', 'ai'), '-',
@@ -188,13 +191,16 @@ export function buildMenus(E: any): Menu[] {
         { l: 'Layout Presets', sub: () => [{ l: 'Save Layout as Preset...', run: () => E.ask('layout') }, '-', { l: 'Default', run: () => E.useLayout(null) }, { l: 'Big Viewer', run: () => E.useLayout({ hide: { L: true, R: true }, tlH: 220 }) }, { l: 'Big Timeline', run: () => E.useLayout({ hide: {}, tlH: 480 }) }, ...(lay.length ? ['-' as Item, ...lay.map((x) => ({ l: x.name, raw: true, run: () => E.useLayout(x.v) }) as Item), { l: 'Delete Preset', sub: lay.map((x) => ({ l: x.name, raw: true, run: () => E.dropLayout(x.name) })) } as Item] : [])] },
         { l: 'Reset UI Layout', run: () => E.useLayout(null, true) }, V('mon', 'Performance Monitor'), '-',
         { l: 'Full Screen Window', on: E.fullWin, run: () => E.fullWindow() }, { l: 'Video Clean Feed', on: E.feed === 'clean', run: () => E.openFeed(E.feed === 'clean' ? '' : 'clean') }, { l: 'Data Burn-In...', on: !!(p as any).burn?.length, run: () => E.ask('burn') }, '-', K('console', 'Console'),
-        { l: 'Workflow Integrations', sub: () => [{ l: 'Internet Accounts...', run: () => E.ask('prefs', 'accounts') }, { l: 'Control Panels...', run: () => E.ask('prefs', 'panels') }, { l: 'Open the HyperFrames Preview', ...(E.phone ? { off: true, why: 'This works on the PC.' } : {}), run: () => E.hfPreview() }] },
+        { l: 'Workflow Integrations', sub: () => [{ l: 'Internet Accounts...', run: () => E.ask('prefs', 'accounts') }, { l: 'Control Panels...', run: () => E.ask('prefs', 'panels') }] },
       ]
     } },
     { l: 'Help', items: () => [
       K('palette', 'Command Palette...'), { l: 'Shortcut Trainer', on: E.trainer, run: () => E.setTrainer(!E.trainer) }, '-', { l: 'Reference Manual', id: 'toolbox', key: '', run: () => E.ask('manual') }, { l: 'Search Every Command...', run: () => E.ask('manual', 'search') }, { l: 'Tutorials & Documentation', run: () => E.docs() }, { l: 'Technical Support', run: () => E.docs('issues') }, '-',
-      { l: 'Create Diagnostics Log on Desktop', run: () => E.diagnostics() }, { l: 'Check for Updates...', run: () => E.ask('update') }, '-',
-      { l: 'Deactivate License', off: true, why: 'Free Edition: there is no license to deactivate.' },
+      { l: 'Create Diagnostics Log on Desktop', run: () => E.diagnostics() }, { l: 'Check for Updates...', run: () => E.ask('update') },
+    ] },
+    { l: 'About', items: () => [
+      { l: 'About Fulato Editor', run: () => E.ask('about') }, { l: `${tr('About')} ${MAKER.name}`, raw: true, run: () => E.ask('about', 'maker') }, '-',
+      { l: 'Website', run: () => out(SITE) }, { l: 'Source Code on GitHub', run: () => out(SOURCE) },
     ] },
   ]
 }

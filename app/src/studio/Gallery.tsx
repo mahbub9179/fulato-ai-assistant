@@ -5,6 +5,8 @@ import { clipLen, clipOpts, starts } from '../Editor'
 import { Slider } from '../ui'
 import { emptyGraph, freshIds, type Graph } from '../gfx/graph'
 import { addNode, getG, pasteInto, setG } from './edit'
+import { LutGrid, type Lut } from './lutpics'
+import { ask } from '../ConfirmDialog'
 import { useBus } from './menu/bus'
 import { loadLive, shoot, still } from './frame'
 import { dropShelf, shelf, shelfUrl, toShelf, type ShelfItem } from './shelf'
@@ -45,14 +47,14 @@ export function Stills({ w }: { w: Work }) {
     <div className="st-grid2">{shown.map((x) => <button key={x.id} aria-pressed={cur === x.id} onClick={() => setCur(x.id)} onDoubleClick={() => cache.get(x.id) && use(cache.get(x.id)!, 'all')} title={`${x.name}. Double-click to use its grade.`}>{cache.get(x.id) ? <img src={cache.get(x.id)!.img} alt="" /> : <i />}<span>{x.name}</span></button>)}</div>
     {l && !shown.length && <div className="st-none"><Images size={20} /><b>No stills yet</b><span>Grab one to compare shots or to use its grade on another clip.</span></div>}</>
 }
-const saveFile = (b: Blob, name: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000) }
+export const saveFile = (b: Blob, name: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000) }
 export async function addLutFile(f: File): Promise<{ id: string; name: string }> {
   const c = useStore.getState().conn as any; if (isStandaloneConn(c)) return (await (await import('../phoneStudioApi')).addLut(f)).lut
   const r = await fetch(`${c.base}/api/video/studio/luts`, { method: 'POST', body: f, headers: { 'X-Token': c.token, 'X-Session': localStorage.getItem('session') || '', 'X-Filename': encodeURIComponent(f.name) } }), j = await r.json(); if (!r.ok) throw new Error(j.error || 'That LUT could not be added.'); return j.lut
 }
 /** LUTs: import, use as a node, and make one from the clip's nodes. */
 export function Luts({ w }: { w: Work }) {
-  const [l, setL] = useState<{ id: string; name: string; size: number }[]>([]), [size, setSize] = useState(33), load = () => api('/api/video/studio/luts').then((r: any) => setL(r.luts || [])).catch(() => {})
+  const [l, setL] = useState<Lut[]>([]), [size, setSize] = useState(33), load = () => api('/api/video/studio/luts').then((r: any) => setL(r.luts || [])).catch(() => {})
   useEffect(() => { void load() }, [])
   const make = async (keep: boolean) => {
     const L = await loadLive(), o = w.optsOf(); if (!o?.steps.length) return toast('This clip has no nodes to turn into a LUT.', false)
@@ -62,16 +64,19 @@ export function Luts({ w }: { w: Work }) {
   }
   useBus({ lutbox: (keep: boolean) => void make(keep), luts: () => void load() })
   return <><div className="st-bar"><label className="hud-btn cursor-pointer"><FileUp size={13} />Import .cube<input type="file" accept=".cube" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) try { await addLutFile(f); await load() } catch (x: any) { toast(x.message, false) } }} /></label></div>
-    <div className="st-list">{l.map((x) => <div key={x.id} className="st-item"><button className="flex-1 text-left truncate" title="Add as a node" onClick={() => { const [g, id] = addNode(w.g, 'lut', w.sel.at(-1), { id: x.id }); w.ed.now(setG(w.ed.p(), w.target, g)); w.setSel([id]) }}>{x.name}</button><small>{x.size}</small><button className="nle-icon" title="Delete this LUT" aria-label="Delete this LUT" onClick={() => api(`/api/video/studio/luts/${x.id}`, { method: 'DELETE' }).then(load).catch((e: any) => toast(e.message, false))}><Trash2 size={13} /></button></div>)}</div>
+    <LutGrid l={l} now={w.node?.k === 'lut' ? String(w.node.p.id || '') : ''} picture={async () => { const o = w.optsOf(), n = w.node?.k === 'lut' ? w.node.id : ''; return o && w.pic ? shoot(w.pic, { ...o, steps: n ? o.steps.map((s) => ({ ...s, g: { ...s.g, n: s.g.n.map((x) => (x.id === n ? { ...x, off: true } : x)) } })) : o.steps }, 256, w.aspect) : null }}
+      pick={(x) => { if (w.node?.k === 'lut') return w.now({ p: { ...w.node.p, id: x.id } }); const [g, id] = addNode(w.g, 'lut', w.sel.at(-1), { id: x.id }); w.ed.now(setG(w.ed.p(), w.target, g)); w.setSel([id]) }}
+      drop={async (x) => { if (await ask({ title: `Delete the LUT "${x.name}"?`, text: 'Clips that use it lose its colors.', yes: 'Delete', danger: true })) api(`/api/video/studio/luts/${x.id}`, { method: 'DELETE' }).then(load).catch((e: any) => toast(e.message, false)) }} />
     <div className="st-sub px-2">Make a LUT from this clip</div><div className="st-bar"><select className="field" aria-label="LUT size" value={size} onChange={(e) => setSize(+e.target.value)}><option value={17}>17 points</option><option value={33}>33 points</option><option value={65}>65 points</option></select><button className="hud-btn" onClick={() => make(true)}><FilePlus2 size={13} />Keep</button><button className="hud-btn" onClick={() => make(false)}><Download size={13} />File</button></div>
     <p className="st-desc px-2">A LUT holds only color: windows, blur and other effects that need the picture around them are left out.</p></>
 }
 /** A small picture of a clip with its grade. */
 export function Shot({ h, id, wide = 150 }: { h: Host; id: string; wide?: number }) {
-  const box = useRef<HTMLCanvasElement>(null), { p, media } = h, i = p.clips.findIndex((c) => c.id === id), c = p.clips[i], m = c && media[c.media], key = JSON.stringify([c?.look, c?.gfx, c?.grp, c?.in, c?.fit, c?.fx, c?.fy, p.gtl, p.gshare, p.groups, p.w / p.h])
+  const box = useRef<HTMLCanvasElement>(null), { p, media } = h, i = p.clips.findIndex((c) => c.id === id), c = p.clips[i], m = c && media[c.media], key = JSON.stringify([c?.look, c?.lut, c?.gfx, c?.grp, c?.in, c?.fit, c?.fx, c?.fy, p.gtl, p.gshare, p.groups, p.w / p.h])
   useEffect(() => {
     if (!c || !m || m.kind === 'audio') return; let on = true
-    const io = new IntersectionObserver(([e]) => { if (!e.isIntersecting) return; io.disconnect(); setTimeout(async () => { if (!on) return; const at = Math.min(clipLen(c) / 2, 1.5), s = starts(p)[i], r = await still(c.media, m.kind, c.in + at * c.speed, clipOpts(p, media, c, s, s + at, false), wide * 2, p.w / p.h); if (on && r && box.current) { box.current.width = r.width; box.current.height = r.height; box.current.getContext('2d')!.drawImage(r, 0, 0) } }, 350) })
+    const io = new IntersectionObserver(([e]) => { if (!e.isIntersecting) return; io.disconnect(); setTimeout(async () => { if (!on) return; const at = Math.min(clipLen(c) / 2, 1.5), s = starts(p)[i], one = () => still(c.media, m.kind, c.in + at * c.speed, clipOpts(p, media, c, s, s + at, false), wide * 2, p.w / p.h); let r = await one(); if (!r && on) { await new Promise((ok) => setTimeout(ok, 1500)); if (on) r = await one() }  // a busy computer: once more
+      if (on && r && box.current) { box.current.width = r.width; box.current.height = r.height; box.current.getContext('2d')!.drawImage(r, 0, 0) } }, 350) })
     if (box.current) io.observe(box.current); return () => { on = false; io.disconnect() }
   }, [key])
   return <canvas ref={box} className="st-shot" style={{ aspectRatio: `${p.w}/${p.h}` }} />

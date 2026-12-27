@@ -8,6 +8,7 @@ import { pref } from '../menu/prefs'
 import { bytes, codecName, coverOf, fpsOf, frames, hms, sizeOf } from './jobs'
 import { Load } from '../Load'
 import { doQueue, nameOf, type RJob, useQueue } from './queue'
+import { HealthBox } from './Health'
 
 const WORD: Record<RJob['st'], string> = { ready: 'Ready', waiting: 'Waiting in Queue', running: 'Rendering...', done: 'Completed', failed: 'Failed', cancelled: 'Stopped' }
 /** What is known of a running job, worked out from its start time and the part that is done. */
@@ -27,8 +28,9 @@ function Card({ h, j, n, edit, editing, drag }: { h: Host; j: RJob; n: number; e
       <div><b title={j.out || s.name}>{nameOf(j)}</b>
         {j.st === 'done' ? <em className="is-ok"><CircleCheck size={13} />{tr('Completed')}</em> : j.st === 'failed' ? <em className="is-bad"><CircleAlert size={13} />{tr('Failed')}</em> : j.st === 'cancelled' ? <em><CircleSlash size={12} />{tr('Stopped')}</em> : <em>{tr(WORD[j.st])}{on ? ` ${Math.floor(j.pct || 0)}%` : ''}</em>}
         {!on && j.st !== 'done' && <small>{codecName(s)}{s.on ? `, ${w} x ${k}, ${fpsOf(h.p, s)} fps` : ''}{s.part ? <><br /><span className="tc">{frames(s.part[0], fpsOf(h.p, s))} – {frames(s.part[1], fpsOf(h.p, s))}</span></> : ''}</small>}
-        {j.st === 'done' && <small>{j.t0 && j.t1 ? `${tr('Rendered in')} ${hms(j.t1 - j.t0)}` : ''}{j.size ? `, ${bytes(j.size)}` : ''}{s.aon && (j.loud?.i ?? -99) > -70 && <><br /><span className="tc" title={tr('Loudness and true peak')}>{j.loud!.i!.toFixed(1)} LUFS, {(j.loud!.tp ?? 0).toFixed(1)} dBTP</span></>}</small>}
+        {j.st === 'done' && <small>{j.t0 && j.t1 ? `${tr('Rendered in')} ${hms(j.t1 - j.t0)}` : ''}{j.size ? `, ${bytes(j.size)}` : ''}{j.by ? <><br />{`${tr('Encoder')}: ${j.by}`}</> : ''}{s.aon && (j.loud?.i ?? -99) > -70 && <><br /><span className="tc" title={tr('Loudness and true peak')}>{j.loud!.i!.toFixed(1)} LUFS, {(j.loud!.tp ?? 0).toFixed(1)} dBTP</span></>}</small>}
         {j.st === 'done' && <button type="button" className="dv-link" onClick={() => go('reveal', { id: j.id })}><FolderOpen size={13} />{tr('Open Location')}</button>}
+        {j.st === 'done' && j.health && <HealthBox x={j.health} go={(t) => h.seek(t)} />}
         {up && <button type="button" className="dv-link" onClick={send}><ExternalLink size={13} />{tr('Upload to')} {site!.name}</button>}
         {(j.st === 'failed' || j.st === 'cancelled') && <button type="button" className="dv-link" onClick={() => go('start')}><RotateCcw size={12} />{tr('Retry')}</button>}</div></div>
     {on && <><div className="dv-prog" role="progressbar" aria-valuenow={Math.round(j.pct || 0)} aria-valuemin={0} aria-valuemax={100}><i style={{ transform: `scaleX(${(j.pct || 0) / 100})` }} /></div>
@@ -44,6 +46,6 @@ export function RenderQueue({ h, edit, editing }: { h: Host; edit: (j: RJob) => 
     <div className="st-scroll dv-q">{!q.l.length && <div className="st-none"><Film size={20} /><b>{tr('The queue is empty')}</b><span>{tr('Choose the settings on the left and add a job. You can keep editing while it renders.')}</span></div>}
       {q.l.map((j, i) => <Card key={j.id} h={h} j={j} n={i + 1} edit={edit} editing={editing === j.id} drag={{ draggable: true, 'data-over': over === j.id || undefined, onDragStart: (e: React.DragEvent) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', j.s.name); setFrom(j.id) }, onDragEnd: () => { setFrom(''); setOver('') }, onDragOver: (e: React.DragEvent) => { if (from) { e.preventDefault(); if (over !== j.id) setOver(j.id) } }, onDrop: (e: React.DragEvent) => { e.preventDefault(); if (from && from !== j.id) put(from, i); setFrom(''); setOver('') },
         onKeyDown: (e: React.KeyboardEvent) => { if (e.target !== e.currentTarget) return; if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); e.stopPropagation(); put(j.id, i + (e.key === 'ArrowUp' ? -1 : 1)) } else if (e.key === 'Delete' && j.st !== 'running') { e.preventDefault(); e.stopPropagation(); void doQueue(h.pid, 'remove', { ids: [j.id] }) } } }} />)}</div>
-    <div className="dv-foot"><small>{q.busy ? '' : left.length ? `${left.length} ${tr(left.length === 1 ? 'job to render' : 'jobs to render')}` : ''}</small>{q.busy ? <button type="button" className="dv-main" onClick={() => void doQueue(h.pid, 'stop').then((ok) => ok && toast(tr('Rendering stopped')))}>{tr('Stop')}</button>
+    <div className="dv-foot"><small>{q.busy ? '' : left.length ? `${left.length} ${tr(left.length === 1 ? 'job to render' : 'jobs to render')}` : ''}</small>{q.busy ? <button type="button" className="dv-btn" onClick={() => void doQueue(h.pid, 'stop').then((ok) => ok && toast(tr('Rendering stopped')))}>{tr('Stop')}</button>
       : <button type="button" className="dv-main" disabled={!left.length} onClick={() => void h.saveNow().then(() => doQueue(h.pid, 'start')).then((ok) => ok && toast(tr('Rendering started')))}>{tr('Render All')}</button>}</div></div>
 }

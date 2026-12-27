@@ -4,6 +4,47 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-27
+
+### Added
+- The window buttons (minimize, maximize, close) are on every page of the desktop app, in the Video Studio and its editor too.
+- Video Studio: exports are drawn by FULATO's own engine. There is nothing extra to install, and an NVIDIA, Intel or AMD video card
+  helps with the encoding. When it fails in the middle, the processor takes over.
+- An export that was interrupted by a crash or a power cut goes on with the parts that are finished.
+- Every export is checked before it is called finished: black or frozen pictures, captions that are cut off and sound that is too loud
+  are listed with their time.
+- Cut to the Beat: one button moves every cut onto the beat of the music.
+- Smart Reframe follows the faces in every clip, as a normal keyframe track that can be changed by hand.
+- Thumbnail Studio: finds the sharpest moment with an expression and sets your words where they do not cover the face.
+- Storyboard: a topic or a script becomes scenes with pictures, spoken words and camera moves, and then a timeline.
+- Camera moves: aim at a point of the picture, push in, stay and come back.
+- Compound clips hold titles, overlays, sounds and adjustment layers as well.
+- My Libraries: choose the folders with your sounds, memes, music and brand files once and use them in every project.
+- Looks: save a grade, use it in any project, share it as a file, or match the colors of a reference picture. 50 LUTs are always there.
+- 131 text designs in 18 groups, and a library of ready moving graphics whose words and colors you change.
+- Packs: looks, LUTs, text designs, effects and motion scenes from other people, from a file or from GitHub.
+- Voices for more languages, and your own ElevenLabs or OpenAI voices if you want them. The key stays encrypted on your PC.
+- For the admin of a PC: scenes made from code, and Connect AI. Claude Code, Codex, Cursor and other apps edit in the Video Studio while
+  you watch; every change can be undone, and one button stops them. The Emergency Stop stops them too.
+- For the admin of a PC: notes and approval. A draft can be shown to somebody else as one file or as a link in your own network.
+- Autosave every 30 seconds, and a choice of versions after an unexpected end.
+- About, in the menu bar of the editor.
+
+### Changed
+- A calmer editor: five text sizes, one filled button on each page, and a simple mode (switch off Pro).
+- The editor opens faster, and long films need much less memory while they are exported.
+- The Fusion page is now called Effects and the Fairlight page Audio.
+
+### Removed
+- HyperFrames and its preview. The viewer of the editor and the export use FULATO's own engine.
+
+### Fixed
+- The window could be moved only from some places of the top bar, and in the editor not at all. Now it moves from any place of the bar,
+  also when the mouse is on a button.
+- The progress of an export was missing in the editor while FULATO was still starting, and that export was then marked as stopped.
+- The phone asked for a new APK after every update. It now asks only when the Android app itself has changed.
+- A project name with an & could run a command while exporting.
+
 ## [1.6.0] - 2026-12-23
 
 ### Added

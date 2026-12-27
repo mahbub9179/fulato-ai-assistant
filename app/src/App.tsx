@@ -1,3 +1,4 @@
+import { link } from './edition'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Languages, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
@@ -8,7 +9,7 @@ import {
 import Scenery, { phaseOf } from './Scenery'
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { nextAlerts, api, connectLive, desktop, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
+import { nextAlerts, api, connectLive, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
 import { Logo, greeting } from './brand'
 import { useMedia } from './hooks'
 import ToolsMenu from './ToolsMenu'
@@ -29,7 +30,7 @@ import FloatingAssistant from './FloatingAssistant'
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
 const OnlineAdmin = lazy(() => import('./OnlineAdmin'))
-const Studio = lazy(() => import('./Studio'))
+const Studio = lazy(() => import('./Studio')), Watch = lazy(() => import('./Watch'))
 const SetupWizard = lazy(() => import('./SetupWizard'))
 const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Workspace })))
 const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Autopilot })))
@@ -76,59 +77,6 @@ function Announcement() {
 
 const STATE_LABEL: Record<string, string> = {
   listening: 'Listening', idle: 'Ready', thinking: 'Thinking', speaking: 'Speaking', starting: 'Starting', error: 'Error', offline: 'Offline',
-}
-
-function TrafficLights() {
-  if (!desktop) return null
-  return (
-    <div className="no-drag group flex items-center gap-2 select-none" role="group" aria-label="Window controls">
-      <button
-        type="button"
-        aria-label="Minimize"
-        title="Minimize"
-        onClick={() => desktop?.minimize()}
-        className="no-drag w-3 h-3 rounded-full bg-[#FEBC2E] ring-1 ring-inset ring-black/20 grid place-items-center transition-transform active:scale-90 hover:brightness-105 cursor-pointer"
-      >
-        <svg viewBox="0 0 8 8" className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true">
-          <path d="M1.2 4h5.6" stroke="#7A4F00" strokeWidth="1.35" strokeLinecap="round" />
-        </svg>
-      </button>
-      <button
-        type="button"
-        aria-label="Maximize"
-        title="Maximize"
-        onClick={() => desktop?.maximize()}
-        className="no-drag w-3 h-3 rounded-full bg-[#28C840] ring-1 ring-inset ring-black/20 grid place-items-center transition-transform active:scale-90 hover:brightness-105 cursor-pointer"
-      >
-        <svg viewBox="0 0 8 8" className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true">
-          <path d="M1.5 4.8V6.5h1.7M6.5 3.2V1.5H4.8" stroke="#005712" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-        </svg>
-      </button>
-      <button
-        type="button"
-        aria-label="Close"
-        title="Close"
-        onClick={() => desktop?.close()}
-        className="no-drag w-3 h-3 rounded-full bg-[#FF5F57] ring-1 ring-inset ring-black/20 grid place-items-center transition-transform active:scale-90 hover:brightness-105 cursor-pointer"
-      >
-        <svg viewBox="0 0 8 8" className="w-2 h-2 opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true">
-          <path d="M1.8 1.8l4.4 4.4M6.2 1.8l-4.4 4.4" stroke="#6F0C08" strokeWidth="1.3" strokeLinecap="round" />
-        </svg>
-      </button>
-    </div>
-  )
-}
-
-function DesktopWindowControls() {
-  if (!desktop) return null
-  return (
-    <div className="fixed top-0 inset-x-0 z-50 h-11 flex items-center select-none pointer-events-none">
-      <div className="flex-1 h-full drag pointer-events-auto" />
-      <div className="no-drag pointer-events-auto shrink-0 mr-3.5 px-2.5 py-1.5 rounded-full bg-[#070c16]/80 ring-1 ring-white/[0.08] shadow-md">
-        <TrafficLights />
-      </div>
-    </div>
-  )
 }
 
 export default function App() {
@@ -256,15 +204,27 @@ export default function App() {
   useEffect(() => { if (isNative) { pickActiveLocalModel() } }, [])
   useEffect(() => (conn && !needSignin ? connectLive() : undefined), [conn, needSignin])
   useEffect(() => { document.title = brand }, [brand])
+  // an AI app shows its work: a link opens the studio, and an open FULATO follows by itself
+  const [watch, setWatch] = useState(link.watch), signed = !!user
+  useEffect(() => {
+    if (!signed || !canVideo) return
+    if (link.project) set({ studio: true })
+    const live = (e: Event) => {
+      const m = (e as CustomEvent).detail
+      if (m.type !== 'studio_open' || !m.project || useStore.getState().studio) return
+      if (m.finished) setWatch(m.project); else { link.project = m.project; set({ studio: true }) }
+    }
+    window.addEventListener('fulato-live', live)
+    return () => window.removeEventListener('fulato-live', live)
+  }, [signed, canVideo])
   useEffect(() => { if (user?.role !== 'admin' && !user?.online_admin) setAdmin(false) }, [user])
   useStatsPolling()
   useAudioState()
 
-  if (!conn || (needPair && !connected)) return <><DesktopWindowControls /><ConnectScreen /></>
-  if (needSignin) return <><DesktopWindowControls /><AuthScreen /></>
+  if (!conn || (needPair && !connected)) return <ConnectScreen />
+  if (needSignin) return <AuthScreen />
   if (!user) return (
     <>
-      <DesktopWindowControls />
       <div className="h-full w-full flex flex-col items-center justify-center gap-4 px-6 bg-[var(--bg)]">
         <motion.div
           animate={{ scale: [1, 1.04, 1], opacity: [0.9, 1, 0.9] }}
@@ -300,6 +260,7 @@ export default function App() {
           {apps && <AppsSheet key="a" onClose={() => setApps(false)} />}
           {studio && canVideo && <Studio key="v" onClose={() => set({ studio: false })} />}
         </AnimatePresence>
+        {watch && user?.role === 'admin' && <Watch id={watch} onEdit={() => { link.project = watch; setWatch(''); set({ studio: true }) }} onClose={() => { setWatch(''); if (location.search) history.replaceState(history.state, '', location.pathname) }} />}
         {wsOpen && <Workspace />}
         {apOpen && <Autopilot />}
         {trOpen && <Translate />}
@@ -334,7 +295,7 @@ function ScreenSwitch() {
   const tip = on ? 'Screen helper on: it looks at your screen now and then to warn about mistakes. Click to turn off.' : 'Screen helper off. Click to let it look at your screen and help.'
   return (
     <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`topbar-screen-btn no-drag hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+      className={`topbar-screen-btn hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
         on ? 'is-on border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
       {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
     </motion.button>
@@ -372,7 +333,7 @@ function MicSwitch() {
   }
   return (
     <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip}
-      className={`topbar-mic-btn no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+      className={`topbar-mic-btn shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
         !micOn ? 'is-muted border-rose-400/60 bg-rose-500/15 text-rose-200'
           : hearing ? 'is-hearing border-emerald-400/70 bg-emerald-400/15 text-emerald-100 shadow-[0_0_14px_-2px_#34d399]'
           : 'is-on border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
@@ -451,7 +412,7 @@ function MemberScreenSwitch() {
   const tip = on ? 'Sharing your own screen (private to your session). Click to stop.' : 'Share your own screen with FULATO (never accesses the host PC).'
   return (
     <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`topbar-screen-btn no-drag hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+      className={`topbar-screen-btn hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
         on ? 'is-on border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
       {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
     </motion.button>
@@ -498,7 +459,7 @@ function MemberMicSwitch() {
   const tip = on ? 'Your device microphone is listening. Click to turn off.' : 'Turn on your own device microphone for voice input.'
   return (
     <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`topbar-mic-btn no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
+      className={`topbar-mic-btn shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
         on ? 'is-hearing border-emerald-400/70 bg-emerald-400/15 text-emerald-100' : 'is-on border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
       {on ? <Mic size={15} className="animate-pulse" /> : <MicOff size={15} />}
       <span className="hidden sm:inline">{on ? 'Mic on' : 'Mic off'}</span>
@@ -525,7 +486,7 @@ function MemberModeSwitch() {
     toast(`Your chat mode: ${m[0].toUpperCase() + m.slice(1)}`, true)
   }
   return (
-    <div className="topbar-mode-seg no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]" title="Your personal chat mode">
+    <div className="topbar-mode-seg hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]" title="Your personal chat mode">
       {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
         <button key={m} onClick={() => pick(m)}
           className={`topbar-mode-btn px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mMode === m ? 'is-active bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
@@ -636,15 +597,15 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
     try { await post('/api/settings', { mode: m }); const s = await api('/api/status'); set({ online: s.online }) } catch {}
   }
   return (
-    <header className="drag flex items-center gap-2 sm:gap-3 px-3 sm:px-5 h-14 shrink-0 border-b border-[var(--border-1)] bg-[var(--surface-solid)]">
-      <button className="no-drag lg:hidden -ml-1 w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={18} strokeWidth={1.5} /></button>
+    <header className="win-pad flex items-center gap-2 sm:gap-3 px-3 sm:px-5 h-14 shrink-0 border-b border-[var(--border-1)] bg-[var(--surface-solid)]">
+      <button className="lg:hidden -ml-1 w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={18} strokeWidth={1.5} /></button>
       <div className="flex items-center gap-2 lg:hidden min-w-0">
         <Logo size={24} />
         <span className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
       </div>
       <div className="flex-1" />
       {hasMsgs && (
-        <button className="no-drag md:hidden w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors" onClick={newChat} title="New chat" aria-label="New chat">
+        <button className="md:hidden w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors" onClick={newChat} title="New chat" aria-label="New chat">
           <SquarePen size={18} strokeWidth={1.5} />
         </button>
       )}
@@ -652,7 +613,7 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
         className="hidden xl:flex items-center gap-2 h-8 px-3 rounded-lg text-[12.5px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)]">
         <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />{connected ? 'Connected' : 'Connecting…'}</span>
       <span title={connected ? 'Connected' : 'Connecting…'} className={`hidden lg:inline-block xl:hidden w-1.5 h-1.5 rounded-full shrink-0 ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />
-      {isAdmin && <><div className="topbar-mode-seg no-drag hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
+      {isAdmin && <><div className="topbar-mode-seg hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
         {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
           <button key={m} onClick={() => setMode(m)}
             className={`topbar-mode-btn px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mode === m ? 'is-active bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
@@ -661,7 +622,7 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
         ))}
       </div>
       <motion.button whileTap={{ scale: 0.92 }} onClick={togglePc} title="PC Mode: let the assistant control this PC"
-        className={`topbar-pc-btn no-drag shrink-0 whitespace-nowrap hidden md:flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
+        className={`topbar-pc-btn shrink-0 whitespace-nowrap hidden md:flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
           pcAccess ? 'is-on border-emerald-400/50 bg-emerald-400/10 text-emerald-200' : 'border-[var(--color-line)] text-slate-400'}`}>
         <MonitorCog size={15} /><span className="hidden min-[400px]:inline">{pcAccess ? 'PC Mode' : 'Grant PC access'}</span>
         {pcLocked ? <Lock size={11} className="topbar-pc-lock text-emerald-300/80" /> : <span className={`w-1.5 h-1.5 rounded-full ${pcAccess ? 'bg-emerald-400' : 'bg-slate-500'}`} />}
@@ -670,15 +631,10 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
       <MicSwitch />
       <EmergencyStop /></>}
       {!isAdmin && <><MemberModeSwitch />{canShareScreen && <MemberScreenSwitch />}{canHearHere && <MemberMicSwitch />}</>}
-      {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="no-drag hidden lg:inline">
+      {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="hidden lg:inline">
         {online ? <Wifi size={18} className="text-[#4aa8ff]" /> : <WifiOff size={18} className="text-slate-500" />}
       </span>}
-      <button className="topbar-icon-btn no-drag hidden lg:inline-flex w-9 h-9 items-center justify-center rounded-xl hover:bg-white/5 text-slate-300 hover:text-white transition" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={18} /></button>
-      {desktop && (
-        <div className="no-drag ml-2 pl-2.5 border-l border-white/[0.08] flex items-center">
-          <TrafficLights />
-        </div>
-      )}
+      <button className="topbar-icon-btn hidden lg:inline-flex w-9 h-9 items-center justify-center rounded-xl hover:bg-white/5 text-slate-300 hover:text-white transition" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={18} /></button>
     </header>
   )
 }

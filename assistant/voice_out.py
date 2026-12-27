@@ -1,4 +1,4 @@
-"""Mouth: offline text-to-speech. Bangla uses chatterbox-bangla on the GPU, English uses Kokoro."""
+"""Mouth: offline text-to-speech. Bengali uses chatterbox-bangla on the GPU, English uses Kokoro."""
 from __future__ import annotations
 
 import importlib
@@ -12,18 +12,18 @@ import types
 
 import numpy as np
 
-from . import compat  # noqa: F401  (pkg_resources shim: the Bangla voice's watermarker needs it)
+from . import compat  # noqa: F401  (pkg_resources shim: the Bengali voice's watermarker needs it)
 from .bn_text import normalize
 from .config import ROOT, path
 
 log = logging.getLogger("assistant.mouth")
 ONLINE_TTS_TIMEOUT = 3.0
 ONLINE_COOLDOWN = 300.0
-BN_CHARS = re.compile(r"[ঀ-৿]")
+BN_CHARS = re.compile(r"[\u0980-\u09ff]")
 LATIN = re.compile(r"[A-Za-z]")
 
 
-SCRIPTS = [("bn", "ঀ-৿"), ("hi", "ऀ-ॿ"), ("ar", "؀-ۿ"), ("ja", "぀-ヿ"),
+SCRIPTS = [("bn", "\u0980-\u09ff"), ("hi", "ऀ-ॿ"), ("ar", "؀-ۿ"), ("ja", "぀-ヿ"),
            ("ko", "가-힯"), ("zh", "一-鿿"), ("ru", "Ѐ-ӿ"), ("th", "฀-๿"),
            ("ta", "஀-௿"), ("te", "ఀ-౿"), ("gu", "઀-૿"), ("pa", "਀-੿"),
            ("el", "Ͱ-Ͽ"), ("he", "֐-׿"), ("kn", "ಀ-೿"), ("ml", "ഀ-ൿ")]
@@ -83,9 +83,13 @@ class Speaker:
 
     # ── loading ─────────────────────────────────────────────────────────────
     def _load_bn(self):
+        kit = ROOT / "vendor" / "chatterbox-finetuning" / "src" / "chatterbox_"
+        if not kit.is_dir():
+            self.bn_error = "its code is not installed"
+            self.bn_ready.set()
+            return
         try:
             import torch
-            kit = ROOT / "vendor" / "chatterbox-finetuning" / "src" / "chatterbox_"
             pkg = types.ModuleType("cbx")
             pkg.__path__ = [str(kit)]
             sys.modules["cbx"] = pkg
@@ -110,29 +114,37 @@ class Speaker:
             tok = tts_mod.EnTokenizer(str(ck / "tokenizer.json"))
             conds = tts_mod.Conditionals.load(ck / "conds.pt", map_location=None if dev == "cuda" else "cpu").to(dev)
             self.bn = tts_mod.ChatterboxTTS(t3, s3, ve, tok, dev, conds=conds)
-            log.info("Bangla voice ready")
+            log.info("Bengali voice ready")
         except Exception as e:
             self.bn_error = f"{type(e).__name__}: {e}"
-            log.exception("Bangla voice failed to load")
+            log.exception("Bengali voice failed to load")
         finally:
             self.bn_ready.set()
 
     def _preload_kokoro(self) -> None:
+        from . import voices
         try:
-            self._load_kokoro()
+            if voices.ready(path(self.cfg["tts"]["en"]["model"])):  # what is not there yet loads when somebody wants to hear it
+                self._load_kokoro()
         except Exception as e:
             log.warning("Kokoro voice preload skipped: %s", e)
 
     def _load_kokoro(self):
         if self.kokoro is None:
+            import onnxruntime
             from kokoro_onnx import Kokoro
+
+            from . import studio, voices
+            onnxruntime.disable_telemetry_events()
             d = path(self.cfg["tts"]["en"]["model"])
+            if says := voices.need(d):
+                raise studio.Problem(says)
             self.kokoro = Kokoro(str(d / "kokoro-v1.0.onnx"), str(d / "voices-v1.0.bin"))
         return self.kokoro
 
     # ── synthesis ───────────────────────────────────────────────────────────
     def pronounce(self, text: str) -> str:
-        """Say the assistant's name the right way: its Bangla spelling in Bangla, a phonetic spelling in English."""
+        """Say the assistant's name the right way: its Bengali spelling in Bengali, a phonetic spelling in English."""
         name = str(self.cfg.get("name", "")).strip()
         if not name:
             return text
@@ -229,7 +241,12 @@ class Speaker:
             self.bn_ready.wait(180)
             if self.bn is not None:
                 return self._synth_bn(text)
-            log.warning("Bangla voice unavailable (%s); using English voice", self.bn_error)
+            log.info("Bengali voice not here (%s); a Kokoro voice reads it", self.bn_error)
+            try:  # an English voice can't read these letters at all
+                samples, sr = self._load_kokoro().create(normalize(text), voice="hf_alpha", speed=1 + self._rate() / 100, lang="bn")
+                return samples.astype(np.float32), sr
+            except Exception as e:
+                log.warning("offline bn voice failed: %s", e)
         return self._synth_en(text)
 
     def _synth_bn(self, text):

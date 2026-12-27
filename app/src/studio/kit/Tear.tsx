@@ -15,5 +15,5 @@ export function ViewerTear({ E, close }: T) {
 export function MixerTear({ E, close }: T) {
   const [box, setBox] = useState<HTMLElement | null>(null), here = E.mode === 'audio' || E.mode === 'deliver' || E.mode === 'photo'
   useEffect(() => { E.tear.mixer(here ? null : box); return () => E.tear.mixer(null) }, [box, here])  // eslint-disable-line react-hooks/exhaustive-deps
-  return <Float id="mixer" title="Mixer" close={close} w={520} h={420}><div ref={setBox} className="nle kt-tear is-mix">{here && <p className="fm-p">{tr(E.mode === 'audio' ? 'The mixer is on this page already.' : 'Open the Edit, Cut, Fusion or Color page to use the mixer here.')}</p>}</div></Float>
+  return <Float id="mixer" title="Mixer" close={close} w={520} h={420}><div ref={setBox} className="nle kt-tear is-mix">{here && <p className="fm-p">{tr(E.mode === 'audio' ? 'The mixer is on this page already.' : 'Open the Edit, Cut, Effects or Color page to use the mixer here.')}</p>}</div></Float>
 }

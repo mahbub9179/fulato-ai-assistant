@@ -17,10 +17,11 @@ import time
 from pathlib import Path
 
 from . import studio
+from .engine import browser
 
 SCHEMA = json.loads((Path(__file__).with_name("studioset.json")).read_text(encoding="utf-8"))
 PREFS = studio.DATA / "prefs"
-_SHOW = ("sync", "vst")  # shown in the window, nothing to keep
+_SHOW = ("sync", "vst", "voices")  # shown in the window, nothing to keep
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 _synced: dict = {}
 _lock = threading.RLock()
@@ -135,7 +136,7 @@ def workers(uid: str) -> list[str]:
     if not ram:
         return []
     n = max(1, min(16, int(ram - 2), max(1, (os.cpu_count() or 4) - 2)))
-    return ["--workers", str(n), *(["--low-memory-mode"] if ram <= 4 else [])]
+    return ["--tabs", str(min(n, 8))]
 
 
 KINDS = {"auto": ("nvenc", "amf", "qsv", "vt", "cpu"), "cuda": ("nvenc", "cpu"), "opencl": ("amf", "qsv", "cpu"), "metal": ("vt", "cpu")}
@@ -308,10 +309,10 @@ def report(uid: str, admin: bool) -> str:
     home = str(Path.home())
     lines = ["Fulato Editor diagnostics", time.strftime("%Y-%m-%d %H:%M:%S"), "", f"System: {platform.platform()}", f"Processor: {s['cores']} threads", f"Memory: {s['ram']} GB, {s['free']} GB free",
              *(f"Graphics: {g['name']}{' ' + str(g['vram']) + ' GB' if g['vram'] else ''}" for g in s["gpus"]), f"Encoders: {json.dumps(s['all'])}", f"FFmpeg: {v('ffmpeg', '-version')}",
-             f"Renderer: {'installed' if studio.HF_BIN.exists() else 'missing'}", f"Disk free: {shutil.disk_usage(studio.DATA).free // 1024 ** 3} GB", "", f"Projects: {len(studio.projects(uid, False))}", f"Files: {len(studio.media_for(uid, False))}", "", "Last renders:"]
+             f"Renderer: {'installed' if browser.find() else 'missing'}", f"Disk free: {shutil.disk_usage(studio.DATA).free // 1024 ** 3} GB", "", f"Projects: {len(studio.projects(uid, False))}", f"Files: {len(studio.media_for(uid, False))}", "", "Last renders:"]
     for f in sorted(studio.RENDERS.glob("*/render.log"), key=lambda x: -x.stat().st_mtime)[:3] if admin else []:
         t = f.read_text(encoding="utf-8", errors="ignore").splitlines()
-        lines += [f"-- {time.strftime('%Y-%m-%d %H:%M', time.localtime(f.stat().st_mtime))}", *(x[:300] for x in t if not x.startswith("@hf-progress"))][-40:]
+        lines += [f"-- {time.strftime('%Y-%m-%d %H:%M', time.localtime(f.stat().st_mtime))}", *(x[:300] for x in t if not x.startswith("@"))][-40:]
     return "\n".join(lines).replace(home, "~").replace(home.replace("\\", "/"), "~") + "\n"
 
 

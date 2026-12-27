@@ -333,7 +333,7 @@ class StudioMedia(unittest.TestCase):
         root = Path(self.tmp.name)
         self.patches = [mock.patch.object(studio, "PROJECTS", root / "projects"),
                         mock.patch.object(studio, "MEDIA", root / "media.json"),
-                        mock.patch.object(studio, "probe", return_value={"duration": 5.0, "has_audio": True})]
+                        mock.patch("assistant.studio_files.probe", return_value={"duration": 5.0, "has_audio": True})]
         for p in self.patches:
             p.start()
         (root / "projects").mkdir()

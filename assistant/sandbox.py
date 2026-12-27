@@ -10,6 +10,7 @@ The code gets a clean environment, so no keys or names from this program's envir
 """
 from __future__ import annotations
 
+import atexit
 import contextvars
 import ctypes
 import logging
@@ -17,10 +18,12 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
+import weakref
 from ctypes import wintypes as w
 from pathlib import Path
 
@@ -103,22 +106,111 @@ def _need(ok, what: str):
         raise OSError(f"{what} failed (Windows error {ctypes.get_last_error()})")
 
 
+_tying = threading.Lock()
 _own = None  # kept open for as long as FULATO runs
+
+
+_ours: "weakref.WeakSet[subprocess.Popen]" = weakref.WeakSet()  # Mac and Linux
+_guard = None  # Mac and Linux: see _GUARD
+
+# A small program of its own. It hears the number of every program we start; when we are gone, however that happened, its input ends and it ends what is left.
+# psutil knows a program by its number and its start, so another one that got the same number later is never touched.
+_GUARD = """
+import os, sys, time, psutil
+l = []
+for x in sys.stdin:
+    try:
+        l = [p for p in l if p.is_running()] + [psutil.Process(int(x))]
+    except (ValueError, psutil.Error):
+        pass
+def lives(p):
+    try:
+        return p.is_running() and p.status() != psutil.STATUS_ZOMBIE
+    except psutil.Error:
+        return False
+end = time.time() + 2  # those that are just ending by themselves
+while (l := [p for p in l if lives(p)]) and time.time() < end:
+    time.sleep(0.1)
+for p in l:
+    try:
+        os.killpg(p.pid, 9) if os.getpgid(p.pid) == p.pid else p.kill()
+    except (OSError, psutil.Error):
+        pass
+"""
 
 
 def end_with_us(p) -> bool:
     """The program (and what it starts from now on) ends when FULATO ends, also when FULATO is ended by force."""
+    if os.name == "nt":
+        return _tie(int(p._handle))
+    _ours.add(p)
+    return _watch(p.pid)
+
+
+def _watch(pid: int) -> bool:
+    global _guard
+    with _tying:
+        for _ in range(2):  # the second time with a new one, when somebody ended it
+            try:
+                if _guard is None or _guard.poll() is not None:
+                    _guard = subprocess.Popen([sys.executable, "-I", "-c", _GUARD], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, creationflags=0)
+                _guard.stdin.write(b"%d\n" % pid)
+                _guard.stdin.flush()
+                return True
+            except OSError:
+                _guard = None
+    return False
+
+
+@atexit.register
+def _end_ours() -> None:
+    for p in list(_ours):
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGTERM) if os.getpgid(p.pid) == p.pid else p.terminate()
+            except OSError:
+                pass
+
+
+def end_cleanly(first=None) -> None:
+    """Mac and Linux: a closed terminal window, a shutdown or `kill` ends this program the way Ctrl+C does, with everything it started."""
+    if os.name == "nt":
+        return
+
+    def bye(sig, _frame):
+        signal.signal(sig, signal.SIG_DFL)  # the second time it is over at once
+        try:
+            if first:
+                first()
+            atexit._run_exitfuncs()
+        finally:
+            os._exit(128 + sig)
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(s) != signal.SIG_IGN:  # nohup
+            signal.signal(s, bye)
+
+
+def _tie(handle: int) -> bool:
     global _own
     if not available():
         return False
     k = _api()[0]
-    if _own is None:
-        job, lim = k.CreateJobObjectW(None, None), _EXT()
-        lim.basic.LimitFlags = 0x2000  # end with the job, which ends with its last handle
-        if not job or not k.SetInformationJobObject(job, 9, ctypes.byref(lim), ctypes.sizeof(lim)):
-            return False
-        _own = job
-    return bool(k.AssignProcessToJobObject(_own, int(p._handle)))
+    with _tying:
+        if _own is None:
+            job, lim = k.CreateJobObjectW(None, None), _EXT()
+            lim.basic.LimitFlags = 0x2000  # end with the job, which ends with its last handle
+            if not job or not k.SetInformationJobObject(job, 9, ctypes.byref(lim), ctypes.sizeof(lim)):
+                return False
+            _own = job
+    return bool(k.AssignProcessToJobObject(_own, handle))
+
+
+def all_end_with_me() -> bool:
+    """For a program of its own, such as a render: everything it starts from now on ends with it, from the first moment."""
+    if os.name != "nt":
+        end_cleanly()
+        return True
+    return _tie(-1)  # -1 is Windows' name for "this process"
 
 
 def _sid(u, a, k):

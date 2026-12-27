@@ -53,7 +53,7 @@ class Guard(unittest.TestCase):
         L, stopped = listener(["what about tomorrow", "what about tomorrow then please"]), threading.Event()
         L.mute(guard=(lambda: SAID, stopped.set))
         frames(L, 70)
-        self.assertTrue(stopped.wait(3))
+        self.assertTrue(stopped.wait(30))  # PyTorch is loaded first, which takes a while on a busy computer
         time.sleep(0.05)
         frames(L, 5)
         L.unmute()

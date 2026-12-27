@@ -53,13 +53,13 @@ export default function Quick() {
   const status = needSignin ? 'Sign in needed' : !connected ? 'Connecting…' : halted ? 'Emergency stop is on' : listening ? 'Listening…' : busy ? 'Thinking…' : talking ? 'Speaking…' : 'Ready'
   return (
     <div className="h-dvh flex flex-col bg-[var(--surface-solid)] text-[var(--text-1)] border border-[var(--border-1)] overflow-hidden">
-      <header className="drag shrink-0 h-11 pl-3 pr-1.5 flex items-center gap-2 border-b border-[var(--border-1)] select-none">
+      <header className="shrink-0 h-11 pl-3 pr-1.5 flex items-center gap-2 border-b border-[var(--border-1)] select-none">
         <Logo size={18} />
         <span className="text-[13px] font-semibold">FULATO</span>
         <span role="status" className="flex-1 min-w-0 truncate text-[12px] text-[var(--text-3)]">{status}</span>
-        {answer && <button className="no-drag ws-icon" title={copied ? 'Copied' : 'Copy the answer'} aria-label="Copy the answer" onClick={() => { navigator.clipboard.writeText(answer); setCopied(true); setTimeout(() => setCopied(false), 1500) }}><Copy size={14} /></button>}
-        <button className="no-drag ws-icon" title="Open FULATO" aria-label="Open FULATO" onClick={openMain}><Maximize2 size={14} /></button>
-        <button className="no-drag ws-icon" title="Hide (Esc)" aria-label="Hide" onClick={hide}><X size={15} /></button>
+        {answer && <button className="ws-icon" title={copied ? 'Copied' : 'Copy the answer'} aria-label="Copy the answer" onClick={() => { navigator.clipboard.writeText(answer); setCopied(true); setTimeout(() => setCopied(false), 1500) }}><Copy size={14} /></button>}
+        <button className="ws-icon" title="Open FULATO" aria-label="Open FULATO" onClick={openMain}><Maximize2 size={14} /></button>
+        <button className="ws-icon" title="Hide (Esc)" aria-label="Hide" onClick={hide}><X size={15} /></button>
       </header>
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-3.5 py-3 space-y-2.5 text-[13.5px] leading-relaxed">
         {needSignin ? <div className="text-center py-8 space-y-3"><p className="text-[var(--text-2)]">Sign in to FULATO first.</p><button className="ws-btn" onClick={openMain}>Open FULATO</button></div>

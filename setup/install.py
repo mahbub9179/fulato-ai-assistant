@@ -283,6 +283,9 @@ def build_tasks() -> list[Task]:
         Task("ui-exe", "Build the desktop app: release\FULATO.exe", "cmd", 1,
              args=[NPM, "exec", "--", "electron-builder", "--win", "portable"], cwd=ROOT / "app",
              marker=ROOT / "release" / "FULATO.exe", needs=["ui-build", "ui-electron"]),
+        Task("scenes", "Scene builder for the Video Studio (React, 3D)", "cmd", 12,
+             args=[NPM, "ci", "--no-audit", "--no-fund"], cwd=ROOT / "tools" / "scenes", prep="scenes",
+             marker=ROOT / "tools" / "scenes" / "node_modules" / "esbuild" / "package.json"),
         Task("shortcuts", "Desktop and Start Menu shortcuts", "shortcuts", 0, needs=["ui-exe"]),
     ]
     if pick["model"] in ("qwen3.5:9b", "qwen3.5:27b"):  # only PCs with room for a second 7.5 GB model
@@ -800,6 +803,8 @@ def run(t: Task, by_id: dict[str, Task]) -> None:
     elif k == "cmd":
         if t.kw.get("prep") == "package_json":
             write_package_json()
+        elif t.kw.get("prep") == "scenes":
+            shutil.copytree(SETUP / "scenes", t.kw["cwd"], dirs_exist_ok=True)
         run_cmd(t, t.kw["args"], t.kw.get("cwd"))
     elif k == "shortcuts":
         create_shortcuts(ROOT)

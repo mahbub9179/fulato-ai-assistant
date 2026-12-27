@@ -1,4 +1,4 @@
-/** The parts of the Fusion page's library that are not single nodes: ready templates, groups by purpose, the project's files, and the second viewer. */
+/** The parts of the Effects page's library that are not single nodes: ready templates, groups by purpose, the project's files, and the second viewer. */
 import { useEffect, useRef, useState } from 'react'
 import { AudioLines, Eye, Film, Image as Pic, X } from 'lucide-react'
 import { mediaUrl } from '../api'

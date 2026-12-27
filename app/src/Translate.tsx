@@ -694,7 +694,7 @@ export function Translate() {
   return (
     <div className="tr-shell fixed inset-0 z-50 flex flex-col overflow-hidden select-none">
       {/* ── Top Bar ── */}
-      <header className="tr-topbar no-drag shrink-0 px-3 sm:px-6 py-2.5 pt-[max(10px,env(safe-area-inset-top))] flex items-center justify-between gap-2">
+      <header className="tr-topbar win-pad shrink-0 px-3 sm:px-6 py-2.5 pt-[max(10px,env(safe-area-inset-top))] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <HomeButton onClick={() => useTranslate.setState({ open: false })} />
           <div className="flex items-center gap-2 min-w-0">

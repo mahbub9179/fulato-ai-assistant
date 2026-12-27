@@ -74,7 +74,7 @@ export function Autopilot() {
 
   return (
     <div className="ap-shell fixed inset-0 z-[56] flex flex-col pt-safe pb-safe" role="dialog" aria-label="Autopilot">
-      <header className="ap-topbar shrink-0 h-14 flex items-center gap-3 px-3 sm:px-5">
+      <header className="ap-topbar win-pad shrink-0 h-14 flex items-center gap-3 px-3 sm:px-5">
         <HomeButton onClick={() => useAutopilot.setState({ open: false })} />
         <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#2563eb]/15 to-[#6366f1]/20 border border-[#3b82f6]/25 grid place-items-center text-[#3b82f6] shrink-0">
           <Compass size={17} />

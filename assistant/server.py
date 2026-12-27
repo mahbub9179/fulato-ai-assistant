@@ -247,6 +247,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def admin_only(path: str, method: str) -> bool:
         if path.startswith(("/api/admin/", "/api/mcp")) or path.startswith("/api/tls/") or path == "/api/pair":
             return True
+        if any(path == p or path.startswith(p + "/") for p in studio_more.ADMIN_ONLY):
+            return True
         if any(path == p or path.startswith(p + "/") for p in OWNER_PATHS):
             return method != "GET" or path in ("/api/apps", "/api/apis")
         return method != "GET" and any(path == p or path.startswith(p + "/") for p in OWNER_WRITES)
@@ -862,8 +864,10 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return fail(Problem(wsp.safe_error(e)))
         return planner.tg_public()
 
-    # ── Video Studio and video edits (studio_routes.py; the separate Fulato Studio app uses the same routes) ──
-    from . import studio_routes
+    # ── Video Studio and video edits ──────────────────────────────────────────
+    from . import studio_more, studio_routes
+    srv = asst.cfg.get("server") or {}
+    studio_more.attach(app, asst, hub, int(srv.get("port", 8765)), tls_port_for(asst.cfg), is_local, lan_ips, lambda e: wsfail(e))
     studio_routes.attach(app, asst, fail, lambda e: wsfail(e), lambda request: need_admin(request))
 
     @app.post("/api/mic")
@@ -1783,7 +1787,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         adm = user.get("role") == "admin"
         await sock.send_text(json.dumps({"type": "hello", "name": hub.name, "local": local,
                                          "state": hub.state if adm or hub.state in ("starting", "error") else "idle",
-                                         "halted": safety.halted(),
+                                         "halted": safety.halted(), **({"work": studio_more.work.state()} if adm else {}),
                                          "status": hub.status if adm else "Ready", "recent": hub.recent_for(user)},
                                         ensure_ascii=False))
         try:

@@ -5,7 +5,7 @@ import { toast } from '../../api'
 import { clipLen, clipOpts, starts, uid } from '../../Editor'
 import type { Clip, Media, Project } from '../host'
 import { still } from '../frame'
-import { save } from '../interchange'
+import { save } from '../saveFile'
 import { tr } from '../menu/i18n'
 import { Btn, Check, Pick, Row, Win } from '../menu/Win'
 import { fileOf, prodOf, tcOf, withProd } from './data'
@@ -65,7 +65,7 @@ export function TakesWin({ E, close }: P) {
   const line = j.s * 100, w = j.soft * 50 / ratio, mask = j.side === 'r' ? `linear-gradient(90deg, transparent ${line - w}%, #000 ${line + w}%)` : `linear-gradient(90deg, #000 ${line - w}%, transparent ${line + w}%)`
   const run = () => {
     const q = E.pRef.current as Project, s = starts(q)[i], id = uid(), t = A.tf, o = { id, media: b, start: +s.toFixed(4), dur: +Math.min(len, (mb?.duration || len) - from).toFixed(4), in: +from.toFixed(4), x: Math.max(0, Math.min(1, 0.5 + (t?.x || 0))), y: Math.max(0, Math.min(1, 0.5 + (t?.y || 0))), w: +Math.min(1.5, k * (t?.s || 1)).toFixed(4), opacity: 1, round: false, anim: 'none', volume: snd ? 1 : 0, key: '', keyStrength: 0.15, look: A.look, row: Math.max(-1, ...q.overlays.map((x) => x.row || 0)) + 1, gfx: sideMask({ ...j, s: 0.5 + (j.s - 0.5) / (t?.s || 1) }, rat, k) } as any
-    E.commit({ ...q, overlays: [...q.overlays, o] }); E.pickOvl(id); toast(tr('Both takes are in one picture. Move the line later under Fusion, node "Split line".')); close()
+    E.commit({ ...q, overlays: [...q.overlays, o] }); E.pickOvl(id); toast(tr('Both takes are in one picture. Move the line later under Effects, node "Split line".')); close()
   }
   return <Win title="Split-Screen Performance" close={close} size="is-l" foot={<><span className="flex-1" /><Btn l="Cancel" on={close} /><Btn l="Join the Takes" main off={!mb} on={run} /></>}>
     <div className="pr-shot"><div><div ref={box} className="pr-pic pr-take" style={{ aspectRatio: `${p.w} / ${p.h}`, maxWidth: p.h > p.w ? 300 : undefined }} onPointerDown={drag}><Frame p={p} media={media} c={A} end={end} w={720} />{mb && <div className="absolute inset-0" style={{ maskImage: j.a ? undefined : mask, WebkitMaskImage: j.a ? undefined : mask, clipPath: j.a ? lean(j, ratio) : undefined }}><Frame p={{ ...p, clips: [B] }} media={media} c={B} end={end} w={720} /></div>}<i style={{ left: `${line}%`, transform: `rotate(${j.a}deg) scaleY(3)` }} /></div>
