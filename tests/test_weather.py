@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from urllib.parse import urlparse
 from unittest.mock import patch
 
 from assistant import tools
@@ -30,9 +31,10 @@ class TestWeatherAutoLocation(unittest.TestCase):
 
     def test_detect_location_primary_and_fallback(self):
         def fake_get(url, timeout=4.0):
-            if "ipwho.is" in url:
+            host = (urlparse(url).hostname or "").lower()
+            if host == "ipwho.is":
                 raise RuntimeError("blocked")
-            if "geojs.io" in url:
+            if host == "get.geojs.io":
                 return {"city": "Dhaka", "country_code": "BD", "latitude": "23.8103", "longitude": "90.4125"}
             raise RuntimeError("unexpected")
 
@@ -48,13 +50,14 @@ class TestWeatherAutoLocation(unittest.TestCase):
 
         def fake_get(url, timeout=4.0):
             calls.append(url)
-            if "ipwho.is" in url:
+            host = (urlparse(url).hostname or "").lower()
+            if host == "ipwho.is":
                 return {"success": True, "city": "Dhaka", "country_code": "BD", "latitude": 23.81, "longitude": 90.41}
-            if "bigdatacloud" in url:
+            if host == "api.bigdatacloud.net":
                 return {"city": "Chattogram", "countryCode": "BD"}
-            if "geocoding-api.open-meteo.com" in url:
+            if host == "geocoding-api.open-meteo.com":
                 return {"results": [{"name": "London", "country_code": "GB", "latitude": 51.5, "longitude": -0.12}]}
-            if "api.open-meteo.com" in url:
+            if host == "api.open-meteo.com":
                 return {
                     "current": {
                         "temperature_2m": 18.4,

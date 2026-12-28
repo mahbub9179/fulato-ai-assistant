@@ -228,23 +228,26 @@ def try_instant_command(text: str) -> list[PilotCommand] | None:
         if combo:
             return [PilotCommand("press", {"keys": combo}, raw)]
 
-    m_type = re.match(r"^type\s+(.+)$", raw, flags=re.IGNORECASE)
-    if m_type:
-        val = m_type.group(1).strip()
+    if low.startswith("type ") and len(raw) > 5:
+        val = raw[5:].strip()
         if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
             val = val[1:-1]
         if val:
             return [PilotCommand("type", {"text": val}, raw)]
 
-    m_yt = re.match(r"^(?:search\s+youtube\s+(?:for\s+)?|youtube\s+search\s+)(.+)$", raw, flags=re.IGNORECASE)
-    if m_yt:
-        q = urllib.parse.quote_plus(m_yt.group(1).strip())
-        return [PilotCommand("open_url", {"url": f"https://www.youtube.com/results?search_query={q}"}, raw)]
+    for yt_pref in ("search youtube for ", "search youtube ", "youtube search "):
+        if low.startswith(yt_pref) and len(raw) > len(yt_pref):
+            q_txt = raw[len(yt_pref):].strip()
+            if q_txt:
+                q = urllib.parse.quote_plus(q_txt)
+                return [PilotCommand("open_url", {"url": f"https://www.youtube.com/results?search_query={q}"}, raw)]
 
-    m_gg = re.match(r"^(?:google|search\s+google\s+for|search\s+for)\s+(.+)$", raw, flags=re.IGNORECASE)
-    if m_gg:
-        q = urllib.parse.quote_plus(m_gg.group(1).strip())
-        return [PilotCommand("open_url", {"url": f"https://www.google.com/search?q={q}"}, raw)]
+    for gg_pref in ("search google for ", "search for ", "google "):
+        if low.startswith(gg_pref) and len(raw) > len(gg_pref):
+            q_txt = raw[len(gg_pref):].strip()
+            if q_txt:
+                q = urllib.parse.quote_plus(q_txt)
+                return [PilotCommand("open_url", {"url": f"https://www.google.com/search?q={q}"}, raw)]
 
     m_open = re.match(r"^open\s+([a-z0-9 ._-]{2,36})$", low)
     if m_open:
@@ -801,7 +804,8 @@ def _get_gemini_provider() -> dict[str, Any] | None:
     return next(
         (
             p for p in provs
-            if p.get("kind") == "gemini" or "generativelanguage.googleapis.com" in (p.get("base_url") or "")
+            if p.get("kind") == "gemini"
+            or (urllib.parse.urlparse(p.get("base_url") or "").hostname or "").lower() == "generativelanguage.googleapis.com"
         ),
         None,
     )
@@ -873,10 +877,11 @@ def call_gemini_audio_vision_one_shot(
         },
     }
 
+    headers = {"x-goog-api-key": str(gem["api_key"])}
     for mid in _gemini_fast_models(gem):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={gem['api_key']}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent"
         try:
-            r = requests.post(url, json=payload, timeout=15)
+            r = requests.post(url, headers=headers, json=payload, timeout=15)
             if r.ok:
                 cands = r.json().get("candidates") or []
                 if cands:
@@ -885,9 +890,9 @@ def call_gemini_audio_vision_one_shot(
                     if txt:
                         return txt, int(round((time.perf_counter() - t0) * 1000)), f"gemini:{mid}"
             else:
-                log.warning("Pilot 1-call %s HTTP %s: %s", mid, r.status_code, r.text[:140])
+                log.warning("Pilot 1-call %s HTTP %s", mid, r.status_code)
         except Exception as exc:
-            log.warning("Pilot 1-call %s failed: %s", mid, exc)
+            log.warning("Pilot 1-call %s failed (%s)", mid, type(exc).__name__)
     return "", int(round((time.perf_counter() - t0) * 1000)), ""
 
 
@@ -922,10 +927,11 @@ def transcribe_audio_via_api(wav_bytes: bytes) -> str:
             ],
             "generationConfig": {"temperature": 0.0, "maxOutputTokens": 120, "thinkingConfig": {"thinkingBudget": 0}},
         }
+        headers = {"x-goog-api-key": str(gem["api_key"])}
         for mid in gem_models[:4]:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={gem['api_key']}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent"
             try:
-                r = requests.post(url, json=payload, timeout=15)
+                r = requests.post(url, headers=headers, json=payload, timeout=15)
                 if r.ok:
                     cands = r.json().get("candidates") or []
                     if cands:
@@ -935,7 +941,7 @@ def transcribe_audio_via_api(wav_bytes: bytes) -> str:
                             return ""
                         return txt
             except Exception as exc:
-                log.warning("Gemini audio STT %s failed: %s", mid, exc)
+                log.warning("Gemini audio STT %s failed (%s)", mid, type(exc).__name__)
 
     # 2. OpenAI / Groq Whisper API fallback if configured
     for p in provs:
@@ -1029,7 +1035,8 @@ def _render_gemini_tts_wav(text: str) -> bytes:
     gem = _get_gemini_provider()
     if not gem:
         return b""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={gem['api_key']}"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
+    headers = {"x-goog-api-key": str(gem["api_key"])}
     payload = {
         "contents": [{"parts": [{"text": text}]}],
         "generationConfig": {
@@ -1038,9 +1045,9 @@ def _render_gemini_tts_wav(text: str) -> bytes:
         },
     }
     try:
-        r = requests.post(url, json=payload, timeout=9.0)
+        r = requests.post(url, headers=headers, json=payload, timeout=9.0)
         if not r.ok:
-            log.warning("Pilot Gemini TTS HTTP %s: %s", r.status_code, r.text[:120])
+            log.warning("Pilot Gemini TTS HTTP %s", r.status_code)
             return b""
         cands = r.json().get("candidates") or []
         parts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
@@ -2676,7 +2683,7 @@ class ScreenPilotManager:
             if not cmds:
                 # Model answered in plain text directly — speak it right away
                 summary = raw_reply.strip()[:260]
-                log.info("Pilot 1-call reply (%s, %d ms): %s", used_model, inf_ms, summary)
+                log.info("Pilot 1-call reply (%s, %d ms, %d chars)", used_model, inf_ms, len(summary))
                 self._emit(phase="done", run_id=uuid.uuid4().hex[:10], summary=summary)
                 threading.Thread(target=self.speak_pc, args=(summary,), daemon=True).start()
                 return
@@ -2702,7 +2709,7 @@ class ScreenPilotManager:
         if not text or len(text) < 2:
             return
 
-        log.info("Pilot heard: %s", text)
+        log.info("Pilot heard utterance (%d chars)", len(text))
         self._emit(phase="heard", text=text)
 
         if text.lower().strip(" .!?") in _STOP_WORDS:
@@ -2722,7 +2729,7 @@ class ScreenPilotManager:
         elif now_awake:
             self._awake_until = 0.0
 
-        log.info("Pilot starting task (%s): %s", self._listen_mode, cmd)
+        log.info("Pilot starting task (%s, %d chars)", self._listen_mode, len(cmd))
         res = self.start(task=cmd, mode=self._listen_mode, model=self._listen_model, max_turns=12)
         if not res.get("ok"):
             err = res.get("error") or "Could not start Pilot."
