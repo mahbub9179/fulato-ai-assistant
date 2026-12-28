@@ -164,6 +164,7 @@ export function PilotIsland({
   const clientBusyRef = useRef(false)
   const clientSpeakingRef = useRef(false)
   const wasOpenRef = useRef(false)
+  const prevOpenEngineRef = useRef(false)
   openRef.current = open
   onCloseRef.current = onClose
 
@@ -177,6 +178,8 @@ export function PilotIsland({
   runningRef.current = st.running
 
   const effectiveModel = pilotModel && pilotModel !== 'auto' ? pilotModel : (modelId || 'auto')
+  const effectiveModelRef = useRef(effectiveModel)
+  effectiveModelRef.current = effectiveModel
 
   // Play crisp chime on open / close transitions
   useEffect(() => {
@@ -214,14 +217,19 @@ export function PilotIsland({
   }, [engine, mode, modelId, effectiveModel])
 
   // Engine lifecycle: 'pc' | 'android' | 'client'
+  // IMPORTANT: Never stop native PC/Android overlays on component unmount or tab close —
+  // only stop when the user explicitly toggles Pilot OFF (open transitions true -> false).
   useEffect(() => {
+    const wasOpen = prevOpenEngineRef.current
+    prevOpenEngineRef.current = open
+
     if (engine === 'pc') {
       if (open) {
         const w = getPilotWakeName()
         const pm = getPilotModel()
         setWakeName(w)
         setPilotModelState(pm)
-        const activeM = pm && pm !== 'auto' ? pm : (modelId || 'auto')
+        const activeM = pm && pm !== 'auto' ? pm : (effectiveModelRef.current || 'auto')
         setHearing(false)
         setTranscribing(false)
         setSpeaking(false)
@@ -236,7 +244,7 @@ export function PilotIsland({
             setMicReady(false)
             setNativeOverlay(false)
           })
-      } else {
+      } else if (wasOpen) {
         setMicReady(false)
         setNativeOverlay(false)
         setHearing(false)
@@ -245,16 +253,14 @@ export function PilotIsland({
         setAudioLevel(0)
         post('/api/pilot/listen', { on: false }).catch(() => {})
       }
-      return () => {
-        if (open) post('/api/pilot/listen', { on: false }).catch(() => {})
-      }
+      return
     }
 
     if (engine === 'android') {
       if (open) {
         const w = getPilotWakeName()
         const pm = getPilotModel()
-        const activeM = pm && pm !== 'auto' ? pm : (modelId || 'auto')
+        const activeM = pm && pm !== 'auto' ? pm : (effectiveModelRef.current || 'auto')
         const cfg = getActiveStandalonePilotConfig(activeM)
         PilotOverlay.start({
           providerKind: cfg?.providerKind || '',
@@ -279,7 +285,7 @@ export function PilotIsland({
             toast(String(err?.message || 'Could not start Android Pilot overlay'), false)
             onCloseRef.current()
           })
-      } else {
+      } else if (wasOpen) {
         setMicReady(false)
         setNativeOverlay(false)
         PilotOverlay.stop().catch(() => {})
@@ -356,7 +362,12 @@ export function PilotIsland({
             clientBusyRef.current = false
           }
         }
-        sr.onerror = () => { setHearing(false) }
+        sr.onerror = (ev: any) => {
+          setHearing(false)
+          if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+            toast('Allow microphone permission in your browser to talk to Pilot.', false)
+          }
+        }
         sr.onend = () => {
           setHearing(false)
           if (!cancelled && openRef.current && !clientBusyRef.current && !clientSpeakingRef.current) {
@@ -387,7 +398,7 @@ export function PilotIsland({
       stopClientRec()
       try { window.speechSynthesis?.cancel() } catch {}
     }
-  }, [engine, open, mode, modelId, effectiveModel])
+  }, [engine, open, mode])
 
   // Esc stops running action
   useEffect(() => {
