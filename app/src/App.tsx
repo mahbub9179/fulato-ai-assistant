@@ -1172,37 +1172,67 @@ function useQuickTools(): QuickTool[] {
     const draft = (t: string) => useStore.getState().set({ draft: { text: t, n: Date.now() } })
     const base = (list.length ? list : DEFAULT_TASKS).filter(
       (t) =>
-        (canVideo || !/video/i.test(t.label + t.prompt)) &&
+        !/video/i.test(t.label + t.prompt) &&
         !!t.prompt.trim() &&
         !/open my apps|apps & connect/i.test(t.label),
     )
-    const raw = [
-      ...base.map((t) => {
-        const [icon, color] = taskLook(`${t.label} ${t.prompt}`, false, false)
-        return { ...t, icon, color, apps: false, image: false, translate: false, autopilot: false, desc: describe(t.label + ' ' + t.prompt, false) }
-      }),
-      ...(base.some((t) => /image|picture|photo/i.test(t.label))
-        ? []
-        : [{ label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#ec4899', apps: false, image: true, translate: false, autopilot: false, desc: 'Ask about any photo' }]),
-      { label: 'Translate', short: 'Translate', prompt: '', icon: Languages, color: '#2f8cff', apps: false, image: false, translate: true, autopilot: false, desc: '100+ languages live' },
-      { label: 'Autopilot', short: 'Autopilot', prompt: '', icon: Rocket, color: '#6366f1', apps: false, image: false, translate: false, autopilot: true, desc: 'Multi-step auto tasks' },
-    ]
-    return raw.map((t) => ({
-      label: t.label,
-      short: t.short,
-      desc: t.desc,
-      icon: t.icon,
-      color: t.color,
-      run: () => {
-        if (t.autopilot) return openAutopilot()
-        if (t.translate) return openTranslate()
-        if (/video/i.test(t.label + t.prompt) && isStandaloneConn(useStore.getState().conn)) {
-          return useStore.getState().set({ studio: true })
-        }
-        const w = envFor(t, isAdmin)
-        return w ? openWorkspace(w) : draft(t.prompt)
+    const mapped = base.map((t) => {
+      const [icon, color] = taskLook(`${t.label} ${t.prompt}`, false, false)
+      return {
+        label: t.label,
+        short: t.short,
+        desc: describe(t.label + ' ' + t.prompt, false),
+        icon,
+        color,
+        run: () => {
+          const w = envFor({ ...t, apps: false, image: false }, isAdmin)
+          return w ? openWorkspace(w) : draft(t.prompt)
+        },
+      }
+    })
+    if (canVideo) {
+      const studioCard: QuickTool = {
+        label: 'Video Studio',
+        short: 'Studio',
+        desc: 'Timeline, AI cuts & export',
+        icon: Clapperboard,
+        color: '#a78bfa',
+        run: () => useStore.getState().set({ studio: true }),
+      }
+      mapped.splice(Math.min(2, mapped.length), 0, studioCard)
+    }
+    if (!base.some((t) => /image|picture|photo/i.test(t.label))) {
+      mapped.push({
+        label: 'Analyze an image',
+        short: 'Image',
+        desc: 'Ask about any photo',
+        icon: ImageIcon,
+        color: '#ec4899',
+        run: () => {
+          const w = envFor({ label: 'Analyze an image', prompt: '', apps: false, image: true }, isAdmin)
+          return w ? openWorkspace(w) : draft('Analyze this image')
+        },
+      })
+    }
+    mapped.push(
+      {
+        label: 'Translate',
+        short: 'Translate',
+        desc: '100+ languages live',
+        icon: Languages,
+        color: '#2f8cff',
+        run: () => openTranslate(),
       },
-    }))
+      {
+        label: 'Autopilot',
+        short: 'Autopilot',
+        desc: 'Multi-step auto tasks',
+        icon: Rocket,
+        color: '#6366f1',
+        run: () => openAutopilot(),
+      },
+    )
+    return mapped
   }, [list, canVideo, isAdmin])
 }
 
