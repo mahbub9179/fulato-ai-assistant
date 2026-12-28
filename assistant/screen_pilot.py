@@ -520,12 +520,28 @@ def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
         app_name = str(cmd.args.get("app") or "").strip()
         low_app = app_name.lower()
         launched = False
-        # 1. Check direct known Windows executable / Start Menu shortcut first (instant <5ms launch!)
+        # 1. Check direct known Windows executables first (instant, exact, never hits wrong shortcut!)
         if os.name == "nt" and low_app:
             appdata = os.environ.get("APPDATA", "")
             localapp = os.environ.get("LOCALAPPDATA", "")
+            progfiles = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+            progfiles86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
             progdata = os.environ.get("PROGRAMDATA", "")
             direct_exes = {
+                "chrome": [
+                    os.path.join(progfiles, "Google", "Chrome", "Application", "chrome.exe"),
+                    os.path.join(progfiles86, "Google", "Chrome", "Application", "chrome.exe"),
+                    os.path.join(localapp, "Google", "Chrome", "Application", "chrome.exe"),
+                ],
+                "google chrome": [
+                    os.path.join(progfiles, "Google", "Chrome", "Application", "chrome.exe"),
+                    os.path.join(progfiles86, "Google", "Chrome", "Application", "chrome.exe"),
+                    os.path.join(localapp, "Google", "Chrome", "Application", "chrome.exe"),
+                ],
+                "browser": [
+                    os.path.join(progfiles, "Google", "Chrome", "Application", "chrome.exe"),
+                    os.path.join(progfiles86, "Google", "Chrome", "Application", "chrome.exe"),
+                ],
                 "telegram": [os.path.join(appdata, "Telegram Desktop", "Telegram.exe")],
                 "telegram desktop": [os.path.join(appdata, "Telegram Desktop", "Telegram.exe")],
                 "discord": [os.path.join(localapp, "Discord", "Update.exe")],
@@ -538,41 +554,55 @@ def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
                         subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     launched = True
                     break
-            if not launched:
-                # Search Windows Start Menu .lnk shortcuts (instant, no flaky Win-key typing!)
-                start_dirs = [
-                    os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs"),
-                    os.path.join(progdata, "Microsoft", "Windows", "Start Menu", "Programs"),
-                ]
-                for sdir in start_dirs:
-                    if not os.path.isdir(sdir):
-                        continue
-                    for root, _, files in os.walk(sdir):
-                        for fn in files:
-                            if fn.lower().endswith(".lnk") and low_app in fn.lower():
-                                try:
-                                    os.startfile(os.path.join(root, fn))
-                                    launched = True
-                                    break
-                                except OSError:
-                                    pass
-                        if launched:
-                            break
-                    if launched:
-                        break
+
+        # 2. Known safe app commands (notepad, calc, chrome, edge, vscode, explorer, spotify, etc.)
         if not launched:
             argv = _SAFE_APPS.get(low_app)
             if argv:
                 subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 launched = True
-            elif app_name:
-                # Universal fallback: open ANY installed Windows app via Start Search
-                pyautogui.press("win")
-                time.sleep(0.35)
-                if not _clipboard_paste(app_name):
-                    pyautogui.write(app_name, interval=0.02)
-                time.sleep(0.45)
-                pyautogui.press("enter")
+
+        # 3. Ranked Windows Start Menu .lnk lookup (exact match -> shortest clean match; never picks "Uninstall" / unrelated tools)
+        if not launched and os.name == "nt" and low_app:
+            appdata = os.environ.get("APPDATA", "")
+            progdata = os.environ.get("PROGRAMDATA", "")
+            start_dirs = [
+                os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs"),
+                os.path.join(progdata, "Microsoft", "Windows", "Start Menu", "Programs"),
+            ]
+            candidates: list[tuple[int, int, str]] = []
+            for sdir in start_dirs:
+                if not os.path.isdir(sdir):
+                    continue
+                for root, _, files in os.walk(sdir):
+                    for fn in files:
+                        if not fn.lower().endswith(".lnk"):
+                            continue
+                        stem = fn[:-4].lower().strip()
+                        if "uninstall" in stem:
+                            continue
+                        if stem == low_app:
+                            candidates.append((0, len(stem), os.path.join(root, fn)))
+                        elif stem.endswith(" " + low_app) or stem.startswith(low_app + " "):
+                            candidates.append((1, len(stem), os.path.join(root, fn)))
+                        elif low_app in stem:
+                            candidates.append((2, len(stem), os.path.join(root, fn)))
+            if candidates:
+                candidates.sort()
+                try:
+                    os.startfile(candidates[0][2])
+                    launched = True
+                except OSError:
+                    pass
+
+        # 4. Universal fallback: Windows Start Search
+        if not launched and app_name:
+            pyautogui.press("win")
+            time.sleep(0.35)
+            if not _clipboard_paste(app_name):
+                pyautogui.write(app_name, interval=0.02)
+            time.sleep(0.45)
+            pyautogui.press("enter")
 
     return int(round((time.perf_counter() - t0) * 1000))
 
