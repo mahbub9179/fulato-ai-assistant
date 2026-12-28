@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from . import accounts, tools
 from .accounts import Problem
 from .config import DATA, ROOT
-from . import checks, devices, mcp_client, safety, screen_pilot, secure, tls
+from . import checks, devices, mcp_client, pilot_overlay, safety, screen_pilot, secure, tls
 
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 UI_DIST = ROOT / "app" / "dist"
@@ -905,6 +905,12 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.post("/api/pilot/stop")
     def pilot_stop():
         return screen_pilot.pilot.stop("Stopped by user")
+
+    @app.post("/api/pilot/overlay")
+    async def pilot_overlay_toggle(request: Request):
+        body = await request.json()
+        want = bool(body.get("open", True))
+        return pilot_overlay.overlay.open() if want else pilot_overlay.overlay.close()
 
     # ── component catalog (admin only: every /api/admin/ path is) ───────────
     def cat_call(fn, *a, **k):

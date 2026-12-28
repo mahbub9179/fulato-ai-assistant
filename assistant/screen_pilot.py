@@ -284,54 +284,42 @@ def capture_screen(max_width: int = 1280, prev_hash: str = "") -> ScreenFrame:
     )
 
 
-# ── Model selection (any configured API or local Ollama) ─────────────────────
-def pick_vision_model(requested: str = "") -> str:
-    """Pick a vision-capable model from requested choice, configured APIs, or Ollama."""
+# ── Model selection (API-only: uses configured cloud APIs, never local Ollama) ─
+def pick_vision_models(requested: str = "") -> list[str]:
+    """Return ordered list of configured API vision models (no local Ollama fallback)."""
     req = (requested or "").strip()
-    if req and req.lower() != "auto":
-        return req
+    out: list[str] = []
+    if req and req.lower() != "auto" and providers.is_api_model(req):
+        out.append(req)
 
-    # Search user's configured API models for a vision-capable model first
     try:
         models = providers.all_models()
-        vision_first = [m["id"] for m in models if m.get("vision")]
-        if vision_first:
-            return vision_first[0]
-        if models:
-            return models[0]["id"]
+        # Prefer vision-capable API models first, then any configured API model
+        vision_vals = [m["value"] for m in models if m.get("value") and m.get("vision")]
+        other_vals = [m["value"] for m in models if m.get("value") and not m.get("vision")]
+        # Prefer stable fast Gemini/GPT/Claude models if present
+        preferred_order = ("gemini-2.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash-lite", "gpt-4o", "claude")
+        vision_vals.sort(key=lambda v: next((i for i, k in enumerate(preferred_order) if k in v.lower()), 99))
+        for v in vision_vals + other_vals:
+            if v not in out:
+                out.append(v)
     except Exception:
-        pass
+        log.exception("Failed listing configured API models for Screen Pilot")
 
-    # Fallback: check local Ollama vision models
-    try:
-        import requests
-        r = requests.get("http://127.0.0.1:11434/api/tags", timeout=1.5)
-        if r.ok:
-            names = [m.get("name", "") for m in (r.json().get("models") or [])]
-            for n in names:
-                low = n.lower()
-                if any(k in low for k in ("vl", "vision", "llava", "gemma3", "qwen2.5vl", "minicpm-v")):
-                    return n
-    except Exception:
-        pass
-
-    return "demo"
+    return out[:4]
 
 
-def _call_vision_planner(model: str, task: str, frame: ScreenFrame, history: list[str]) -> tuple[str, int]:
-    """Call any configured FULATO API provider or Ollama with the screen frame."""
+def pick_vision_model(requested: str = "") -> str:
+    cands = pick_vision_models(requested)
+    return cands[0] if cands else ""
+
+
+def _call_vision_planner(models: list[str], task: str, frame: ScreenFrame, history: list[str]) -> tuple[str, int, str]:
+    """Call configured FULATO API provider(s) with the screen frame. Strictly API-only."""
+    if not models:
+        raise RuntimeError("No AI API key configured. Add an API key (e.g. Google Gemini) in Settings → API Keys.")
+
     t0 = time.perf_counter()
-    if model == "demo":
-        # Safe scripted preview when no API key or local vision model is configured
-        cx, cy = frame.width // 2, frame.height // 2
-        demo_out = (
-            f'say "Previewing plan for: {task[:60]}"\n'
-            f"move {cx} {cy}\n"
-            f"click {cx} {cy}\n"
-            f'done "Demo preview ready. Add any vision API key (Gemini, OpenAI, Claude, OpenRouter) to plan real screen coordinates."'
-        )
-        return demo_out, int(round((time.perf_counter() - t0) * 1000))
-
     hist_txt = "\n".join(f"- {h}" for h in history[-8:]) if history else "None yet."
     user_prompt = (
         f"Screen size: {frame.width}x{frame.height}\n"
@@ -344,29 +332,21 @@ def _call_vision_planner(model: str, task: str, frame: ScreenFrame, history: lis
         {"role": "user", "content": user_prompt, "images": [frame.jpeg_b64]},
     ]
 
-    if providers.is_api_model(model):
-        res = providers.chat(model, msgs, tools=[], temperature=0.2, timeout=45)
-        content = getattr(getattr(res, "message", None), "content", "") or ""
-    else:
-        import requests
-        r = requests.post(
-            "http://127.0.0.1:11434/api/chat",
-            json={
-                "model": model,
-                "stream": False,
-                "messages": [
-                    {"role": "system", "content": _PILOT_SYSTEM_PROMPT},
-                    {"role": "user", "content": user_prompt, "images": [frame.jpeg_b64]},
-                ],
-                "options": {"temperature": 0.2, "num_ctx": 8192},
-            },
-            timeout=60,
-        )
-        if not r.ok:
-            raise RuntimeError(f"Ollama error {r.status_code}: {r.text[:240]}")
-        content = (r.json().get("message") or {}).get("content") or ""
+    last_err = None
+    for model in models:
+        if not providers.is_api_model(model):
+            continue
+        try:
+            res = providers.chat(model, msgs, tools=[], temperature=0.2, timeout=45)
+            content = getattr(getattr(res, "message", None), "content", "") or ""
+            if content.strip():
+                return content, int(round((time.perf_counter() - t0) * 1000)), model
+        except Exception as exc:
+            last_err = exc
+            log.warning("Screen Pilot API model %s failed: %s", model, exc)
+            continue
 
-    return content, int(round((time.perf_counter() - t0) * 1000))
+    raise RuntimeError(str(last_err or "No configured API model returned a valid plan."))
 
 
 # ── OS Executor (Drive mode only) ────────────────────────────────────────────
@@ -522,13 +502,20 @@ class ScreenPilotManager:
         if mode == "drive" and safety.halted():
             return {"ok": False, "error": "Emergency Stop is active. Turn it off before using Drive mode."}
 
+        candidates = pick_vision_models(model)
+        if not candidates and not try_instant_command(task):
+            return {
+                "ok": False,
+                "error": "No AI API key configured. Add an API key (e.g. Google Gemini) in Settings → API Keys to use Screen Pilot.",
+            }
+        chosen_model = candidates[0] if candidates else "instant"
+
         with self._lock:
             if self._running:
                 self._stop_ev.set()
             run_id = uuid.uuid4().hex[:10]
             self._stop_ev = threading.Event()
             self._running = True
-            chosen_model = pick_vision_model(model)
             self._state = {
                 "running": True,
                 "run_id": run_id,
@@ -544,7 +531,7 @@ class ScreenPilotManager:
 
         t = threading.Thread(
             target=self._run_loop,
-            args=(run_id, task, mode, chosen_model, max(1, min(6, int(max_turns))), self._stop_ev),
+            args=(run_id, task, mode, candidates, max(1, min(6, int(max_turns))), self._stop_ev),
             daemon=True,
         )
         t.start()
@@ -561,11 +548,12 @@ class ScreenPilotManager:
         run_id: str,
         task: str,
         mode: str,
-        model: str,
+        models: list[str],
         max_turns: int,
         stop_ev: threading.Event,
     ) -> None:
         esc_stop = threading.Event()
+        model = models[0] if models else "instant"
         if mode == "drive":
             threading.Thread(
                 target=_watch_esc_twice,
@@ -640,7 +628,9 @@ class ScreenPilotManager:
                     obs_ms=frame.capture_ms,
                 )
 
-                raw_reply, inf_ms = _call_vision_planner(model, task, frame, history)
+                raw_reply, inf_ms, used_model = _call_vision_planner(models, task, frame, history)
+                with self._lock:
+                    self._state["model"] = used_model
                 if stop_ev.is_set():
                     return
 

@@ -117,7 +117,7 @@ export function PilotIsland({
     }
   }
 
-  // Auto-start listening when Pilot orb opens; clean up on close
+  // Auto-start listening & open Windows Always-On-Top Floating Flower when Pilot opens
   useEffect(() => {
     if (open) {
       setSt({
@@ -132,11 +132,13 @@ export function PilotIsland({
         error: '',
       })
       setNoteOpen(false)
+      post('/api/pilot/overlay', { open: true }).catch(() => {})
       startVoice()
     } else {
       stopVoice()
       setTyping(false)
       setNoteOpen(false)
+      post('/api/pilot/overlay', { open: false }).catch(() => {})
     }
     return () => stopVoice()
   }, [open])
@@ -270,6 +272,8 @@ export function PilotIsland({
     <AnimatePresence>
       {open && (
         <motion.div
+          drag
+          dragMomentum={false}
           initial={{ opacity: 0, y: -26, x: '-50%', scale: 0.88 }}
           animate={{ opacity: 1, y: 0, x: '-50%', scale: 1 }}
           exit={{ opacity: 0, y: -22, x: '-50%', scale: 0.88 }}
