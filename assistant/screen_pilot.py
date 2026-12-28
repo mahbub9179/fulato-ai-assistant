@@ -380,29 +380,43 @@ def pick_vision_model(requested: str = "") -> str:
 
 
 def _call_vision_planner(models: list[str], task: str, frame: ScreenFrame, history: list[str]) -> tuple[str, int, str]:
-    """Call configured FULATO API provider(s) with the screen frame. Strictly API-only."""
+    """Call configured FULATO API provider(s) — works with ANY Free or Paid API (vision or text-only)."""
     if not models:
-        raise RuntimeError("No AI API key configured. Add an API key (e.g. Google Gemini) in Settings → API Keys.")
+        raise RuntimeError("No AI API key configured. Add any Free or Paid API key in Settings → API Keys.")
 
     t0 = time.perf_counter()
     hist_txt = "\n".join(f"- {h}" for h in history[-8:]) if history else "None yet."
-    user_prompt = (
-        f"Screen size: {frame.width}x{frame.height}\n"
-        f"User task: {task}\n"
-        f"Previous steps:\n{hist_txt}\n\n"
-        f"Write the next commands (one per line)."
-    )
-    msgs = [
-        {"role": "system", "content": _PILOT_SYSTEM_PROMPT},
-        {"role": "user", "content": user_prompt, "images": [frame.jpeg_b64]},
-    ]
+
+    vision_capable: set[str] = set()
+    try:
+        for m in providers.all_models():
+            if m.get("value") and m.get("vision"):
+                vision_capable.add(m["value"])
+    except Exception:
+        pass
 
     last_err = None
     for model in models:
         if not providers.is_api_model(model):
             continue
+        has_vision = (model in vision_capable) or any(
+            k in model.lower() for k in ("gemini", "gpt-4o", "gpt-5", "claude", "vision", "vl", "pixtral", "llava")
+        )
+        user_prompt = (
+            f"Screen size: {frame.width}x{frame.height}\n"
+            f"User task: {task}\n"
+            f"Previous steps:\n{hist_txt}\n\n"
+            f"Write the next commands (one per line)."
+        )
+        user_msg: dict[str, Any] = {"role": "user", "content": user_prompt}
+        if has_vision:
+            user_msg["images"] = [frame.jpeg_b64]
+        msgs = [
+            {"role": "system", "content": _PILOT_SYSTEM_PROMPT},
+            user_msg,
+        ]
         try:
-            res = providers.chat(model, msgs, tools=[], temperature=0.2, timeout=45)
+            res = providers.chat(model, msgs, tools=[], temperature=0.2, timeout=30)
             content = getattr(getattr(res, "message", None), "content", "") or ""
             if content.strip():
                 return content, int(round((time.perf_counter() - t0) * 1000)), model
@@ -897,25 +911,33 @@ def _render_edge_tts_mp3(text: str) -> bytes:
         return b""
 
 
-def render_voice_audio(text: str) -> tuple[bytes, str, str]:
-    """Return (audio_bytes, suffix, backend_name) using API voice first, then fast neural fallback."""
+def render_voice_audio(text: str, prefer_provider: str = "auto") -> tuple[bytes, str, str]:
+    """Return (audio_bytes, suffix, backend_name) using fast API/neural voice for any provider."""
     msg = (text or "").strip()[:260]
     if not msg:
         return b"", "", ""
 
-    # 1. User's configured API native voice (Google Gemini TTS or OpenAI TTS)
-    wav = _render_gemini_tts_wav(msg)
-    if wav:
-        return wav, ".wav", "gemini-tts"
+    pref = (prefer_provider or "auto").lower()
 
+    # 1. OpenAI TTS (~0.8s) if OpenAI key is configured
     mp3 = _render_openai_tts_mp3(msg)
     if mp3:
         return mp3, ".mp3", "openai-tts"
 
-    # 2. Fast neural edge-tts fallback (verified bn-IN-TanishaaNeural / en-US-AriaNeural)
+    # 2. Fast neural edge-tts (~1.5s, all languages) for non-Gemini Free/Paid APIs
+    if pref != "auto" and "gemini" not in pref:
+        mp3 = _render_edge_tts_mp3(msg)
+        if mp3:
+            return mp3, ".mp3", "edge-tts"
+
+    # 3. Fast neural edge-tts primary fallback or Gemini TTS
     mp3 = _render_edge_tts_mp3(msg)
     if mp3:
         return mp3, ".mp3", "edge-tts"
+
+    wav = _render_gemini_tts_wav(msg)
+    if wav:
+        return wav, ".wav", "gemini-tts"
 
     return b"", "", ""
 
@@ -977,7 +999,7 @@ class ScreenPilotManager:
             tmp_path = ""
             t0 = time.perf_counter()
             try:
-                audio_bytes, suffix, backend = render_voice_audio(msg)
+                audio_bytes, suffix, backend = render_voice_audio(msg, prefer_provider=self._listen_model)
                 tts_ms = int(round((time.perf_counter() - t0) * 1000))
                 if audio_bytes:
                     log.info("Pilot TTS (%s): %d bytes in %d ms", backend, len(audio_bytes), tts_ms)
@@ -1146,9 +1168,14 @@ class ScreenPilotManager:
             self._listen_mode = mode if mode in VALID_MODES else "drive"
             self._listen_model = (model or "auto").strip()
 
-            # Prefer real-time Gemini Live WebSocket when a Google Gemini API key is configured
-            gem = _get_gemini_provider()
+            # Use real-time Gemini Live WebSocket when Auto (with Gemini key) or a Gemini model is selected
+            req_low = self._listen_model.lower()
+            wants_gemini_live = (req_low in ("", "auto")) or ("gemini" in req_low)
+            gem = _get_gemini_provider() if wants_gemini_live else None
+
             if gem and gem.get("api_key"):
+                # Stop legacy mic loop if it was running for another provider
+                self._listen_stop.set()
                 if self._live_session is not None and self._live_session.alive:
                     self._live_session.set_wake_name(self._wake_name)
                     return {"ok": True, "listening": True, "wake_name": self._wake_name, "engine": "gemini-live"}
@@ -1164,14 +1191,20 @@ class ScreenPilotManager:
                 live.start()
                 return {"ok": True, "listening": True, "wake_name": self._wake_name, "engine": "gemini-live"}
 
+            # Otherwise stop Gemini Live (if running) and use the universal multi-API loop (works with ALL 16 Free/Paid APIs)
+            old_live = self._live_session
+            self._live_session = None
+            if old_live is not None:
+                old_live.stop()
+
             if self._listening and self._listen_thread and self._listen_thread.is_alive():
-                return {"ok": True, "listening": True, "wake_name": self._wake_name}
+                return {"ok": True, "listening": True, "wake_name": self._wake_name, "engine": "multi-api"}
             self._listen_stop = threading.Event()
             self._listening = True
             self._listen_thread = threading.Thread(target=self._mic_vad_loop, daemon=True, name="pilot-mic")
             self._listen_thread.start()
-        self._emit(phase="listen_state", listening=True, wake_name=self._wake_name)
-        return {"ok": True, "listening": True, "wake_name": self._wake_name}
+        self._emit(phase="listen_state", listening=True, wake_name=self._wake_name, model=self._listen_model)
+        return {"ok": True, "listening": True, "wake_name": self._wake_name, "engine": "multi-api"}
 
     def _mic_vad_loop(self) -> None:
         try:
@@ -1252,8 +1285,10 @@ class ScreenPilotManager:
         now_awake = time.monotonic() < self._awake_until
         wake = self._wake_name
 
-        # Fast path: single 1-call Gemini Audio + Screenshot (~1.5s total)
-        if _get_gemini_provider() is not None:
+        # Fast path: single 1-call Gemini Audio + Screenshot (~1.5s) ONLY when Auto or Gemini is selected
+        req_low = (self._listen_model or "auto").lower()
+        use_gemini_1call = (req_low in ("", "auto") or "gemini" in req_low) and (_get_gemini_provider() is not None)
+        if use_gemini_1call:
             self._emit(phase="transcribing", active=True)
             try:
                 frame = capture_screen(max_width=768, quality=60)

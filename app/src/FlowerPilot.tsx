@@ -8,6 +8,7 @@ import { Logo, type FlowerMood } from './brand'
 export type PilotMode = 'drive' | 'dry-run'
 
 const WAKE_KEY = 'fulato.pilot_wake_v2'
+const MODEL_KEY = 'fulato.pilot_model_v1'
 
 export function getPilotWakeName(): string {
   try {
@@ -25,6 +26,23 @@ export function setPilotWakeName(name: string): string {
     localStorage.setItem(WAKE_KEY, clean)
   } catch {}
   window.dispatchEvent(new CustomEvent('fulato:pilot-wake-changed', { detail: clean }))
+  return clean
+}
+
+export function getPilotModel(): string {
+  try {
+    return (localStorage.getItem(MODEL_KEY) || 'auto').trim() || 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+
+export function setPilotModel(model: string): string {
+  const clean = (model || 'auto').trim() || 'auto'
+  try {
+    localStorage.setItem(MODEL_KEY, clean)
+  } catch {}
+  window.dispatchEvent(new CustomEvent('fulato:pilot-model-changed', { detail: clean }))
   return clean
 }
 
@@ -61,6 +79,7 @@ export function PilotIsland({
   const [speaking, setSpeaking] = useState(false)
   const [audioLevel, setAudioLevel] = useState(0)
   const [wakeName, setWakeName] = useState<string>(() => getPilotWakeName())
+  const [pilotModel, setPilotModelState] = useState<string>(() => getPilotModel())
 
   const openRef = useRef(open)
   const runningRef = useRef(false)
@@ -75,30 +94,47 @@ export function PilotIsland({
   })
   runningRef.current = st.running
 
-  // Sync wake name changes from Settings → General live to backend mic loop
+  const effectiveModel = pilotModel && pilotModel !== 'auto' ? pilotModel : (modelId || 'auto')
+
+  // Sync wake name & Pilot AI model changes from Settings → General live to backend
   useEffect(() => {
     const onWake = (e: Event) => {
       const next = typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent).detail : getPilotWakeName()
       setWakeName(next)
       if (openRef.current) {
-        post('/api/pilot/listen', { on: true, wake_name: next, mode, model: modelId }).catch(() => {})
+        post('/api/pilot/listen', { on: true, wake_name: next, mode, model: effectiveModel }).catch(() => {})
+      }
+    }
+    const onModel = (e: Event) => {
+      const next = typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent).detail : getPilotModel()
+      setPilotModelState(next)
+      if (openRef.current) {
+        const m = next && next !== 'auto' ? next : (modelId || 'auto')
+        post('/api/pilot/listen', { on: true, wake_name: getPilotWakeName(), mode, model: m }).catch(() => {})
       }
     }
     window.addEventListener('fulato:pilot-wake-changed', onWake)
-    return () => window.removeEventListener('fulato:pilot-wake-changed', onWake)
-  }, [mode, modelId])
+    window.addEventListener('fulato:pilot-model-changed', onModel)
+    return () => {
+      window.removeEventListener('fulato:pilot-wake-changed', onWake)
+      window.removeEventListener('fulato:pilot-model-changed', onModel)
+    }
+  }, [mode, modelId, effectiveModel])
 
-  // Start / stop backend PC microphone + Gemini audio API loop when Pilot opens / closes
+  // Start / stop backend PC microphone + Live / multi-API loop when Pilot opens / closes
   useEffect(() => {
     if (open) {
       const w = getPilotWakeName()
+      const pm = getPilotModel()
       setWakeName(w)
+      setPilotModelState(pm)
+      const activeM = pm && pm !== 'auto' ? pm : (modelId || 'auto')
       setHearing(false)
       setTranscribing(false)
       setSpeaking(false)
       setAudioLevel(0)
       setSt({ running: false, run_id: '', status: 'idle', nx: null, ny: null })
-      post('/api/pilot/listen', { on: true, wake_name: w, mode, model: modelId })
+      post('/api/pilot/listen', { on: true, wake_name: w, mode, model: activeM })
         .then((res) => setMicReady(Boolean(res?.listening)))
         .catch(() => setMicReady(false))
     } else {

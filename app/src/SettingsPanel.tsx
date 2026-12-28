@@ -13,7 +13,7 @@ import { applyTheme, getGlass, getTheme, setGlass, ThemeMode } from './theme'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, NEEDS_APK, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
 import { ProviderLogo } from './ProviderLogos'
-import { getPilotWakeName, setPilotWakeName } from './FlowerPilot'
+import { getPilotWakeName, setPilotWakeName, getPilotModel, setPilotModel } from './FlowerPilot'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -50,6 +50,21 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
   const [busy, setBusy] = useState(false)
   const [wake, setWake] = useState(() => getPilotWakeName())
   const [savedWake, setSavedWake] = useState(() => getPilotWakeName())
+  const [pilotModel, setPilotModelState] = useState(() => getPilotModel())
+  const [apiModels, setApiModels] = useState<ApiModel[]>([])
+
+  useEffect(() => {
+    let alive = true
+    api.models()
+      .then((res: any) => {
+        if (!alive) return
+        const list = (res?.models || []).filter((m: any) => String(m?.value || '').startsWith('api:'))
+        setApiModels(list)
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+
   const pick = async (lang: string) => {
     onChange(lang)
     setBusy(true)
@@ -62,12 +77,38 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
       setBusy(false)
     }
   }
+  const groupedApiModels = apiModels.reduce<Record<string, ApiModel[]>>((acc, m) => {
+    const g = m.group || 'Connected APIs'
+    if (!acc[g]) acc[g] = []
+    acc[g].push(m)
+    return acc
+  }, {})
   return (
     <Section title="Reply language & Voice setup">
       <div className="stg-card p-3.5 space-y-2.5">
         <Row label="Always reply in" hint="Match your language automatically, or lock one reply language.">
           <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
             {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          </select>
+        </Row>
+        <Row label="Screen Pilot AI" hint="Use any connected Free or Paid API key from Settings → API Keys. Auto uses real-time Gemini Live when connected.">
+          <select
+            className="field"
+            value={pilotModel}
+            onChange={(e) => {
+              const next = setPilotModel(e.target.value)
+              setPilotModelState(next)
+              say(next === 'auto' ? 'Screen Pilot AI: Auto (Fastest connected API)' : 'Screen Pilot AI model updated')
+            }}
+          >
+            <option value="auto">Auto (Fastest connected API)</option>
+            {Object.entries(groupedApiModels).map(([group, items]) => (
+              <optgroup key={group} label={group}>
+                {items.map((m) => (
+                  <option key={m.value} value={m.value}>{m.label}</option>
+                ))}
+              </optgroup>
+            ))}
           </select>
         </Row>
         <Row label="Screen Pilot wake name" hint="Say this name before a command in Screen Pilot (leave blank to listen without a wake name).">
