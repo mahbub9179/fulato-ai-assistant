@@ -52,6 +52,7 @@ export async function startWake() {
   try { await Wake.start({ base: c.base, token: c.token, session, fingerprint: c.fingerprint || '' }) } catch (e: any) { toast(String(e.message || e), false) }
 }
 import { create } from 'zustand'
+import { playReceiveSound } from './sounds'
 
 export const isNative = Capacitor.isNativePlatform()
 export const desktop = (window as any).desktop as
@@ -382,7 +383,10 @@ export function connectLive(): () => void {
         st.set({ thumbs: [] })
         st.add({ ...m, thumbs })
       } else if (m.type === 'user' || m.type === 'reply') {
-        if (m.type === 'reply') st.set({ partial: '' })
+        if (m.type === 'reply') {
+          st.set({ partial: '' })
+          playReceiveSound()
+        }
         st.add(m)
       }
     }

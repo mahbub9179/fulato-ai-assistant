@@ -1,11 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { registerPlugin } from '@capacitor/core'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Square, X } from 'lucide-react'
-import { api, post } from './api'
+import { api, post, toast } from './api'
 import { Logo, type FlowerMood } from './brand'
+import { getActiveStandalonePilotConfig } from './standalone'
+import { playPilotClose, playPilotOpen } from './sounds'
 
 export type PilotMode = 'drive' | 'dry-run'
+export type PilotEngine = 'pc' | 'android' | 'client'
+
+interface PilotOverlayBridge {
+  start(opts: {
+    providerKind: string
+    apiKey: string
+    baseUrl: string
+    model: string
+    wakeName: string
+  }): Promise<{ running: boolean; overlay?: boolean; needsOverlayPermission?: boolean }>
+  stop(): Promise<{ running: boolean }>
+  status(): Promise<{ running: boolean; canDrawOverlays?: boolean }>
+}
+
+const PilotOverlay = registerPlugin<PilotOverlayBridge>('PilotOverlay')
 
 const WAKE_KEY = 'fulato.pilot_wake_v2'
 const MODEL_KEY = 'fulato.pilot_model_v1'
@@ -13,7 +31,6 @@ const MODEL_KEY = 'fulato.pilot_model_v1'
 export function getPilotWakeName(): string {
   try {
     const v = localStorage.getItem(WAKE_KEY)
-    // Default blank = instant hands-free Skydive mode (responds to every spoken sentence in any language)
     return v === null ? '' : v.trim()
   } catch {
     return ''
@@ -54,21 +71,79 @@ export interface PilotState {
   ny: number | null
 }
 
+const QUICK_WEB_TARGETS: Record<string, string> = {
+  youtube: 'https://www.youtube.com',
+  google: 'https://www.google.com',
+  gmail: 'https://mail.google.com',
+  github: 'https://github.com',
+  whatsapp: 'https://web.whatsapp.com',
+  facebook: 'https://www.facebook.com',
+  chatgpt: 'https://chatgpt.com',
+  maps: 'https://maps.google.com',
+}
+
+function tryClientQuickAction(spoken: string): string | null {
+  const raw = spoken.trim()
+  const low = raw.toLowerCase().replace(/[.!?]+$/, '')
+  const yt = raw.match(/^(?:search\s+youtube\s+(?:for\s+)?|youtube\s+search\s+)(.+)$/i)
+  if (yt) {
+    window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent(yt[1].trim()), '_blank', 'noopener')
+    return `Opened YouTube search for ${yt[1].trim()}.`
+  }
+  const gg = raw.match(/^(?:google|search\s+google\s+for|search\s+for)\s+(.+)$/i)
+  if (gg) {
+    window.open('https://www.google.com/search?q=' + encodeURIComponent(gg[1].trim()), '_blank', 'noopener')
+    return `Opened Google search for ${gg[1].trim()}.`
+  }
+  const op = low.match(/^open\s+([a-z0-9 ._-]{2,28})$/)
+  if (op) {
+    const key = op[1].trim()
+    if (QUICK_WEB_TARGETS[key]) {
+      window.open(QUICK_WEB_TARGETS[key], '_blank', 'noopener')
+      return `Opened ${key}.`
+    }
+  }
+  return null
+}
+
+function speakBrowser(text: string, onStart: () => void, onEnd: () => void) {
+  const synth = window.speechSynthesis
+  if (!synth || !text.trim()) {
+    onEnd()
+    return
+  }
+  try {
+    synth.cancel()
+    const u = new SpeechSynthesisUtterance(text.slice(0, 320))
+    if (/[\u0980-\u09ff]/.test(text)) u.lang = 'bn-BD'
+    else if (/[\u0900-\u097f]/.test(text)) u.lang = 'hi-IN'
+    else if (/[\u0600-\u06ff]/.test(text)) u.lang = 'ar-SA'
+    else u.lang = 'en-US'
+    u.onstart = onStart
+    u.onend = onEnd
+    u.onerror = onEnd
+    synth.speak(u)
+  } catch {
+    onEnd()
+  }
+}
+
 /**
- * Pure Skydive-style floating FULATO Flower orb.
- * - Shows ONLY short, clean English status words in the pill (Listening / Hearing… / Thinking… / Working… / Speaking…).
- * - Never shows raw transcripts, non-English text, or bulky answer cards on screen.
- * - Speaks all replies aloud in the user's language directly through the PC speakers (edge-tts + ffplay).
- * - Freely draggable anywhere on screen and glides smoothly when acting.
+ * Universal Skydive-style floating FULATO Flower Pilot:
+ * - 'pc': Local Windows Admin -> native WPF Always-On-Top overlay + 32-tool PC backend
+ * - 'android': Native Android app (everyone) -> system-wide always-on-top PilotOverlayService
+ * - 'client': Browser Members & Web Standalone -> private browser mic + own AI account + speechSynthesis
  */
 export function PilotIsland({
   open,
   mode,
+  engine = 'pc',
   modelId,
   onClose,
 }: {
   open: boolean
   mode: PilotMode
+  engine?: PilotEngine
   setMode?: (m: PilotMode) => void
   modelId: string
   onClose: () => void
@@ -85,6 +160,10 @@ export function PilotIsland({
   const openRef = useRef(open)
   const onCloseRef = useRef(onClose)
   const runningRef = useRef(false)
+  const clientRecRef = useRef<any>(null)
+  const clientBusyRef = useRef(false)
+  const clientSpeakingRef = useRef(false)
+  const wasOpenRef = useRef(false)
   openRef.current = open
   onCloseRef.current = onClose
 
@@ -99,19 +178,29 @@ export function PilotIsland({
 
   const effectiveModel = pilotModel && pilotModel !== 'auto' ? pilotModel : (modelId || 'auto')
 
-  // Sync wake name & Pilot AI model changes from Settings → General live to backend
+  // Play crisp chime on open / close transitions
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      playPilotOpen()
+    } else if (!open && wasOpenRef.current) {
+      playPilotClose()
+    }
+    wasOpenRef.current = open
+  }, [open])
+
+  // Sync wake name & Pilot AI model changes from Settings → General live
   useEffect(() => {
     const onWake = (e: Event) => {
       const next = typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent).detail : getPilotWakeName()
       setWakeName(next)
-      if (openRef.current) {
+      if (openRef.current && engine === 'pc') {
         post('/api/pilot/listen', { on: true, wake_name: next, mode, model: effectiveModel }).catch(() => {})
       }
     }
     const onModel = (e: Event) => {
       const next = typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent).detail : getPilotModel()
       setPilotModelState(next)
-      if (openRef.current) {
+      if (openRef.current && engine === 'pc') {
         const m = next && next !== 'auto' ? next : (modelId || 'auto')
         post('/api/pilot/listen', { on: true, wake_name: getPilotWakeName(), mode, model: m }).catch(() => {})
       }
@@ -122,58 +211,203 @@ export function PilotIsland({
       window.removeEventListener('fulato:pilot-wake-changed', onWake)
       window.removeEventListener('fulato:pilot-model-changed', onModel)
     }
-  }, [mode, modelId, effectiveModel])
+  }, [engine, mode, modelId, effectiveModel])
 
-  // Start / stop backend PC microphone + Live / multi-API loop when Pilot opens / closes
+  // Engine lifecycle: 'pc' | 'android' | 'client'
   useEffect(() => {
+    if (engine === 'pc') {
+      if (open) {
+        const w = getPilotWakeName()
+        const pm = getPilotModel()
+        setWakeName(w)
+        setPilotModelState(pm)
+        const activeM = pm && pm !== 'auto' ? pm : (modelId || 'auto')
+        setHearing(false)
+        setTranscribing(false)
+        setSpeaking(false)
+        setAudioLevel(0)
+        setSt({ running: false, run_id: '', status: 'idle', nx: null, ny: null })
+        post('/api/pilot/listen', { on: true, wake_name: w, mode, model: activeM })
+          .then((res) => {
+            setMicReady(Boolean(res?.listening))
+            setNativeOverlay(Boolean(res?.overlay))
+          })
+          .catch(() => {
+            setMicReady(false)
+            setNativeOverlay(false)
+          })
+      } else {
+        setMicReady(false)
+        setNativeOverlay(false)
+        setHearing(false)
+        setTranscribing(false)
+        setSpeaking(false)
+        setAudioLevel(0)
+        post('/api/pilot/listen', { on: false }).catch(() => {})
+      }
+      return () => {
+        if (open) post('/api/pilot/listen', { on: false }).catch(() => {})
+      }
+    }
+
+    if (engine === 'android') {
+      if (open) {
+        const w = getPilotWakeName()
+        const pm = getPilotModel()
+        const activeM = pm && pm !== 'auto' ? pm : (modelId || 'auto')
+        const cfg = getActiveStandalonePilotConfig(activeM)
+        PilotOverlay.start({
+          providerKind: cfg?.providerKind || '',
+          apiKey: cfg?.apiKey || '',
+          baseUrl: cfg?.baseUrl || '',
+          model: cfg?.model || '',
+          wakeName: w,
+        })
+          .then((res) => {
+            if (res?.needsOverlayPermission) {
+              toast('Allow "Display over other apps" for FULATO, then tap Pilot again.', false)
+              onCloseRef.current()
+              return
+            }
+            setMicReady(Boolean(res?.running))
+            setNativeOverlay(Boolean(res?.overlay))
+            if (res?.running) {
+              toast('FULATO Pilot is floating over your screen — stays active even if you minimize the app.')
+            }
+          })
+          .catch((err: any) => {
+            toast(String(err?.message || 'Could not start Android Pilot overlay'), false)
+            onCloseRef.current()
+          })
+      } else {
+        setMicReady(false)
+        setNativeOverlay(false)
+        PilotOverlay.stop().catch(() => {})
+      }
+      return
+    }
+
+    // engine === 'client' (Browser Members & Web Standalone — 100% isolated from host PC)
+    let cancelled = false
+    let restartTimer: number | undefined
+
+    const stopClientRec = () => {
+      if (restartTimer) window.clearTimeout(restartTimer)
+      try { clientRecRef.current?.abort() } catch {}
+      clientRecRef.current = null
+    }
+
+    const startClientListen = () => {
+      if (cancelled || !openRef.current || clientBusyRef.current || clientSpeakingRef.current) return
+      const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+      if (!SR) {
+        toast('Voice recognition is not supported in this browser.', false)
+        onCloseRef.current()
+        return
+      }
+      try {
+        const sr = new SR()
+        sr.continuous = false
+        sr.interimResults = false
+        sr.lang = navigator.language || 'en-US'
+        sr.onstart = () => { setMicReady(true); setHearing(false) }
+        sr.onspeechstart = () => setHearing(true)
+        sr.onspeechend = () => setHearing(false)
+        sr.onresult = async (ev: any) => {
+          const spoken = String(ev.results?.[0]?.[0]?.transcript || '').trim()
+          if (!spoken || cancelled) return
+          const w = getPilotWakeName()
+          let cmdText = spoken
+          if (w) {
+            if (!spoken.toLowerCase().includes(w.toLowerCase())) return
+            cmdText = spoken.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '').trim()
+            if (!cmdText) return
+          }
+          if (/^(stop|cancel|close pilot|থামো)$/i.test(cmdText)) {
+            onCloseRef.current()
+            return
+          }
+          clientBusyRef.current = true
+          setSt({ running: true, run_id: 'client', status: 'thinking', nx: null, ny: null })
+          try {
+            const quick = tryClientQuickAction(cmdText)
+            let reply = quick || ''
+            if (!reply) {
+              const r = await post('/api/command', { text: cmdText, speak: false, model: effectiveModel })
+              reply = String(r?.reply || '').trim()
+            }
+            if (!cancelled && reply) {
+              setSt({ running: false, run_id: '', status: 'done', nx: null, ny: null })
+              clientSpeakingRef.current = true
+              speakBrowser(
+                reply,
+                () => setSpeaking(true),
+                () => {
+                  clientSpeakingRef.current = false
+                  setSpeaking(false)
+                  setSt({ running: false, run_id: '', status: 'idle', nx: null, ny: null })
+                  if (!cancelled && openRef.current) restartTimer = window.setTimeout(startClientListen, 400)
+                },
+              )
+            }
+          } catch {
+            setSt({ running: false, run_id: '', status: 'idle', nx: null, ny: null })
+          } finally {
+            clientBusyRef.current = false
+          }
+        }
+        sr.onerror = () => { setHearing(false) }
+        sr.onend = () => {
+          setHearing(false)
+          if (!cancelled && openRef.current && !clientBusyRef.current && !clientSpeakingRef.current) {
+            restartTimer = window.setTimeout(startClientListen, 500)
+          }
+        }
+        clientRecRef.current = sr
+        sr.start()
+      } catch {
+        restartTimer = window.setTimeout(startClientListen, 1200)
+      }
+    }
+
     if (open) {
-      const w = getPilotWakeName()
-      const pm = getPilotModel()
-      setWakeName(w)
-      setPilotModelState(pm)
-      const activeM = pm && pm !== 'auto' ? pm : (modelId || 'auto')
-      setHearing(false)
-      setTranscribing(false)
-      setSpeaking(false)
-      setAudioLevel(0)
-      setSt({ running: false, run_id: '', status: 'idle', nx: null, ny: null })
-      post('/api/pilot/listen', { on: true, wake_name: w, mode, model: activeM })
-        .then((res) => {
-          setMicReady(Boolean(res?.listening))
-          setNativeOverlay(Boolean(res?.overlay))
-        })
-        .catch(() => {
-          setMicReady(false)
-          setNativeOverlay(false)
-        })
-    } else {
-      setMicReady(false)
       setNativeOverlay(false)
+      setWakeName(getPilotWakeName())
+      startClientListen()
+    } else {
+      stopClientRec()
+      try { window.speechSynthesis?.cancel() } catch {}
+      setMicReady(false)
       setHearing(false)
-      setTranscribing(false)
       setSpeaking(false)
-      setAudioLevel(0)
-      post('/api/pilot/listen', { on: false }).catch(() => {})
     }
+
     return () => {
-      if (open) post('/api/pilot/listen', { on: false }).catch(() => {})
+      cancelled = true
+      stopClientRec()
+      try { window.speechSynthesis?.cancel() } catch {}
     }
-  }, [open, mode, modelId])
+  }, [engine, open, mode, modelId, effectiveModel])
 
   // Esc stops running action
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && runningRef.current) {
-        post('/api/pilot/stop', {}).catch(() => {})
+        if (engine === 'pc') post('/api/pilot/stop', {}).catch(() => {})
+        else if (engine === 'client') {
+          try { window.speechSynthesis?.cancel() } catch {}
+          post('/api/cancel', {}).catch(() => {})
+        }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  }, [open, engine])
 
-  // Live WebSocket state updates (short English status only)
+  // Live WebSocket state updates (PC engine)
   useEffect(() => {
+    if (engine !== 'pc') return
     const onEv = (e: Event) => {
       const m = (e as CustomEvent).detail || {}
       if (m.phase === 'listen_state') {
@@ -211,19 +445,17 @@ export function PilotIsland({
       } else if (m.phase === 'done') {
         setSt((old) => ({ ...old, running: false, status: 'done', nx: null, ny: null }))
         setTimeout(() => setSt((old) => (old.status === 'done' ? { ...old, status: 'idle' } : old)), 1800)
-      } else if (m.phase === 'stopped') {
-        setSt((old) => ({ ...old, running: false, status: 'idle', nx: null, ny: null }))
-      } else if (m.phase === 'error') {
+      } else if (m.phase === 'stopped' || m.phase === 'error') {
         setSt((old) => ({ ...old, running: false, status: 'idle', nx: null, ny: null }))
       }
     }
     window.addEventListener('fulato:pilot-event', onEv)
     return () => window.removeEventListener('fulato:pilot-event', onEv)
-  }, [])
+  }, [engine])
 
-  // Backup poll while running
+  // Backup poll while running (PC engine)
   useEffect(() => {
-    if (!open || !st.running) return
+    if (engine !== 'pc' || !open || !st.running) return
     let alive = true
     const t = setInterval(() => {
       api('/api/pilot/status')
@@ -239,7 +471,7 @@ export function PilotIsland({
       alive = false
       clearInterval(t)
     }
-  }, [open, st.running, st.run_id])
+  }, [engine, open, st.running, st.run_id])
 
   const flowerMood: FlowerMood = st.running
     ? st.status === 'acting'
@@ -253,7 +485,6 @@ export function PilotIsland({
           ? 'glad'
           : 'calm'
 
-  // Strict English-only short Skydive status words
   const statusText = speaking
     ? 'Speaking…'
     : st.running
@@ -273,7 +504,16 @@ export function PilotIsland({
                 : 'Listening'
 
   const stopNow = () => {
-    post('/api/pilot/stop', {}).catch(() => {})
+    if (engine === 'pc') {
+      post('/api/pilot/stop', {}).catch(() => {})
+    } else if (engine === 'android') {
+      PilotOverlay.stop().catch(() => {})
+      onClose()
+    } else {
+      try { window.speechSynthesis?.cancel() } catch {}
+      setSpeaking(false)
+      post('/api/cancel', {}).catch(() => {})
+    }
   }
 
   const targetLeft = st.running && st.nx !== null ? `${Math.max(8, Math.min(92, st.nx * 100))}%` : '50%'
@@ -295,14 +535,13 @@ export function PilotIsland({
           className="pilot-orb-wrap"
           aria-label="FULATO Screen Pilot"
         >
-          {/* Single crisp vector SVG living FULATO Flower — drag anywhere */}
           <button
             type="button"
             className={`pilot-orb-btn ${hearing || micReady || speaking ? 'is-listening' : ''} ${st.running ? 'is-running' : ''}`}
             onClick={() => {
               if (st.running || speaking) {
                 stopNow()
-              } else {
+              } else if (engine === 'pc') {
                 post('/api/pilot/wake', {}).catch(() => {})
               }
             }}
@@ -315,13 +554,12 @@ export function PilotIsland({
             <Logo size={56} mood={flowerMood} />
           </button>
 
-          {/* Ultra-minimal English-only status pill (exact Skydive style) */}
           <div className="pilot-orb-pill">
             <span className={`pilot-orb-dot ${st.running || hearing || speaking ? 'is-act' : 'is-live'}`} />
             <span className="pilot-orb-text">{statusText}</span>
             <div className="pilot-orb-actions">
               {st.running || speaking ? (
-                <button type="button" onClick={stopNow} className="pilot-orb-mini is-stop" title="Stop (Esc × 2)" aria-label="Stop">
+                <button type="button" onClick={stopNow} className="pilot-orb-mini is-stop" title="Stop" aria-label="Stop">
                   <Square size={10} />
                 </button>
               ) : (

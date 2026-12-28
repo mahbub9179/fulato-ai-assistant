@@ -26,7 +26,8 @@ import { backgroundAsk } from './pictureAsk'
 import { ConfirmHost, askSignOut } from './ConfirmDialog'
 import { isSetupWizardDone } from './SetupWizard'
 import FloatingAssistant from './FloatingAssistant'
-import { PilotIsland, type PilotMode } from './FlowerPilot'
+import { PilotIsland, type PilotEngine, type PilotMode } from './FlowerPilot'
+import { playCancelSound, playSendSound, playToggleSound } from './sounds'
 
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
@@ -103,6 +104,7 @@ export default function App() {
     setProMode((prev) => {
       const next = !prev
       try { localStorage.setItem(PRO_MODE_KEY, next ? '1' : '0') } catch {}
+      playToggleSound(next)
       return next
     })
   }
@@ -1641,7 +1643,8 @@ function Composer({ big = false }: { big?: boolean }) {
   const [pilotMode, setPilotMode] = useState<PilotMode>('drive')
   const [hintIdx, setHintIdx] = useState(() => Math.floor(Math.random() * COMPOSER_PLACEHOLDERS.length))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
-  const canPilot = isAdmin && !standalone
+  const pilotEngine: PilotEngine = isNative ? 'android' : (isAdmin && !standalone && local) ? 'pc' : 'client'
+  const canPilot = true
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const plusRef = useRef<HTMLButtonElement>(null)
@@ -1707,6 +1710,7 @@ function Composer({ big = false }: { big?: boolean }) {
     try { abortRef.current?.abort() } catch {}
     abortRef.current = null
     setBusy(false)
+    playCancelSound()
     const cur = useStore.getState()
     set({ partial: '', state: cur.mic && cur.micOn ? 'listening' : 'idle' })
     post('/api/cancel', {}).catch(() => {})
@@ -1734,6 +1738,7 @@ function Composer({ big = false }: { big?: boolean }) {
     }
     const ac = new AbortController()
     abortRef.current = ac
+    playSendSound()
     setText(''); setPics([])
     setHintIdx((i) => (i + 1) % COMPOSER_PLACEHOLDERS.length)
     setBusy(true)
@@ -1843,6 +1848,7 @@ function Composer({ big = false }: { big?: boolean }) {
         <PilotIsland
           open={pilotOpen}
           mode={pilotMode}
+          engine={pilotEngine}
           setMode={setPilotMode}
           modelId={chatModel()}
           onClose={() => setPilotOpen(false)}

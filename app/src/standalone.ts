@@ -6,6 +6,7 @@
 import { backgroundAsk, backgroundDone } from './pictureAsk'
 import { registerPlugin } from '@capacitor/core'
 import { DEFAULT_SITE, isNative, Msg, useStore } from './api'
+import { playReceiveSound } from './sounds'
 
 interface SecureVaultBridge {
   encrypt(opts: { plaintext: string }): Promise<{ iv: string; ct: string }>
@@ -1502,6 +1503,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       if (lastErr) throw lastErr
       const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: usedModel }
       st.add(replyMsg)
+      playReceiveSound()
       await saveStandaloneHistory([...afterUser, replyMsg])
       st.set({ state: 'idle', status: 'Ready (API Mode)' })
       return { ok: true, reply: replyText } as T
@@ -1695,4 +1697,26 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     return { ok: true, items: [], notes: [], skills: [], agents: [], tasks: [], telegram: { ready: false, chats: [], default: '' } } as T
   }
   return { ok: true } as T
+}
+
+export function getActiveStandalonePilotConfig(requestedModel?: string): {
+  providerKind: string
+  apiKey: string
+  baseUrl: string
+  model: string
+} | null {
+  try {
+    const { provider, candidates } = resolveModel(requestedModel)
+    const first = candidates[0]
+    const p = first?.provider || provider
+    if (!p?.api_key) return null
+    return {
+      providerKind: p.kind || 'openai',
+      apiKey: p.api_key,
+      baseUrl: p.base_url || '',
+      model: first?.model || p.models[0] || '',
+    }
+  } catch {
+    return null
+  }
 }

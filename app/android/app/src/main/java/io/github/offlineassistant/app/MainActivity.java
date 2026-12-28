@@ -61,6 +61,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SystemThemePlugin.class); // Status and navigation bars follow the Light/Dark theme
         registerPlugin(VideoSaverPlugin.class); // Finished Video Studio exports go to the gallery
         registerPlugin(DeviceVoicePlugin.class); // The phone's own speech to text and text to speech
+        registerPlugin(PilotOverlayPlugin.class); // Always-on-top floating FULATO Pilot over all phone apps
         super.onCreate(savedInstanceState);
 
         if (this.bridge != null) {
