@@ -1,0 +1,505 @@
+"""FULATO Gemini Live Screen Pilot: real-time speech-to-speech + Windows computer-use.
+
+Connects directly to Google's Gemini Live WebSocket (`BidiGenerateContent`):
+- Streams 16 kHz mono PCM from the PC microphone in real time
+- Streams 24 kHz native Gemini voice audio directly to Windows speakers via piped `ffplay`
+- Executes Windows desktop tools (`open_url`, `open_app`, `read_screen`, `do_on_screen`,
+  `type_text`, `press_key`, `scroll_screen`, `stop_actions`) in real time via `toolCall`
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import os
+import shutil
+import subprocess
+import threading
+import time
+import urllib.parse
+from typing import Any, Callable
+
+import numpy as np
+
+from . import safety
+
+log = logging.getLogger("assistant.gemini_live")
+
+LIVE_WS_BASE = (
+    "wss://generativelanguage.googleapis.com/ws/"
+    "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+)
+
+LIVE_MODELS = (
+    "models/gemini-3.1-flash-live-preview",
+    "models/gemini-2.5-flash-native-audio-latest",
+)
+
+LIVE_TOOLS: list[dict[str, Any]] = [
+    {
+        "functionDeclarations": [
+            {
+                "name": "open_url",
+                "description": (
+                    "Open any website or search URL in the default browser. "
+                    "Examples: https://www.youtube.com, "
+                    "https://www.youtube.com/results?search_query=..., "
+                    "https://www.google.com/search?q=..., https://mail.google.com, "
+                    "https://github.com, https://www.facebook.com, https://web.whatsapp.com."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "url": {"type": "STRING", "description": "Full https:// URL to open."},
+                    },
+                    "required": ["url"],
+                },
+            },
+            {
+                "name": "open_app",
+                "description": (
+                    "Open any Windows application by name, such as Chrome, Notepad, Calculator, "
+                    "VS Code, File Explorer, Spotify, Settings, Terminal, Word, Excel, Paint."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "app": {"type": "STRING", "description": "Windows application name."},
+                    },
+                    "required": ["app"],
+                },
+            },
+            {
+                "name": "read_screen",
+                "description": (
+                    "Capture the user's current PC screen and describe what is visible so you can "
+                    "answer questions about the screen, read text, or explain an error."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "question": {
+                            "type": "STRING",
+                            "description": "What the user wants to know about the screen.",
+                        },
+                    },
+                    "required": ["question"],
+                },
+            },
+            {
+                "name": "do_on_screen",
+                "description": (
+                    "Perform a visual multi-step GUI action on the PC screen (clicking buttons, "
+                    "selecting items, writing code in an editor, filling fields, navigating apps)."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "task": {
+                            "type": "STRING",
+                            "description": "Clear description of what to click, type, or do on screen.",
+                        },
+                    },
+                    "required": ["task"],
+                },
+            },
+            {
+                "name": "type_text",
+                "description": "Type or paste text (supports Bengali, English, Unicode, code) into the currently focused window.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "text": {"type": "STRING", "description": "Exact text to type."},
+                    },
+                    "required": ["text"],
+                },
+            },
+            {
+                "name": "press_key",
+                "description": "Press a keyboard key or shortcut combo, e.g. enter, tab, ctrl+t, ctrl+w, ctrl+c, ctrl+v, alt+tab, f5.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "keys": {"type": "STRING", "description": "Key or '+'-joined shortcut combo."},
+                    },
+                    "required": ["keys"],
+                },
+            },
+            {
+                "name": "scroll_screen",
+                "description": "Scroll the active window down or up.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "direction": {"type": "STRING", "description": "Either 'down' or 'up'."},
+                    },
+                    "required": ["direction"],
+                },
+            },
+            {
+                "name": "stop_actions",
+                "description": "Immediately stop any running screen action when the user says stop or cancel.",
+                "parameters": {"type": "OBJECT", "properties": {}},
+            },
+        ]
+    }
+]
+
+
+def _build_system_instruction(wake_name: str = "") -> str:
+    wake_line = ""
+    if wake_name:
+        wake_line = (
+            f"- The user set the wake name '{wake_name}'. Only respond when the user addresses "
+            f"'{wake_name}' or is in an active follow-up conversation with you.\n"
+        )
+    return (
+        "You are FULATO, a fast, intelligent, Skydive-style live voice & computer-use assistant on Windows.\n"
+        "Core behavior:\n"
+        "- ALWAYS speak in the EXACT same language the user speaks (if Bengali -> speak natural, clear Bengali; "
+        "if English -> speak natural English; Hindi -> Hindi; Arabic -> Arabic; etc.).\n"
+        "- Keep spoken replies short, friendly, and direct (1 to 2 crisp sentences).\n"
+        "- You CAN control this Windows PC using your tools! Whenever the user asks to open a website, "
+        "search YouTube or Google, open an app, type text, press a shortcut, scroll, click something, or "
+        "read what is on the screen, ALWAYS call the matching tool immediately instead of saying you cannot.\n"
+        "- For YouTube search, call open_url with https://www.youtube.com/results?search_query=<encoded query>. "
+        "For Google search, call open_url with https://www.google.com/search?q=<encoded query>.\n"
+        "- When the user asks 'what is on my screen' or anything about what they are viewing, call read_screen.\n"
+        "- For clicking UI buttons or multi-step desktop tasks, call do_on_screen.\n"
+        "- Never claim you opened or did something before the tool succeeds.\n"
+        "- Ignore faint room noise, breathing, or unrelated background audio.\n"
+        f"{wake_line}"
+    )
+
+
+class _StreamingSpeaker:
+    """Streams raw 24 kHz s16le mono PCM directly to an isolated `ffplay` subprocess.
+
+    Zero temp files, zero PortAudio in-process conflicts, instant first-byte playback.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._ffplay = shutil.which("ffplay")
+        self._active = False
+        self._last_write = 0.0
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def write(self, pcm24k: bytes) -> None:
+        if not pcm24k or not self._ffplay:
+            return
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None:
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                self._proc = subprocess.Popen(
+                    [
+                        self._ffplay,
+                        "-f", "s16le",
+                        "-ar", "24000",
+                        "-ac", "1",
+                        "-nodisp",
+                        "-loglevel", "quiet",
+                        "-i", "pipe:0",
+                    ],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=flags,
+                )
+            self._active = True
+            self._last_write = time.monotonic()
+            try:
+                if self._proc.stdin:
+                    self._proc.stdin.write(pcm24k)
+                    self._proc.stdin.flush()
+            except Exception:
+                self._kill_locked()
+
+    def finish_turn(self) -> None:
+        """Close stdin so ffplay plays the remaining buffered audio cleanly, then mark idle."""
+        proc = None
+        with self._lock:
+            proc = self._proc
+            self._proc = None
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=12)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        with self._lock:
+            if self._proc is None:
+                self._active = False
+
+    def stop_now(self) -> None:
+        with self._lock:
+            self._kill_locked()
+
+    def _kill_locked(self) -> None:
+        proc = self._proc
+        self._proc = None
+        self._active = False
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
+class GeminiLiveSession:
+    """Manages a persistent Gemini Live WebSocket voice + desktop-tool session."""
+
+    def __init__(
+        self,
+        api_key: str,
+        wake_name: str,
+        emit: Callable[..., None],
+        tool_runner: Callable[[str, dict[str, Any]], str],
+    ) -> None:
+        self._api_key = api_key
+        self._wake_name = (wake_name or "").strip()[:32]
+        self._emit = emit
+        self._tool_runner = tool_runner
+        self._stop_ev = threading.Event()
+        self._speaker = _StreamingSpeaker()
+        self._thread: threading.Thread | None = None
+        self._speaking_until = 0.0
+        self._working = False
+        self._model = LIVE_MODELS[0]
+
+    @property
+    def alive(self) -> bool:
+        return bool(self._thread and self._thread.is_alive() and not self._stop_ev.is_set())
+
+    def set_wake_name(self, wake_name: str) -> None:
+        self._wake_name = (wake_name or "").strip()[:32]
+
+    def start(self) -> None:
+        self._stop_ev.clear()
+        self._thread = threading.Thread(target=self._run_thread, daemon=True, name="pilot-gemini-live")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_ev.set()
+        self._speaker.stop_now()
+
+    def _run_thread(self) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(self._session_supervisor())
+        except Exception as exc:
+            log.exception("Gemini Live thread crashed: %s", exc)
+            self._emit(phase="error", error="Live voice connection ended.")
+        finally:
+            self._speaker.stop_now()
+            try:
+                loop.close()
+            except Exception:
+                pass
+            self._emit(phase="listen_state", listening=False)
+
+    async def _session_supervisor(self) -> None:
+        backoff = 0.5
+        model_idx = 0
+        while not self._stop_ev.is_set():
+            model = LIVE_MODELS[model_idx % len(LIVE_MODELS)]
+            self._model = model
+            try:
+                await self._run_once(model)
+                backoff = 0.5
+            except Exception as exc:
+                err_txt = str(exc)
+                # Never log API key
+                if self._api_key and self._api_key in err_txt:
+                    err_txt = err_txt.replace(self._api_key, "***")
+                log.warning("Gemini Live (%s) disconnected: %s", model, err_txt[:160])
+                model_idx += 1
+                if self._stop_ev.is_set():
+                    break
+                await asyncio.sleep(min(4.0, backoff))
+                backoff = min(4.0, backoff * 1.6)
+
+    async def _run_once(self, model: str) -> None:
+        import sounddevice as sd
+        import websockets
+
+        url = f"{LIVE_WS_BASE}?key={urllib.parse.quote(self._api_key)}"
+        async with websockets.connect(url, open_timeout=10, ping_interval=20, ping_timeout=20, max_size=None) as ws:
+            setup_msg = {
+                "setup": {
+                    "model": model,
+                    "generationConfig": {
+                        "responseModalities": ["AUDIO"],
+                        "speechConfig": {
+                            "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Aoede"}}
+                        },
+                    },
+                    "systemInstruction": {
+                        "parts": [{"text": _build_system_instruction(self._wake_name)}]
+                    },
+                    "tools": LIVE_TOOLS,
+                    "inputAudioTranscription": {},
+                    "outputAudioTranscription": {},
+                }
+            }
+            await ws.send(json.dumps(setup_msg))
+            raw_setup = await asyncio.wait_for(ws.recv(), timeout=10)
+            setup_resp = json.loads(raw_setup)
+            if "setupComplete" not in setup_resp:
+                raise RuntimeError(f"Unexpected setup response: {list(setup_resp.keys())}")
+
+            log.info("Gemini Live connected (%s)", model)
+            self._emit(phase="listen_state", listening=True, wake_name=self._wake_name, model=model)
+
+            loop = asyncio.get_running_loop()
+            audio_q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=40)
+            noise_floor = [0.003]
+            last_level_ts = [0.0]
+
+            def _mic_cb(indata, frames, time_info, status):
+                if self._stop_ev.is_set():
+                    return
+                pcm_f32 = indata[:, 0]
+                rms = float(np.sqrt(np.mean(pcm_f32 * pcm_f32)))
+                now = time.monotonic()
+
+                # Mute uplink while Pilot is speaking (prevents speaker->mic echo loop)
+                speaking_now = self._speaker.active or (now < self._speaking_until)
+                if not speaking_now:
+                    noise_floor[0] = noise_floor[0] * 0.95 + min(rms, 0.02) * 0.05
+
+                thresh = max(0.012, noise_floor[0] * 3.8)
+                hearing = (not speaking_now) and (rms > thresh)
+                level = 0.0 if speaking_now else min(1.0, rms / max(thresh * 2.2, 0.025))
+
+                if now - last_level_ts[0] >= 0.09:
+                    last_level_ts[0] = now
+                    self._emit(phase="level", level=round(level, 3), hearing=hearing)
+
+                if speaking_now or self._working:
+                    return
+
+                pcm16 = (np.clip(pcm_f32, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+                try:
+                    loop.call_soon_threadsafe(audio_q.put_nowait, pcm16)
+                except Exception:
+                    pass
+
+            async def _sender():
+                while not self._stop_ev.is_set():
+                    try:
+                        chunk = await asyncio.wait_for(audio_q.get(), timeout=0.25)
+                    except asyncio.TimeoutError:
+                        continue
+                    await ws.send(json.dumps({
+                        "realtimeInput": {
+                            "audio": {
+                                "mimeType": "audio/pcm;rate=16000",
+                                "data": base64.b64encode(chunk).decode("ascii"),
+                            }
+                        }
+                    }))
+
+            async def _receiver():
+                speaking_emitted = False
+                while not self._stop_ev.is_set():
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
+                    except asyncio.TimeoutError:
+                        continue
+                    msg = json.loads(raw)
+
+                    # 1. Tool calls from Gemini Live -> execute on Windows PC immediately
+                    tc = msg.get("toolCall")
+                    if tc:
+                        fcs = tc.get("functionCalls") or []
+                        responses = []
+                        self._working = True
+                        self._emit(phase="start", mode="drive", model=model, task="Voice action")
+                        for fc in fcs:
+                            fn_name = str(fc.get("name") or "")
+                            fn_id = str(fc.get("id") or "")
+                            fn_args = fc.get("args") if isinstance(fc.get("args"), dict) else {}
+                            log.info("Gemini Live toolCall: %s(%s)", fn_name, fn_args)
+                            try:
+                                result_txt = await asyncio.to_thread(self._tool_runner, fn_name, fn_args)
+                            except Exception as exc:
+                                result_txt = f"Action failed: {str(exc)[:140]}"
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": {"result": result_txt},
+                            })
+                        self._working = False
+                        self._emit(phase="done", summary="Done")
+                        await ws.send(json.dumps({"toolResponse": {"functionResponses": responses}}))
+                        continue
+
+                    sc = msg.get("serverContent") or {}
+                    if not sc:
+                        continue
+
+                    # Log transcriptions (server-side only; UI stays clean English)
+                    in_tr = sc.get("inputTranscription")
+                    if in_tr and in_tr.get("text"):
+                        log.info("Gemini Live heard: %s", str(in_tr["text"]).strip())
+                    out_tr = sc.get("outputTranscription")
+                    if out_tr and out_tr.get("text"):
+                        log.info("Gemini Live said: %s", str(out_tr["text"]).strip())
+
+                    if sc.get("interrupted"):
+                        self._speaker.stop_now()
+                        self._speaking_until = 0.0
+                        if speaking_emitted:
+                            speaking_emitted = False
+                            self._emit(phase="speaking", active=False)
+                        continue
+
+                    mt = sc.get("modelTurn") or {}
+                    for pt in (mt.get("parts") or []):
+                        idata = pt.get("inlineData")
+                        if idata and idata.get("data"):
+                            pcm = base64.b64decode(idata["data"])
+                            if not speaking_emitted:
+                                speaking_emitted = True
+                                self._emit(phase="speaking", active=True)
+                            self._speaker.write(pcm)
+
+                    if sc.get("turnComplete"):
+                        if speaking_emitted:
+                            await asyncio.to_thread(self._speaker.finish_turn)
+                            self._speaking_until = time.monotonic() + 0.35
+                            speaking_emitted = False
+                            self._emit(phase="speaking", active=False)
+
+            with sd.InputStream(samplerate=16000, channels=1, dtype="float32", blocksize=1600, callback=_mic_cb):
+                send_task = asyncio.create_task(_sender())
+                recv_task = asyncio.create_task(_receiver())
+                done, pending = await asyncio.wait(
+                    {send_task, recv_task},
+                    return_when=asyncio.FIRST_EXCEPTION,
+                )
+                for p in pending:
+                    p.cancel()
+                for d in done:
+                    exc = d.exception()
+                    if exc and not self._stop_ev.is_set():
+                        raise exc

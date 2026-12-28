@@ -931,6 +931,7 @@ class ScreenPilotManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._speak_lock = threading.Lock()
+        self._live_session = None
         self._hub = None
         self._speaker = None
         self._stop_ev = threading.Event()
@@ -1022,9 +1023,119 @@ class ScreenPilotManager:
         threading.Thread(target=self.speak_pc, args=("Yes? I am listening.",), daemon=True).start()
         return {"ok": True, "awake": True}
 
-    def set_listening(self, on: bool, wake_name: str = "FULATO", mode: str = "drive", model: str = "auto") -> dict[str, Any]:
+    def _run_live_tool(self, name: str, args: dict[str, Any]) -> str:
+        """Execute a Windows desktop tool requested by Gemini Live over WebSocket."""
+        if name == "stop_actions":
+            self.stop("Stopped by voice")
+            return "All running actions stopped."
+
+        if name == "read_screen":
+            question = str(args.get("question") or "Describe what is currently on the screen.").strip()
+            frame = capture_screen(max_width=1024, quality=72)
+            models = pick_vision_models(self._listen_model)
+            if not models:
+                return "No vision API model configured."
+            prompt = (
+                f"Look at this {frame.width}x{frame.height} Windows screenshot and answer concisely "
+                f"in plain text (2-3 sentences max): {question}"
+            )
+            msgs = [{"role": "user", "content": prompt, "images": [frame.jpeg_b64]}]
+            for model in models:
+                if not providers.is_api_model(model):
+                    continue
+                try:
+                    res = providers.chat(model, msgs, tools=[], temperature=0.1, timeout=20)
+                    txt = (getattr(getattr(res, "message", None), "content", "") or "").strip()
+                    if txt:
+                        return txt[:500]
+                except Exception as exc:
+                    log.warning("Live read_screen %s failed: %s", model, exc)
+            return "Could not read the screen right now."
+
+        if name == "open_url":
+            url = str(args.get("url") or "").strip()
+            if not url.startswith(("http://", "https://")):
+                url = "https://" + url.lstrip("/")
+            cmd = PilotCommand("open_url", {"url": url}, url)
+            gate, reason = evaluate_safety(cmd, self._listen_mode)
+            if gate != "allow":
+                return f"Blocked by safety gate: {reason}"
+            _execute_os_command(cmd, None)
+            return f"Opened {url} in browser."
+
+        if name == "open_app":
+            app = str(args.get("app") or "").strip()
+            if not app:
+                return "No app name provided."
+            cmd = PilotCommand("open_app", {"app": app}, app)
+            gate, reason = evaluate_safety(cmd, self._listen_mode)
+            if gate != "allow":
+                return f"Blocked by safety gate: {reason}"
+            _execute_os_command(cmd, None)
+            return f"Opened {app}."
+
+        if name == "type_text":
+            txt = str(args.get("text") or "")
+            cmd = PilotCommand("type", {"text": txt}, txt)
+            gate, reason = evaluate_safety(cmd, self._listen_mode)
+            if gate != "allow":
+                return f"Blocked by safety gate: {reason}"
+            _execute_os_command(cmd, None)
+            return f"Typed {len(txt)} characters."
+
+        if name == "press_key":
+            keys = str(args.get("keys") or "").strip().lower()
+            cmd = PilotCommand("press", {"keys": keys}, keys)
+            gate, reason = evaluate_safety(cmd, self._listen_mode)
+            if gate != "allow":
+                return f"Blocked by safety gate: {reason}"
+            _execute_os_command(cmd, None)
+            return f"Pressed {keys}."
+
+        if name == "scroll_screen":
+            direction = str(args.get("direction") or "down").strip().lower()
+            dy = 450 if direction == "up" else -450
+            cmd = PilotCommand("scroll", {"dy": dy}, direction)
+            gate, reason = evaluate_safety(cmd, self._listen_mode)
+            if gate != "allow":
+                return f"Blocked by safety gate: {reason}"
+            _execute_os_command(cmd, None)
+            return f"Scrolled {direction}."
+
+        if name == "do_on_screen":
+            task = str(args.get("task") or "").strip()
+            if not task:
+                return "No task specified."
+            frame = capture_screen(max_width=1024, quality=72)
+            models = pick_vision_models(self._listen_model)
+            if not models:
+                return "No API model configured."
+            raw_reply, _, _ = _call_vision_planner(models, task, frame, [])
+            cmds = parse_commands(raw_reply)
+            done_steps = []
+            for cmd in cmds:
+                if cmd.op == "done":
+                    done_steps.append(str(cmd.args.get("text") or "Done"))
+                    break
+                if cmd.op == "say":
+                    continue
+                gate, reason = evaluate_safety(cmd, self._listen_mode)
+                if gate == "allow" and self._listen_mode == "drive":
+                    _execute_os_command(cmd, frame)
+                    done_steps.append(_describe_cmd(cmd))
+                elif gate in ("block", "confirm"):
+                    return f"Paused by safety gate ({reason})."
+            return "; ".join(done_steps) if done_steps else "Completed screen action."
+
+        return f"Unknown tool: {name}"
+
+    def set_listening(self, on: bool, wake_name: str = "", mode: str = "drive", model: str = "auto") -> dict[str, Any]:
         if not on:
             self._listen_stop.set()
+            live = self._live_session
+            self._live_session = None
+            if live is not None:
+                live.stop()
             with self._lock:
                 self._listening = False
             self._emit(phase="listen_state", listening=False)
@@ -1034,6 +1145,25 @@ class ScreenPilotManager:
             self._wake_name = (wake_name or "").strip()[:32]
             self._listen_mode = mode if mode in VALID_MODES else "drive"
             self._listen_model = (model or "auto").strip()
+
+            # Prefer real-time Gemini Live WebSocket when a Google Gemini API key is configured
+            gem = _get_gemini_provider()
+            if gem and gem.get("api_key"):
+                if self._live_session is not None and self._live_session.alive:
+                    self._live_session.set_wake_name(self._wake_name)
+                    return {"ok": True, "listening": True, "wake_name": self._wake_name, "engine": "gemini-live"}
+                from .gemini_live_pilot import GeminiLiveSession
+                live = GeminiLiveSession(
+                    api_key=gem["api_key"],
+                    wake_name=self._wake_name,
+                    emit=self._emit,
+                    tool_runner=self._run_live_tool,
+                )
+                self._live_session = live
+                self._listening = True
+                live.start()
+                return {"ok": True, "listening": True, "wake_name": self._wake_name, "engine": "gemini-live"}
+
             if self._listening and self._listen_thread and self._listen_thread.is_alive():
                 return {"ok": True, "listening": True, "wake_name": self._wake_name}
             self._listen_stop = threading.Event()
