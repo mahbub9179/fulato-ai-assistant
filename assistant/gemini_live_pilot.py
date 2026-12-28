@@ -138,15 +138,19 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             {
                 "name": "read_screen",
                 "description": (
-                    "Capture the user's current PC screen and describe what is visible so you can "
-                    "answer questions about the screen, read text, or explain an error."
+                    "Capture ALL connected PC monitors (or a specific monitor 1, 2, 3...) and describe what is visible "
+                    "so you can answer questions about any monitor, read text, or explain an error."
                 ),
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "question": {
                             "type": "STRING",
-                            "description": "What the user wants to know about the screen.",
+                            "description": "What the user wants to know about the screen(s).",
+                        },
+                        "monitor": {
+                            "type": "INTEGER",
+                            "description": "Optional monitor number: 0 = ALL monitors (default), 1 = primary monitor, 2 = second monitor, 3 = third monitor, etc.",
                         },
                     },
                     "required": ["question"],
@@ -155,8 +159,8 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             {
                 "name": "do_on_screen",
                 "description": (
-                    "Perform a visual multi-step GUI action on the PC screen (clicking buttons, "
-                    "selecting items, writing code in an editor, filling fields, navigating apps)."
+                    "Perform a visual multi-step GUI action on ANY connected PC monitor (clicking buttons, "
+                    "selecting items, writing code in an editor, filling fields, navigating apps across all monitors)."
                 ),
                 "parameters": {
                     "type": "OBJECT",
@@ -164,6 +168,10 @@ LIVE_TOOLS: list[dict[str, Any]] = [
                         "task": {
                             "type": "STRING",
                             "description": "Clear description of what to click, type, or do on screen.",
+                        },
+                        "monitor": {
+                            "type": "INTEGER",
+                            "description": "Optional monitor number: 0 = ALL monitors combined (default), 1 = primary, 2 = second monitor, 3 = third monitor, etc.",
                         },
                     },
                     "required": ["task"],
@@ -519,8 +527,8 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "   - Open/close any Windows app -> open_app(...) / close_app(...).\n"
         "   - Type into the active window -> type_text(text='...', press_enter=true|false).\n"
         "   - Open any website -> open_url(url='https://...').\n"
-        "   - Read/explain screen -> read_screen(question='...').\n"
-        "   - Multi-step GUI workflows across websites & apps (hybrid UI Automation + Vision, up to 12 turns) -> do_on_screen(task='<full end-to-end goal>').\n"
+        "   - Read/explain ANY monitor (1st, 2nd, 3rd... or all monitors at once) -> read_screen(question='...', monitor=0|1|2|3).\n"
+        "   - Multi-step GUI workflows across websites & apps on ANY monitor (hybrid UI Automation + Vision, up to 12 turns) -> do_on_screen(task='<full end-to-end goal>', monitor=0|1|2|3).\n"
         "6. Ignore faint room noise, breathing, or unrelated background audio.\n"
         f"{wake_line}"
     )

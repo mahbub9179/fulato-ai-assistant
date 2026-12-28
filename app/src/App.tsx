@@ -1643,8 +1643,9 @@ function Composer({ big = false }: { big?: boolean }) {
   const [pilotMode, setPilotMode] = useState<PilotMode>('drive')
   const [hintIdx, setHintIdx] = useState(() => Math.floor(Math.random() * COMPOSER_PLACEHOLDERS.length))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
-  const isLocalHost = typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(window.location.hostname)
-  const pilotEngine: PilotEngine = isNative ? 'android' : (isAdmin && !standalone && (local || isLocalHost)) ? 'pc' : 'client'
+  const isLocalHost = typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\]|tauri\.localhost)$/i.test(window.location.hostname)
+  const isLocalConn = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(conn?.base || '')
+  const pilotEngine: PilotEngine = isNative ? 'android' : (isAdmin && !standalone && (local || isLocalHost || isLocalConn)) ? 'pc' : 'client'
   const canPilot = true
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)

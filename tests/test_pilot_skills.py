@@ -242,6 +242,22 @@ class PilotSkillsTests(unittest.TestCase):
             self.assertFalse(inside.exists())
             self.assertTrue(outside.exists())
 
+    def test_multi_monitor_coordinate_mapping_supports_negative_left(self):
+        # Monitor 2 on left of primary: left=-1920, top=0, 1920x1080
+        fr = screen_pilot.ScreenFrame(
+            width=1280, height=720, orig_width=1920, orig_height=1080,
+            left=-1920, top=0, jpeg_b64="", frame_hash="abc", capture_ms=5,
+            monitor_index=2, monitor_count=2,
+        )
+        cx, cy = screen_pilot._norm1000_to_screen_xy(500, 500, fr)
+        self.assertLess(cx, 0)
+        self.assertAlmostEqual(cx, -960, delta=2)
+        self.assertAlmostEqual(cy, 540, delta=2)
+
+        mons = screen_pilot.list_monitors()
+        self.assertGreaterEqual(len(mons), 1)
+        self.assertEqual(mons[0]["index"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

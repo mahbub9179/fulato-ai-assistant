@@ -160,6 +160,8 @@ class ScreenFrame:
     frame_hash: str
     capture_ms: int
     changed: bool = True
+    monitor_index: int = 1
+    monitor_count: int = 1
 
     def to_screen_xy(self, x: float, y: float) -> tuple[int, int]:
         sx = self.orig_width / max(1, self.width)
@@ -366,22 +368,57 @@ def evaluate_safety(cmd: PilotCommand, mode: str) -> tuple[str, str]:
     return "allow", "verified safe"
 
 
-# ── Change-gated screen capture ──────────────────────────────────────────────
-def capture_screen(max_width: int = 1280, prev_hash: str = "", quality: int = 72) -> ScreenFrame:
-    """Capture primary display via mss, downscale to <= max_width, compute change hash."""
+# ── Change-gated multi-monitor screen capture ────────────────────────────────
+def list_monitors() -> list[dict[str, Any]]:
+    """Return all connected physical monitors (1-indexed) with virtual desktop coordinates."""
+    import mss
+    out: list[dict[str, Any]] = []
+    with mss.mss() as sct:
+        mons = sct.monitors
+        for idx in range(1, len(mons)):
+            m = mons[idx]
+            left, top = int(m.get("left", 0)), int(m.get("top", 0))
+            w, h = int(m.get("width", 0)), int(m.get("height", 0))
+            pos = "primary" if (left == 0 and top == 0) else (
+                "left of primary" if left < 0 else "right of primary" if left > 0 else ("above" if top < 0 else "below")
+            )
+            out.append({
+                "index": idx,
+                "left": left,
+                "top": top,
+                "width": w,
+                "height": h,
+                "is_primary": bool(m.get("is_primary", left == 0 and top == 0)),
+                "position": pos,
+            })
+    return out
+
+
+def capture_screen(max_width: int = 1280, prev_hash: str = "", quality: int = 72, monitor: int = 1) -> ScreenFrame:
+    """Capture a specific monitor (1..N) or ALL monitors combined (monitor=0) via mss."""
     t0 = time.perf_counter()
     import mss
     from PIL import Image
 
     with mss.mss() as sct:
-        mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        count = max(1, len(sct.monitors) - 1)
+        if monitor == 0:
+            mon_idx = 0
+            mon = sct.monitors[0]
+        elif 1 <= monitor < len(sct.monitors):
+            mon_idx = monitor
+            mon = sct.monitors[monitor]
+        else:
+            mon_idx = 1 if len(sct.monitors) > 1 else 0
+            mon = sct.monitors[mon_idx]
         raw = sct.grab(mon)
         img = Image.frombytes("RGB", raw.size, raw.rgb)
 
     orig_w, orig_h = img.size
-    if orig_w > max_width:
-        ratio = max_width / float(orig_w)
-        img = img.resize((max_width, max(1, int(round(orig_h * ratio)))), Image.Resampling.BILINEAR)
+    eff_max = max(max_width, 1600) if (monitor == 0 and count > 1) else max_width
+    if orig_w > eff_max:
+        ratio = eff_max / float(orig_w)
+        img = img.resize((eff_max, max(1, int(round(orig_h * ratio)))), Image.Resampling.BILINEAR)
 
     # Fast change-gate hash on a tiny grayscale thumbnail
     thumb = img.convert("L").resize((32, 18), Image.Resampling.BILINEAR)
@@ -402,6 +439,8 @@ def capture_screen(max_width: int = 1280, prev_hash: str = "", quality: int = 72
         frame_hash=fhash,
         capture_ms=ms,
         changed=(fhash != prev_hash),
+        monitor_index=mon_idx,
+        monitor_count=count,
     )
 
 
@@ -1154,43 +1193,66 @@ def _pick_grounding_models(requested: str = "") -> list[str]:
     return out[:4]
 
 
-def _norm1000_to_screen_xy(x: float, y: float) -> tuple[int, int]:
-    """Map normalized 0..1000 coordinates directly to pyautogui's logical screen size (DPI-safe)."""
+def _move_cursor_abs(px: int, py: int) -> None:
+    """Move cursor to exact virtual-desktop coordinates (supports negative multi-monitor coords on Windows)."""
+    if os.name == "nt":
+        try:
+            ctypes.windll.user32.SetCursorPos(int(px), int(py))
+            return
+        except Exception:
+            pass
+    import pyautogui
+    pyautogui.moveTo(px, py, duration=0.10)
+
+
+def _norm1000_to_screen_xy(x: float, y: float, frame: ScreenFrame | None = None) -> tuple[int, int]:
+    """Map normalized 0..1000 coordinates to exact virtual-desktop screen pixels (supports all monitors)."""
+    nx = max(0.0, min(1000.0, float(x))) / 1000.0
+    ny = max(0.0, min(1000.0, float(y))) / 1000.0
+    if frame is not None:
+        px = int(round(frame.left + nx * max(1, frame.orig_width - 1)))
+        py = int(round(frame.top + ny * max(1, frame.orig_height - 1)))
+        return px, py
     import pyautogui
     sw, sh = pyautogui.size()
-    px = int(round(max(0.0, min(1000.0, float(x))) / 1000.0 * max(1, sw - 1)))
-    py = int(round(max(0.0, min(1000.0, float(y))) / 1000.0 * max(1, sh - 1)))
-    return px, py
+    return int(round(nx * max(1, sw - 1))), int(round(ny * max(1, sh - 1)))
 
 
-def _execute_gui_norm_command(cmd: PilotCommand) -> str:
-    """Execute one GUI command using normalized 0..1000 coordinates."""
+def _execute_gui_norm_command(cmd: PilotCommand, frame: ScreenFrame | None = None) -> str:
+    """Execute one GUI command using normalized 0..1000 coordinates across any monitor."""
     import pyautogui
     pyautogui.FAILSAFE = True
     pyautogui.PAUSE = 0.04
 
     if cmd.op == "click":
-        px, py = _norm1000_to_screen_xy(cmd.args["x"], cmd.args["y"])
-        pyautogui.moveTo(px, py, duration=0.10)
-        pyautogui.click(px, py)
+        px, py = _norm1000_to_screen_xy(cmd.args["x"], cmd.args["y"], frame)
+        _move_cursor_abs(px, py)
+        time.sleep(0.04)
+        pyautogui.click()
         return f"clicked ({px}, {py})"
     if cmd.op == "double_click":
-        px, py = _norm1000_to_screen_xy(cmd.args["x"], cmd.args["y"])
-        pyautogui.moveTo(px, py, duration=0.10)
-        pyautogui.doubleClick(px, py)
+        px, py = _norm1000_to_screen_xy(cmd.args["x"], cmd.args["y"], frame)
+        _move_cursor_abs(px, py)
+        time.sleep(0.04)
+        pyautogui.doubleClick()
         return f"double-clicked ({px}, {py})"
     if cmd.op == "right_click":
-        px, py = _norm1000_to_screen_xy(cmd.args["x"], cmd.args["y"])
-        pyautogui.moveTo(px, py, duration=0.10)
-        pyautogui.rightClick(px, py)
+        px, py = _norm1000_to_screen_xy(cmd.args["x"], cmd.args["y"], frame)
+        _move_cursor_abs(px, py)
+        time.sleep(0.04)
+        pyautogui.rightClick()
         return f"right-clicked ({px}, {py})"
     if cmd.op == "drag":
-        x1, y1 = _norm1000_to_screen_xy(cmd.args["x1"], cmd.args["y1"])
-        x2, y2 = _norm1000_to_screen_xy(cmd.args["x2"], cmd.args["y2"])
-        pyautogui.moveTo(x1, y1, duration=0.10)
-        pyautogui.dragTo(x2, y2, duration=0.22, button="left")
+        x1, y1 = _norm1000_to_screen_xy(cmd.args["x1"], cmd.args["y1"], frame)
+        x2, y2 = _norm1000_to_screen_xy(cmd.args["x2"], cmd.args["y2"], frame)
+        _move_cursor_abs(x1, y1)
+        pyautogui.mouseDown()
+        time.sleep(0.06)
+        _move_cursor_abs(x2, y2)
+        time.sleep(0.06)
+        pyautogui.mouseUp()
         return f"dragged ({x1},{y1})->({x2},{y2})"
-    _execute_os_command(cmd, None)
+    _execute_os_command(cmd, frame)
     return _describe_cmd(cmd)
 
 
@@ -2066,23 +2128,44 @@ class ScreenPilotManager:
 
         if name == "read_screen":
             question = str(args.get("question") or "Describe what is currently on the screen.").strip()
-            frame = capture_screen(max_width=1024, quality=72)
+            mon_req = int(args.get("monitor") or 0)
+            mons = list_monitors()
             models = pick_vision_models(self._listen_model)
             if not models:
                 return "No vision API model configured."
+            images_b64: list[str] = []
+            desc_lines: list[str] = []
+            if mon_req > 0 and mon_req <= len(mons):
+                fr = capture_screen(max_width=1280, quality=74, monitor=mon_req)
+                m_info = mons[mon_req - 1]
+                images_b64.append(fr.jpeg_b64)
+                desc_lines.append(f"Image 1 = Monitor {mon_req} ({m_info['position']}, {m_info['width']}x{m_info['height']})")
+            elif len(mons) > 1:
+                for m_info in mons[:6]:
+                    fr = capture_screen(max_width=1024, quality=70, monitor=m_info["index"])
+                    images_b64.append(fr.jpeg_b64)
+                    desc_lines.append(
+                        f"Image {len(images_b64)} = Monitor {m_info['index']} ({m_info['position']}, {m_info['width']}x{m_info['height']})"
+                    )
+            else:
+                fr = capture_screen(max_width=1280, quality=74, monitor=1)
+                images_b64.append(fr.jpeg_b64)
+                desc_lines.append(f"Image 1 = Monitor 1 ({fr.orig_width}x{fr.orig_height})")
+
             prompt = (
-                f"Look at this {frame.width}x{frame.height} Windows screenshot and answer concisely "
-                f"in plain text (2-3 sentences max): {question}"
+                f"Connected monitors ({len(mons)} total):\n"
+                + "\n".join(desc_lines)
+                + f"\n\nLook carefully at the attached screenshot(s) and answer concisely in plain text (2-4 sentences): {question}"
             )
-            msgs = [{"role": "user", "content": prompt, "images": [frame.jpeg_b64]}]
+            msgs = [{"role": "user", "content": prompt, "images": images_b64}]
             for model in models:
                 if not providers.is_api_model(model):
                     continue
                 try:
-                    res = providers.chat(model, msgs, tools=[], temperature=0.1, timeout=20)
+                    res = providers.chat(model, msgs, tools=[], temperature=0.1, timeout=24)
                     txt = (getattr(getattr(res, "message", None), "content", "") or "").strip()
                     if txt:
-                        return txt[:500]
+                        return txt[:650]
                 except Exception as exc:
                     log.warning("Live read_screen %s failed: %s", model, exc)
             return "Could not read the screen right now."
@@ -2238,6 +2321,7 @@ class ScreenPilotManager:
 
         if name == "do_on_screen":
             task = str(args.get("task") or "").strip()
+            mon_req = int(args.get("monitor") or 0)
             if not task:
                 return "No task specified."
             models = _pick_grounding_models(self._listen_model)
@@ -2249,10 +2333,10 @@ class ScreenPilotManager:
             for turn in range(1, 13):
                 if self._stop_ev.is_set() or safety.halted():
                     return "Stopped by safety gate."
-                frame = capture_screen(max_width=1280, quality=76)
+                frame = capture_screen(max_width=1280, quality=76, monitor=mon_req)
                 raw_reply, used_model = _call_gui_grounder(models, task, frame, history)
                 cmds = parse_commands(raw_reply)
-                log.info("Pilot GUI turn %d (%s): %s", turn, used_model, [c.raw for c in cmds])
+                log.info("Pilot GUI turn %d (mon=%d, %s): %s", turn, mon_req, used_model, [c.raw for c in cmds])
                 if not cmds:
                     summary = raw_reply[:240]
                     break
@@ -2266,7 +2350,7 @@ class ScreenPilotManager:
                         continue
                     gate, reason = evaluate_safety(cmd, self._listen_mode)
                     if gate == "allow" and self._listen_mode == "drive":
-                        note = _execute_gui_norm_command(cmd)
+                        note = _execute_gui_norm_command(cmd, frame)
                         history.append(f"Turn {turn}: {cmd.op} -> {note}")
                         self._emit(
                             phase="step",
