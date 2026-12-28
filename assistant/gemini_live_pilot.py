@@ -102,12 +102,20 @@ LIVE_TOOLS: list[dict[str, Any]] = [
                 "name": "system_control",
                 "description": (
                     "Control Windows system settings & media: volume_up, volume_down, mute, play_pause, "
-                    "next_track, prev_track, show_desktop, minimize_all, task_view, screenshot."
+                    "next_track, prev_track, show_desktop, minimize_all, task_view, screenshot, "
+                    "brightness_up, brightness_down, dark_mode, light_mode."
                 ),
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "action": {"type": "STRING", "description": "One of: volume_up, volume_down, mute, play_pause, next_track, prev_track, show_desktop, minimize_all, task_view, screenshot."},
+                        "action": {
+                            "type": "STRING",
+                            "description": (
+                                "One of: volume_up, volume_down, mute, play_pause, next_track, prev_track, "
+                                "show_desktop, minimize_all, task_view, screenshot, brightness_up, brightness_down, "
+                                "dark_mode, light_mode."
+                            ),
+                        },
                     },
                     "required": ["action"],
                 },
@@ -178,13 +186,44 @@ LIVE_TOOLS: list[dict[str, Any]] = [
                 },
             },
             {
+                "name": "coding_agent",
+                "description": (
+                    "Autonomous multi-file software engineering, website building & design, testing & debugging, "
+                    "project management, batch task automation, and rich marketing/content creation agent. "
+                    "Plans, writes/edits multiple files, runs tests/builds/scripts, fixes errors, and opens live preview in browser."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "goal": {"type": "STRING", "description": "Full task description (website/app to build, bug to fix, script/automation to run, or content campaign to create)."},
+                        "folder": {"type": "STRING", "description": "Optional target project folder path. Leave empty to create under Desktop\\FULATO-Projects."},
+                        "open_preview": {"type": "BOOLEAN", "description": "Set true (default) to open the generated website or file preview when finished."},
+                    },
+                    "required": ["goal"],
+                },
+            },
+            {
+                "name": "upload_file_dialog",
+                "description": (
+                    "Paste a local file path into an already-open Windows File Picker dialog and press Enter to complete a website upload."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "path": {"type": "STRING", "description": "Local file path to upload (relative paths default to Desktop)."},
+                    },
+                    "required": ["path"],
+                },
+            },
+            {
                 "name": "download_file",
-                "description": "Download a file from an http(s) URL directly to the user's Downloads folder.",
+                "description": "Download a file from an http(s) URL directly to Downloads (or a custom folder).",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "url": {"type": "STRING", "description": "Direct https:// download URL."},
-                        "filename": {"type": "STRING", "description": "Optional filename to save as in Downloads."},
+                        "filename": {"type": "STRING", "description": "Optional filename to save as."},
+                        "folder": {"type": "STRING", "description": "Optional destination folder (defaults to Downloads)."},
                     },
                     "required": ["url"],
                 },
@@ -325,11 +364,11 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "4. ALWAYS match the user's exact spoken language (Bengali -> natural Bengali, English -> English, "
         "Hindi -> Hindi, Arabic -> Arabic, etc.). Keep all spoken replies super short (1 crisp sentence).\n"
         "5. TOOL ROUTING (YOU ARE AN ADVANCED END-TO-END WINDOWS AGENT — NEVER SAY YOU CANNOT):\n"
-        "   - Content creation (social posts, marketing copy, reports, PDFs, Word docs) -> create_document(...) or manage_file(action='write', ...).\n"
-        "   - Project management, coding, testing & debugging (read logs/code, run tests/builds/git, organize files) -> manage_file(...) + run_shell(...).\n"
-        "   - Downloads & uploads -> download_file(url=...) for downloads; do_on_screen(...) to click upload buttons and pick files.\n"
+        "   - Full website design/coding, app building, testing & debugging (finding/fixing errors in projects), batch repetitive task automation, project organization, and multi-file content creation campaigns -> coding_agent(goal='...', folder='...').\n"
+        "   - Single quick social post, marketing copy, report, PDF, or Word doc -> create_document(...) or manage_file(action='write', ...).\n"
+        "   - Downloads & uploads -> download_file(url=..., folder=...) for downloads; for uploads call do_on_screen to click the Upload/Choose File button, then upload_file_dialog(path='...') to pick the local file.\n"
         "   - Software installation -> install_app(query='...', install=true|false).\n"
-        "   - System configuration -> open_settings(section='wifi|display|sound|apps|updates|...') or system_control(...).\n"
+        "   - System configuration -> open_settings(section='wifi|display|sound|apps|updates|...') or system_control(action='volume_up|brightness_up|dark_mode|light_mode|...').\n"
         "   - Watch a local video or listen to audio -> analyze_media(path='...', question='...').\n"
         "   - Play a song or video on YouTube directly -> play_youtube(query='...').\n"
         "   - Open/close/switch any Windows app -> open_app(...) / close_app(...) / focus_window(...).\n"

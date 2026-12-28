@@ -1066,6 +1066,7 @@ Rules:
 - Look carefully at the CURRENT screenshot before deciding.
 - In chat apps (Telegram, WhatsApp, Discord, Slack): if the contact/chat is visible in the left sidebar, `click` its exact center `(x, y)`. If not visible, click the Search box (or `press ctrl+f`), `type "<name>"`, `wait 400`, then in the next turn click the matching result.
 - After clicking a chat, if the task also asks to write/send a message: click the message input box (bottom area) or verify cursor focus, `type "<message>"`, and `press enter` (if asked to send) — then `done`.
+- When uploading a file on a website, click the Upload / Choose File button and end the turn with `wait 600`; once the Windows File Picker opens, paste the full local file path with `type "<full path>"` and `press enter`.
 - If a step opens a new panel/chat/search result, stop the turn with `wait 450` so you receive a fresh screenshot for the next step.
 - Only output `done` AFTER the requested action is actually visible/completed on screen.
 - Never guess passwords, payment details, or destructive deletions.
@@ -1333,6 +1334,40 @@ def _run_system_control(action: str) -> str:
     if act == "screenshot":
         pyautogui.hotkey("win", "shift", "s")
         return "Opened screenshot tool."
+    if act in ("brightness_up", "brightness_down"):
+        if os.name != "nt":
+            return "Brightness control is only supported on Windows."
+        delta = 15 if act == "brightness_up" else -15
+        ps = (
+            "$m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue; "
+            "$meth = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue; "
+            "if ($m -and $meth) { "
+            f"$next = [Math]::Max(10, [Math]::Min(100, [int]$m.CurrentBrightness + ({delta}))); "
+            "Invoke-CimMethod -InputObject $meth -MethodName WmiSetBrightness -Arguments @{Timeout=1; Brightness=$next} | Out-Null; "
+            "\"Brightness set to $next%\" "
+            "} else { 'UNSUPPORTED' }"
+        )
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, creationflags=flags, timeout=6)
+        out = (r.stdout or "").strip()
+        if "Brightness set to" in out:
+            return out
+        return "This display does not expose Windows WMI brightness control (use monitor buttons)."
+    if act in ("dark_mode", "light_mode"):
+        if os.name != "nt":
+            return "Theme switching is only supported on Windows."
+        val = 0 if act == "dark_mode" else 1
+        ps = (
+            "$p = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'; "
+            f"Set-ItemProperty -Path $p -Name AppsUseLightTheme -Value {val} -Type DWord; "
+            f"Set-ItemProperty -Path $p -Name SystemUsesLightTheme -Value {val} -Type DWord; "
+            "'OK'"
+        )
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, creationflags=flags, timeout=6)
+        if r.returncode == 0:
+            return "Switched Windows to Dark Mode." if act == "dark_mode" else "Switched Windows to Light Mode."
+        return "Could not update Windows theme setting."
     return f"Unknown system control action: {action}"
 
 
@@ -1674,13 +1709,18 @@ def _manage_file_tool(action: str, path: str, content: str = "") -> str:
     return f"Unknown file action: {action}"
 
 
-def _download_file_tool(url: str, filename: str = "") -> str:
+def _download_file_tool(url: str, filename: str = "", folder: str = "") -> str:
     from pathlib import Path
     import requests
     u = (url or "").strip()
     if not u.startswith(("http://", "https://")):
         return "URL must start with http:// or https://."
-    dl_dir = Path.home() / "Downloads"
+    if (folder or "").strip():
+        dl_dir = _resolve_user_path(folder)
+        if _is_protected_system_path(dl_dir):
+            return "Blocked downloading into protected Windows system directory."
+    else:
+        dl_dir = Path.home() / "Downloads"
     dl_dir.mkdir(parents=True, exist_ok=True)
     raw_name = (filename or "").strip() or os.path.basename(urllib.parse.urlparse(u).path) or f"download_{int(time.time())}"
     safe_name = re.sub(r'[\\/:*?"<>|]+', "_", raw_name)[:120]
@@ -1698,7 +1738,22 @@ def _download_file_tool(url: str, filename: str = "") -> str:
                         return "Download stopped: exceeds 250 MB safety limit."
     kb = total / 1024.0
     size_str = f"{kb/1024.0:.1f} MB" if kb >= 1024 else f"{kb:.1f} KB"
-    return f"Downloaded {out_path.name} ({size_str}) to Downloads."
+    return f"Downloaded {out_path.name} ({size_str}) to {dl_dir}."
+
+
+def _upload_file_to_dialog(path: str) -> str:
+    """Paste a verified local file path into an open Windows File Picker dialog and confirm."""
+    p = _resolve_user_path(path)
+    if not p.is_file():
+        return f"File not found for upload: {p}"
+    if _foreground_is_elevated():
+        return "Blocked by Windows UIPI: active window is running as Administrator."
+    import pyautogui
+    if not _clipboard_paste(str(p)):
+        pyautogui.write(str(p), interval=0.01)
+    time.sleep(0.25)
+    pyautogui.press("enter")
+    return f"Selected file for upload: {p.name}"
 
 
 def _install_app_tool(query: str, install: bool = False) -> str:
@@ -1712,16 +1767,17 @@ def _install_app_tool(query: str, install: bool = False) -> str:
     if not install:
         r = subprocess.run([winget, "search", "--name", q, "-n", "5"], capture_output=True, text=True, creationflags=flags, timeout=20)
         return ((r.stdout or r.stderr or "No results.").strip())[:700]
-    r = subprocess.run(
-        [winget, "install", q, "--accept-source-agreements", "--accept-package-agreements", "--silent"],
-        capture_output=True,
-        text=True,
-        creationflags=flags,
-        timeout=90,
-    )
+    if "." in q and " " not in q:
+        cmd = [winget, "install", "--id", q, "-e", "--accept-source-agreements", "--accept-package-agreements", "--silent"]
+    else:
+        cmd = [winget, "install", "--name", q, "--accept-source-agreements", "--accept-package-agreements", "--silent"]
+    r = subprocess.run(cmd, capture_output=True, text=True, creationflags=flags, timeout=90)
     out = (r.stdout or r.stderr or "").strip()
+    low_out = out.lower()
     if r.returncode == 0:
         return f"Installed {q} successfully."
+    if r.returncode == -1978335189 or "already installed" in low_out or "no applicable update found" in low_out:
+        return f"{q} is already installed and up to date."
     return f"Install output (code {r.returncode}): {out[-350:]}"
 
 
@@ -1919,7 +1975,29 @@ class ScreenPilotManager:
         if name == "download_file":
             if safety.halted():
                 return "Blocked by safety gate: Emergency Stop is active"
-            return _download_file_tool(str(args.get("url") or ""), str(args.get("filename") or ""))
+            return _download_file_tool(
+                str(args.get("url") or ""),
+                str(args.get("filename") or ""),
+                str(args.get("folder") or ""),
+            )
+
+        if name == "upload_file_dialog":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return _upload_file_to_dialog(str(args.get("path") or ""))
+
+        if name == "coding_agent":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            from .pilot_coder import run_coding_agent
+            return run_coding_agent(
+                goal=str(args.get("goal") or ""),
+                folder=str(args.get("folder") or ""),
+                model=self._listen_model,
+                open_preview=bool(args.get("open_preview", True)),
+                emit=self._emit,
+                stop_ev=self._stop_ev,
+            )
 
         if name == "install_app":
             if safety.halted():
