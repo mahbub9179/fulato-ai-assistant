@@ -138,7 +138,7 @@ done "Search submitted"
             captured_obs: list[str] = []
             calls = [0]
 
-            def fake_chat(model, msgs, tools=None, temperature=0.15, timeout=60):
+            def fake_chat(model, msgs, tools=None, temperature=0.15, timeout=60, max_tokens=2000):
                 idx = calls[0]
                 calls[0] += 1
                 if idx == 1:

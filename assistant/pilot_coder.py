@@ -49,12 +49,19 @@ Available actions:
 2. {"op": "read_file", "path": "relative/or/abs/path"}
 3. {"op": "write_file", "path": "index.html", "content": "<complete file content — NO placeholders or TODOs>"}
 4. {"op": "edit_file", "path": "app.js", "target": "<exact existing text>", "replacement": "<new text>"}
-5. {"op": "mkdir", "path": "assets"}
-6. {"op": "move_file", "src": "old.txt", "dst": "folder/new.txt"}
-7. {"op": "run_command", "command": "<PowerShell command run inside the project folder>"}
-8. {"op": "create_document", "title": "My Report", "content": "<body text/markdown/html>", "format": "pdf"}
-9. {"op": "open_preview", "path": "index.html"}
-10. {"op": "done", "summary": "<concise 1-2 sentence summary of what was completed and verified>"}
+5. {"op": "delete_file", "path": "temp.txt"}
+6. {"op": "grep_search", "pattern": "search text or regex", "path": "."}
+7. {"op": "mkdir", "path": "assets"}
+8. {"op": "move_file", "src": "old.txt", "dst": "folder/new.txt"}
+9. {"op": "run_command", "command": "<PowerShell command run inside the project folder>"}
+10. {"op": "web_research", "query": "topic to search", "url": ""}
+11. {"op": "read_document", "path": "report.pdf"}
+12. {"op": "create_document", "title": "My Report", "content": "<body text/markdown/html>", "format": "pdf"}
+13. {"op": "create_spreadsheet", "title": "Budget", "headers": ["Item", "Cost"], "rows": [["Hosting", 20]], "sheet_name": "Sheet1"}
+14. {"op": "create_presentation", "title": "Pitch Deck", "slides": [{"title": "Overview", "bullets": ["Point 1", "Point 2"]}], "theme": "dark"}
+15. {"op": "process_media", "action": "resize|convert|compress|remove_bg|extract_audio|trim_video|compress_video|video_to_gif|merge_pdf|split_pdf", "path": "file.png", "output_name": "", "params": {}}
+16. {"op": "open_preview", "path": "index.html"}
+17. {"op": "done", "summary": "<concise 1-2 sentence summary of what was completed and verified>"}
 
 RULES:
 - Batch independent actions in a single round (e.g. write index.html, styles.css, and app.js together).
@@ -122,7 +129,7 @@ def _call_coding_llm(models: list[str], msgs: list[dict[str, Any]]) -> tuple[dic
         if not providers.is_api_model(model):
             continue
         try:
-            res = providers.chat(model, msgs, tools=[], temperature=0.15, timeout=60)
+            res = providers.chat(model, msgs, tools=[], temperature=0.15, timeout=60, max_tokens=8192)
             content = (getattr(getattr(res, "message", None), "content", "") or "").strip()
             if not content:
                 continue
@@ -156,6 +163,18 @@ def _detect_workspace(goal: str, folder: str) -> Path:
         cand = Path(m.group(1)).resolve()
         if cand.is_dir():
             return cand
+
+    # Reuse last project folder when the user clearly refers to their previous project
+    from . import pilot_skills
+    low = (goal or "").lower()
+    if (
+        pilot_skills.memory.last_project_dir
+        and re.search(r"\b(that|this|the previous|just made|just created|last)\b", low)
+        and re.search(r"\b(website|site|app|project|code|page)\b", low)
+    ):
+        prev = Path(pilot_skills.memory.last_project_dir)
+        if prev.is_dir():
+            return prev.resolve()
 
     projects_root = Path.home() / "Desktop" / "FULATO-Projects"
     return (projects_root / _slugify(goal)).resolve()
@@ -191,6 +210,8 @@ def run_coding_agent(
     if _is_protected_system_path(base_dir):
         return f"Blocked modifying protected Windows system directory: {base_dir}"
     base_dir.mkdir(parents=True, exist_ok=True)
+    from . import pilot_skills
+    pilot_skills.memory.note_project(str(base_dir))
 
     touched_files: list[str] = []
     step_num = 0
@@ -325,6 +346,96 @@ def run_coding_agent(
                 _emit_step(op, "Command timed out", ok=False)
                 return "run_command error: timed out after 25s", False
 
+        if op == "delete_file":
+            target = _resolve_in_workspace(base_dir, str(act.get("path") or ""))
+            if _is_protected_system_path(target) or not target.is_relative_to(base_dir):
+                _emit_step(op, "Blocked delete outside workspace", ok=False)
+                return f"delete_file BLOCKED: only files inside workspace ({base_dir}) can be deleted.", False
+            if not target.is_file():
+                return f"delete_file error: file not found ({target})", False
+            target.unlink()
+            _emit_step(op, f"Deleted {target.name}")
+            return f"delete_file OK: {target}", False
+
+        if op == "grep_search":
+            target = _resolve_in_workspace(base_dir, str(act.get("path") or "."))
+            pat_raw = str(act.get("pattern") or "").strip()
+            if not pat_raw:
+                return "grep_search error: empty pattern", False
+            if not target.exists():
+                return f"grep_search error: path not found ({target})", False
+            try:
+                rx = re.compile(pat_raw, re.IGNORECASE)
+            except re.error:
+                rx = re.compile(re.escape(pat_raw), re.IGNORECASE)
+            hits: list[str] = []
+            files_iter = [target] if target.is_file() else []
+            if target.is_dir():
+                for root, dirs, files in os.walk(target):
+                    dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "__pycache__", "dist")]
+                    for fn in files:
+                        files_iter.append(Path(root) / fn)
+            for fp in files_iter:
+                try:
+                    if fp.stat().st_size > 1_000_000:
+                        continue
+                    for lno, line in enumerate(fp.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                        if rx.search(line):
+                            rel = str(fp.relative_to(base_dir)) if fp.is_relative_to(base_dir) else str(fp)
+                            hits.append(f"{rel}:{lno}: {line.strip()[:140]}")
+                            if len(hits) >= 40:
+                                break
+                except Exception:
+                    continue
+                if len(hits) >= 40:
+                    break
+            _emit_step(op, f"Searched '{pat_raw[:24]}' ({len(hits)} hits)")
+            return "\n".join(hits) if hits else f"grep_search: no matches for '{pat_raw}'.", False
+
+        if op == "web_research":
+            res = pilot_skills.web_research(query=str(act.get("query") or ""), url=str(act.get("url") or ""))
+            _emit_step(op, "Researched web")
+            return f"web_research:\n{res}", False
+
+        if op == "read_document":
+            res = pilot_skills.read_document_tool(str(act.get("path") or ""))
+            _emit_step(op, f"Read document {Path(str(act.get('path') or '')).name}")
+            return f"read_document:\n{res}", False
+
+        if op == "create_spreadsheet":
+            res = pilot_skills.create_spreadsheet_tool(
+                title=str(act.get("title") or "Spreadsheet"),
+                headers=list(act.get("headers") or []),
+                rows=list(act.get("rows") or []),
+                sheet_name=str(act.get("sheet_name") or "Sheet1"),
+                folder=str(base_dir),
+                open_file=open_preview,
+            )
+            _emit_step(op, f"Created XLSX: {act.get('title') or 'Spreadsheet'}")
+            return f"create_spreadsheet: {res}", False
+
+        if op == "create_presentation":
+            res = pilot_skills.create_presentation_tool(
+                title=str(act.get("title") or "Presentation"),
+                slides=list(act.get("slides") or []),
+                theme=str(act.get("theme") or "dark"),
+                folder=str(base_dir),
+                open_file=open_preview,
+            )
+            _emit_step(op, f"Created PPTX: {act.get('title') or 'Presentation'}")
+            return f"create_presentation: {res}", False
+
+        if op == "process_media":
+            res = pilot_skills.process_media_tool(
+                action=str(act.get("action") or ""),
+                path=str(act.get("path") or ""),
+                output_name=str(act.get("output_name") or ""),
+                params=act.get("params") if isinstance(act.get("params"), dict) else {},
+                open_file=open_preview,
+            )
+            _emit_step(op, f"Processed media ({act.get('action') or ''})")
+            return f"process_media: {res}", False
+
         if op == "create_document":
             title = str(act.get("title") or "Document").strip()
             content = str(act.get("content") or "").strip()
@@ -348,6 +459,8 @@ def run_coding_agent(
 
         return f"Unknown op: {op}", False
 
+    mem_ctx = pilot_skills.memory.context_snippet()
+    mem_block = f"\nRecent session context:\n{mem_ctx}\n" if mem_ctx else ""
     msgs: list[dict[str, Any]] = [
         {"role": "system", "content": _SYSTEM_PROMPT},
         {
@@ -355,7 +468,8 @@ def run_coding_agent(
             "content": (
                 f"Workspace folder: {base_dir}\n"
                 f"Goal: {goal_txt}\n"
-                f"Open preview when finished: {open_preview}\n\n"
+                f"Open preview when finished: {open_preview}\n"
+                f"{mem_block}\n"
                 f"Plan and execute the task using the JSON action protocol."
             ),
         },
@@ -413,5 +527,8 @@ def run_coding_agent(
     if not summary:
         summary = f"Completed {len(touched_files)} file update(s) in {base_dir}."
 
+    for rel in touched_files[-5:]:
+        pilot_skills.memory.note_file(str((base_dir / rel).resolve()))
+    pilot_skills.memory.note_action(summary)
     files_note = f" Files: {', '.join(touched_files[:10])}" if touched_files else ""
     return f"{summary} [Folder: {base_dir}; Model: {used_model}]{files_note}"

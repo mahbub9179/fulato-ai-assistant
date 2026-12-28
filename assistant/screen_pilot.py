@@ -115,7 +115,29 @@ Available commands (coordinates x, y are in the screenshot's WxH pixel space):
   press <key or combo like enter, tab, ctrl+l, ctrl+t, ctrl+s, ctrl+a, alt+tab, win+s>
   scroll <amount: negative scrolls down e.g. -500, positive scrolls up e.g. 500>
   wait <milliseconds>
+  tool <name> <json_args>
   done "<concise friendly spoken summary in the SAME language the user spoke>"
+
+Expert tools available via `tool <name> <json_args>` (single-line valid JSON):
+  coding_agent {"goal":"...","folder":""} — autonomous website/app builder, debugger, batch automation
+  web_research {"query":"...","url":""} — live web search or read any public webpage
+  read_document {"path":"..."} — read PDF, DOCX, XLSX, PPTX, CSV, MD, or code files
+  create_document {"title":"...","content":"...","format":"pdf"} — create PDF/DOCX/MD/HTML/TXT on Desktop
+  create_spreadsheet {"title":"...","headers":[...],"rows":[[...]],"sheet_name":"Sheet1"} — styled Excel .xlsx
+  create_presentation {"title":"...","slides":[{"title":"...","bullets":[...]}],"theme":"dark"} — 16:9 .pptx
+  process_media {"action":"remove_bg|convert|resize|compress|extract_audio|trim_video|compress_video|video_to_gif|merge_pdf|split_pdf","path":"...","params":{}}
+  clipboard {"action":"read|write|paste","text":"..."}
+  list_windows {}
+  snap_window {"title":"...","layout":"left|right|maximize|minimize|restore"}
+  schedule_and_notes {"action":"remind|alarm|schedule_task|add_note|list","text":"...","when":"..."}
+  search_knowledge {"query":"..."} — search the user's saved personal documents/notes
+  pc_diagnostics {} — CPU, RAM, Disk, Battery, GPU & top processes
+  close_app {"app":"..."} | focus_window {"title":"...","action":"focus|maximize|minimize"}
+  system_control {"action":"volume_up|volume_down|mute|play_pause|next_track|prev_track|show_desktop|brightness_up|brightness_down|dark_mode|light_mode"}
+  run_shell {"command":"..."} | manage_file {"action":"read|write|append|list|mkdir|move|search","path":"...","content":"..."}
+  download_file {"url":"...","filename":"","folder":""} | upload_file_dialog {"path":"..."}
+  install_app {"query":"...","install":false} | open_settings {"section":"wifi|display|sound|apps|updates|..."}
+  play_youtube {"query":"..."} | analyze_media {"path":"...","question":"..."}
 
 Rules:
 - ALWAYS reply in `say` and `done` using the EXACT same language the user spoke (Bengali -> natural Bengali; English -> English; etc.).
@@ -284,7 +306,27 @@ def parse_commands(text: str) -> list[PilotCommand]:
             out.append(PilotCommand("wait", {"ms": ms}, s))
         elif op == "open_app" and rest:
             out.append(PilotCommand("open_app", {"app": " ".join(rest).lower()}, s))
+        elif op == "tool" and rest:
+            tname = rest[0].strip()
+            raw_after = s[len(parts[0]):].lstrip()
+            json_part = raw_after[len(tname):].strip() if raw_after.startswith(tname) else " ".join(rest[1:]).strip()
+            targs: dict[str, Any] = {}
+            if json_part:
+                try:
+                    parsed = json.loads(json_part)
+                    if isinstance(parsed, dict):
+                        targs = parsed
+                except json.JSONDecodeError:
+                    targs = {}
+            if tname:
+                out.append(PilotCommand("tool", {"name": tname, "args": targs}, s))
     return out
+
+
+_READ_ONLY_TOOLS = {
+    "web_research", "list_windows", "read_document", "search_knowledge",
+    "pc_diagnostics", "analyze_media", "read_screen",
+}
 
 
 # ── Safety gate ──────────────────────────────────────────────────────────────
@@ -297,6 +339,16 @@ def evaluate_safety(cmd: PilotCommand, mode: str) -> tuple[str, str]:
         return "dry-run", "dry-run mode (nothing injected)"
     if mode == "guide":
         return "guide", "guide mode (highlighting only)"
+
+    if cmd.op == "tool":
+        tname = str(cmd.args.get("name") or "")
+        targs = cmd.args.get("args") if isinstance(cmd.args.get("args"), dict) else {}
+        if tname in _READ_ONLY_TOOLS:
+            return "allow", "read-only tool"
+        if tname == "clipboard" and str(targs.get("action") or "read").lower() == "read":
+            return "allow", "read-only clipboard"
+        if tname == "schedule_and_notes" and str(targs.get("action") or "").lower() == "list":
+            return "allow", "read-only schedule list"
 
     if safety.halted():
         return "block", "Emergency Stop is active"
@@ -646,6 +698,8 @@ def _describe_cmd(cmd: PilotCommand) -> str:
         return "Dragging item"
     if cmd.op == "wait":
         return f"Waiting {cmd.args.get('ms', 300)} ms"
+    if cmd.op == "tool":
+        return f"Running {cmd.args.get('name', 'tool')}"
     return cmd.op
 
 
@@ -1063,7 +1117,8 @@ Available commands:
   done "<concise confirmation of what was completed>"
 
 Rules:
-- Look carefully at the CURRENT screenshot before deciding.
+- Look carefully at the CURRENT screenshot AND the provided UI element map (exact 0..1000 centers) before deciding.
+- When a target button/field/row appears in the UI element map, PREFER its exact `(cx, cy)` coordinates.
 - In chat apps (Telegram, WhatsApp, Discord, Slack): if the contact/chat is visible in the left sidebar, `click` its exact center `(x, y)`. If not visible, click the Search box (or `press ctrl+f`), `type "<name>"`, `wait 400`, then in the next turn click the matching result.
 - After clicking a chat, if the task also asks to write/send a message: click the message input box (bottom area) or verify cursor focus, `type "<message>"`, and `press enter` (if asked to send) — then `done`.
 - When uploading a file on a website, click the Upload / Choose File button and end the turn with `wait 600`; once the Windows File Picker opens, paste the full local file path with `type "<full path>"` and `press enter`.
@@ -1140,10 +1195,14 @@ def _execute_gui_norm_command(cmd: PilotCommand) -> str:
 
 
 def _call_gui_grounder(models: list[str], task: str, frame: ScreenFrame, history: list[str]) -> tuple[str, str]:
-    """Call grounding-grade vision API with normalized 0..1000 coordinate prompt."""
+    """Call grounding-grade vision API with hybrid Windows UI Automation element map."""
+    from . import pilot_skills
+    ui_map = pilot_skills.inspect_ui_elements()
+    ui_block = f"\nVisible UI elements (exact 0..1000 centers):\n{ui_map}\n" if ui_map else ""
     hist_txt = "\n".join(f"- {h}" for h in history[-8:]) if history else "None yet."
     user_prompt = (
         f"Goal: {task}\n"
+        f"{ui_block}"
         f"Completed steps so far:\n{hist_txt}\n\n"
         f"Output the next command(s) using 0..1000 normalized coordinates (one per line)."
     )
@@ -1802,6 +1861,7 @@ class ScreenPilotManager:
         self._ov_working = False
         self._ov_transcribing = False
         self._ov_done_until = 0.0
+        self._ov_task_label = ""
         self._hub = None
         self._speaker = None
         self._stop_ev = threading.Event()
@@ -1894,10 +1954,115 @@ class ScreenPilotManager:
         return {"ok": True, "awake": True}
 
     def _run_live_tool(self, name: str, args: dict[str, Any]) -> str:
-        """Execute a Windows desktop tool requested by Gemini Live over WebSocket."""
+        """Execute a Windows desktop tool requested by Gemini Live or Multi-API planner."""
+        from . import pilot_skills
+
+        _TOOL_LABELS = {
+            "coding_agent": "Coding…",
+            "web_research": "Researching…",
+            "create_presentation": "Creating slides…",
+            "create_spreadsheet": "Creating Excel…",
+            "create_document": "Creating document…",
+            "read_document": "Reading file…",
+            "process_media": "Editing media…",
+            "read_screen": "Reading screen…",
+            "do_on_screen": "Clicking…",
+            "pc_diagnostics": "Checking PC…",
+            "run_shell": "Running shell…",
+            "schedule_and_notes": "Scheduling…",
+            "search_knowledge": "Searching notes…",
+            "snap_window": "Arranging window…",
+            "list_windows": "Checking windows…",
+            "clipboard": "Clipboard…",
+            "install_app": "Installing…",
+            "download_file": "Downloading…",
+            "upload_file_dialog": "Uploading…",
+            "analyze_media": "Watching media…",
+        }
+        if name in _TOOL_LABELS:
+            self._ov_task_label = _TOOL_LABELS[name]
+            self._sync_overlay()
+
         if name == "stop_actions":
             self.stop("Stopped by voice")
             return "All running actions stopped."
+
+        if name == "web_research":
+            return pilot_skills.web_research(
+                query=str(args.get("query") or ""),
+                url=str(args.get("url") or ""),
+            )
+
+        if name == "clipboard":
+            act = str(args.get("action") or "read").strip().lower()
+            if act != "read" and safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return pilot_skills.clipboard_tool(act, str(args.get("text") or ""))
+
+        if name == "list_windows":
+            return pilot_skills.list_windows_tool()
+
+        if name == "snap_window":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return pilot_skills.snap_window_tool(
+                title=str(args.get("title") or ""),
+                layout=str(args.get("layout") or "left"),
+            )
+
+        if name == "read_document":
+            return pilot_skills.read_document_tool(str(args.get("path") or ""))
+
+        if name == "create_spreadsheet":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return pilot_skills.create_spreadsheet_tool(
+                title=str(args.get("title") or "Spreadsheet"),
+                headers=list(args.get("headers") or []),
+                rows=list(args.get("rows") or []),
+                sheet_name=str(args.get("sheet_name") or "Sheet1"),
+                folder=str(args.get("folder") or ""),
+                open_file=bool(args.get("open_file", True)),
+            )
+
+        if name == "create_presentation":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return pilot_skills.create_presentation_tool(
+                title=str(args.get("title") or "Presentation"),
+                slides=list(args.get("slides") or []),
+                theme=str(args.get("theme") or "dark"),
+                folder=str(args.get("folder") or ""),
+                open_file=bool(args.get("open_file", True)),
+            )
+
+        if name == "process_media":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return pilot_skills.process_media_tool(
+                action=str(args.get("action") or ""),
+                path=str(args.get("path") or ""),
+                output_name=str(args.get("output_name") or ""),
+                params=args.get("params") if isinstance(args.get("params"), dict) else {},
+                open_file=bool(args.get("open_file", True)),
+            )
+
+        if name == "schedule_and_notes":
+            act = str(args.get("action") or "list").strip().lower()
+            if act != "list" and safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return pilot_skills.schedule_and_notes_tool(
+                action=act,
+                text=str(args.get("text") or ""),
+                when=str(args.get("when") or ""),
+                repeat=str(args.get("repeat") or "none"),
+            )
+
+        if name == "search_knowledge":
+            return pilot_skills.search_knowledge_tool(str(args.get("query") or ""))
+
+        if name == "pc_diagnostics":
+            return pilot_skills.pc_diagnostics_tool()
 
         if name == "read_screen":
             question = str(args.get("question") or "Describe what is currently on the screen.").strip()
@@ -2127,7 +2292,7 @@ class ScreenPilotManager:
         if self._ov_speaking:
             return "Speaking…", "dance"
         if self._ov_working:
-            return "Working…", "dance"
+            return self._ov_task_label or "Working…", "dance"
         if self._ov_transcribing:
             return "Thinking…", "think"
         if self._ov_hearing:
@@ -2464,7 +2629,10 @@ class ScreenPilotManager:
                 if "x" in cmd.args and "y" in cmd.args:
                     nx, ny = frame.to_norm_xy(cmd.args["x"], cmd.args["y"])
                 disp_ms = 0
-                if gate == "allow" and mode == "drive" and cmd.op not in ("say", "done"):
+                if gate == "allow" and mode == "drive" and cmd.op == "tool":
+                    t_res = self._run_live_tool(str(cmd.args.get("name") or ""), cmd.args.get("args") or {})
+                    final_summary = str(t_res or "Done.")[:260]
+                elif gate == "allow" and mode == "drive" and cmd.op not in ("say", "done"):
                     disp_ms = _execute_os_command(cmd, frame)
 
                 label = _describe_cmd(cmd)
@@ -2532,11 +2700,13 @@ class ScreenPilotManager:
                 self._sync_overlay()
             elif phase == "done":
                 self._ov_working = False
+                self._ov_task_label = ""
                 self._ov_done_until = time.monotonic() + 1.6
                 self._sync_overlay()
                 ov.reset_pos()
             elif phase == "stopped":
                 self._ov_working = False
+                self._ov_task_label = ""
                 self._ov_speaking = False
                 self._ov_done_until = 0.0
                 self._sync_overlay()
@@ -2732,14 +2902,20 @@ class ScreenPilotManager:
                         nx, ny = frame.to_norm_xy(cmd.args["x"], cmd.args["y"])
 
                     disp_ms = 0
-                    if gate == "allow" and mode == "drive" and cmd.op not in ("say", "done"):
+                    tool_obs = ""
+                    if gate == "allow" and mode == "drive" and cmd.op == "tool":
+                        t0_tool = time.perf_counter()
+                        tool_obs = self._run_live_tool(str(cmd.args.get("name") or ""), cmd.args.get("args") or {})
+                        disp_ms = int(round((time.perf_counter() - t0_tool) * 1000))
+                    elif gate == "allow" and mode == "drive" and cmd.op not in ("say", "done"):
                         disp_ms = _execute_os_command(cmd, frame)
                     elif mode in ("dry-run", "guide") and cmd.op in ("move", "click", "double_click", "right_click"):
                         # Brief visual pause so the animated Flower glides cleanly to each target
                         stop_ev.wait(0.45)
 
                     label = _describe_cmd(cmd)
-                    history.append(f"{cmd.op}: {label} [{gate}]")
+                    obs_note = f" -> {str(tool_obs)[:400]}" if tool_obs else ""
+                    history.append(f"{cmd.op}: {label} [{gate}]{obs_note}")
                     self._record_step({
                         "index": step_idx,
                         "op": cmd.op,

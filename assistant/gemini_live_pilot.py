@@ -333,6 +333,143 @@ LIVE_TOOLS: list[dict[str, Any]] = [
                 },
             },
             {
+                "name": "web_research",
+                "description": "Search the live web for grounded current answers OR fetch and read visible text from any public https:// webpage.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "Search query (when not fetching a specific URL)."},
+                        "url": {"type": "STRING", "description": "Optional public https:// URL to read."},
+                    },
+                },
+            },
+            {
+                "name": "clipboard",
+                "description": "Read, write/copy, or paste text using the Windows clipboard (supports Bengali, English, Unicode, code).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: read, write, paste."},
+                        "text": {"type": "STRING", "description": "Text to copy or paste (omit for read)."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
+                "name": "list_windows",
+                "description": "List all visible open Windows desktop windows and show which one is currently active.",
+                "parameters": {"type": "OBJECT", "properties": {}},
+            },
+            {
+                "name": "snap_window",
+                "description": "Focus and arrange/snap a Windows window side-by-side or change its layout: left, right, maximize, minimize, or restore.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Part of the window title or app name (optional; defaults to active window)."},
+                        "layout": {"type": "STRING", "description": "One of: left, right, maximize, minimize, restore."},
+                    },
+                    "required": ["layout"],
+                },
+            },
+            {
+                "name": "read_document",
+                "description": "Read and extract text from any local PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, Markdown, JSON, or code file.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "path": {"type": "STRING", "description": "File path or file name (searches Desktop/Downloads/Documents if relative)."},
+                    },
+                    "required": ["path"],
+                },
+            },
+            {
+                "name": "create_spreadsheet",
+                "description": "Create a styled Excel (.xlsx) spreadsheet with navy headers, zebra rows, frozen header row, auto-sized columns, and optional formulas.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Spreadsheet title / filename."},
+                        "headers": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Column header names."},
+                        "rows": {"type": "ARRAY", "items": {"type": "ARRAY", "items": {"type": "STRING"}}, "description": "List of row arrays (formulas like =SUM(B2:B10) supported)."},
+                        "sheet_name": {"type": "STRING", "description": "Optional sheet tab name (default Sheet1)."},
+                    },
+                    "required": ["title", "headers", "rows"],
+                },
+            },
+            {
+                "name": "create_presentation",
+                "description": "Create a styled 16:9 widescreen PowerPoint (.pptx) slide deck on the Desktop with cover slide, bullets, and speaker notes.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Presentation title / filename."},
+                        "slides": {
+                            "type": "ARRAY",
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "title": {"type": "STRING"},
+                                    "bullets": {"type": "ARRAY", "items": {"type": "STRING"}},
+                                    "body": {"type": "STRING"},
+                                    "notes": {"type": "STRING"},
+                                },
+                            },
+                            "description": "List of content slides (cover slide is added automatically).",
+                        },
+                        "theme": {"type": "STRING", "description": "Either 'dark' (default) or 'light'."},
+                    },
+                    "required": ["title", "slides"],
+                },
+            },
+            {
+                "name": "process_media",
+                "description": (
+                    "Process images, videos, or PDFs: remove_bg, convert, resize, compress, "
+                    "extract_audio, trim_video, compress_video, video_to_gif, merge_pdf, split_pdf."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: remove_bg, convert, resize, compress, extract_audio, trim_video, compress_video, video_to_gif, merge_pdf, split_pdf."},
+                        "path": {"type": "STRING", "description": "Input file path (or comma-separated PDF paths for merge_pdf)."},
+                        "output_name": {"type": "STRING", "description": "Optional output filename."},
+                        "params": {"type": "OBJECT", "description": "Optional options: width, height, format, quality, bg_color, start, duration, end, start_page, end_page, paths."},
+                    },
+                    "required": ["action", "path"],
+                },
+            },
+            {
+                "name": "schedule_and_notes",
+                "description": "Create or list reminders, alarms, scheduled tasks, and quick notes.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: remind, alarm, schedule_task, add_note, list."},
+                        "text": {"type": "STRING", "description": "Reminder, alarm label, task, or note text."},
+                        "when": {"type": "STRING", "description": "Natural time expression (e.g. 'in 15 minutes', 'tomorrow at 9am')."},
+                        "repeat": {"type": "STRING", "description": "Optional: none, daily, weekdays, weekly."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
+                "name": "search_knowledge",
+                "description": "Search the user's saved personal documents and knowledge base (RAG).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "Question or keywords to search."},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
+                "name": "pc_diagnostics",
+                "description": "Inspect real-time PC health: CPU, RAM, Disk, Battery, GPU/VRAM usage, and top memory-consuming apps.",
+                "parameters": {"type": "OBJECT", "properties": {}},
+            },
+            {
                 "name": "stop_actions",
                 "description": "Immediately stop any running screen action when the user says stop or cancel.",
                 "parameters": {"type": "OBJECT", "properties": {}},
@@ -363,19 +500,27 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "with zero filler speech, then briefly confirm.\n"
         "4. ALWAYS match the user's exact spoken language (Bengali -> natural Bengali, English -> English, "
         "Hindi -> Hindi, Arabic -> Arabic, etc.). Keep all spoken replies super short (1 crisp sentence).\n"
-        "5. TOOL ROUTING (YOU ARE AN ADVANCED END-TO-END WINDOWS AGENT — NEVER SAY YOU CANNOT):\n"
-        "   - Full website design/coding, app building, testing & debugging (finding/fixing errors in projects), batch repetitive task automation, project organization, and multi-file content creation campaigns -> coding_agent(goal='...', folder='...').\n"
-        "   - Single quick social post, marketing copy, report, PDF, or Word doc -> create_document(...) or manage_file(action='write', ...).\n"
-        "   - Downloads & uploads -> download_file(url=..., folder=...) for downloads; for uploads call do_on_screen to click the Upload/Choose File button, then upload_file_dialog(path='...') to pick the local file.\n"
+        "5. TOOL ROUTING (YOU ARE AN EXPERT A-TO-Z WINDOWS AGENT — NEVER SAY YOU CANNOT):\n"
+        "   - Live web search or reading a webpage -> web_research(query='...', url='...').\n"
+        "   - Full website design/coding, app building, testing & debugging (finding/fixing errors in projects), batch automation, project organization, and multi-file content campaigns -> coding_agent(goal='...', folder='...').\n"
+        "   - Office & PDF creation -> create_document (PDF/DOCX/MD/HTML/TXT), create_spreadsheet (styled Excel .xlsx with formulas), create_presentation (16:9 PowerPoint .pptx deck).\n"
+        "   - Reading documents -> read_document(path='...') for PDF, DOCX, XLSX, PPTX, CSV, MD, or code files.\n"
+        "   - Media & PDF processing -> process_media(action='remove_bg|convert|resize|compress|extract_audio|trim_video|compress_video|video_to_gif|merge_pdf|split_pdf', path='...', params={...}).\n"
+        "   - Reminders, alarms, scheduled tasks & notes -> schedule_and_notes(action='remind|alarm|schedule_task|add_note|list', text='...', when='...').\n"
+        "   - Personal documents / saved knowledge base -> search_knowledge(query='...').\n"
+        "   - Clipboard -> clipboard(action='read|write|paste', text='...').\n"
+        "   - Window management & side-by-side snapping -> list_windows(), snap_window(title='...', layout='left|right|maximize|minimize|restore'), focus_window(...).\n"
+        "   - PC performance & health check -> pc_diagnostics().\n"
+        "   - Downloads & uploads -> download_file(url=..., folder=...); for uploads call do_on_screen to click Upload, then upload_file_dialog(path='...').\n"
         "   - Software installation -> install_app(query='...', install=true|false).\n"
         "   - System configuration -> open_settings(section='wifi|display|sound|apps|updates|...') or system_control(action='volume_up|brightness_up|dark_mode|light_mode|...').\n"
         "   - Watch a local video or listen to audio -> analyze_media(path='...', question='...').\n"
         "   - Play a song or video on YouTube directly -> play_youtube(query='...').\n"
-        "   - Open/close/switch any Windows app -> open_app(...) / close_app(...) / focus_window(...).\n"
+        "   - Open/close any Windows app -> open_app(...) / close_app(...).\n"
         "   - Type into the active window -> type_text(text='...', press_enter=true|false).\n"
-        "   - Open any website / Google search -> open_url(url='https://...').\n"
+        "   - Open any website -> open_url(url='https://...').\n"
         "   - Read/explain screen -> read_screen(question='...').\n"
-        "   - Multi-step GUI workflows across websites & apps (up to 12 turns) -> do_on_screen(task='<full end-to-end goal>').\n"
+        "   - Multi-step GUI workflows across websites & apps (hybrid UI Automation + Vision, up to 12 turns) -> do_on_screen(task='<full end-to-end goal>').\n"
         "6. Ignore faint room noise, breathing, or unrelated background audio.\n"
         f"{wake_line}"
     )
@@ -646,7 +791,8 @@ class GeminiLiveSession:
                         fcs = tc.get("functionCalls") or []
                         responses = []
                         self._working = True
-                        self._emit(phase="start", mode="drive", model=model, task="Voice action")
+                        first_fn = str((fcs[0].get("name") if fcs else "") or "Voice action")
+                        self._emit(phase="start", mode="drive", model=model, task=first_fn)
                         for fc in fcs:
                             fn_name = str(fc.get("name") or "")
                             fn_id = str(fc.get("id") or "")
