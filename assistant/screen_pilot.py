@@ -19,7 +19,9 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -791,16 +793,48 @@ class ScreenPilotManager:
         msg = (text or "").strip()
         if not msg:
             return
-        # Render natural all-language neural MP3 via edge-tts and play cleanly in browser <audio>
-        # (supports Bengali, English, Hindi, Arabic, etc. with zero PortAudio/PyTorch crash risk).
+        # Render natural all-language neural MP3 via edge-tts and play directly on Windows
+        # speakers via isolated ffplay subprocess (works even when browser tab is muted,
+        # zero PortAudio/PyTorch crash risk, zero visible console window).
         self._speaking = True
+        self._emit(phase="speaking", active=True)
+        tmp_path = ""
         try:
             audio_b64 = render_neural_mp3_b64(msg)
-            self._emit(phase="speak", text=msg[:240], audio=audio_b64)
-            est_sec = max(1.4, min(7.0, len(msg) / 14.0))
-            time.sleep(est_sec)
+            if audio_b64:
+                mp3 = base64.b64decode(audio_b64)
+                ffplay = shutil.which("ffplay")
+                if ffplay:
+                    fd, tmp_path = tempfile.mkstemp(suffix=".mp3")
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(mp3)
+                    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    proc = subprocess.Popen(
+                        [ffplay, "-nodisp", "-autoexit", "-loglevel", "quiet", tmp_path],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=flags,
+                    )
+                    self._speak_proc = proc
+                    try:
+                        proc.wait(timeout=18)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    finally:
+                        self._speak_proc = None
+                else:
+                    self._emit(phase="speak", text=msg[:240], audio=audio_b64)
+                    time.sleep(max(1.4, min(6.0, len(msg) / 14.0)))
+        except Exception as exc:
+            log.warning("Pilot ffplay speak failed: %s", exc)
         finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
             self._speaking = False
+            self._emit(phase="speaking", active=False)
 
     def wake_now(self) -> dict[str, Any]:
         self._awake_until = time.monotonic() + 16.0
@@ -959,6 +993,12 @@ class ScreenPilotManager:
 
     def stop(self, reason: str = "Stopped by user") -> dict[str, Any]:
         self._stop_ev.set()
+        proc = getattr(self, "_speak_proc", None)
+        if proc is not None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
         with self._lock:
             self._running = False
             self._state["running"] = False

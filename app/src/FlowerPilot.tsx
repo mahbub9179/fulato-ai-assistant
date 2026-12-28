@@ -12,7 +12,7 @@ const WAKE_KEY = 'fulato.pilot_wake_v2'
 export function getPilotWakeName(): string {
   try {
     const v = localStorage.getItem(WAKE_KEY)
-    // Default blank = instant hands-free Skydive/OsmoDive mode (responds to every spoken sentence in any language)
+    // Default blank = instant hands-free Skydive mode (responds to every spoken sentence in any language)
     return v === null ? '' : v.trim()
   } catch {
     return ''
@@ -32,19 +32,15 @@ export interface PilotState {
   running: boolean
   run_id: string
   status: 'idle' | 'thinking' | 'acting' | 'done' | 'stopped' | 'error'
-  task: string
-  lastLabel: string
-  summary: string
-  error: string
   nx: number | null
   ny: number | null
 }
 
 /**
- * Single crisp vector-SVG Skydive-style voice-only floating FULATO Flower orb.
- * - Uses the PC's real microphone directly via backend sounddevice + adaptive VAD + Google Gemini audio API.
- * - Speaks replies aloud through the PC's real speakers via FULATO Speaker (with live text pill).
- * - Responds to the custom wake name from Settings → General (or click the Flower to wake immediately).
+ * Pure Skydive-style floating FULATO Flower orb.
+ * - Shows ONLY short, clean English status words in the pill (Listening / Hearing… / Thinking… / Working… / Speaking…).
+ * - Never shows raw transcripts, non-English text, or bulky answer cards on screen.
+ * - Speaks all replies aloud in the user's language directly through the PC speakers (edge-tts + ffplay).
  * - Freely draggable anywhere on screen and glides smoothly when acting.
  */
 export function PilotIsland({
@@ -62,24 +58,18 @@ export function PilotIsland({
   const [micReady, setMicReady] = useState(false)
   const [hearing, setHearing] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
+  const [speaking, setSpeaking] = useState(false)
   const [audioLevel, setAudioLevel] = useState(0)
-  const [noteOpen, setNoteOpen] = useState(false)
   const [wakeName, setWakeName] = useState<string>(() => getPilotWakeName())
-  const [awakeUntil, setAwakeUntil] = useState(0)
 
   const openRef = useRef(open)
   const runningRef = useRef(false)
-  const audioRef = useRef<HTMLAudioElement | null>(null)
   openRef.current = open
 
   const [st, setSt] = useState<PilotState>({
     running: false,
     run_id: '',
     status: 'idle',
-    task: '',
-    lastLabel: '',
-    summary: '',
-    error: '',
     nx: null,
     ny: null,
   })
@@ -103,17 +93,11 @@ export function PilotIsland({
     if (open) {
       const w = getPilotWakeName()
       setWakeName(w)
-      setAwakeUntil(0)
       setHearing(false)
       setTranscribing(false)
+      setSpeaking(false)
       setAudioLevel(0)
-      setNoteOpen(false)
-      setSt({ running: false, run_id: '', status: 'idle', task: '', lastLabel: '', summary: '', error: '', nx: null, ny: null })
-      // Unlock HTML5 audio playback on the user gesture that opened Pilot
-      try {
-        const AC = (window as any).AudioContext || (window as any).webkitAudioContext
-        if (AC) { const c = new AC(); c.resume().catch(() => {}); setTimeout(() => c.close().catch(() => {}), 200) }
-      } catch {}
+      setSt({ running: false, run_id: '', status: 'idle', nx: null, ny: null })
       post('/api/pilot/listen', { on: true, wake_name: w, mode, model: modelId })
         .then((res) => setMicReady(Boolean(res?.listening)))
         .catch(() => setMicReady(false))
@@ -121,8 +105,8 @@ export function PilotIsland({
       setMicReady(false)
       setHearing(false)
       setTranscribing(false)
+      setSpeaking(false)
       setAudioLevel(0)
-      setNoteOpen(false)
       post('/api/pilot/listen', { on: false }).catch(() => {})
     }
     return () => {
@@ -142,7 +126,7 @@ export function PilotIsland({
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  // Live WebSocket events from Python PC mic + Gemini API + Speaker
+  // Live WebSocket state updates (short English status only)
   useEffect(() => {
     const onEv = (e: Event) => {
       const m = (e as CustomEvent).detail || {}
@@ -159,67 +143,24 @@ export function PilotIsland({
         setHearing(Boolean(m.hearing))
       } else if (m.phase === 'transcribing') {
         setTranscribing(Boolean(m.active))
-      } else if (m.phase === 'heard' && m.text) {
-        setSt((old) => ({ ...old, lastLabel: String(m.text) }))
-      } else if (m.phase === 'speak' && (m.audio || m.text)) {
-        try {
-          if (audioRef.current) {
-            audioRef.current.pause()
-            audioRef.current = null
-          }
-          if (m.audio) {
-            const a = new Audio(`data:audio/mpeg;base64,${m.audio}`)
-            audioRef.current = a
-            a.play().catch(() => {
-              if (m.text && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                window.speechSynthesis.cancel()
-                const u = new SpeechSynthesisUtterance(String(m.text).slice(0, 220))
-                if (/[\u0980-\u09ff]/.test(String(m.text))) u.lang = 'bn-BD'
-                window.speechSynthesis.speak(u)
-              }
-            })
-          } else if (m.text && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-            window.speechSynthesis.cancel()
-            const u = new SpeechSynthesisUtterance(String(m.text).slice(0, 220))
-            u.rate = 1.05
-            if (/[\u0980-\u09ff]/.test(String(m.text))) u.lang = 'bn-BD'
-            window.speechSynthesis.speak(u)
-          }
-        } catch {}
-      } else if (m.phase === 'awake') {
-        setAwakeUntil(Date.now() + 16000)
-        setSt((old) => ({ ...old, status: 'done', lastLabel: m.text || 'Yes? Listening…' }))
+      } else if (m.phase === 'speaking') {
+        setSpeaking(Boolean(m.active))
       } else if (m.phase === 'start') {
-        setAwakeUntil(0)
-        setSt({
-          running: true,
-          run_id: m.run_id || '',
-          status: 'thinking',
-          task: m.task || '',
-          lastLabel: m.task || 'Thinking…',
-          summary: '',
-          error: '',
-          nx: null,
-          ny: null,
-        })
+        setSt({ running: true, run_id: m.run_id || '', status: 'thinking', nx: null, ny: null })
       } else if (m.phase === 'step' && m.step) {
         setSt((old) => ({
           ...old,
           status: 'acting',
-          lastLabel: m.step.label || old.lastLabel,
           nx: typeof m.step.nx === 'number' ? m.step.nx : old.nx,
           ny: typeof m.step.ny === 'number' ? m.step.ny : old.ny,
         }))
       } else if (m.phase === 'done') {
-        const sum = m.summary || ''
-        setSt((old) => ({ ...old, running: false, status: 'done', summary: sum, lastLabel: '', nx: null, ny: null }))
-        if (sum) setNoteOpen(true)
+        setSt((old) => ({ ...old, running: false, status: 'done', nx: null, ny: null }))
+        setTimeout(() => setSt((old) => (old.status === 'done' ? { ...old, status: 'idle' } : old)), 1800)
       } else if (m.phase === 'stopped') {
-        setSt((old) => ({ ...old, running: false, status: 'stopped', summary: '', lastLabel: '', nx: null, ny: null }))
+        setSt((old) => ({ ...old, running: false, status: 'idle', nx: null, ny: null }))
       } else if (m.phase === 'error') {
-        const err = m.error || 'Error'
-        setSt((old) => ({ ...old, running: false, status: 'error', error: err, lastLabel: '', nx: null, ny: null }))
-        setNoteOpen(true)
+        setSt((old) => ({ ...old, running: false, status: 'idle', nx: null, ny: null }))
       }
     }
     window.addEventListener('fulato:pilot-event', onEv)
@@ -235,17 +176,7 @@ export function PilotIsland({
         .then((res) => {
           if (!alive || !res) return
           if (!res.running && res.run_id === st.run_id) {
-            setSt((old) => ({
-              ...old,
-              running: false,
-              status: res.status || 'done',
-              summary: res.summary || old.summary,
-              error: res.error || '',
-              lastLabel: '',
-              nx: null,
-              ny: null,
-            }))
-            if (res.summary || res.error) setNoteOpen(true)
+            setSt((old) => ({ ...old, running: false, status: 'idle', nx: null, ny: null }))
           }
         })
         .catch(() => {})
@@ -260,28 +191,32 @@ export function PilotIsland({
     ? st.status === 'acting'
       ? 'dance'
       : 'think'
-    : hearing || transcribing
-      ? 'think'
-      : st.status === 'done'
-        ? 'glad'
-        : 'calm'
+    : speaking
+      ? 'dance'
+      : hearing || transcribing
+        ? 'think'
+        : st.status === 'done'
+          ? 'glad'
+          : 'calm'
 
-  const isAwake = Date.now() < awakeUntil
-  const idlePrompt = !micReady
-    ? 'Starting mic…'
-    : hearing
-      ? 'Hearing you…'
+  // Strict English-only short Skydive status words
+  const statusText = speaking
+    ? 'Speaking…'
+    : st.running
+      ? st.status === 'acting'
+        ? 'Working…'
+        : 'Thinking…'
       : transcribing
-        ? 'Understanding…'
-        : isAwake
-          ? 'Listening…'
-          : wakeName
-            ? `Say "${wakeName}"`
-            : 'Listening'
-
-  const statusText = st.running
-    ? st.lastLabel || 'Working…'
-    : st.lastLabel || idlePrompt
+        ? 'Thinking…'
+        : hearing
+          ? 'Hearing…'
+          : st.status === 'done'
+            ? 'Done'
+            : !micReady
+              ? 'Starting…'
+              : wakeName
+                ? `Say "${wakeName}"`
+                : 'Listening'
 
   const stopNow = () => {
     post('/api/pilot/stop', {}).catch(() => {})
@@ -304,18 +239,18 @@ export function PilotIsland({
           className="pilot-orb-wrap"
           aria-label="FULATO Screen Pilot"
         >
-          {/* Single crisp vector SVG living FULATO Flower — click to wake immediately or drag anywhere */}
+          {/* Single crisp vector SVG living FULATO Flower — drag anywhere */}
           <button
             type="button"
-            className={`pilot-orb-btn ${hearing || micReady ? 'is-listening' : ''} ${st.running ? 'is-running' : ''}`}
+            className={`pilot-orb-btn ${hearing || micReady || speaking ? 'is-listening' : ''} ${st.running ? 'is-running' : ''}`}
             onClick={() => {
-              if (st.running) {
+              if (st.running || speaking) {
                 stopNow()
               } else {
                 post('/api/pilot/wake', {}).catch(() => {})
               }
             }}
-            title={st.running ? 'Click to stop' : `${idlePrompt} — click to wake or drag anywhere`}
+            title={st.running || speaking ? 'Click to stop' : 'Listening — drag anywhere'}
           >
             <span
               className="pilot-orb-aura"
@@ -324,12 +259,12 @@ export function PilotIsland({
             <Logo size={56} mood={flowerMood} />
           </button>
 
-          {/* Pure voice-only whisper pill */}
+          {/* Ultra-minimal English-only status pill (exact Skydive style) */}
           <div className="pilot-orb-pill">
-            <span className={`pilot-orb-dot ${st.running || hearing ? 'is-act' : 'is-live'}`} />
+            <span className={`pilot-orb-dot ${st.running || hearing || speaking ? 'is-act' : 'is-live'}`} />
             <span className="pilot-orb-text">{statusText}</span>
             <div className="pilot-orb-actions">
-              {st.running ? (
+              {st.running || speaking ? (
                 <button type="button" onClick={stopNow} className="pilot-orb-mini is-stop" title="Stop (Esc × 2)" aria-label="Stop">
                   <Square size={10} />
                 </button>
@@ -340,23 +275,6 @@ export function PilotIsland({
               )}
             </div>
           </div>
-
-          {/* Floating glass summary note (only when Pilot finishes with a message or error) */}
-          <AnimatePresence>
-            {noteOpen && (st.summary || st.error) && (
-              <motion.div
-                initial={{ opacity: 0, y: -6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                className={`pilot-orb-note ${st.error ? 'is-err' : ''}`}
-              >
-                <span>{st.error || st.summary}</span>
-                <button type="button" onClick={() => setNoteOpen(false)} className="pilot-orb-mini" aria-label="Dismiss">
-                  <X size={11} />
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
         </motion.div>
       )}
     </AnimatePresence>,
