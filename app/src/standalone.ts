@@ -978,6 +978,16 @@ function providersPayload() {
 }
 
 let _activeCmdAbort: AbortController | null = null
+const _standaloneWxCache = new Map<string, { t: number; data: any }>()
+const _STANDALONE_WMO: Record<number, string> = {
+  0: 'clear sky', 1: 'mainly clear', 2: 'partly cloudy', 3: 'overcast', 45: 'fog', 48: 'fog',
+  51: 'light drizzle', 53: 'drizzle', 55: 'heavy drizzle', 56: 'freezing drizzle', 57: 'heavy freezing drizzle',
+  61: 'light rain', 63: 'rain', 65: 'heavy rain', 66: 'freezing rain', 67: 'heavy freezing rain',
+  71: 'light snow', 73: 'snow', 75: 'heavy snow', 77: 'snow grains',
+  80: 'rain showers', 81: 'rain showers', 82: 'violent rain showers',
+  85: 'snow showers', 86: 'heavy snow showers',
+  95: 'thunderstorm', 96: 'thunderstorm with hail', 99: 'thunderstorm with hail',
+}
 
 export async function standaloneApi<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   await initStandaloneVault()
@@ -989,6 +999,91 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
 
   if (pathname.startsWith('/api/video/')) return (await import('./phoneStudioApi')).studioApi(reqUrl, method, body) as Promise<T>
   if (path === '/api/ping') return { ok: true } as T
+  if (pathname === '/api/weather' && method === 'GET') {
+    const cityParam = (reqUrl.searchParams.get('city') || '').trim()
+    const latParam = reqUrl.searchParams.get('lat')
+    const lonParam = reqUrl.searchParams.get('lon')
+    const cacheKey = latParam && lonParam
+      ? `ll:${Number(latParam).toFixed(2)}:${Number(lonParam).toFixed(2)}:${cityParam.toLowerCase()}`
+      : cityParam ? `city:${cityParam.toLowerCase()}` : 'auto'
+    const cached = _standaloneWxCache.get(cacheKey)
+    if (cached && Date.now() - cached.t < 600_000) return cached.data as T
+    const fetchJson = async (url: string) => {
+      const r = await fetch(url)
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      return r.json()
+    }
+    let lat = 0
+    let lon = 0
+    let name = ''
+    let cc = ''
+    let auto = false
+    if (latParam && lonParam) {
+      lat = Number(latParam)
+      lon = Number(lonParam)
+      try {
+        const rg = await fetchJson(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`)
+        name = String(rg.city || rg.locality || rg.principalSubdivision || '').trim()
+        cc = String(rg.countryCode || '').trim().toUpperCase()
+      } catch {}
+      if (!name) name = cityParam || 'Your location'
+    } else if (cityParam) {
+      const g = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=${encodeURIComponent(cityParam)}`)
+      const p = g?.results?.[0]
+      if (!p) throw new Error(`No place called ${cityParam} was found.`)
+      lat = Number(p.latitude)
+      lon = Number(p.longitude)
+      name = String(p.name || cityParam)
+      cc = String(p.country_code || '').toUpperCase()
+    } else {
+      auto = true
+      let loc: any = null
+      try {
+        const d = await fetchJson('https://ipwho.is/')
+        if (d?.success !== false && d?.latitude != null && d?.longitude != null) loc = d
+      } catch {}
+      if (!loc) {
+        try {
+          const d = await fetchJson('https://get.geojs.io/v1/ip/geo.json')
+          if (d?.latitude != null && d?.longitude != null) loc = d
+        } catch {}
+      }
+      if (!loc) throw new Error('Could not detect your location.')
+      lat = Number(loc.latitude)
+      lon = Number(loc.longitude)
+      name = String(loc.city || 'Your location').trim()
+      cc = String(loc.country_code || '').trim().toUpperCase()
+    }
+    const w = await fetchJson(
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&timezone=auto`,
+    )
+    const c = w.current || {}
+    const code = Number(c.weather_code ?? 0)
+    const cond = code === 0 || code === 1 ? 'clear'
+      : code === 2 ? 'partly-cloudy'
+      : code === 3 ? 'cloudy'
+      : code === 45 || code === 48 ? 'fog'
+      : (code >= 71 && code <= 77) || code === 85 || code === 86 ? 'snow'
+      : code >= 95 ? 'storm'
+      : (code >= 51 && code <= 67) || (code >= 80 && code <= 82) ? 'rain'
+      : 'cloudy'
+    const skyLabel = _STANDALONE_WMO[code] || cond
+    const data = {
+      place: cc ? `${name}, ${cc}` : name,
+      city: name,
+      temp: Math.round(Number(c.temperature_2m ?? 0)),
+      feels_like: Math.round(Number(c.apparent_temperature ?? c.temperature_2m ?? 0)),
+      humidity: Math.round(Number(c.relative_humidity_2m ?? 0)),
+      wind: Math.round(Number(c.wind_speed_10m ?? 0)),
+      sky: skyLabel.charAt(0).toUpperCase() + skyLabel.slice(1),
+      code,
+      condition: cond,
+      is_day: Boolean(c.is_day ?? 1),
+      auto,
+    }
+    _standaloneWxCache.set(cacheKey, { t: Date.now(), data })
+    return data as T
+  }
   if ((path === '/api/cancel' || path === '/api/stop') && method === 'POST') {
     try { _activeCmdAbort?.abort() } catch {}
     _activeCmdAbort = null

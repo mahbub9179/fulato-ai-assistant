@@ -6,7 +6,7 @@ import {
   Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
-import Scenery, { phaseOf } from './Scenery'
+import Scenery, { phaseOf, weatherConditionOf, type WeatherCondition } from './Scenery'
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { nextAlerts, api, connectLive, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
@@ -824,45 +824,144 @@ function HeroChip({ icon: Icon, children, onClick, title }: { icon: any; childre
   )
 }
 
-/** Weather for the city the user picked (kept on this device). */
-function WeatherChip() {
+type LiveWeather = {
+  place: string
+  city?: string
+  temp: number
+  feels_like?: number
+  humidity?: number
+  wind?: number
+  sky: string
+  code: number
+  condition?: WeatherCondition
+  is_day: boolean
+  auto?: boolean
+}
+
+const WX_CACHE_KEY = 'fulato.wx_cache_v1'
+
+/** Automatically detects user location & live weather (IP + optional GPS upgrade) with 10-min cache. */
+function useLiveWeather(online: boolean) {
   const [city, setCity] = useState(() => localStorage.getItem('fulato.city') || '')
-  const [wx, setWx] = useState<{ place: string; temp: number; sky: string; code: number; is_day: boolean } | null>(null)
-  const online = useStore((s) => s.online)
+  const [wx, setWx] = useState<LiveWeather | null>(() => {
+    try {
+      const raw = localStorage.getItem(WX_CACHE_KEY)
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  })
+
   useEffect(() => {
-    if (!city || !online) return setWx(null)
-    const load = () => api('/api/weather?city=' + encodeURIComponent(city)).then(setWx).catch(() => setWx(null))
+    if (!online) return
+    let alive = true
+    const save = (data: LiveWeather) => {
+      if (!alive || !data || typeof data.temp !== 'number') return
+      setWx(data)
+      try { localStorage.setItem(WX_CACHE_KEY, JSON.stringify(data)) } catch {}
+    }
+    const load = () => {
+      const url = city ? '/api/weather?city=' + encodeURIComponent(city) : '/api/weather'
+      api(url).then(save).catch(() => {})
+      if (!city && 'geolocation' in navigator) {
+        const tryGps = () => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              if (!alive) return
+              api(`/api/weather?lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`).then(save).catch(() => {})
+            },
+            () => {},
+            { enableHighAccuracy: false, timeout: 6000, maximumAge: 600_000 },
+          )
+        }
+        if (isNative) {
+          tryGps()
+        } else if (navigator.permissions?.query) {
+          navigator.permissions.query({ name: 'geolocation' as PermissionName })
+            .then((st) => { if (st.state === 'granted') tryGps() })
+            .catch(() => {})
+        }
+      }
+    }
     load()
-    const t = setInterval(load, 15 * 60_000)
-    return () => clearInterval(t)
+    const t = setInterval(load, 10 * 60_000)
+    return () => { alive = false; clearInterval(t) }
   }, [city, online])
+
   const pick = () => {
-    const c = prompt('Your city for the weather (for example London or Dhaka):', city)
+    const c = prompt('City for weather (leave blank to auto-detect your location):', city)
     if (c == null) return
-    localStorage.setItem('fulato.city', c.trim()); setCity(c.trim())
+    const clean = c.trim()
+    try {
+      if (clean) localStorage.setItem('fulato.city', clean)
+      else localStorage.removeItem('fulato.city')
+      localStorage.removeItem(WX_CACHE_KEY)
+    } catch {}
+    setCity(clean)
   }
-  if (!city) return <HeroChip icon={MapPin} onClick={pick} title="Show the weather for your city">Add your city</HeroChip>
-  if (!wx) return <HeroChip icon={Cloud} onClick={pick} title="Change city">{online ? city : 'Weather offline'}</HeroChip>
+
+  return { wx, city, pick }
+}
+
+/** Live location & weather chip for the hero banner. */
+function WeatherChip({
+  wx,
+  city,
+  online,
+  onPick,
+}: {
+  wx: LiveWeather | null
+  city: string
+  online: boolean
+  onPick: () => void
+}) {
+  if (!wx) {
+    return (
+      <HeroChip icon={city ? Cloud : MapPin} onClick={onPick} title="Click to set your city manually">
+        {online ? (city || 'Locating…') : 'Weather offline'}
+      </HeroChip>
+    )
+  }
+  const details = [
+    wx.feels_like != null ? `Feels ${wx.feels_like}°C` : '',
+    wx.humidity != null ? `Humidity ${wx.humidity}%` : '',
+    wx.wind != null ? `Wind ${wx.wind} km/h` : '',
+  ].filter(Boolean).join(' · ')
+  const tip = details
+    ? `${details} — Click to change city or leave blank for auto-location`
+    : 'Click to change city or leave blank for auto-location'
   return (
-    <HeroChip icon={WX_ICON(wx.code, wx.is_day)} onClick={pick} title="Change city">
-      <span className="font-medium">{wx.place}</span><span className="text-white/90 font-semibold">{wx.temp}°C</span>
-      <span className="hidden 2xl:inline text-white/75">{wx.sky}</span>
+    <HeroChip icon={WX_ICON(wx.code, wx.is_day)} onClick={onPick} title={tip}>
+      <span className="font-medium">{wx.place}</span>
+      <span className="text-white/95 font-semibold tabular-nums">{wx.temp}°C</span>
+      <span className="hidden sm:inline text-white/75">{wx.sky}</span>
     </HeroChip>
   )
 }
 
-/** The greeting over a sky that follows the time of day. */
+/** The greeting over a live sky that follows both local time and local weather/temperature. */
 function Hero({ paused = false }: { paused?: boolean }) {
   const now = useClock()
   const user = useStore((s) => s.user)
   const site = useStore((s) => s.site)
-  const forced = new URLSearchParams(location.search).get('sky') as any  // ?sky=morning to preview a scene
+  const online = useStore((s) => s.online)
+  const { wx, city, pick } = useLiveWeather(online)
+  const params = new URLSearchParams(location.search)
+  const forced = params.get('sky') as any  // ?sky=morning to preview a time phase
+  const forcedWx = params.get('wx') as WeatherCondition | null // ?wx=rain|storm|snow|fog|cloudy|clear
+  const forcedTempRaw = params.get('temp')
+  const forcedTemp = forcedTempRaw != null && forcedTempRaw !== '' && !Number.isNaN(Number(forcedTempRaw)) ? Number(forcedTempRaw) : null
   const phase = ['morning', 'noon', 'afternoon', 'evening', 'night'].includes(forced) ? forced : phaseOf(now.getHours() + now.getMinutes() / 60)
+  const validWx: WeatherCondition[] = ['clear', 'partly-cloudy', 'cloudy', 'fog', 'rain', 'snow', 'storm']
+  const activeCondition: WeatherCondition = (forcedWx && validWx.includes(forcedWx))
+    ? forcedWx
+    : (wx?.condition || weatherConditionOf(wx?.code))
+  const activeTemp = forcedTemp != null ? forcedTemp : (wx?.temp ?? null)
   return (
     <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[240px] lg:min-h-[280px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
       <AnimatePresence initial={false}>
         <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.9 }}>
-          <Scenery phase={phase} paused={paused} />
+          <Scenery phase={phase} weather={activeCondition} temp={activeTemp} paused={paused} />
         </motion.div>
       </AnimatePresence>
       <div className="absolute inset-0 bg-[linear-gradient(95deg,rgba(6,10,20,.46)_0%,rgba(6,10,20,.20)_52%,rgba(6,10,20,.04)_100%)]" />
@@ -877,7 +976,7 @@ function Hero({ paused = false }: { paused?: boolean }) {
           </p>
         </motion.div>
         <div className="flex flex-wrap gap-2">
-          <WeatherChip />
+          <WeatherChip wx={wx} city={city} online={online} onPick={pick} />
           <HeroChip icon={CalendarDays}>{now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</HeroChip>
           <HeroChip icon={Clock}>{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</HeroChip>
         </div>

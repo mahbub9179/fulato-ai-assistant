@@ -1,10 +1,11 @@
 /** A live, resize-proof animated sky behind the home greeting.
  *  Follows local time across 5 vivid phases (morning, noon, afternoon, evening, night)
- *  using independent responsive layers so the sun/moon, stars, clouds, birds, aurora, and
- *  rolling mountain horizon never crop or distort at any window size or aspect ratio. */
+ *  AND live local weather + temperature (clear, partly-cloudy, cloudy, fog, rain, snow,
+ *  storm, cold frost shimmer, and warm sunny radiance). */
 import { memo } from 'react'
 
 export type Phase = 'morning' | 'noon' | 'afternoon' | 'evening' | 'night'
+export type WeatherCondition = 'clear' | 'partly-cloudy' | 'cloudy' | 'fog' | 'rain' | 'snow' | 'storm'
 
 export function phaseOf(h: number): Phase {
   if (h >= 5 && h < 12) return 'morning'
@@ -12,6 +13,17 @@ export function phaseOf(h: number): Phase {
   if (h >= 15 && h < 17) return 'afternoon'
   if (h >= 17 && h < 20) return 'evening'
   return 'night'
+}
+
+export function weatherConditionOf(code?: number | null): WeatherCondition {
+  if (code == null || code === 0 || code === 1) return 'clear'
+  if (code === 2) return 'partly-cloudy'
+  if (code === 3) return 'cloudy'
+  if (code === 45 || code === 48) return 'fog'
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'snow'
+  if (code >= 95) return 'storm'
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return 'rain'
+  return 'cloudy'
 }
 
 type Look = {
@@ -115,6 +127,38 @@ const FIREFLIES = Array.from({ length: 10 }, (_, i) => ({
   delay: (i * 0.65).toFixed(2),
 }))
 
+const RAINDROPS = Array.from({ length: 34 }, (_, i) => {
+  const s = Math.sin(i * 31.7 + 0.9) * 10000
+  const frac = s - Math.floor(s)
+  return {
+    left: ((i * 3.1 + frac * 4) % 104 - 2).toFixed(1),
+    height: 14 + (i % 4) * 6,
+    opacity: i % 3 === 0 ? 0.52 : i % 2 === 0 ? 0.36 : 0.24,
+    dur: (0.62 + (i % 5) * 0.11).toFixed(2),
+    delay: (-(i * 0.19) % 1.2).toFixed(2),
+  }
+})
+
+const SNOWFLAKES = Array.from({ length: 28 }, (_, i) => {
+  const s = Math.sin(i * 47.3 + 2.1) * 10000
+  const frac = s - Math.floor(s)
+  return {
+    left: ((i * 3.7 + frac * 5) % 98 + 1).toFixed(1),
+    size: i % 5 === 0 ? 5.5 : i % 3 === 0 ? 4 : 2.6,
+    dur: (5.4 + (i % 6) * 1.15).toFixed(2),
+    delay: (-(i * 0.45) % 6).toFixed(2),
+    drift: i % 2 === 0 ? 18 : -16,
+  }
+})
+
+const FROST_SPARKS = Array.from({ length: 14 }, (_, i) => ({
+  x: ((i * 7.2 + 4) % 92).toFixed(1),
+  y: (14 + ((i * 19) % 70)).toFixed(1),
+  size: i % 3 === 0 ? 4 : 2.5,
+  dur: (3.2 + (i % 4) * 0.9).toFixed(1),
+  delay: (i * 0.4).toFixed(2),
+}))
+
 function CloudSvg({ variant, color }: { variant: 1 | 2 | 3; color: string }) {
   if (variant === 1) {
     return (
@@ -148,10 +192,14 @@ function CloudSvg({ variant, color }: { variant: 1 | 2 | 3; color: string }) {
 
 const Scenery = memo(function Scenery({
   phase,
+  weather = 'clear',
+  temp = null,
   className = '',
   paused = false,
 }: {
   phase: Phase
+  weather?: WeatherCondition
+  temp?: number | null
   className?: string
   paused?: boolean
 }) {
@@ -160,18 +208,71 @@ const Scenery = memo(function Scenery({
   const maskId = `sc-moon-mask-${phase}`
   const gradMist = `sc-mist-${phase}`
   const gradSky = `linear-gradient(180deg, ${L.sky.join(', ')})`
-  const stars = L.stars ? STARS.slice(0, L.stars) : []
+
+  const isRain = weather === 'rain' || weather === 'storm'
+  const isStorm = weather === 'storm'
+  const isSnow = weather === 'snow'
+  const isFog = weather === 'fog'
+  const isCloudy = weather === 'cloudy' || isRain || isStorm
+  const isCold = temp != null && temp <= 14
+  const isFreezing = temp != null && temp <= 6
+  const isHot = temp != null && temp >= 34 && (weather === 'clear' || weather === 'partly-cloudy') && phase !== 'night'
+
+  const stars = L.stars && !isRain && weather !== 'cloudy' && !isFog ? STARS.slice(0, isSnow ? Math.min(18, L.stars) : L.stars) : []
+  const cloudColor = isStorm ? '#334155' : isRain ? '#475569' : isSnow ? '#dbeafe' : isFog ? '#cbd5e1' : isCloudy ? '#94a3b8' : L.cloud
+  const cloudOpacity = isStorm
+    ? 0.88
+    : isRain
+      ? 0.82
+      : isCloudy
+        ? Math.max(L.cloudOpacity, 0.78)
+        : weather === 'partly-cloudy'
+          ? Math.max(L.cloudOpacity, 0.68)
+          : isSnow || isFog
+            ? 0.62
+            : L.cloudOpacity
+  const celestialOpacity = isStorm ? 0.14 : isRain ? 0.24 : isFog ? 0.35 : isCloudy ? 0.45 : isSnow ? 0.62 : 1
+  const showRays = Boolean(L.rays && !isRain && !isCloudy && !isFog && !isSnow)
+  const showBirds = Boolean(L.birds && !isRain && !isSnow && !isFog)
+  const showMotes = Boolean(L.motes && !isRain && !isSnow && !isCloudy && !isFog)
+  const showFireflies = Boolean(L.fireflies && !isRain && !isSnow && !isStorm)
+
+  const moodOverlay = isStorm
+    ? 'linear-gradient(180deg, rgba(10,16,32,0.72) 0%, rgba(18,28,48,0.58) 60%, rgba(10,15,28,0.74) 100%)'
+    : isRain
+      ? 'linear-gradient(180deg, rgba(20,30,48,0.58) 0%, rgba(30,44,68,0.42) 60%, rgba(14,22,38,0.58) 100%)'
+      : isSnow
+        ? 'linear-gradient(180deg, rgba(148,176,214,0.28) 0%, rgba(186,210,238,0.24) 60%, rgba(226,238,252,0.30) 100%)'
+        : isFog
+          ? 'linear-gradient(180deg, rgba(148,163,184,0.34) 0%, rgba(203,213,225,0.46) 65%, rgba(226,232,240,0.40) 100%)'
+          : isCloudy
+            ? 'linear-gradient(180deg, rgba(30,41,59,0.38) 0%, rgba(71,85,105,0.24) 65%, rgba(15,23,42,0.34) 100%)'
+            : isHot
+              ? 'radial-gradient(circle at 86% 18%, rgba(251,146,60,0.34) 0%, rgba(253,224,71,0.14) 36%, transparent 70%)'
+              : ''
 
   return (
     <div
       className={`sc-root absolute inset-0 overflow-hidden select-none pointer-events-none ${paused ? 'sc-paused' : ''} ${className}`}
+      data-weather={weather}
       aria-hidden="true"
     >
-      {/* Layer 1: Full-bleed sky gradient */}
+      {/* Layer 1: Full-bleed sky gradient + weather mood tint */}
       <div className="absolute inset-0" style={{ background: gradSky }} />
+      {moodOverlay && <div className="absolute inset-0" style={{ background: moodOverlay }} />}
+      {isCold && (
+        <div
+          className="absolute inset-0"
+          style={{
+            background: isFreezing
+              ? 'linear-gradient(180deg, rgba(125,211,252,0.18) 0%, transparent 45%, rgba(186,230,253,0.28) 100%)'
+              : 'linear-gradient(180deg, rgba(125,211,252,0.10) 0%, transparent 55%, rgba(186,230,253,0.16) 100%)',
+          }}
+        />
+      )}
 
       {/* Layer 2: Aurora ribbon & percentage-positioned round starfield */}
-      {L.aurora && <div className="sc-aurora absolute inset-x-[-18%] top-[-10%] h-[68%]" />}
+      {L.aurora && !isRain && !isCloudy && <div className="sc-aurora absolute inset-x-[-18%] top-[-10%] h-[68%]" />}
 
       {stars.length > 0 && (
         <div className="absolute inset-0" style={{ opacity: L.moon ? 0.92 : 0.55 }}>
@@ -193,35 +294,54 @@ const Scenery = memo(function Scenery({
         </div>
       )}
 
-      {L.moon && (
+      {L.moon && !isRain && !isCloudy && !isFog && (
         <>
           <span className="sc-shoot-line sc-shoot-line-1" />
           <span className="sc-shoot-line sc-shoot-line-2" />
         </>
       )}
 
+      {/* Storm sky flash + lightning bolt */}
+      {isStorm && (
+        <>
+          <div className="sc-lightning-flash absolute inset-0" />
+          <svg
+            className="sc-lightning-bolt absolute right-[24%] top-[8%] w-[68px] h-[140px]"
+            viewBox="0 0 60 140"
+            fill="none"
+          >
+            <path
+              d="M36 0 L14 62 L30 62 L18 136 L52 50 L33 50 Z"
+              fill="rgba(224,242,254,0.92)"
+              filter="drop-shadow(0 0 12px rgba(125,211,252,0.95))"
+            />
+          </svg>
+        </>
+      )}
+
       {/* Layer 3: Celestial body (Sun with rotating rays OR true-masked Crescent Moon) */}
       <div
-        className="absolute"
+        className="absolute transition-opacity duration-700"
         style={{
           right,
           top,
-          width: size * 3.2,
-          height: size * 3.2,
+          width: size * (isHot ? 3.8 : 3.2),
+          height: size * (isHot ? 3.8 : 3.2),
           transform: 'translate(35%, -35%)',
+          opacity: celestialOpacity,
         }}
       >
         <div
           className="sc-glow absolute inset-0 rounded-full"
           style={{
-            background: `radial-gradient(circle, ${glow}aa 0%, ${glow}38 36%, transparent 72%)`,
+            background: `radial-gradient(circle, ${glow}${isHot ? 'dd' : 'aa'} 0%, ${glow}${isHot ? '55' : '38'} 38%, transparent 72%)`,
           }}
         />
-        {L.rays && (
+        {showRays && (
           <div
             className="sc-rays absolute inset-[8%] rounded-full"
             style={{
-              background: `repeating-conic-gradient(from 0deg, ${rim}30 0deg 10deg, transparent 10deg 30deg)`,
+              background: `repeating-conic-gradient(from 0deg, ${rim}${isHot ? '48' : '30'} 0deg 10deg, transparent 10deg 30deg)`,
               maskImage: 'radial-gradient(circle, rgba(0,0,0,0.85) 18%, rgba(0,0,0,0.35) 54%, transparent 76%)',
               WebkitMaskImage: 'radial-gradient(circle, rgba(0,0,0,0.85) 18%, rgba(0,0,0,0.35) 54%, transparent 76%)',
             }}
@@ -253,19 +373,29 @@ const Scenery = memo(function Scenery({
       </div>
 
       {/* Layer 4: Crisp fixed-aspect clouds, gliding birds, sunlight motes / fireflies */}
-      <div className="absolute inset-0 overflow-hidden" style={{ opacity: L.cloudOpacity }}>
-        <div className="sc-cloud-track sc-cloud-a" style={{ top: '10%' }}>
-          <CloudSvg variant={1} color={L.cloud} />
+      <div className="absolute inset-0 overflow-hidden" style={{ opacity: cloudOpacity }}>
+        <div className="sc-cloud-track sc-cloud-a" style={{ top: isRain ? '4%' : '10%' }}>
+          <CloudSvg variant={1} color={cloudColor} />
         </div>
-        <div className="sc-cloud-track sc-cloud-b" style={{ top: '23%' }}>
-          <CloudSvg variant={2} color={L.cloud} />
+        <div className="sc-cloud-track sc-cloud-b" style={{ top: isRain ? '16%' : '23%' }}>
+          <CloudSvg variant={2} color={cloudColor} />
         </div>
-        <div className="sc-cloud-track sc-cloud-c" style={{ top: '36%' }}>
-          <CloudSvg variant={3} color={L.cloud} />
+        <div className="sc-cloud-track sc-cloud-c" style={{ top: isRain ? '28%' : '36%' }}>
+          <CloudSvg variant={3} color={cloudColor} />
         </div>
+        {(isCloudy || weather === 'partly-cloudy' || isSnow) && (
+          <div className="sc-cloud-track sc-cloud-d" style={{ top: isRain ? '9%' : '17%' }}>
+            <CloudSvg variant={1} color={cloudColor} />
+          </div>
+        )}
+        {isRain && (
+          <div className="sc-cloud-track sc-cloud-e" style={{ top: '2%' }}>
+            <CloudSvg variant={2} color={isStorm ? '#1e293b' : '#334155'} />
+          </div>
+        )}
       </div>
 
-      {L.birds && (
+      {showBirds && (
         <div className="absolute inset-0 overflow-hidden opacity-45">
           <div className="sc-bird-track sc-bird-1" style={{ top: '24%' }}>
             <svg width="24" height="12" viewBox="0 0 24 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" className="text-slate-900/70">
@@ -280,7 +410,7 @@ const Scenery = memo(function Scenery({
         </div>
       )}
 
-      {L.motes && (
+      {showMotes && (
         <div className="absolute inset-0">
           {MOTES.map((m, i) => (
             <span
@@ -301,7 +431,7 @@ const Scenery = memo(function Scenery({
         </div>
       )}
 
-      {L.fireflies && (
+      {showFireflies && (
         <div className="absolute inset-0">
           {FIREFLIES.map((f, i) => (
             <span
@@ -322,6 +452,69 @@ const Scenery = memo(function Scenery({
         </div>
       )}
 
+      {/* Cold frost shimmer particles */}
+      {isCold && !isRain && (
+        <div className="absolute inset-0" style={{ opacity: isFreezing ? 0.9 : 0.55 }}>
+          {FROST_SPARKS.map((f, i) => (
+            <span
+              key={i}
+              className="sc-frost-spark absolute rounded-full"
+              style={{
+                left: `${f.x}%`,
+                top: `${f.y}%`,
+                width: f.size,
+                height: f.size,
+                background: '#e0f2fe',
+                boxShadow: '0 0 8px rgba(186,230,253,0.9)',
+                ['--d' as any]: `${f.dur}s`,
+                ['--dl' as any]: `${f.delay}s`,
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Layer 4b: Live Rain streaks */}
+      {isRain && (
+        <div className="absolute inset-0 overflow-hidden">
+          {RAINDROPS.map((r, i) => (
+            <span
+              key={i}
+              className="sc-rain-drop absolute top-[-18%]"
+              style={{
+                left: `${r.left}%`,
+                height: isStorm ? r.height + 6 : r.height,
+                opacity: isStorm ? Math.min(0.75, r.opacity + 0.16) : r.opacity,
+                ['--d' as any]: `${isStorm ? (Number(r.dur) * 0.78).toFixed(2) : r.dur}s`,
+                ['--dl' as any]: `${r.delay}s`,
+              }}
+            />
+          ))}
+          <div className="absolute inset-x-0 bottom-0 h-16 bg-[linear-gradient(0deg,rgba(186,230,253,0.16)_0%,transparent_100%)]" />
+        </div>
+      )}
+
+      {/* Layer 4c: Live Snowflakes */}
+      {isSnow && (
+        <div className="absolute inset-0 overflow-hidden">
+          {SNOWFLAKES.map((sf, i) => (
+            <span
+              key={i}
+              className="sc-snow-flake absolute top-[-8%] rounded-full bg-white"
+              style={{
+                left: `${sf.left}%`,
+                width: sf.size,
+                height: sf.size,
+                boxShadow: '0 0 6px rgba(255,255,255,0.8)',
+                ['--d' as any]: `${sf.dur}s`,
+                ['--dl' as any]: `${sf.delay}s`,
+                ['--dx' as any]: `${sf.drift}px`,
+              }}
+            />
+          ))}
+        </div>
+      )}
+
       {/* Layer 5: Bottom-pinned smooth cubic-Bezier mountain horizon (resize-proof height clamp) */}
       <div
         className="absolute inset-x-0 bottom-0"
@@ -334,35 +527,39 @@ const Scenery = memo(function Scenery({
         >
           <defs>
             <linearGradient id={gradMist} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={L.mist} stopOpacity="0" />
-              <stop offset="62%" stopColor={L.mist} stopOpacity="1" />
+              <stop offset="0%" stopColor={isFog ? 'rgba(226,232,240,0.62)' : isSnow ? 'rgba(226,240,255,0.52)' : L.mist} stopOpacity="0" />
+              <stop offset="62%" stopColor={isFog ? 'rgba(226,232,240,0.62)' : isSnow ? 'rgba(226,240,255,0.52)' : L.mist} stopOpacity="1" />
               <stop offset="100%" stopColor="rgba(6,10,20,0.42)" stopOpacity="1" />
             </linearGradient>
           </defs>
-          {/* Far misty peaks */}
           <path
             fill={L.hills[0]}
             d="M0 148 C110 76 190 92 290 124 C390 156 470 54 585 96 C695 136 785 68 905 104 C1015 138 1105 78 1200 112 L1200 260 L0 260 Z"
           />
-          {/* Mid rolling range */}
           <path
             fill={L.hills[1]}
             d="M0 176 C135 112 245 136 360 162 C475 188 575 94 705 142 C825 186 935 108 1065 144 C1125 160 1165 146 1200 154 L1200 260 L0 260 Z"
           />
-          {/* Valley atmospheric mist */}
           <rect x="0" y="96" width="1200" height="164" fill={`url(#${gradMist})`} />
-          {/* Near soft ridge */}
           <path
             fill={L.hills[2]}
             d="M0 202 C160 154 295 184 445 198 C595 212 720 144 865 178 C995 208 1105 166 1200 184 L1200 260 L0 260 Z"
           />
-          {/* Foreground horizon hill */}
           <path
             fill={L.hills[3]}
             d="M0 228 Q195 194 395 224 T815 216 T1200 212 L1200 260 L0 260 Z"
           />
         </svg>
       </div>
+
+      {/* Drifting fog banks across mountain ridge */}
+      {isFog && (
+        <div className="absolute inset-0 overflow-hidden">
+          <div className="sc-fog-bank sc-fog-1" />
+          <div className="sc-fog-bank sc-fog-2" />
+          <div className="sc-fog-bank sc-fog-3" />
+        </div>
+      )}
     </div>
   )
 })

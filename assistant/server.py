@@ -658,11 +658,9 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 "recent": hub.recent_for(request.state.user)}
 
     @app.get("/api/weather")
-    async def weather(city: str = ""):
-        if not city.strip():
-            return fail(Problem("Add your city."))
+    async def weather(city: str = "", lat: float | None = None, lon: float | None = None):
         try:
-            return await asyncio.to_thread(tools.weather_now, city[:80])
+            return await asyncio.to_thread(tools.weather_now, city[:80], lat, lon)
         except Exception as e:
             return fail(Problem(str(e) if isinstance(e, ValueError) else "Weather is not available right now."), 502)
 
