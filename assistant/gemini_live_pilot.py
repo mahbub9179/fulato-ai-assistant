@@ -162,12 +162,111 @@ LIVE_TOOLS: list[dict[str, Any]] = [
                 },
             },
             {
+                "name": "manage_file",
+                "description": (
+                    "Read, write, append, list, search, create folders (mkdir), or move/organize files "
+                    "for content creation, project management, and debugging."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: read, write, append, list, mkdir, move, search."},
+                        "path": {"type": "STRING", "description": "File or folder path (relative paths default to Desktop)."},
+                        "content": {"type": "STRING", "description": "Text/code to write or append, destination path for move, or search query."},
+                    },
+                    "required": ["action", "path"],
+                },
+            },
+            {
+                "name": "download_file",
+                "description": "Download a file from an http(s) URL directly to the user's Downloads folder.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "url": {"type": "STRING", "description": "Direct https:// download URL."},
+                        "filename": {"type": "STRING", "description": "Optional filename to save as in Downloads."},
+                    },
+                    "required": ["url"],
+                },
+            },
+            {
+                "name": "install_app",
+                "description": "Search for or install Windows software using winget (e.g. VLC, 7-Zip, Python, Git, VS Code, OBS).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "App name or winget package ID."},
+                        "install": {"type": "BOOLEAN", "description": "Set true to install immediately; false to search available packages first."},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
+                "name": "open_settings",
+                "description": (
+                    "Open a specific Windows Settings section immediately: wifi, bluetooth, display, sound, "
+                    "apps, storage, privacy, updates, startup, battery, network, personalization, notifications, accounts, time, home."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "section": {"type": "STRING", "description": "Settings section name (e.g. wifi, display, sound, apps, updates)."},
+                    },
+                    "required": ["section"],
+                },
+            },
+            {
+                "name": "create_document",
+                "description": (
+                    "Create a real formatted PDF, Word (.docx), Markdown (.md), HTML, or Text (.txt) document "
+                    "on the user's Desktop (supports Bengali, English, tables, headings, lists) and open it immediately."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Document title / file name."},
+                        "content": {"type": "STRING", "description": "Full document body text (plain text or simple HTML/Markdown)."},
+                        "format": {"type": "STRING", "description": "File format: 'pdf' (default), 'docx', 'txt', 'md', or 'html'."},
+                    },
+                    "required": ["title", "content"],
+                },
+            },
+            {
+                "name": "analyze_media",
+                "description": (
+                    "Watch a local video file (MP4/MKV/MOV/WebM) or listen to an audio file (MP3/WAV/M4A) "
+                    "on the PC (or Desktop/Downloads) and answer questions or summarize what happens in it."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "path": {"type": "STRING", "description": "File path or file name (e.g. Desktop/demo.mp4)."},
+                        "question": {"type": "STRING", "description": "What to analyze or summarize from the video/audio."},
+                    },
+                    "required": ["path"],
+                },
+            },
+            {
+                "name": "play_youtube",
+                "description": (
+                    "Search YouTube and directly open and play the top matching video in the browser."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "Video title, song, or topic to play on YouTube."},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
                 "name": "type_text",
-                "description": "Type or paste text (supports Bengali, English, Unicode, code) into the currently focused window.",
+                "description": "Type or paste text (supports Bengali, English, Unicode, code) into the currently focused window, optionally pressing Enter.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "text": {"type": "STRING", "description": "Exact text to type."},
+                        "press_enter": {"type": "BOOLEAN", "description": "Set true to press Enter right after typing."},
                     },
                     "required": ["text"],
                 },
@@ -225,15 +324,19 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "with zero filler speech, then briefly confirm.\n"
         "4. ALWAYS match the user's exact spoken language (Bengali -> natural Bengali, English -> English, "
         "Hindi -> Hindi, Arabic -> Arabic, etc.). Keep all spoken replies super short (1 crisp sentence).\n"
-        "5. TOOL ROUTING (YOU CAN DO EVERYTHING ON THIS WINDOWS PC — NEVER SAY YOU CANNOT):\n"
-        "   - Open any Windows app (Chrome, PowerShell, Terminal, Telegram, Notepad, etc.) -> open_app(app='<name>').\n"
-        "   - Close any app or window -> close_app(app='<name or current>').\n"
-        "   - Switch to / maximize / minimize a window -> focus_window(title='<name>', action='focus|maximize|minimize').\n"
-        "   - Volume, mute, media play/pause/next, show desktop -> system_control(action='...').\n"
-        "   - Files, folders, downloads, system info, scripts, anything else -> run_shell(command='<PowerShell>').\n"
-        "   - Open any website / YouTube search / Google search -> open_url(url='https://...').\n"
+        "5. TOOL ROUTING (YOU ARE AN ADVANCED END-TO-END WINDOWS AGENT — NEVER SAY YOU CANNOT):\n"
+        "   - Content creation (social posts, marketing copy, reports, PDFs, Word docs) -> create_document(...) or manage_file(action='write', ...).\n"
+        "   - Project management, coding, testing & debugging (read logs/code, run tests/builds/git, organize files) -> manage_file(...) + run_shell(...).\n"
+        "   - Downloads & uploads -> download_file(url=...) for downloads; do_on_screen(...) to click upload buttons and pick files.\n"
+        "   - Software installation -> install_app(query='...', install=true|false).\n"
+        "   - System configuration -> open_settings(section='wifi|display|sound|apps|updates|...') or system_control(...).\n"
+        "   - Watch a local video or listen to audio -> analyze_media(path='...', question='...').\n"
+        "   - Play a song or video on YouTube directly -> play_youtube(query='...').\n"
+        "   - Open/close/switch any Windows app -> open_app(...) / close_app(...) / focus_window(...).\n"
+        "   - Type into the active window -> type_text(text='...', press_enter=true|false).\n"
+        "   - Open any website / Google search -> open_url(url='https://...').\n"
         "   - Read/explain screen -> read_screen(question='...').\n"
-        "   - Click UI / open a chat / write a message / multi-step GUI -> do_on_screen(task='<full goal in one clear sentence>') directly.\n"
+        "   - Multi-step GUI workflows across websites & apps (up to 12 turns) -> do_on_screen(task='<full end-to-end goal>').\n"
         "6. Ignore faint room noise, breathing, or unrelated background audio.\n"
         f"{wake_line}"
     )

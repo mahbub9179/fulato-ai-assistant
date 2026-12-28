@@ -504,7 +504,11 @@ def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
         pyautogui.dragTo(x2, y2, duration=0.25, button="left")
     elif cmd.op == "type":
         val = str(cmd.args.get("text") or "")
-        if not _clipboard_paste(val):
+        # Pure single-line ASCII works reliably in classic PowerShell/CMD via direct keystrokes;
+        # Unicode (Bengali, symbols, multi-line code) uses Windows clipboard paste.
+        if val.isascii() and "\n" not in val and len(val) <= 120:
+            pyautogui.write(val, interval=0.012)
+        elif not _clipboard_paste(val):
             pyautogui.write(val, interval=0.015)
     elif cmd.op == "press":
         keys = [k.strip() for k in str(cmd.args.get("keys") or "").split("+") if k.strip()]
@@ -1354,6 +1358,382 @@ def _run_safe_shell(command: str) -> str:
     return f"Command returned error: {(err or out)[:300]}"
 
 
+def _foreground_is_elevated() -> bool:
+    """Return True if the active Windows foreground window is running as Administrator while we are not."""
+    if os.name != "nt":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        shell32 = ctypes.windll.shell32
+        if shell32.IsUserAnAdmin():
+            return False
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        pid = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return False
+        # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000; if OpenProcess with PROCESS_VM_READ fails (access denied),
+        # the target window is running at higher integrity (Administrator) and Windows UIPI blocks SendInput.
+        PROCESS_QUERY_INFORMATION = 0x0400
+        h = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION, False, pid.value)
+        if not h:
+            return True
+        kernel32.CloseHandle(h)
+        return False
+    except Exception:
+        return False
+
+
+def _create_desktop_document(title: str, content: str, fmt: str = "pdf") -> str:
+    """Create a real formatted PDF, DOCX, MD, HTML, or TXT file on Desktop and open it."""
+    import html as html_mod
+    from pathlib import Path
+    from . import workspace
+
+    clean_title = re.sub(r'[\\/:*?"<>|]+', " ", (title or "Document").strip())[:80] or "Document"
+    fmt_low = (fmt or "pdf").strip().lower().lstrip(".")
+    desktop = Path.home() / "Desktop"
+    desktop.mkdir(parents=True, exist_ok=True)
+
+    # Convert plain text / simple markdown paragraphs into clean HTML
+    raw = (content or "").strip()
+    if "<p>" in raw or "<h1>" in raw or "<ul>" in raw:
+        body_html = raw
+    else:
+        paras = []
+        for block in re.split(r"\n\s*\n", raw):
+            b = block.strip()
+            if not b:
+                continue
+            if b.startswith("### "):
+                paras.append(f"<h3>{html_mod.escape(b[4:])}</h3>")
+            elif b.startswith("## "):
+                paras.append(f"<h2>{html_mod.escape(b[3:])}</h2>")
+            elif b.startswith("# "):
+                paras.append(f"<h1>{html_mod.escape(b[2:])}</h1>")
+            else:
+                lines = "<br/>".join(html_mod.escape(ln) for ln in b.splitlines())
+                paras.append(f"<p>{lines}</p>")
+        body_html = "\n".join(paras) or f"<p>{html_mod.escape(raw)}</p>"
+
+    if fmt_low == "pdf":
+        page_html = (
+            "<!doctype html><html><head><meta charset='utf-8'>"
+            f"<title>{html_mod.escape(clean_title)}</title>"
+            "<style>body{font:15px/1.7 'Nirmala UI','Segoe UI',system-ui,sans-serif;max-width:740px;"
+            "margin:36px auto;padding:0 24px;color:#111827}h1{font-size:24px;margin-bottom:14px;"
+            "border-bottom:2px solid #e5e7eb;padding-bottom:8px}h2{font-size:18px;margin-top:20px}"
+            "p{margin:10px 0}</style></head>"
+            f"<body><h1>{html_mod.escape(clean_title)}</h1>{body_html}</body></html>"
+        )
+        out_pdf = desktop / f"{clean_title}.pdf"
+        tmp_html = ""
+        try:
+            fd, tmp_html = tempfile.mkstemp(suffix=".html")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(page_html)
+            chrome_cands = [
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            ]
+            browser_exe = next((p for p in chrome_cands if os.path.isfile(p)), "")
+            if not browser_exe:
+                return "Could not find Chrome or Edge to render PDF."
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            file_uri = Path(tmp_html).as_uri()
+            subprocess.run(
+                [browser_exe, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", f"--print-to-pdf={out_pdf}", file_uri],
+                capture_output=True,
+                timeout=20,
+                creationflags=flags,
+            )
+            if out_pdf.is_file() and out_pdf.stat().st_size > 200:
+                try:
+                    os.startfile(str(out_pdf))
+                except OSError:
+                    pass
+                return f"Created and opened PDF on Desktop: {out_pdf.name}"
+            return "Failed to render PDF file."
+        finally:
+            if tmp_html:
+                try:
+                    os.unlink(tmp_html)
+                except OSError:
+                    pass
+
+    data, fname, _ = workspace.export(clean_title, body_html, fmt_low)
+    out_path = desktop / fname
+    out_path.write_bytes(data)
+    try:
+        os.startfile(str(out_path))
+    except OSError:
+        pass
+    return f"Created and opened {out_path.name} on Desktop."
+
+
+def _play_youtube_query(query: str) -> str:
+    """Search YouTube and open the top matching video directly so it plays immediately."""
+    import requests
+    q = (query or "").strip()
+    if not q:
+        webbrowser.open("https://www.youtube.com")
+        return "Opened YouTube."
+    search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(q)}"
+    try:
+        r = requests.get(search_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        if r.ok:
+            m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', r.text)
+            if m:
+                vid_url = f"https://www.youtube.com/watch?v={m.group(1)}"
+                webbrowser.open(vid_url)
+                return f"Playing top YouTube video for '{q}' ({vid_url})."
+    except Exception:
+        pass
+    webbrowser.open(search_url)
+    return f"Opened YouTube search for '{q}'."
+
+
+def _analyze_local_media(path_hint: str, question: str = "") -> str:
+    """Watch a local video (sample key frames + audio) or listen to an audio file via Gemini API."""
+    from pathlib import Path
+    import requests
+
+    gem = _get_gemini_provider()
+    if not gem:
+        return "Google Gemini API key is needed to watch videos or analyze audio files."
+
+    raw_p = (path_hint or "").strip().strip('"').strip("'")
+    p = Path(raw_p)
+    if not p.is_file():
+        for base in (Path.home() / "Desktop", Path.home() / "Downloads", Path.home() / "Videos", Path.home()):
+            cand = base / raw_p
+            if cand.is_file():
+                p = cand
+                break
+            matches = [f for f in base.glob(f"*{raw_p}*") if f.is_file()] if base.is_dir() else []
+            if matches:
+                p = matches[0]
+                break
+    if not p.is_file():
+        return f"Could not find media file '{path_hint}' on PC."
+
+    ext = p.suffix.lower()
+    parts: list[dict[str, Any]] = []
+    ffmpeg = shutil.which("ffmpeg")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    if ext in (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"):
+        # Extract up to 60s of 16kHz mono wav for fast multimodal audio understanding
+        if ffmpeg:
+            proc = subprocess.run(
+                [ffmpeg, "-i", str(p), "-t", "60", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags, timeout=20,
+            )
+            if proc.stdout:
+                parts.append({"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(proc.stdout).decode("ascii")}})
+    elif ext in (".mp4", ".mkv", ".mov", ".webm", ".avi"):
+        if ffmpeg:
+            with tempfile.TemporaryDirectory() as td:
+                # Sample up to 6 key frames across the video + first 45s audio track
+                subprocess.run(
+                    [ffmpeg, "-i", str(p), "-vf", "fps=1/5,scale=640:-1", "-frames:v", "6", os.path.join(td, "f%02d.jpg")],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags, timeout=25,
+                )
+                for fn in sorted(os.listdir(td)):
+                    if fn.endswith(".jpg"):
+                        with open(os.path.join(td, fn), "rb") as f:
+                            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(f.read()).decode("ascii")}})
+                aproc = subprocess.run(
+                    [ffmpeg, "-i", str(p), "-t", "45", "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags, timeout=20,
+                )
+                if aproc.stdout and len(aproc.stdout) < 4_000_000:
+                    parts.append({"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(aproc.stdout).decode("ascii")}})
+    else:
+        return f"Unsupported media file type: {ext}"
+
+    if not parts:
+        return f"Could not read frames or audio from {p.name}."
+
+    q = (question or "Summarize what happens and what is said in this media.").strip()
+    parts.append({"text": f"Analyze this media file ({p.name}) and answer concisely in 2-3 sentences: {q}"})
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key={gem['api_key']}"
+    r = requests.post(url, json={"contents": [{"parts": parts}]}, timeout=30)
+    if r.ok:
+        cands = r.json().get("candidates") or []
+        out_parts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
+        txt = "".join(str(pt.get("text") or "") for pt in out_parts).strip()
+        if txt:
+            return txt[:600]
+    return f"Could not analyze {p.name} right now."
+
+
+_WIN_SETTINGS_MAP: dict[str, str] = {
+    "home": "ms-settings:",
+    "wifi": "ms-settings:network-wifi",
+    "wi-fi": "ms-settings:network-wifi",
+    "network": "ms-settings:network-status",
+    "bluetooth": "ms-settings:bluetooth",
+    "display": "ms-settings:display",
+    "sound": "ms-settings:sound",
+    "audio": "ms-settings:sound",
+    "apps": "ms-settings:appsfeatures",
+    "storage": "ms-settings:storagesense",
+    "privacy": "ms-settings:privacy",
+    "updates": "ms-settings:windowsupdate",
+    "update": "ms-settings:windowsupdate",
+    "startup": "ms-settings:startupapps",
+    "battery": "ms-settings:batterysaver",
+    "power": "ms-settings:powersleep",
+    "personalization": "ms-settings:personalization",
+    "theme": "ms-settings:personalization-colors",
+    "notifications": "ms-settings:notifications",
+    "accounts": "ms-settings:yourinfo",
+    "time": "ms-settings:dateandtime",
+    "language": "ms-settings:regionlanguage",
+    "about": "ms-settings:about",
+}
+
+
+def _resolve_user_path(raw_path: str):
+    from pathlib import Path
+    s = (raw_path or "").strip().strip('"').strip("'")
+    if not s:
+        return Path.home() / "Desktop"
+    p = Path(s).expanduser()
+    if not p.is_absolute():
+        low = s.lower()
+        if low.startswith(("desktop/", "desktop\\", "downloads/", "downloads\\", "documents/", "documents\\")):
+            p = Path.home() / s
+        else:
+            p = Path.home() / "Desktop" / s
+    return p.resolve()
+
+
+def _is_protected_system_path(p) -> bool:
+    low = str(p).lower()
+    return low.startswith((r"c:\windows", r"c:\program files", r"c:\programdata"))
+
+
+def _manage_file_tool(action: str, path: str, content: str = "") -> str:
+    act = (action or "").strip().lower()
+    p = _resolve_user_path(path)
+    if act == "read":
+        if not p.is_file():
+            return f"File not found: {p}"
+        txt = p.read_text(encoding="utf-8", errors="replace")
+        return txt[:2400] if txt else "(empty file)"
+    if act == "list":
+        if not p.is_dir():
+            return f"Folder not found: {p}"
+        items = sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:40]
+        return "\n".join(("[DIR] " if i.is_dir() else "") + i.name for i in items) or "(empty folder)"
+    if act == "search":
+        if not p.is_dir():
+            return f"Folder not found: {p}"
+        q = (content or "").strip().lower()
+        hits = []
+        for root, dirs, files in os.walk(p):
+            dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "__pycache__")]
+            for fn in files:
+                if not q or q in fn.lower():
+                    hits.append(os.path.join(root, fn))
+                    if len(hits) >= 25:
+                        break
+            if len(hits) >= 25:
+                break
+        return "\n".join(hits) if hits else f"No files matching '{q}' in {p}."
+    if _is_protected_system_path(p):
+        return "Blocked modifying protected Windows system directory."
+    if act == "mkdir":
+        p.mkdir(parents=True, exist_ok=True)
+        return f"Created folder: {p}"
+    if act == "write":
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content or "", encoding="utf-8")
+        return f"Saved {len(content or '')} chars to {p}"
+    if act == "append":
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(content or "")
+        return f"Appended {len(content or '')} chars to {p}"
+    if act == "move":
+        if not p.exists():
+            return f"Source not found: {p}"
+        dst = _resolve_user_path(content)
+        if _is_protected_system_path(dst):
+            return "Blocked moving into protected Windows system directory."
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(p), str(dst))
+        return f"Moved {p.name} to {dst}"
+    return f"Unknown file action: {action}"
+
+
+def _download_file_tool(url: str, filename: str = "") -> str:
+    from pathlib import Path
+    import requests
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return "URL must start with http:// or https://."
+    dl_dir = Path.home() / "Downloads"
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    raw_name = (filename or "").strip() or os.path.basename(urllib.parse.urlparse(u).path) or f"download_{int(time.time())}"
+    safe_name = re.sub(r'[\\/:*?"<>|]+', "_", raw_name)[:120]
+    out_path = dl_dir / safe_name
+    with requests.get(u, stream=True, timeout=30, headers={"User-Agent": "FULATO/1.7"}) as r:
+        if not r.ok:
+            return f"Download failed with HTTP {r.status_code}."
+        total = 0
+        with open(out_path, "wb") as f:
+            for chunk in r.iter_content(chunk_size=65536):
+                if chunk:
+                    f.write(chunk)
+                    total += len(chunk)
+                    if total > 250 * 1024 * 1024:
+                        return "Download stopped: exceeds 250 MB safety limit."
+    kb = total / 1024.0
+    size_str = f"{kb/1024.0:.1f} MB" if kb >= 1024 else f"{kb:.1f} KB"
+    return f"Downloaded {out_path.name} ({size_str}) to Downloads."
+
+
+def _install_app_tool(query: str, install: bool = False) -> str:
+    q = (query or "").strip()
+    if not q:
+        return "No app name specified."
+    winget = shutil.which("winget")
+    if not winget:
+        return "winget is not available on this Windows PC."
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if not install:
+        r = subprocess.run([winget, "search", "--name", q, "-n", "5"], capture_output=True, text=True, creationflags=flags, timeout=20)
+        return ((r.stdout or r.stderr or "No results.").strip())[:700]
+    r = subprocess.run(
+        [winget, "install", q, "--accept-source-agreements", "--accept-package-agreements", "--silent"],
+        capture_output=True,
+        text=True,
+        creationflags=flags,
+        timeout=90,
+    )
+    out = (r.stdout or r.stderr or "").strip()
+    if r.returncode == 0:
+        return f"Installed {q} successfully."
+    return f"Install output (code {r.returncode}): {out[-350:]}"
+
+
+def _open_windows_settings_tool(section: str) -> str:
+    sec = (section or "home").strip().lower()
+    uri = _WIN_SETTINGS_MAP.get(sec, "ms-settings:")
+    if os.name == "nt":
+        subprocess.Popen(["cmd", "/c", "start", "", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return f"Opened Windows Settings ({sec})."
+    return "Windows Settings is only available on Windows."
+
+
 # ── Pilot Manager (singleton session controller) ─────────────────────────────
 class ScreenPilotManager:
     def __init__(self) -> None:
@@ -1527,13 +1907,65 @@ class ScreenPilotManager:
             command = str(args.get("command") or "").strip()
             return _run_safe_shell(command)
 
+        if name == "manage_file":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return _manage_file_tool(
+                str(args.get("action") or ""),
+                str(args.get("path") or ""),
+                str(args.get("content") or ""),
+            )
+
+        if name == "download_file":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return _download_file_tool(str(args.get("url") or ""), str(args.get("filename") or ""))
+
+        if name == "install_app":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return _install_app_tool(str(args.get("query") or ""), bool(args.get("install", False)))
+
+        if name == "open_settings":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            return _open_windows_settings_tool(str(args.get("section") or "home"))
+
+        if name == "create_document":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            title = str(args.get("title") or "Document").strip()
+            content = str(args.get("content") or "").strip()
+            fmt = str(args.get("format") or "pdf").strip()
+            return _create_desktop_document(title, content, fmt)
+
+        if name == "analyze_media":
+            path = str(args.get("path") or "").strip()
+            question = str(args.get("question") or "").strip()
+            return _analyze_local_media(path, question)
+
+        if name == "play_youtube":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            query = str(args.get("query") or "").strip()
+            return _play_youtube_query(query)
+
         if name == "type_text":
             txt = str(args.get("text") or "")
+            press_enter = bool(args.get("press_enter", False))
             cmd = PilotCommand("type", {"text": txt}, txt)
             gate, reason = evaluate_safety(cmd, self._listen_mode)
             if gate != "allow":
                 return f"Blocked by safety gate: {reason}"
+            if _foreground_is_elevated():
+                return (
+                    "Windows blocked typing because the active window is running as Administrator. "
+                    "Use a normal PowerShell window or run FULATO as Administrator."
+                )
             _execute_os_command(cmd, None)
+            if press_enter:
+                _execute_os_command(PilotCommand("press", {"keys": "enter"}, "enter"), None)
+                return f"Typed '{txt[:40]}' and pressed Enter."
             return f"Typed {len(txt)} characters."
 
         if name == "press_key":
@@ -1565,7 +1997,7 @@ class ScreenPilotManager:
 
             history: list[str] = []
             summary = ""
-            for turn in range(1, 7):
+            for turn in range(1, 13):
                 if self._stop_ev.is_set() or safety.halted():
                     return "Stopped by safety gate."
                 frame = capture_screen(max_width=1280, quality=76)
