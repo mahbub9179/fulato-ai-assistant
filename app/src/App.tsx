@@ -10,7 +10,7 @@ import Scenery, { phaseOf } from './Scenery'
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { nextAlerts, api, connectLive, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
-import { Logo, greeting } from './brand'
+import { Logo, greeting, phaseSubtitle } from './brand'
 import { useMedia } from './hooks'
 import ToolsMenu from './ToolsMenu'
 import { pickActiveLocalModel } from './localModels'
@@ -976,18 +976,20 @@ function Hero({ paused = false }: { paused?: boolean }) {
   return (
     <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[240px] lg:min-h-[280px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
       <AnimatePresence initial={false}>
-        <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 1 }}>
-          <Scenery phase={phase} paused={paused} className="saturate-[.8]" />
+        <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.9 }}>
+          <Scenery phase={phase} paused={paused} />
         </motion.div>
       </AnimatePresence>
-      <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(8,11,17,.78)_0%,rgba(8,11,17,.5)_45%,rgba(8,11,17,.18)_75%)]" />
+      <div className="absolute inset-0 bg-[linear-gradient(95deg,rgba(6,10,20,.46)_0%,rgba(6,10,20,.20)_52%,rgba(6,10,20,.04)_100%)]" />
       <div className="relative h-full flex flex-col justify-between gap-6 p-6 lg:p-8">
         <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
           <div className="mb-3"><StatusPill /></div>
           <h1 className="hero-title text-[36px] lg:text-[48px] 2xl:text-[58px] font-semibold tracking-[-0.025em] leading-[1.06]">
-            {greeting(now)}, {user?.first || 'there'}
+            {greeting(now, forced || undefined)}, {user?.first || 'there'}
           </h1>
-          <p dir="auto" className="hero-sub bn mt-2.5 text-[16px] lg:text-[18px]">{site.headline || 'What would you like to work on today?'}</p>
+          <p dir="auto" className="hero-sub bn mt-2.5 text-[16px] lg:text-[18px]">
+            {site.headline && !/^how can i help you today\??$/i.test(site.headline.trim()) ? site.headline : phaseSubtitle(phase)}
+          </p>
         </motion.div>
         <div className="flex flex-wrap gap-2">
           <WeatherChip />

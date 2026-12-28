@@ -45,7 +45,27 @@ export function Logo({
   )
 }
 
-export function greeting(d = new Date()) {
+export function greeting(d = new Date(), forcedPhase?: string) {
+  if (forcedPhase === 'morning') return 'Good morning'
+  if (forcedPhase === 'noon') return 'Good noon'
+  if (forcedPhase === 'afternoon') return 'Good afternoon'
+  if (forcedPhase === 'evening') return 'Good evening'
+  if (forcedPhase === 'night') return 'Good night'
   const h = d.getHours()
-  return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : h < 21 ? 'Good evening' : 'Good night'
+  if (h >= 5 && h < 12) return 'Good morning'
+  if (h >= 12 && h < 15) return 'Good noon'
+  if (h >= 15 && h < 17) return 'Good afternoon'
+  if (h >= 17 && h < 20) return 'Good evening'
+  return 'Good night'
+}
+
+export function phaseSubtitle(phase: string): string {
+  switch (phase) {
+    case 'morning': return 'Fresh morning — ready to create something great?'
+    case 'noon': return 'Hope your midday is going great. What’s next?'
+    case 'afternoon': return 'How can I help you this afternoon?'
+    case 'evening': return 'Winding down or building something new this evening?'
+    case 'night': return 'Working late? I’m right here whenever you need me.'
+    default: return 'How can I help you today?'
+  }
 }

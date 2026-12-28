@@ -285,8 +285,8 @@ button:focus:not(:focus-visible) { outline: none; }
 @media (prefers-reduced-motion: reduce) { .vs-ring::before, .vs-bar::after, .vs-scan { animation: none } }
 
 .hero-banner { background: #0b1120; color: #f8fafc; }
-.hero-banner .hero-title { color: #ffffff; }
-.hero-banner .hero-sub { color: rgba(241, 245, 249, 0.92); }
+.hero-banner .hero-title { color: #ffffff; text-shadow: 0 2px 16px rgba(6, 10, 20, 0.34); }
+.hero-banner .hero-sub { color: rgba(248, 250, 252, 0.94); text-shadow: 0 1px 10px rgba(6, 10, 20, 0.36); }
 
 /* Keep existing .glass/.card/.btn usable */
 /* Respect reduced motion everywhere */
@@ -1169,44 +1169,83 @@ html[data-theme="light"] .stg-badge {
   color: #475569;
 }
 
-/* ── Scenery Sky Keyframes (moved out of inline SVG <style> & pausable under overlays) ── */
+/* ── Scenery Sky Keyframes (responsive GPU-composited layered sky) ── */
 @keyframes scTwinkle {
-  0%, 100% { opacity: 0.28; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.25); }
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.28); }
 }
-@keyframes scDriftSlow {
-  0% { transform: translateX(-140px); }
-  100% { transform: translateX(1340px); }
-}
-@keyframes scDriftMid {
-  0% { transform: translateX(-220px); }
-  100% { transform: translateX(1380px); }
+@keyframes scCloudTrack {
+  0% { transform: translate3d(-24%, 0, 0); }
+  100% { transform: translate3d(114%, 0, 0); }
 }
 @keyframes scPulseGlow {
-  0%, 100% { opacity: 0.58; transform: scale(0.96); }
-  50% { opacity: 0.92; transform: scale(1.06); }
+  0%, 100% { opacity: 0.62; transform: scale(0.95); }
+  50% { opacity: 0.95; transform: scale(1.07); }
 }
-@keyframes scShoot {
-  0%, 84% { opacity: 0; transform: translate(0, 0); }
-  87% { opacity: 0.95; }
-  94% { opacity: 0; transform: translate(220px, 76px); }
-  100% { opacity: 0; transform: translate(220px, 76px); }
+@keyframes scRaysSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes scAuroraWave {
+  0%, 100% { opacity: 0.38; transform: translate3d(-4%, 0, 0) skewX(-12deg) scaleY(1); }
+  50% { opacity: 0.66; transform: translate3d(4%, -4%, 0) skewX(-8deg) scaleY(1.12); }
+}
+@keyframes scBirdGlide {
+  0% { transform: translate3d(-10%, 0, 0); }
+  25% { transform: translate3d(20%, -6px, 0); }
+  50% { transform: translate3d(52%, 2px, 0); }
+  75% { transform: translate3d(82%, -5px, 0); }
+  100% { transform: translate3d(112%, 0, 0); }
+}
+@keyframes scShootLine {
+  0%, 78% { opacity: 0; transform: translate3d(0, 0, 0) rotate(22deg) scaleX(0.3); }
+  81% { opacity: 0.95; transform: translate3d(40px, 16px, 0) rotate(22deg) scaleX(1); }
+  88% { opacity: 0; transform: translate3d(220px, 88px, 0) rotate(22deg) scaleX(0.75); }
+  100% { opacity: 0; transform: translate3d(220px, 88px, 0) rotate(22deg) scaleX(0.3); }
 }
 @keyframes scMote {
-  0%, 100% { opacity: 0.15; transform: translateY(8px); }
-  50% { opacity: 0.65; transform: translateY(-10px); }
+  0%, 100% { opacity: 0.14; transform: translate3d(0, 8px, 0) scale(0.9); }
+  50% { opacity: 0.68; transform: translate3d(4px, -12px, 0) scale(1.15); }
 }
-.sc-star { transform-box: fill-box; transform-origin: center; animation: scTwinkle var(--d, 3s) ease-in-out var(--dl, 0s) infinite; }
-.sc-glow { transform-box: fill-box; transform-origin: center; animation: scPulseGlow 6s ease-in-out infinite; }
-.sc-cloud-1 { animation: scDriftSlow 68s linear -18s infinite; }
-.sc-cloud-2 { animation: scDriftMid 52s linear -34s infinite; }
-.sc-cloud-3 { animation: scDriftSlow 82s linear -55s infinite; }
-.sc-shoot-1 { animation: scShoot 11s ease-out 1.5s infinite; }
-.sc-shoot-2 { animation: scShoot 15s ease-out 7.5s infinite; }
+@keyframes scFirefly {
+  0%, 100% { opacity: 0.12; transform: translate3d(-4px, 6px, 0) scale(0.85); }
+  45% { opacity: 0.95; transform: translate3d(6px, -8px, 0) scale(1.22); }
+  75% { opacity: 0.35; transform: translate3d(2px, -2px, 0) scale(1.0); }
+}
+.sc-aurora {
+  background: radial-gradient(ellipse 65% 42% at 38% 48%, rgba(44, 205, 178, 0.34), transparent 70%),
+              radial-gradient(ellipse 55% 36% at 64% 38%, rgba(99, 102, 241, 0.28), transparent 72%);
+  filter: blur(22px);
+  animation: scAuroraWave 18s ease-in-out infinite;
+}
+.sc-star { animation: scTwinkle var(--d, 3s) ease-in-out var(--dl, 0s) infinite; }
+.sc-glow { animation: scPulseGlow 6.5s ease-in-out infinite; }
+.sc-rays { animation: scRaysSpin 48s linear infinite; }
+.sc-cloud-track { position: absolute; left: 0; width: 100%; will-change: transform; }
+.sc-cloud-a { animation: scCloudTrack 64s linear -18s infinite; }
+.sc-cloud-b { animation: scCloudTrack 48s linear -31s infinite; }
+.sc-cloud-c { animation: scCloudTrack 78s linear -52s infinite; }
+.sc-bird-track { position: absolute; left: 0; width: 100%; will-change: transform; }
+.sc-bird-1 { animation: scBirdGlide 36s linear -9s infinite; }
+.sc-bird-2 { animation: scBirdGlide 42s linear -21s infinite; }
+.sc-shoot-line {
+  position: absolute;
+  width: 92px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.96) 100%);
+  transform-origin: right center;
+}
+.sc-shoot-line-1 { left: 16%; top: 14%; animation: scShootLine 10s ease-out 1.4s infinite; }
+.sc-shoot-line-2 { left: 54%; top: 9%; animation: scShootLine 14s ease-out 6.8s infinite; }
 .sc-mote { animation: scMote var(--d, 6s) ease-in-out var(--dl, 0s) infinite; }
+.sc-firefly { animation: scFirefly var(--d, 4.5s) ease-in-out var(--dl, 0s) infinite; }
 .sc-paused * { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
-  .sc-star, .sc-glow, .sc-cloud-1, .sc-cloud-2, .sc-cloud-3, .sc-shoot-1, .sc-shoot-2, .sc-mote { animation: none !important; }
+  .sc-aurora, .sc-star, .sc-glow, .sc-rays, .sc-cloud-a, .sc-cloud-b, .sc-cloud-c,
+  .sc-bird-1, .sc-bird-2, .sc-shoot-line-1, .sc-shoot-line-2, .sc-mote, .sc-firefly {
+    animation: none !important;
+  }
 }
 
 /* ── Autopilot Workspace (Light & Dark) ── */
