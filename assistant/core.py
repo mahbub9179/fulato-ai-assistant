@@ -70,6 +70,10 @@ class Assistant:
                     from .voice_in import Listener
                     self.status("Loading speech recognition...")
                     self.listener = Listener(self.cfg)
+                    # Keep background PC wake-word listener off on boot so FULATO stays silent
+                    # and never fights with Screen Pilot for the microphone.
+                    self.listener.set_on(False)
+                    self.cfg["mic_on"] = False
                 except Exception as e:
                     log.info("Offline speech models not installed (API-only mode): %s", e)
                     self.listener = None
@@ -88,7 +92,8 @@ class Assistant:
             tools._ctx["say_later"] = lambda t: self.pc_queue.put((t, "__say__", None))
             from .companion import Companion
             self.companion = Companion(self)
-            self.companion.start()
+            if self.cfg.get("companion", False):
+                self.companion.start()
             from .planner import Planner
             Planner(self).start()
             from .tasks import Engine
@@ -121,8 +126,7 @@ class Assistant:
                     if self._stop.wait(600):
                         break
             threading.Thread(target=_online_settings, daemon=True, name="online-settings").start()
-            if not self.cfg.get("companion", False):  # the companion greets by itself when it is on
-                self.say_pc(f"{self.cfg['name']} online.")
+            # Silent boot: never speak unsolicited announcements on startup.
         except Exception as e:
             self.error = f"{type(e).__name__}: {e}"
             log.exception("start-up failed")
