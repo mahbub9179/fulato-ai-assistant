@@ -1367,7 +1367,7 @@ function Composer({ big = false }: { big?: boolean }) {
   const [drag, setDrag] = useState(false)
   const [toolsOpen, setLocalToolsOpen] = useState(false)
   const [pilotOpen, setPilotOpen] = useState(false)
-  const [pilotMode, setPilotMode] = useState<PilotMode>('dry-run')
+  const [pilotMode, setPilotMode] = useState<PilotMode>('drive')
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const canPilot = isAdmin && !standalone
   const fileRef = useRef<HTMLInputElement>(null)

@@ -1,48 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Square, X, ShieldCheck, Eye, Compass, MousePointer2, Zap, Clock, Mic, MicOff, Send, Loader2 } from 'lucide-react'
+import { Square, X, Mic, MicOff, Keyboard, Send, Eye, MousePointer2 } from 'lucide-react'
 import { api, post, toast } from './api'
 import { Logo, type FlowerMood } from './brand'
 
-export type PilotMode = 'dry-run' | 'guide' | 'drive'
-
-export interface PilotStep {
-  index: number
-  op: string
-  label: string
-  gate: 'allow' | 'dry-run' | 'guide' | 'confirm' | 'block' | string
-  reason?: string
-  nx?: number
-  ny?: number
-  instant?: boolean
-  obs_ms?: number
-  inf_ms?: number
-  disp_ms?: number
-}
+export type PilotMode = 'drive' | 'dry-run'
 
 export interface PilotState {
   running: boolean
   run_id: string
-  mode: PilotMode
+  mode: string
   status: 'idle' | 'thinking' | 'acting' | 'done' | 'stopped' | 'error'
   task: string
   model: string
-  steps: PilotStep[]
+  lastLabel: string
   summary: string
   error: string
-  frame: string
 }
 
-const MODE_META: Record<PilotMode, { label: string; desc: string; icon: typeof Eye }> = {
-  'dry-run': { label: 'Dry-run', desc: 'Plans & previews without clicking', icon: Eye },
-  guide: { label: 'Guide', desc: 'Points & highlights steps', icon: Compass },
-  drive: { label: 'Drive', desc: 'Clicks, opens & types on your PC', icon: MousePointer2 },
-}
-
-const QUICK_COMMANDS = ['Open Calculator', 'Open Chrome', 'Scroll down', 'Next tab']
-
-/** Top-center Skydive-style floating Screen Pilot Command Island with living animated FULATO Flower. */
+/**
+ * Skydive-minimal top-center floating FULATO Flower orb.
+ * Shows ONLY the living animated FULATO Flower at top-center + a whisper-thin status pill
+ * ("Listening •" / live action) and an optional compact 1-line type pill — no bulky modal or screenshot box.
+ */
 export function PilotIsland({
   open,
   mode,
@@ -56,155 +37,57 @@ export function PilotIsland({
   modelId: string
   onClose: () => void
 }) {
+  const [typing, setTyping] = useState(false)
   const [prompt, setPrompt] = useState('')
-  const [sending, setSending] = useState(false)
   const [listening, setListening] = useState(false)
+  const [noteOpen, setNoteOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const srRef = useRef<any>(null)
 
   const [st, setSt] = useState<PilotState>({
     running: false,
     run_id: '',
-    mode: 'dry-run',
+    mode: 'drive',
     status: 'idle',
     task: '',
     model: '',
-    steps: [],
+    lastLabel: '',
     summary: '',
     error: '',
-    frame: '',
   })
 
-  useEffect(() => {
-    if (open) {
-      setTimeout(() => inputRef.current?.focus(), 60)
-    } else if (srRef.current) {
+  const stopVoice = () => {
+    if (srRef.current) {
       try { srRef.current.stop() } catch {}
       srRef.current = null
-      setListening(false)
     }
-  }, [open])
-
-  useEffect(() => {
-    const onEv = (e: Event) => {
-      const m = (e as CustomEvent).detail || {}
-      if (m.phase === 'start') {
-        setSt({
-          running: true,
-          run_id: m.run_id || '',
-          mode: m.mode || 'dry-run',
-          status: 'thinking',
-          task: m.task || '',
-          model: m.model || '',
-          steps: [],
-          summary: '',
-          error: '',
-          frame: '',
-        })
-      } else if (m.phase === 'frame') {
-        setSt((old) => ({
-          ...old,
-          frame: m.frame || old.frame,
-          status: old.running ? 'thinking' : old.status,
-        }))
-      } else if (m.phase === 'step' && m.step) {
-        setSt((old) => ({
-          ...old,
-          status: 'acting',
-          steps: [...old.steps, m.step],
-        }))
-      } else if (m.phase === 'done') {
-        setSt((old) => ({
-          ...old,
-          running: false,
-          status: 'done',
-          summary: m.summary || old.summary,
-        }))
-      } else if (m.phase === 'stopped') {
-        setSt((old) => ({
-          ...old,
-          running: false,
-          status: 'stopped',
-          summary: m.summary || 'Stopped',
-        }))
-      } else if (m.phase === 'error') {
-        setSt((old) => ({
-          ...old,
-          running: false,
-          status: 'error',
-          error: m.error || 'Screen Pilot error',
-        }))
-      }
-    }
-    window.addEventListener('fulato:pilot-event', onEv)
-    return () => window.removeEventListener('fulato:pilot-event', onEv)
-  }, [])
-
-  // Backup poll while open so UI always reflects live state
-  useEffect(() => {
-    if (!open) return
-    let alive = true
-    const sync = () => {
-      api('/api/pilot/status')
-        .then((res) => {
-          if (!alive || !res) return
-          if (res.run_id) {
-            setSt((old) => ({
-              ...old,
-              running: !!res.running,
-              run_id: res.run_id || old.run_id,
-              mode: res.mode || old.mode,
-              status: res.status || old.status,
-              task: res.task || old.task,
-              model: res.model || old.model,
-              steps: Array.isArray(res.steps) && res.steps.length >= old.steps.length ? res.steps : old.steps,
-              summary: res.summary || old.summary,
-              error: res.error || '',
-              frame: res.frame || old.frame,
-            }))
-          }
-        })
-        .catch(() => {})
-    }
-    sync()
-    const t = setInterval(sync, 1100)
-    return () => {
-      alive = false
-      clearInterval(t)
-    }
-  }, [open])
+    setListening(false)
+  }
 
   const runTask = async (rawText: string) => {
     const t = rawText.trim()
     if (!t) return
     setPrompt('')
-    setSending(true)
+    setTyping(false)
+    setNoteOpen(false)
     try {
       const res = await post('/api/pilot/run', { text: t, mode, model: modelId })
-      if (!res?.ok) toast(res?.error || 'Could not start Screen Pilot', false)
+      if (!res?.ok) {
+        setSt((old) => ({ ...old, running: false, status: 'error', error: res?.error || 'Could not run' }))
+        setNoteOpen(true)
+      }
     } catch (e: any) {
       toast(String(e?.message || e), false)
-    } finally {
-      setSending(false)
     }
   }
 
-  const stopNow = () => {
-    post('/api/pilot/stop', {}).catch(() => {})
-  }
-
-  const toggleVoice = () => {
-    if (listening && srRef.current) {
-      try { srRef.current.stop() } catch {}
-      srRef.current = null
+  const startVoice = () => {
+    const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SR) {
       setListening(false)
       return
     }
-    const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-    if (!SR) {
-      toast('Browser voice recognition is unavailable here — type your command instead.', false)
-      return
-    }
+    stopVoice()
     try {
       const sr = new SR()
       sr.continuous = false
@@ -214,7 +97,8 @@ export function PilotIsland({
       sr.onresult = (ev: any) => {
         latest = ''
         for (let i = 0; i < ev.results.length; i++) latest += ev.results[i][0]?.transcript || ''
-        setPrompt(latest.trim())
+        const clean = latest.trim()
+        if (clean) setSt((old) => ({ ...old, lastLabel: clean }))
       }
       sr.onerror = () => {
         srRef.current = null
@@ -233,182 +117,273 @@ export function PilotIsland({
     }
   }
 
-  const lastStep = st.steps[st.steps.length - 1]
-  const flowerMood: FlowerMood = listening
-    ? 'think'
-    : st.running
-      ? st.status === 'acting'
-        ? 'dance'
-        : 'think'
+  // Auto-start listening when Pilot orb opens; clean up on close
+  useEffect(() => {
+    if (open) {
+      setSt({
+        running: false,
+        run_id: '',
+        mode,
+        status: 'idle',
+        task: '',
+        model: modelId,
+        lastLabel: '',
+        summary: '',
+        error: '',
+      })
+      setNoteOpen(false)
+      startVoice()
+    } else {
+      stopVoice()
+      setTyping(false)
+      setNoteOpen(false)
+    }
+    return () => stopVoice()
+  }, [open])
+
+  useEffect(() => {
+    if (typing) setTimeout(() => inputRef.current?.focus(), 40)
+  }, [typing])
+
+  // Esc closes typing or stops pilot
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (st.running) {
+          post('/api/pilot/stop', {}).catch(() => {})
+        } else if (typing) {
+          setTyping(false)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, st.running, typing])
+
+  // Live WebSocket updates from backend Screen Pilot
+  useEffect(() => {
+    const onEv = (e: Event) => {
+      const m = (e as CustomEvent).detail || {}
+      if (m.phase === 'start') {
+        setSt({
+          running: true,
+          run_id: m.run_id || '',
+          mode: m.mode || mode,
+          status: 'thinking',
+          task: m.task || '',
+          model: m.model || '',
+          lastLabel: m.task || 'Thinking…',
+          summary: '',
+          error: '',
+        })
+      } else if (m.phase === 'step' && m.step) {
+        setSt((old) => ({
+          ...old,
+          status: 'acting',
+          lastLabel: m.step.label || old.lastLabel,
+        }))
+      } else if (m.phase === 'done') {
+        setSt((old) => ({
+          ...old,
+          running: false,
+          status: 'done',
+          summary: m.summary || 'Done',
+          lastLabel: '',
+        }))
+        if (m.summary) setNoteOpen(true)
+      } else if (m.phase === 'stopped') {
+        setSt((old) => ({
+          ...old,
+          running: false,
+          status: 'stopped',
+          summary: m.summary || 'Stopped',
+          lastLabel: '',
+        }))
+      } else if (m.phase === 'error') {
+        setSt((old) => ({
+          ...old,
+          running: false,
+          status: 'error',
+          error: m.error || 'Error',
+          lastLabel: '',
+        }))
+        setNoteOpen(true)
+      }
+    }
+    window.addEventListener('fulato:pilot-event', onEv)
+    return () => window.removeEventListener('fulato:pilot-event', onEv)
+  }, [mode])
+
+  // Backup status poll only while actively running
+  useEffect(() => {
+    if (!open || !st.running) return
+    let alive = true
+    const t = setInterval(() => {
+      api('/api/pilot/status')
+        .then((res) => {
+          if (!alive || !res) return
+          if (!res.running && res.run_id === st.run_id) {
+            setSt((old) => ({
+              ...old,
+              running: false,
+              status: res.status || 'done',
+              summary: res.summary || old.summary,
+              error: res.error || '',
+              lastLabel: '',
+            }))
+            if (res.summary || res.error) setNoteOpen(true)
+          }
+        })
+        .catch(() => {})
+    }, 1000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [open, st.running, st.run_id])
+
+  const flowerMood: FlowerMood = st.running
+    ? st.status === 'acting'
+      ? 'dance'
+      : 'think'
+    : listening
+      ? 'think'
       : st.status === 'done'
         ? 'glad'
         : 'calm'
 
-  const greetingLine = listening
-    ? 'Listening… tell me what to do on your screen'
-    : st.running
-      ? lastStep?.label || 'Looking at your screen…'
-      : st.status === 'done'
-        ? st.summary || 'All done! What next?'
-        : st.status === 'error'
-          ? st.error
-          : 'Hi! How can I help on your screen?'
+  const statusText = st.running
+    ? st.lastLabel || 'Working…'
+    : listening
+      ? st.lastLabel || 'Listening'
+      : st.status === 'error'
+        ? 'Paused'
+        : 'Ready'
 
-  const nx = typeof lastStep?.nx === 'number' ? lastStep.nx : 0.5
-  const ny = typeof lastStep?.ny === 'number' ? lastStep.ny : 0.5
-  const modelLabel = modelId === 'auto' ? 'Auto Vision' : modelId.replace(/^api:/, '')
+  const stopNow = () => {
+    stopVoice()
+    post('/api/pilot/stop', {}).catch(() => {})
+  }
 
   return createPortal(
     <AnimatePresence>
       {open && (
-        <motion.aside
-          initial={{ opacity: 0, y: -28, x: '-50%', scale: 0.96 }}
+        <motion.div
+          initial={{ opacity: 0, y: -26, x: '-50%', scale: 0.88 }}
           animate={{ opacity: 1, y: 0, x: '-50%', scale: 1 }}
-          exit={{ opacity: 0, y: -24, x: '-50%', scale: 0.96 }}
-          transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-          className="pilot-island"
+          exit={{ opacity: 0, y: -22, x: '-50%', scale: 0.88 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+          className="pilot-orb-wrap"
           aria-label="FULATO Screen Pilot"
         >
-          {/* Top greeting & controls row */}
-          <div className="pilot-island-top">
-            <div className="flex items-center gap-3 min-w-0">
-              <Logo size={38} mood={flowerMood} />
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="pilot-island-title">FULATO Pilot</span>
-                  <span className={`pilot-badge pilot-badge--${mode}`}>{mode}</span>
-                  <span className="pilot-model-tag">{modelLabel}</span>
-                </div>
-                <p className={`pilot-island-greeting truncate ${st.status === 'error' ? 'is-err' : ''}`}>
-                  {greetingLine}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+          {/* Floating living FULATO Flower orb — click to talk / stop */}
+          <button
+            type="button"
+            className={`pilot-orb-btn ${listening ? 'is-listening' : ''} ${st.running ? 'is-running' : ''}`}
+            onClick={() => {
+              if (st.running) stopNow()
+              else if (listening) stopVoice()
+              else startVoice()
+            }}
+            title={st.running ? 'Click to stop' : listening ? 'Listening… click to pause' : 'Click to speak'}
+          >
+            <span className="pilot-orb-aura" />
+            <Logo size={54} mood={flowerMood} />
+          </button>
+
+          {/* Whisper-minimal status pill right below the Flower (Skydive style) */}
+          <div className="pilot-orb-pill">
+            <span className={`pilot-orb-dot ${listening ? 'is-live' : st.running ? 'is-act' : ''}`} />
+            <span className="pilot-orb-text">{statusText}</span>
+
+            <div className="pilot-orb-actions">
               {st.running ? (
-                <button type="button" onClick={stopNow} className="pilot-stop-btn">
-                  <Square size={11} /> Stop
+                <button type="button" onClick={stopNow} className="pilot-orb-mini is-stop" title="Stop (Esc × 2)" aria-label="Stop">
+                  <Square size={10} />
                 </button>
               ) : (
-                <button type="button" onClick={onClose} className="pilot-close-btn" aria-label="Close FULATO Pilot">
-                  <X size={16} />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => (listening ? stopVoice() : startVoice())}
+                    className={`pilot-orb-mini ${listening ? 'is-live' : ''}`}
+                    title={listening ? 'Stop listening' : 'Speak'}
+                    aria-label={listening ? 'Stop listening' : 'Speak'}
+                  >
+                    {listening ? <MicOff size={11} /> : <Mic size={11} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTyping((v) => !v)}
+                    className={`pilot-orb-mini ${typing ? 'is-active' : ''}`}
+                    title="Type a command"
+                    aria-label="Type a command"
+                  >
+                    <Keyboard size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode(mode === 'drive' ? 'dry-run' : 'drive')}
+                    className={`pilot-orb-mini ${mode === 'drive' ? 'is-drive' : ''}`}
+                    title={mode === 'drive' ? 'Live Drive mode (click for safe Dry-run)' : 'Safe Dry-run mode (click for Live Drive)'}
+                    aria-label="Toggle Live or Dry-run"
+                  >
+                    {mode === 'drive' ? <MousePointer2 size={11} /> : <Eye size={11} />}
+                  </button>
+                </>
               )}
+              <button type="button" onClick={onClose} className="pilot-orb-mini" title="Close Pilot" aria-label="Close Pilot">
+                <X size={11} />
+              </button>
             </div>
           </div>
 
-          {/* Direct Skydive-style voice + text command bar */}
-          <div className="pilot-island-input-row">
-            <button
-              type="button"
-              onClick={toggleVoice}
-              title={listening ? 'Stop voice' : 'Speak a screen command'}
-              aria-label={listening ? 'Stop voice' : 'Speak a screen command'}
-              className={`pilot-mic-btn ${listening ? 'is-listening' : ''}`}
-            >
-              {listening ? <MicOff size={15} /> : <Mic size={15} />}
-            </button>
-            <input
-              ref={inputRef}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+          {/* Optional whisper-thin 1-line input when user clicks the keyboard icon */}
+          <AnimatePresence>
+            {typing && (
+              <motion.form
+                initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                transition={{ duration: 0.14 }}
+                className="pilot-orb-type"
+                onSubmit={(e) => {
                   e.preventDefault()
                   runTask(prompt)
-                } else if (e.key === 'Escape' && !st.running) {
-                  onClose()
-                }
-              }}
-              placeholder="Tell me what to open or do (e.g. Open Calculator, Scroll down)…"
-              className="pilot-island-input"
-            />
-            <button
-              type="button"
-              disabled={sending || !prompt.trim()}
-              onClick={() => runTask(prompt)}
-              className="pilot-send-btn"
-              title="Run on screen"
-              aria-label="Run on screen"
-            >
-              {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-            </button>
-          </div>
-
-          {/* Mode selector + Quick 1ms actions + Safety hint */}
-          <div className="pilot-island-meta">
-            <div className="pilot-mode-seg" role="radiogroup" aria-label="Screen Pilot mode">
-              {(['dry-run', 'guide', 'drive'] as PilotMode[]).map((m) => {
-                const Icon = MODE_META[m].icon
-                const active = mode === m
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    title={MODE_META[m].desc}
-                    onClick={() => setMode(m)}
-                    className={`pilot-mode-btn ${active ? 'is-active' : ''} ${m === 'drive' ? 'is-drive' : ''}`}
-                  >
-                    <Icon size={12} />
-                    <span>{MODE_META[m].label}</span>
-                  </button>
-                )
-              })}
-            </div>
-            <div className="pilot-quick-chips">
-              {QUICK_COMMANDS.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  className="pilot-chip"
-                  onClick={() => runTask(q)}
-                  title={`Run instant command: ${q}`}
-                >
-                  <Zap size={10} />
-                  {q}
-                </button>
-              ))}
-            </div>
-            <span className="pilot-esc-pill" title="Press Escape twice at any time to stop">
-              <ShieldCheck size={11} /> Esc × 2
-            </span>
-          </div>
-
-          {/* Live screen preview with gliding living FULATO Flower */}
-          {st.frame && (
-            <div className="pilot-preview">
-              <img src={st.frame} alt="Live screen frame" className="pilot-preview-img" />
-              <motion.div
-                className="pilot-flower-cursor"
-                animate={{ left: `${nx * 100}%`, top: `${ny * 100}%` }}
-                transition={{ type: 'spring', stiffness: 260, damping: 24 }}
+                }}
               >
-                {st.running && <span className="flower-ripple-ring" />}
-                <Logo size={36} mood={st.running ? 'dance' : 'glad'} />
-                {lastStep && <span className="pilot-cursor-tag">{lastStep.label}</span>}
-              </motion.div>
-            </div>
-          )}
+                <input
+                  ref={inputRef}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder="Say or type anything (e.g. Open Calculator)…"
+                  className="pilot-orb-input"
+                />
+                <button type="submit" disabled={!prompt.trim()} className="pilot-orb-send" aria-label="Run">
+                  <Send size={12} />
+                </button>
+              </motion.form>
+            )}
+          </AnimatePresence>
 
-          {/* Action steps feed */}
-          {st.steps.length > 0 && (
-            <div className="pilot-steps">
-              {st.steps.slice(-4).map((s) => (
-                <div key={s.index} className="pilot-step-row">
-                  <span className="pilot-step-idx">{s.index}</span>
-                  <span className="pilot-step-label">{s.label}</span>
-                  {s.instant && <span className="pilot-instant-tag">1ms</span>}
-                  <span className={`pilot-gate pilot-gate--${s.gate}`}>{s.gate}</span>
-                  <span className="pilot-clock">
-                    <Clock size={10} /> {(s.obs_ms || 0) + (s.inf_ms || 0) + (s.disp_ms || 0)}ms
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </motion.aside>
+          {/* Compact floating glass summary card (only when there is a reply/error) */}
+          <AnimatePresence>
+            {noteOpen && (st.summary || st.error) && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className={`pilot-orb-note ${st.error ? 'is-err' : ''}`}
+              >
+                <span>{st.error || st.summary}</span>
+                <button type="button" onClick={() => setNoteOpen(false)} className="pilot-orb-mini" aria-label="Dismiss">
+                  <X size={11} />
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
       )}
     </AnimatePresence>,
     document.body,
