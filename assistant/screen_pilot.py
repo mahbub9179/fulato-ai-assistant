@@ -22,6 +22,7 @@ import subprocess
 import threading
 import time
 import uuid
+import webbrowser
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,7 +32,7 @@ log = logging.getLogger("assistant.screen_pilot")
 
 VALID_MODES = ("dry-run", "guide", "drive")
 
-# Safe Windows apps for instant 1 ms "open <app>" commands
+# Fast-launch Windows apps (any other app falls back to Windows Start Search)
 _SAFE_APPS: dict[str, list[str]] = {
     "notepad": ["notepad.exe"],
     "calculator": ["calc.exe"],
@@ -41,8 +42,31 @@ _SAFE_APPS: dict[str, list[str]] = {
     "file explorer": ["explorer.exe"],
     "settings": ["cmd", "/c", "start", "ms-settings:"],
     "chrome": ["cmd", "/c", "start", "chrome"],
+    "google chrome": ["cmd", "/c", "start", "chrome"],
+    "browser": ["cmd", "/c", "start", "chrome"],
     "edge": ["cmd", "/c", "start", "msedge"],
+    "microsoft edge": ["cmd", "/c", "start", "msedge"],
     "terminal": ["wt.exe"],
+    "powershell": ["powershell.exe"],
+    "vs code": ["cmd", "/c", "start", "code"],
+    "vscode": ["cmd", "/c", "start", "code"],
+    "visual studio code": ["cmd", "/c", "start", "code"],
+    "word": ["cmd", "/c", "start", "winword"],
+    "excel": ["cmd", "/c", "start", "excel"],
+    "powerpoint": ["cmd", "/c", "start", "powerpnt"],
+    "spotify": ["cmd", "/c", "start", "spotify:"],
+    "task manager": ["taskmgr.exe"],
+}
+
+_QUICK_URLS: dict[str, str] = {
+    "youtube": "https://www.youtube.com",
+    "google": "https://www.google.com",
+    "gmail": "https://mail.google.com",
+    "github": "https://github.com",
+    "chatgpt": "https://chatgpt.com",
+    "whatsapp": "https://web.whatsapp.com",
+    "facebook": "https://www.facebook.com",
+    "calendar": "https://calendar.google.com",
 }
 
 # Risky action patterns that require confirmation / are blocked in unattended drive
@@ -54,25 +78,30 @@ _RISKY_WORDS = (
 
 _RISKY_KEYS = {"alt+f4", "ctrl+alt+del", "win+l", "win+r"}
 
-_PILOT_SYSTEM_PROMPT = """You are FULATO Screen Pilot, a fast, precise desktop screen assistant.
-You receive a screenshot of the user's screen (dimensions WxH given in the user message) and a task.
+_PILOT_SYSTEM_PROMPT = """You are FULATO Screen Pilot, an autonomous voice-first Windows computer-use agent.
+You receive a live screenshot of the user's screen (dimensions WxH given in the user message) and a spoken goal.
 Reply ONLY with one command per line — no markdown fences, no commentary outside commands.
 
 Available commands (coordinates x, y are in the screenshot's WxH pixel space):
-  say "<short friendly status>"
+  say "<short natural status update>"
+  open_url "<https://...>"
+  open_app "<any Windows app name, e.g. Chrome, VS Code, Notepad, Calculator, Spotify, Explorer>"
   move <x> <y>
   click <x> <y>
   double_click <x> <y>
   right_click <x> <y>
-  type "<text to type>"
-  press <key or combo like enter, tab, ctrl+l, ctrl+t, alt+tab>
-  scroll <amount: negative scrolls down e.g. -400, positive scrolls up e.g. 400>
+  drag <x1> <y1> <x2> <y2>
+  type "<any text or code to type (supports Unicode & multiple lines using \\n)>"
+  press <key or combo like enter, tab, ctrl+l, ctrl+t, ctrl+s, ctrl+a, alt+tab, win+s>
+  scroll <amount: negative scrolls down e.g. -500, positive scrolls up e.g. 500>
   wait <milliseconds>
-  done "<concise summary of what was done or planned>"
+  done "<concise friendly summary of what was accomplished>"
 
 Rules:
-- Always start with a brief `say "..."` explaining your next step.
-- Keep each turn short (1 to 5 commands) and end with `done "..."` when the goal is complete.
+- Act autonomously step-by-step across turns until the user's full goal is done.
+- Prefer `open_url` to open websites and `open_app` to launch apps (faster & more reliable than hunting desktop icons).
+- After opening an app or page, do NOT call `done` yet if more steps remain (like searching, clicking, or writing code) — end the turn after `wait 900` so you receive a fresh screenshot of the opened window.
+- Start each turn with a short `say "..."` update.
 - Never guess passwords, payment details, or destructive deletions.
 """
 
@@ -160,11 +189,13 @@ def try_instant_command(text: str) -> list[PilotCommand] | None:
         if val:
             return [PilotCommand("type", {"text": val}, raw)]
 
-    m_open = re.match(r"^open\s+([a-z0-9 ._-]{2,30})$", low)
+    m_open = re.match(r"^open\s+([a-z0-9 ._-]{2,36})$", low)
     if m_open:
-        app_name = m_open.group(1).strip()
-        if app_name in _SAFE_APPS:
-            return [PilotCommand("open_app", {"app": app_name}, raw)]
+        target = m_open.group(1).strip()
+        if target in _QUICK_URLS:
+            return [PilotCommand("open_url", {"url": _QUICK_URLS[target]}, raw)]
+        if target in _SAFE_APPS:
+            return [PilotCommand("open_app", {"app": target}, raw)]
 
     return None
 
@@ -198,9 +229,17 @@ def parse_commands(text: str) -> list[PilotCommand]:
             nums = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", " ".join(rest))]
             if len(nums) >= 2:
                 out.append(PilotCommand(op, {"x": nums[0], "y": nums[1]}, s))
+        elif op == "drag":
+            nums = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", " ".join(rest))]
+            if len(nums) >= 4:
+                out.append(PilotCommand("drag", {"x1": nums[0], "y1": nums[1], "x2": nums[2], "y2": nums[3]}, s))
         elif op == "type":
-            val = " ".join(rest)
+            val = " ".join(rest).replace("\\n", "\n")
             out.append(PilotCommand("type", {"text": val}, s))
+        elif op == "open_url" and rest:
+            url = " ".join(rest).strip()
+            if url.startswith(("http://", "https://")):
+                out.append(PilotCommand("open_url", {"url": url}, s))
         elif op == "press":
             keys = "+".join(rest).lower().replace(" ", "+")
             if keys:
@@ -349,6 +388,39 @@ def _call_vision_planner(models: list[str], task: str, frame: ScreenFrame, histo
     raise RuntimeError(str(last_err or "No configured API model returned a valid plan."))
 
 
+def _clipboard_paste(text: str) -> bool:
+    """Copy Unicode text to Windows clipboard and paste via Ctrl+V for fast, accurate typing."""
+    if os.name != "nt":
+        return False
+    try:
+        import pyautogui
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        data = (text + "\0").encode("utf-16-le")
+        if not user32.OpenClipboard(0):
+            return False
+        try:
+            user32.EmptyClipboard()
+            h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            if not h_mem:
+                return False
+            ptr = kernel32.GlobalLock(h_mem)
+            if not ptr:
+                return False
+            ctypes.memmove(ptr, data, len(data))
+            kernel32.GlobalUnlock(h_mem)
+            user32.SetClipboardData(CF_UNICODETEXT, h_mem)
+        finally:
+            user32.CloseClipboard()
+        time.sleep(0.03)
+        pyautogui.hotkey("ctrl", "v")
+        return True
+    except Exception:
+        return False
+
+
 # ── OS Executor (Drive mode only) ────────────────────────────────────────────
 def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
     """Dispatch a single verified OS action in Drive mode. Returns dispatch time in ms."""
@@ -360,7 +432,7 @@ def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
 
     if cmd.op == "move" and frame:
         px, py = frame.to_screen_xy(cmd.args["x"], cmd.args["y"])
-        pyautogui.moveTo(px, py, duration=0.18)
+        pyautogui.moveTo(px, py, duration=0.16)
     elif cmd.op == "click" and frame:
         px, py = frame.to_screen_xy(cmd.args["x"], cmd.args["y"])
         pyautogui.click(px, py)
@@ -372,8 +444,15 @@ def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
     elif cmd.op == "right_click" and frame:
         px, py = frame.to_screen_xy(cmd.args["x"], cmd.args["y"])
         pyautogui.rightClick(px, py)
+    elif cmd.op == "drag" and frame:
+        x1, y1 = frame.to_screen_xy(cmd.args["x1"], cmd.args["y1"])
+        x2, y2 = frame.to_screen_xy(cmd.args["x2"], cmd.args["y2"])
+        pyautogui.moveTo(x1, y1, duration=0.12)
+        pyautogui.dragTo(x2, y2, duration=0.25, button="left")
     elif cmd.op == "type":
-        pyautogui.write(str(cmd.args.get("text") or ""), interval=0.015)
+        val = str(cmd.args.get("text") or "")
+        if not _clipboard_paste(val):
+            pyautogui.write(val, interval=0.015)
     elif cmd.op == "press":
         keys = [k.strip() for k in str(cmd.args.get("keys") or "").split("+") if k.strip()]
         if len(keys) == 1:
@@ -384,10 +463,23 @@ def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
         pyautogui.scroll(int(cmd.args.get("dy") or -400))
     elif cmd.op == "wait":
         time.sleep(max(0.05, min(5.0, float(cmd.args.get("ms") or 300) / 1000.0)))
+    elif cmd.op == "open_url":
+        url = str(cmd.args.get("url") or "").strip()
+        if url.startswith(("http://", "https://")):
+            webbrowser.open(url)
     elif cmd.op == "open_app":
-        argv = _SAFE_APPS.get(str(cmd.args.get("app") or "").lower())
+        app_name = str(cmd.args.get("app") or "").strip()
+        argv = _SAFE_APPS.get(app_name.lower())
         if argv:
             subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif app_name:
+            # Universal fallback: open ANY installed Windows app via Start Search
+            pyautogui.press("win")
+            time.sleep(0.35)
+            if not _clipboard_paste(app_name):
+                pyautogui.write(app_name, interval=0.02)
+            time.sleep(0.45)
+            pyautogui.press("enter")
 
     return int(round((time.perf_counter() - t0) * 1000))
 
@@ -417,6 +509,10 @@ def _describe_cmd(cmd: PilotCommand) -> str:
         return "Scrolling down" if dy < 0 else "Scrolling up"
     if cmd.op == "open_app":
         return f"Opening {cmd.args.get('app', 'app')}"
+    if cmd.op == "open_url":
+        return f"Opening {cmd.args.get('url', 'page')}"
+    if cmd.op == "drag":
+        return "Dragging item"
     if cmd.op == "wait":
         return f"Waiting {cmd.args.get('ms', 300)} ms"
     return cmd.op
@@ -494,7 +590,7 @@ class ScreenPilotManager:
         self._emit(phase="stopped", run_id=rid, summary=reason)
         return {"ok": True, "stopped": True, "reason": reason}
 
-    def start(self, task: str, mode: str = "dry-run", model: str = "", max_turns: int = 3) -> dict[str, Any]:
+    def start(self, task: str, mode: str = "drive", model: str = "", max_turns: int = 12) -> dict[str, Any]:
         task = (task or "").strip()
         if not task:
             return {"ok": False, "error": "Please enter a task for Screen Pilot."}
@@ -531,7 +627,7 @@ class ScreenPilotManager:
 
         t = threading.Thread(
             target=self._run_loop,
-            args=(run_id, task, mode, candidates, max(1, min(6, int(max_turns))), self._stop_ev),
+            args=(run_id, task, mode, candidates, max(1, min(12, int(max_turns))), self._stop_ev),
             daemon=True,
         )
         t.start()
