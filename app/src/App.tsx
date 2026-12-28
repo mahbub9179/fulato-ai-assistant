@@ -974,7 +974,7 @@ function Hero({ paused = false }: { paused?: boolean }) {
   const forced = new URLSearchParams(location.search).get('sky') as any  // ?sky=morning to preview a scene
   const phase = ['morning', 'noon', 'afternoon', 'evening', 'night'].includes(forced) ? forced : phaseOf(now.getHours() + now.getMinutes() / 60)
   return (
-    <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[196px] lg:min-h-[240px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
+    <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 min-h-[168px] lg:min-h-[204px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
       <AnimatePresence initial={false}>
         <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 1 }}>
           <Scenery phase={phase} paused={paused} className="saturate-[.8]" />
@@ -1017,19 +1017,19 @@ function TodayTasks({ onOpen }: { onOpen: (t: string) => void }) {
     return days === 0 ? time : days === 1 ? `Tomorrow, ${time}` : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
   }
   return (
-    <div className="card !rounded-2xl p-4 min-w-0 flex flex-col">
+    <div className="card !rounded-2xl p-3.5 min-w-0 flex flex-col">
       <div className="flex items-center gap-2">
-        <h3 className="text-[15px] font-semibold text-white flex-1">Upcoming</h3>
-        <button onClick={() => onOpen('tasks')} className="py-1 text-[13px] text-[#6cb6ff] hover:text-white inline-flex items-center gap-0.5 transition">View all<ChevronRight size={14} /></button>
+        <h3 className="text-[14px] font-semibold text-[var(--text-1)] flex-1">Upcoming</h3>
+        <button onClick={() => onOpen('tasks')} className="py-0.5 text-[12.5px] font-medium text-[#2563eb] dark:text-[#6cb6ff] hover:underline inline-flex items-center gap-0.5 transition">View all<ChevronRight size={13} /></button>
       </div>
-      <div className="mt-3 flex-1 flex flex-col gap-1">
-        {items === null ? <div className="h-16 rounded-lg bg-white/[0.03] animate-pulse" />
-          : !items.length ? <p className="text-[13px] text-slate-400 leading-relaxed">Nothing scheduled. Try “Remind me at 6 PM to call Sam.”</p>
+      <div className="mt-2.5 flex-1 flex flex-col gap-1">
+        {items === null ? <div className="h-12 rounded-lg bg-[var(--surface-2)] animate-pulse" />
+          : !items.length ? <p className="text-[12.5px] text-[var(--text-3)] leading-relaxed">Nothing scheduled. Try “Remind me at 6 PM to call Sam.”</p>
           : items.map((i) => (
-            <div key={i.id} className="flex items-center gap-3 h-9 px-2 -mx-2 rounded-lg hover:bg-white/[0.03]">
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${i.kind === 'alarm' ? 'bg-amber-300' : i.kind === 'task' ? 'bg-violet-400' : 'bg-[#4aa8ff]'}`} />
-              <span dir="auto" className="bn text-[13.5px] text-slate-100 truncate flex-1 leading-normal">{i.text || 'Alarm'}</span>
-              <span className="text-[12px] text-slate-400 shrink-0 tabular-nums">{label(i.at)}</span>
+            <div key={i.id} className="flex items-center gap-2.5 h-8 px-2 -mx-2 rounded-lg hover:bg-[var(--surface-2)]">
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${i.kind === 'alarm' ? 'bg-amber-400' : i.kind === 'task' ? 'bg-violet-400' : 'bg-[#3b82f6]'}`} />
+              <span dir="auto" className="bn text-[13px] text-[var(--text-1)] truncate flex-1 leading-normal">{i.text || 'Alarm'}</span>
+              <span className="text-[11.5px] text-[var(--text-3)] shrink-0 tabular-nums">{label(i.at)}</span>
             </div>
           ))}
       </div>
@@ -1040,18 +1040,20 @@ function TodayTasks({ onOpen }: { onOpen: (t: string) => void }) {
 function Home({ onApps, onOpen, paused = false }: { onApps: () => void; onOpen: (t: string) => void; paused?: boolean }) {
   return (
     <section className="glass min-h-0 flex flex-col overflow-hidden">
-      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3.5 lg:p-5 flex flex-col gap-3.5 lg:gap-4">
-        <Hero paused={paused} />
-        <Announcement />
-        <TaskCards onApps={onApps} className="grid grid-cols-2 xl:grid-cols-3 gap-2.5 lg:gap-3 shrink-0" />
-        <div className="grid xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-3 shrink-0">
-          <SystemStatus />
-          <TodayTasks onOpen={onOpen} />
+      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3.5 lg:p-5">
+        <div className="max-w-[1080px] mx-auto w-full flex flex-col gap-3.5">
+          <Hero paused={paused} />
+          <Announcement />
+          <TaskCards onApps={onApps} className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 shrink-0" />
+          <div className="grid xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-3 shrink-0">
+            <SystemStatus />
+            <TodayTasks onOpen={onOpen} />
+          </div>
         </div>
       </div>
-      <div className="shrink-0 border-t border-[var(--color-line)] bg-[#0c1119]/90 p-3 lg:px-5 lg:py-3.5 flex flex-col gap-2.5">
-        <ActionStrip />
-        <div className="rounded-xl bg-[#0a0e15] ring-1 ring-white/10 focus-within:ring-[#5b9dff]/60 transition-shadow duration-150"><Composer big /></div>
+      <div className="home-footer shrink-0 border-t border-[var(--line)] px-3.5 py-2.5 lg:px-5 lg:py-3 flex flex-col items-center gap-2">
+        <div className="w-full max-w-[760px]"><ActionStrip /></div>
+        <div className="composer-shell w-full max-w-[760px]"><Composer big /></div>
       </div>
     </section>
   )
@@ -1133,7 +1135,6 @@ const DEFAULT_TASKS = [
   { label: 'Edit Video', short: 'Edit Video', prompt: 'Edit my video: ' },
   { label: 'Code & Develop', short: 'Code', prompt: 'Help me build ' },
   { label: 'Research & Search', short: 'Research', prompt: 'Search the web for ' },
-  { label: 'Apps & Connect', short: 'Apps', prompt: '' },
 ]
 
 function describe(t: string, apps: boolean) {
@@ -1170,30 +1171,53 @@ function taskLook(text: string, apps: boolean, image: boolean): [any, string] {
   return [Sparkles, '#eab308']
 }
 
-function TaskCards({ onApps, className = '' }: { onApps: () => void; className?: string }) {
+function TaskCards({ className = '' }: { onApps?: () => void; className?: string }) {
   const draft = (t: string) => useStore.getState().set({ draft: { text: t, n: Date.now() } })
   const list = useStore((s) => s.site.tasks)
   const canVideo = useStore((s) => videoOn(s.site, s.user))
-  const isAdmin = useStore((s) => s.user?.role === 'admin')  // the Apps card opens the owner's PC apps
-  const base = (list.length ? list : DEFAULT_TASKS).filter((t) => (canVideo || !/video/i.test(t.label + t.prompt)) && (isAdmin || !!t.prompt.trim()))
-  const tasks = [...base.map((t) => {
-    const apps = !t.prompt.trim()
-    const [icon, color] = taskLook(`${t.label} ${t.prompt}`, apps, false)
-    return { ...t, icon, color, apps, image: false, translate: false, desc: describe(t.label + ' ' + t.prompt, apps) }
-  }), ...(base.some((t) => /image|picture|photo/i.test(t.label)) ? [] : [
-    { label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#f472b6', apps: false, image: true, translate: false, desc: 'Upload a picture and ask about it' }]),
-    { label: 'Translate', short: 'Translate', prompt: '', icon: Languages, color: '#2f8cff', apps: false, image: false, translate: true, desc: '100+ languages — text, voice & camera' }]
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const base = (list.length ? list : DEFAULT_TASKS).filter(
+    (t) =>
+      (canVideo || !/video/i.test(t.label + t.prompt)) &&
+      !!t.prompt.trim() &&
+      !/open my apps|apps & connect/i.test(t.label),
+  )
+  const tasks = [
+    ...base.map((t) => {
+      const [icon, color] = taskLook(`${t.label} ${t.prompt}`, false, false)
+      return { ...t, icon, color, apps: false, image: false, translate: false, autopilot: false, desc: describe(t.label + ' ' + t.prompt, false) }
+    }),
+    ...(base.some((t) => /image|picture|photo/i.test(t.label))
+      ? []
+      : [{ label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#ec4899', apps: false, image: true, translate: false, autopilot: false, desc: 'Upload a picture and ask about it' }]),
+    { label: 'Translate', short: 'Translate', prompt: '', icon: Languages, color: '#2f8cff', apps: false, image: false, translate: true, autopilot: false, desc: '100+ languages — text, voice & camera' },
+    { label: 'Autopilot', short: 'Autopilot', prompt: '', icon: Rocket, color: '#6366f1', apps: false, image: false, translate: false, autopilot: true, desc: 'Autonomous multi-step goals' },
+  ]
   return (
     <div className={className}>
       {tasks.map((t) => (
-        <button key={t.label} className="task-card group flex items-center gap-3 p-3 text-left min-w-0"
-          onClick={() => { if (t.translate) return openTranslate(); if (/video/i.test(t.label + t.prompt) && isStandaloneConn(useStore.getState().conn)) return useStore.getState().set({ studio: true }); const w = envFor(t, isAdmin); return w ? openWorkspace(w) : draft(t.prompt) }}>
-          <span className="w-9 h-9 rounded-lg grid place-items-center shrink-0 border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)] group-hover:text-[var(--text-1)] transition-colors">
-            <t.icon size={16} strokeWidth={1.5} />
+        <button
+          key={t.label}
+          className="task-card group flex items-center gap-2.5 p-3 rounded-xl text-left min-w-0"
+          onClick={() => {
+            if (t.autopilot) return openAutopilot()
+            if (t.translate) return openTranslate()
+            if (/video/i.test(t.label + t.prompt) && isStandaloneConn(useStore.getState().conn)) {
+              return useStore.getState().set({ studio: true })
+            }
+            const w = envFor(t, isAdmin)
+            return w ? openWorkspace(w) : draft(t.prompt)
+          }}
+        >
+          <span
+            className="w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-transform duration-150 group-hover:scale-105"
+            style={{ background: `${t.color}18`, color: t.color }}
+          >
+            <t.icon size={16} strokeWidth={1.75} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[14px] font-medium text-[var(--text-1)] leading-snug">{t.label}</span>
-            <span className="block text-[12px] text-[var(--text-3)] truncate mt-0.5">{t.desc}</span>
+            <span className="block text-[13.5px] font-semibold text-[var(--text-1)] leading-tight truncate">{t.label}</span>
+            <span className="block text-[11.5px] text-[var(--text-3)] truncate mt-0.5">{t.desc}</span>
           </span>
         </button>
       ))}
@@ -1513,9 +1537,9 @@ function Composer({ big = false }: { big?: boolean }) {
 
   const speaking = state === 'speaking'
   const active = rec || speechRec || listening
-  const h = big ? 'h-11 w-11' : 'h-9 w-9'
+  const h = 'h-8 w-8'
   return (
-    <div className={`rounded-2xl ${drag ? 'bg-[#2f8cff]/10' : ''}`}
+    <div className={`rounded-[22px] ${drag ? 'bg-[#2f8cff]/10' : ''}`}
       onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
       {canPilot && (
@@ -1528,17 +1552,17 @@ function Composer({ big = false }: { big?: boolean }) {
         />
       )}
       {pics.length > 0 && (
-        <div className="flex gap-2 px-3 pt-3 flex-wrap">
+        <div className="flex gap-2 px-3 pt-2.5 flex-wrap">
           {pics.map((p, i) => (
             <div key={i} className="relative shrink-0">
-              <img src={p} className="h-14 w-14 object-cover rounded-lg border border-[#2f8cff]/40" />
+              <img src={p} className="h-12 w-12 object-cover rounded-lg border border-[#2f8cff]/40" />
               <button className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black/80 border border-white/20 grid place-items-center"
                 onClick={() => setPics((x) => x.filter((_, j) => j !== i))} title="Remove"><X size={12} /></button>
             </div>
           ))}
         </div>
       )}
-      <div className={`flex items-center ${big ? 'gap-1.5 p-2.5 pl-3' : 'gap-1.5 max-[359px]:gap-1 p-1.5 pl-2 max-[359px]:pl-1.5'}`}>
+      <div className={`flex items-center ${big ? 'gap-1.5 px-2 py-1.5' : 'gap-1 px-1.5 py-1'}`}>
         <div className="relative shrink-0">
           <button
             ref={plusRef}
@@ -1550,7 +1574,7 @@ function Composer({ big = false }: { big?: boolean }) {
             aria-haspopup="menu"
             className={`${h} rounded-full grid place-items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${toolsOpen ? 'bg-[var(--accent-soft)] text-[var(--accent-hi)]' : 'bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)]'}`}
           >
-            <Plus size={18} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
+            <Plus size={16} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
           </button>
           <ToolsMenu
             open={toolsOpen}
@@ -1568,31 +1592,31 @@ function Composer({ big = false }: { big?: boolean }) {
             aria-pressed={pilotOpen}
             className={`pilot-toggle ${pilotOpen ? 'is-on' : ''}`}
           >
-            <Logo size={20} mood={pilotOpen ? 'dance' : 'calm'} />
+            <Logo size={18} mood={pilotOpen ? 'dance' : 'calm'} />
             <span className="max-[480px]:hidden">Pilot</span>
           </button>
         )}
-        <input ref={inputRef} className={`bn min-w-0 flex-1 bg-transparent outline-none text-[var(--text-1)] placeholder:text-[var(--text-4)] ${big ? 'text-[15.5px] px-1' : 'text-[14.5px] px-1'}`}
+        <input ref={inputRef} className={`bn min-w-0 flex-1 bg-transparent outline-none text-[var(--text-1)] placeholder:text-[var(--text-4)] ${big ? 'text-[14px] px-1.5' : 'text-[14px] px-1'}`}
           placeholder={pics.length ? 'Ask about this image' : 'Message FULATO'} value={text}
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files) } }} />
-        <ModelPicker compact={!big} />
+        <ModelPicker compact={false} />
         <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec && !speechRec}
           title={rec || speechRec ? 'Stop listening' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec || speechRec ? 'Stop recording' : 'Speak to type'}
           className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
-            rec || speechRec ? 'bg-rose-500/25 text-rose-100' : listening ? 'bg-emerald-400/20 text-emerald-200' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
+            rec || speechRec ? 'bg-rose-500/25 text-rose-500' : listening ? 'bg-emerald-400/20 text-emerald-500' : 'text-[var(--text-3)] hover:bg-[var(--surface-2)] hover:text-[var(--text-1)]'}`}>
           {active && [0, 0.6].map((d) => (
             <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec || speechRec ? 'border-rose-400' : 'border-emerald-300'}`}
               animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
           ))}
-          {rec || speechRec ? <MicOff size={17} /> : <Mic size={17} />}
+          {rec || speechRec ? <MicOff size={15} /> : <Mic size={15} />}
         </motion.button>
         {speaking ? (
-          <button className={`${h} shrink-0 rounded-full grid place-items-center btn-primary`} onClick={() => post('/api/stop', {})} title="Stop speaking"><Square size={15} /></button>
+          <button className={`${h} shrink-0 rounded-full grid place-items-center btn-primary`} onClick={() => post('/api/stop', {})} title="Stop speaking"><Square size={13} /></button>
         ) : (
           <motion.button whileTap={{ scale: 0.88 }} className={`${h} shrink-0 rounded-full grid place-items-center btn-primary disabled:opacity-40`}
             onClick={send} disabled={busy || (!text.trim() && !pics.length)} title="Send">
-            {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} className="-ml-0.5" />}
+            {busy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} className="-ml-0.5" />}
           </motion.button>
         )}
       </div>
@@ -1625,22 +1649,22 @@ function SystemStatus() {
   ]
   const peak = Math.max(...items.map(([k, v]) => (k === 'VRAM' ? 0 : v ?? 0)))  // a loaded AI model fills VRAM: that is ready, not load
   const gb = (k: string) => { const u = stats[k.toLowerCase() + '_used_gb'], t = stats[k.toLowerCase() + '_total_gb']; return u != null && t ? `${k}: ${u} of ${t} GB in use` : undefined }
-  const [tag, tone] = stats.cpu == null ? ['Checking', 'text-slate-300 bg-white/5 ring-white/10']
-    : peak >= 92 ? ['Under load', 'text-rose-200 bg-rose-500/10 ring-rose-400/30']
-    : peak >= 80 ? ['Busy', 'text-amber-200 bg-amber-400/10 ring-amber-300/30'] : ['Healthy', 'text-emerald-200 bg-emerald-400/10 ring-emerald-400/30']
+  const [tag, tone] = stats.cpu == null ? ['Checking', 'text-[var(--text-3)] bg-[var(--surface-2)] ring-[var(--border-1)]']
+    : peak >= 92 ? ['Under load', 'text-rose-500 bg-rose-500/10 ring-rose-500/25']
+    : peak >= 80 ? ['Busy', 'text-amber-500 bg-amber-400/10 ring-amber-400/25'] : ['Healthy', 'text-emerald-600 bg-emerald-500/10 ring-emerald-500/25']
   return (
-    <div className="card !rounded-2xl p-4 min-w-0">
-      <div className="flex items-center gap-2.5">
-        <Activity size={16} className="text-slate-400" />
-        <h3 className="text-[15px] font-semibold text-white">System status</h3>
-        <span className={`text-[11.5px] font-medium px-2 py-0.5 rounded-full ring-1 ${tone}`}>{tag}</span>
+    <div className="card !rounded-2xl p-3.5 min-w-0">
+      <div className="flex items-center gap-2">
+        <Activity size={15} className="text-[var(--text-3)]" />
+        <h3 className="text-[14px] font-semibold text-[var(--text-1)]">System status</h3>
+        <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ring-1 ${tone}`}>{tag}</span>
       </div>
-      <div className="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
+      <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2.5">
         {items.map(([k, v, c, Icon]) => (
           <div key={k} className="min-w-0" title={gb(k)}>
-            <div className="flex items-center gap-1.5 text-[12px]"><Icon size={13} className="text-slate-500 shrink-0 sm:max-[1700px]:hidden" /><span className="text-slate-400 flex-1">{k}</span>
-              <span className="text-white font-semibold tabular-nums">{v == null ? '—' : Math.round(v) + '%'}</span></div>
-            <div className="h-1.5 mt-2 rounded-full bg-white/[0.07] overflow-hidden"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, v ?? 0)}%`, background: c }} /></div>
+            <div className="flex items-center gap-1.5 text-[11.5px]"><Icon size={12} className="text-[var(--text-3)] shrink-0 sm:max-[1700px]:hidden" /><span className="text-[var(--text-3)] flex-1">{k}</span>
+              <span className="text-[var(--text-1)] font-semibold tabular-nums">{v == null ? '—' : Math.round(v) + '%'}</span></div>
+            <div className="h-1.5 mt-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, v ?? 0)}%`, background: c }} /></div>
           </div>
         ))}
       </div>
@@ -1672,12 +1696,12 @@ function MiniStats() {
 // ── quick controls ───────────────────────────────────────────────────────────
 type ActionDef = { id: string; icon: any; label: string; name: string; args: Record<string, unknown> }
 const ACTIONS: ActionDef[] = [
-  { id: 'play', icon: <Play size={18} />, label: 'Play', name: 'media_control', args: { action: 'play_pause' } },
-  { id: 'next', icon: <SkipForward size={18} />, label: 'Next', name: 'media_control', args: { action: 'next' } },
-  { id: 'vdown', icon: <Volume1 size={18} />, label: 'Vol −', name: 'change_volume', args: { step: -10 } },
-  { id: 'vup', icon: <Volume2 size={18} />, label: 'Vol +', name: 'change_volume', args: { step: 10 } },
-  { id: 'mute', icon: <VolumeX size={18} />, label: 'Mute', name: 'toggle_mute', args: {} },
-  { id: 'lock', icon: <Lock size={18} />, label: 'Lock', name: 'lock_pc', args: {} },
+  { id: 'play', icon: <Play size={13} />, label: 'Play', name: 'media_control', args: { action: 'play_pause' } },
+  { id: 'next', icon: <SkipForward size={13} />, label: 'Next', name: 'media_control', args: { action: 'next' } },
+  { id: 'vdown', icon: <Volume1 size={13} />, label: 'Vol −', name: 'change_volume', args: { step: -10 } },
+  { id: 'vup', icon: <Volume2 size={13} />, label: 'Vol +', name: 'change_volume', args: { step: 10 } },
+  { id: 'mute', icon: <VolumeX size={13} />, label: 'Mute', name: 'toggle_mute', args: {} },
+  { id: 'lock', icon: <Lock size={13} />, label: 'Lock', name: 'lock_pc', args: {} },
 ]
 
 function ActionButton({ a }: { a: ActionDef }) {
@@ -1698,12 +1722,12 @@ function ActionButton({ a }: { a: ActionDef }) {
   }
   const muted = a.id === 'mute' && audio?.muted
   const label = a.id === 'mute' ? (muted ? 'Unmute' : 'Mute') : a.id === 'vup' && audio && !audio.muted ? `${audio.volume}%` : a.label
-  const icon = a.id === 'mute' ? (muted ? <VolumeX size={18} /> : <Volume2 size={18} />) : a.icon
+  const icon = a.id === 'mute' ? (muted ? <VolumeX size={13} /> : <Volume2 size={13} />) : a.icon
   return (
-    <motion.button whileTap={{ scale: 0.92 }} onClick={run} disabled={phase === 'busy'} title={a.id === 'vup' ? 'Volume up' : label}
-      className={`hud-btn hud-tile w-full ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
-      {phase === 'busy' ? <Loader2 size={18} className="animate-spin" /> : icon}
-      <span className="truncate max-w-full">{label}</span>
+    <motion.button whileTap={{ scale: 0.94 }} onClick={run} disabled={phase === 'busy'} title={a.id === 'vup' ? 'Volume up' : label}
+      className={`action-chip h-7 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition-colors ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
+      {phase === 'busy' ? <Loader2 size={12} className="animate-spin" /> : icon}
+      <span>{label}</span>
     </motion.button>
   )
 }
@@ -1728,7 +1752,7 @@ function ActionStrip() {
   const owner = useStore((s) => s.user?.role === 'admin')
   if (!owner) return null  // these buttons control the owner's PC
   return (
-    <div className="grid grid-cols-6 gap-1.5 lg:gap-2.5">
+    <div className="flex items-center justify-center flex-wrap gap-1.5">
       {ACTIONS.map((a) => <ActionButton key={a.id} a={a} />)}
     </div>
   )
