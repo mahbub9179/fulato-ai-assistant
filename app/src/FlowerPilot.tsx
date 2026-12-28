@@ -12,9 +12,10 @@ const WAKE_KEY = 'fulato.pilot_wake_name'
 export function getPilotWakeName(): string {
   try {
     const v = localStorage.getItem(WAKE_KEY)
-    return v === null ? 'FULATO' : v.trim()
+    // Default blank = instant hands-free Skydive/OsmoDive mode (responds to every spoken sentence in any language)
+    return v === null ? '' : v.trim()
   } catch {
-    return 'FULATO'
+    return ''
   }
 }
 
@@ -68,6 +69,7 @@ export function PilotIsland({
 
   const openRef = useRef(open)
   const runningRef = useRef(false)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
   openRef.current = open
 
   const [st, setSt] = useState<PilotState>({
@@ -154,9 +156,24 @@ export function PilotIsland({
         setTranscribing(Boolean(m.active))
       } else if (m.phase === 'heard' && m.text) {
         setSt((old) => ({ ...old, lastLabel: String(m.text) }))
-      } else if (m.phase === 'speak' && m.text) {
+      } else if (m.phase === 'speak' && (m.audio || m.text)) {
         try {
-          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          if (audioRef.current) {
+            audioRef.current.pause()
+            audioRef.current = null
+          }
+          if (m.audio) {
+            const a = new Audio(`data:audio/mpeg;base64,${m.audio}`)
+            audioRef.current = a
+            a.play().catch(() => {
+              if (m.text && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                window.speechSynthesis.cancel()
+                const u = new SpeechSynthesisUtterance(String(m.text).slice(0, 220))
+                if (/[\u0980-\u09ff]/.test(String(m.text))) u.lang = 'bn-BD'
+                window.speechSynthesis.speak(u)
+              }
+            })
+          } else if (m.text && typeof window !== 'undefined' && 'speechSynthesis' in window) {
             window.speechSynthesis.cancel()
             const u = new SpeechSynthesisUtterance(String(m.text).slice(0, 220))
             u.rate = 1.05

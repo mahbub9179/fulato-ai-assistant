@@ -9,6 +9,7 @@ Architecture:
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import ctypes
 import hashlib
@@ -21,6 +22,7 @@ import shlex
 import subprocess
 import threading
 import time
+import urllib.parse
 import uuid
 import wave
 import webbrowser
@@ -81,12 +83,12 @@ _RISKY_WORDS = (
 
 _RISKY_KEYS = {"alt+f4", "ctrl+alt+del", "win+l", "win+r"}
 
-_PILOT_SYSTEM_PROMPT = """You are FULATO Screen Pilot, an autonomous voice-first Windows computer-use agent.
-You receive a live screenshot of the user's screen (dimensions WxH given in the user message) and a spoken goal.
+_PILOT_SYSTEM_PROMPT = """You are FULATO Screen Pilot, an autonomous all-language voice-first Windows assistant (inspired by Skydive).
+You receive a live screenshot of the user's screen (dimensions WxH given in the user message) and a spoken request in ANY language (Bengali, English, Hindi, Arabic, Spanish, French, etc.).
 Reply ONLY with one command per line — no markdown fences, no commentary outside commands.
 
 Available commands (coordinates x, y are in the screenshot's WxH pixel space):
-  say "<short natural status update>"
+  say "<short natural spoken response in the SAME language the user spoke>"
   open_url "<https://...>"
   open_app "<any Windows app name, e.g. Chrome, VS Code, Notepad, Calculator, Spotify, Explorer>"
   move <x> <y>
@@ -98,13 +100,14 @@ Available commands (coordinates x, y are in the screenshot's WxH pixel space):
   press <key or combo like enter, tab, ctrl+l, ctrl+t, ctrl+s, ctrl+a, alt+tab, win+s>
   scroll <amount: negative scrolls down e.g. -500, positive scrolls up e.g. 500>
   wait <milliseconds>
-  done "<concise friendly summary of what was accomplished>"
+  done "<concise friendly spoken summary in the SAME language the user spoke>"
 
 Rules:
-- Act autonomously step-by-step across turns until the user's full goal is done.
-- Prefer `open_url` to open websites and `open_app` to launch apps (faster & more reliable than hunting desktop icons).
-- After opening an app or page, do NOT call `done` yet if more steps remain (like searching, clicking, or writing code) — end the turn after `wait 900` so you receive a fresh screenshot of the opened window.
-- Start each turn with a short `say "..."` update.
+- ALWAYS reply in `say` and `done` using the EXACT same language the user spoke (if the user speaks Bengali, reply in natural Bengali; if English, reply in English; etc.).
+- If the user asks a question about what is on the screen (e.g. reading text, explaining an error, summarizing a page), answer clearly using `done "<your helpful answer>"` in 1 turn without clicking anything.
+- For action tasks (opening apps/sites, searching, clicking, writing code), act autonomously step-by-step across turns until the full goal is done.
+- Prefer `open_url` to open websites and `open_app` to launch apps.
+- After opening an app or page, if more steps remain, end the turn with `wait 900` so you receive a fresh screenshot.
 - Never guess passwords, payment details, or destructive deletions.
 """
 
@@ -191,6 +194,16 @@ def try_instant_command(text: str) -> list[PilotCommand] | None:
             val = val[1:-1]
         if val:
             return [PilotCommand("type", {"text": val}, raw)]
+
+    m_yt = re.match(r"^(?:search\s+youtube\s+(?:for\s+)?|youtube\s+search\s+)(.+)$", raw, flags=re.IGNORECASE)
+    if m_yt:
+        q = urllib.parse.quote_plus(m_yt.group(1).strip())
+        return [PilotCommand("open_url", {"url": f"https://www.youtube.com/results?search_query={q}"}, raw)]
+
+    m_gg = re.match(r"^(?:google|search\s+google\s+for|search\s+for)\s+(.+)$", raw, flags=re.IGNORECASE)
+    if m_gg:
+        q = urllib.parse.quote_plus(m_gg.group(1).strip())
+        return [PilotCommand("open_url", {"url": f"https://www.google.com/search?q={q}"}, raw)]
 
     m_open = re.match(r"^open\s+([a-z0-9 ._-]{2,36})$", low)
     if m_open:
@@ -596,9 +609,10 @@ def transcribe_audio_via_api(wav_bytes: bytes) -> str:
                     "parts": [
                         {
                             "text": (
-                                "Transcribe this spoken audio accurately in its original language. "
-                                "If it is only background noise or silence, return an empty string. "
-                                "Return ONLY the transcript text, nothing else."
+                                "Listen carefully to this audio clip. The speaker may speak Bengali (বাংলা), English, "
+                                "Hindi, Arabic, or any other language. Transcribe ONLY clear human speech accurately "
+                                "in its original language and script. If the audio contains only silence, breathing, "
+                                "clicks, or faint background noise with no clear spoken words, return EXACTLY: [SILENCE]"
                             )
                         },
                         {"inline_data": {"mime_type": "audio/wav", "data": b64}},
@@ -615,6 +629,8 @@ def transcribe_audio_via_api(wav_bytes: bytes) -> str:
                     if cands:
                         parts = (cands[0].get("content") or {}).get("parts") or []
                         txt = "".join(str(pt.get("text") or "") for pt in parts).strip()
+                        if not txt or "[SILENCE]" in txt.upper():
+                            return ""
                         return txt
             except Exception as exc:
                 log.warning("Gemini audio STT %s failed: %s", mid, exc)
@@ -685,6 +701,54 @@ def match_wake_command(spoken: str, wake_name: str) -> tuple[bool, str]:
     return False, ""
 
 
+def _pick_edge_voice(text: str) -> str:
+    """Pick a natural neural voice matching the reply's script/language."""
+    if re.search(r"[\u0980-\u09ff]", text):
+        return "bn-BD-NabanitaNeural"
+    if re.search(r"[\u0900-\u097f]", text):
+        return "hi-IN-SwaraNeural"
+    if re.search(r"[\u0600-\u06ff]", text):
+        return "ar-SA-ZariyahNeural"
+    if re.search(r"[\u3040-\u30ff]", text):
+        return "ja-JP-NanamiNeural"
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return "zh-CN-XiaoxiaoNeural"
+    if re.search(r"[\uac00-\ud7af]", text):
+        return "ko-KR-SunHiNeural"
+    if re.search(r"[\u0400-\u04ff]", text):
+        return "ru-RU-SvetlanaNeural"
+    return "en-US-AriaNeural"
+
+
+def render_neural_mp3_b64(text: str) -> str:
+    """Render natural multilingual neural TTS MP3 via edge-tts (zero PortAudio/PyTorch crash)."""
+    msg = (text or "").strip()[:240]
+    if not msg:
+        return ""
+    try:
+        import edge_tts
+
+        voice = _pick_edge_voice(msg)
+
+        async def _gen() -> bytes:
+            comm = edge_tts.Communicate(msg, voice=voice)
+            out = bytearray()
+            async for ch in comm.stream():
+                if ch.get("type") == "audio":
+                    out.extend(ch["data"])
+            return bytes(out)
+
+        loop = asyncio.new_event_loop()
+        try:
+            mp3 = loop.run_until_complete(asyncio.wait_for(_gen(), timeout=6.0))
+        finally:
+            loop.close()
+        return base64.b64encode(mp3).decode("ascii") if mp3 else ""
+    except Exception as exc:
+        log.warning("Pilot edge-tts render failed: %s", exc)
+        return ""
+
+
 # ── Pilot Manager (singleton session controller) ─────────────────────────────
 class ScreenPilotManager:
     def __init__(self) -> None:
@@ -696,11 +760,12 @@ class ScreenPilotManager:
         self._listen_thread: threading.Thread | None = None
         self._listening = False
         self._speaking = False
-        self._wake_name = "FULATO"
+        self._wake_name = ""
         self._awake_until = 0.0
         self._listen_mode = "drive"
         self._listen_model = "auto"
         self._running = False
+        self._recent_turns: list[str] = []
         self._state: dict[str, Any] = {
             "running": False,
             "run_id": "",
@@ -726,12 +791,13 @@ class ScreenPilotManager:
         msg = (text or "").strip()
         if not msg:
             return
-        # Pause mic capture briefly and let the browser UI speak cleanly via SpeechSynthesis
-        # (avoids PortAudio / PyTorch native crashes while sounddevice InputStream is open).
+        # Render natural all-language neural MP3 via edge-tts and play cleanly in browser <audio>
+        # (supports Bengali, English, Hindi, Arabic, etc. with zero PortAudio/PyTorch crash risk).
         self._speaking = True
-        self._emit(phase="speak", text=msg[:220])
         try:
-            est_sec = max(1.2, min(6.0, len(msg) / 16.0))
+            audio_b64 = render_neural_mp3_b64(msg)
+            self._emit(phase="speak", text=msg[:240], audio=audio_b64)
+            est_sec = max(1.4, min(7.0, len(msg) / 14.0))
             time.sleep(est_sec)
         finally:
             self._speaking = False
@@ -797,8 +863,8 @@ class ScreenPilotManager:
                     if not recording and not busy:
                         noise_floor = noise_floor * 0.94 + min(rms, 0.02) * 0.06
 
-                    thresh = max(0.0065, noise_floor * 3.4)
-                    level = 0.0 if busy else min(1.0, rms / max(thresh * 2.5, 0.02))
+                    thresh = max(0.012, noise_floor * 4.2)
+                    level = 0.0 if busy else min(1.0, rms / max(thresh * 2.2, 0.025))
 
                     if now - last_level_emit >= 0.09:
                         last_level_emit = now
@@ -817,13 +883,15 @@ class ScreenPilotManager:
                         buf.append(chunk)
                         silent_s = now - last_loud
                         total_s = now - speech_start
-                        if silent_s >= 0.85 or total_s >= 8.0 or busy:
+                        if silent_s >= 0.90 or total_s >= 9.0 or busy:
                             recording = False
                             self._emit(phase="hearing", hearing=False)
-                            if total_s >= 0.28 and not busy:
+                            if total_s >= 0.45 and not busy:
                                 audio = np.concatenate(buf)
+                                peak = float(np.sqrt(np.mean(audio * audio)))
                                 buf = []
-                                self._process_voice_clip(audio, sr)
+                                if peak >= max(0.010, noise_floor * 2.8):
+                                    self._process_voice_clip(audio, sr)
                             else:
                                 buf = []
         except Exception as exc:
