@@ -168,6 +168,39 @@ done "Search submitted"
             self.assertIn("run_command BLOCKED", captured_obs[0])
             self.assertIn("exit=1", captured_obs[0])
 
+    def test_overlay_protocol_and_status_helpers(self):
+        from assistant import pilot_overlay
+
+        script = pilot_overlay.build_wpf_script("Listening")
+        for token in (
+            'AllowsTransparency="True"',
+            'Topmost="True"',
+            "#7EECD8",
+            "#2CCDB2",
+            "#38B6F6",
+            "#4184F6",
+            "#6C6EF5",
+            "DragMove()",
+            "Emit-Event 'ready'",
+            "Emit-Event 'close'",
+        ):
+            self.assertIn(token, script, f"Missing {token} in WPF overlay script")
+
+        mgr = screen_pilot.ScreenPilotManager()
+        with (
+            patch.object(pilot_overlay.os, "name", "posix"),
+            patch.object(screen_pilot.safety, "halted", return_value=False),
+            patch.object(screen_pilot, "_get_gemini_provider", return_value=None),
+            patch.object(mgr, "_mic_vad_loop", return_value=None),
+        ):
+            res = mgr.set_listening(True, wake_name="siri", mode="drive", model="auto")
+            self.assertTrue(res["ok"])
+            self.assertIn("overlay", res)
+            self.assertFalse(res["overlay"])
+            self.assertEqual(mgr.status()["overlay"], False)
+            off = mgr.set_listening(False)
+            self.assertFalse(off["overlay"])
+
 
 if __name__ == "__main__":
     unittest.main()

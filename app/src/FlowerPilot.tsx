@@ -74,6 +74,7 @@ export function PilotIsland({
   onClose: () => void
 }) {
   const [micReady, setMicReady] = useState(false)
+  const [nativeOverlay, setNativeOverlay] = useState(false)
   const [hearing, setHearing] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
   const [speaking, setSpeaking] = useState(false)
@@ -82,8 +83,10 @@ export function PilotIsland({
   const [pilotModel, setPilotModelState] = useState<string>(() => getPilotModel())
 
   const openRef = useRef(open)
+  const onCloseRef = useRef(onClose)
   const runningRef = useRef(false)
   openRef.current = open
+  onCloseRef.current = onClose
 
   const [st, setSt] = useState<PilotState>({
     running: false,
@@ -135,10 +138,17 @@ export function PilotIsland({
       setAudioLevel(0)
       setSt({ running: false, run_id: '', status: 'idle', nx: null, ny: null })
       post('/api/pilot/listen', { on: true, wake_name: w, mode, model: activeM })
-        .then((res) => setMicReady(Boolean(res?.listening)))
-        .catch(() => setMicReady(false))
+        .then((res) => {
+          setMicReady(Boolean(res?.listening))
+          setNativeOverlay(Boolean(res?.overlay))
+        })
+        .catch(() => {
+          setMicReady(false)
+          setNativeOverlay(false)
+        })
     } else {
       setMicReady(false)
+      setNativeOverlay(false)
       setHearing(false)
       setTranscribing(false)
       setSpeaking(false)
@@ -168,6 +178,14 @@ export function PilotIsland({
       const m = (e as CustomEvent).detail || {}
       if (m.phase === 'listen_state') {
         setMicReady(Boolean(m.listening))
+        if (typeof m.overlay === 'boolean') {
+          setNativeOverlay(m.overlay)
+        }
+        if (m.closed === true && openRef.current) {
+          setNativeOverlay(false)
+          onCloseRef.current()
+          return
+        }
         if (!m.listening) {
           setHearing(false)
           setAudioLevel(0)
@@ -261,6 +279,8 @@ export function PilotIsland({
   const targetLeft = st.running && st.nx !== null ? `${Math.max(8, Math.min(92, st.nx * 100))}%` : '50%'
   const targetTop = st.running && st.ny !== null ? `${Math.max(6, Math.min(82, st.ny * 100))}%` : '14px'
   const auraScale = 1 + audioLevel * 0.52
+
+  if (nativeOverlay) return null
 
   return createPortal(
     <AnimatePresence>

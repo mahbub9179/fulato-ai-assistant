@@ -1796,6 +1796,12 @@ class ScreenPilotManager:
         self._lock = threading.Lock()
         self._speak_lock = threading.Lock()
         self._live_session = None
+        self._overlay = None
+        self._ov_hearing = False
+        self._ov_speaking = False
+        self._ov_working = False
+        self._ov_transcribing = False
+        self._ov_done_until = 0.0
         self._hub = None
         self._speaker = None
         self._stop_ev = threading.Event()
@@ -2117,6 +2123,36 @@ class ScreenPilotManager:
 
         return f"Unknown tool: {name}"
 
+    def _overlay_status_mood(self) -> tuple[str, str]:
+        if self._ov_speaking:
+            return "Speaking…", "dance"
+        if self._ov_working:
+            return "Working…", "dance"
+        if self._ov_transcribing:
+            return "Thinking…", "think"
+        if self._ov_hearing:
+            return "Hearing…", "think"
+        if time.monotonic() < self._ov_done_until:
+            return "Done", "glad"
+        if self._wake_name:
+            return f'Say "{self._wake_name}"', "calm"
+        return "Listening", "calm"
+
+    def _sync_overlay(self, level: float | None = None) -> None:
+        ov = self._overlay
+        if ov is None or not ov.active:
+            return
+        status, mood = self._overlay_status_mood()
+        ov.update(status=status, mood=mood, level=level)
+
+    def _on_overlay_close(self) -> None:
+        self.set_listening(False)
+        if self._hub:
+            try:
+                self._hub.emit("pilot", to="admin", phase="listen_state", listening=False, closed=True, overlay=False)
+            except Exception:
+                pass
+
     def set_listening(self, on: bool, wake_name: str = "", mode: str = "drive", model: str = "auto") -> dict[str, Any]:
         if not on:
             self._listen_stop.set()
@@ -2124,10 +2160,18 @@ class ScreenPilotManager:
             self._live_session = None
             if live is not None:
                 live.stop()
+            ov = self._overlay
+            self._overlay = None
+            if ov is not None:
+                ov.stop()
             with self._lock:
                 self._listening = False
-            self._emit(phase="listen_state", listening=False)
-            return {"ok": True, "listening": False}
+                self._ov_hearing = False
+                self._ov_speaking = False
+                self._ov_working = False
+                self._ov_transcribing = False
+            self._emit(phase="listen_state", listening=False, overlay=False)
+            return {"ok": True, "listening": False, "overlay": False}
 
         # Turning Pilot ON explicitly from Admin on this PC clears any stale Emergency Stop flag
         if safety.halted():
@@ -2138,6 +2182,27 @@ class ScreenPilotManager:
             self._listen_mode = mode if mode in VALID_MODES else "drive"
             self._listen_model = (model or "auto").strip()
 
+        # Start single always-on-top native Windows WPF floating Flower overlay
+        init_status = f'Say "{self._wake_name}"' if self._wake_name else "Listening"
+        ov = self._overlay
+        if ov is None or not ov.active:
+            try:
+                from .pilot_overlay import DesktopPilotOverlay
+                ov = DesktopPilotOverlay()
+                started = ov.start(
+                    status=init_status,
+                    on_close=self._on_overlay_close,
+                    on_stop=lambda: self.stop("Stopped by click"),
+                )
+                self._overlay = ov if started else None
+            except Exception as exc:
+                log.warning("Could not launch native Pilot overlay: %s", exc)
+                self._overlay = None
+        else:
+            self._sync_overlay()
+        overlay_on = bool(self._overlay and self._overlay.active)
+
+        with self._lock:
             # Use real-time Gemini Live WebSocket when Auto (with Gemini key) or a Gemini model is selected
             req_low = self._listen_model.lower()
             wants_gemini_live = (req_low in ("", "auto")) or ("gemini" in req_low)
@@ -2148,7 +2213,14 @@ class ScreenPilotManager:
                 self._listen_stop.set()
                 if self._live_session is not None and self._live_session.alive:
                     self._live_session.set_wake_name(self._wake_name)
-                    return {"ok": True, "listening": True, "wake_name": self._wake_name, "engine": "gemini-live"}
+                    self._sync_overlay()
+                    return {
+                        "ok": True,
+                        "listening": True,
+                        "wake_name": self._wake_name,
+                        "engine": "gemini-live",
+                        "overlay": overlay_on,
+                    }
                 from .gemini_live_pilot import GeminiLiveSession
                 live = GeminiLiveSession(
                     api_key=gem["api_key"],
@@ -2159,7 +2231,13 @@ class ScreenPilotManager:
                 self._live_session = live
                 self._listening = True
                 live.start()
-                return {"ok": True, "listening": True, "wake_name": self._wake_name, "engine": "gemini-live"}
+                return {
+                    "ok": True,
+                    "listening": True,
+                    "wake_name": self._wake_name,
+                    "engine": "gemini-live",
+                    "overlay": overlay_on,
+                }
 
             # Otherwise stop Gemini Live (if running) and use the universal multi-API loop (works with ALL 16 Free/Paid APIs)
             old_live = self._live_session
@@ -2168,13 +2246,25 @@ class ScreenPilotManager:
                 old_live.stop()
 
             if self._listening and self._listen_thread and self._listen_thread.is_alive():
-                return {"ok": True, "listening": True, "wake_name": self._wake_name, "engine": "multi-api"}
+                return {
+                    "ok": True,
+                    "listening": True,
+                    "wake_name": self._wake_name,
+                    "engine": "multi-api",
+                    "overlay": overlay_on,
+                }
             self._listen_stop = threading.Event()
             self._listening = True
             self._listen_thread = threading.Thread(target=self._mic_vad_loop, daemon=True, name="pilot-mic")
             self._listen_thread.start()
-        self._emit(phase="listen_state", listening=True, wake_name=self._wake_name, model=self._listen_model)
-        return {"ok": True, "listening": True, "wake_name": self._wake_name, "engine": "multi-api"}
+        self._emit(phase="listen_state", listening=True, wake_name=self._wake_name, model=self._listen_model, overlay=overlay_on)
+        return {
+            "ok": True,
+            "listening": True,
+            "wake_name": self._wake_name,
+            "engine": "multi-api",
+            "overlay": overlay_on,
+        }
 
     def _mic_vad_loop(self) -> None:
         try:
@@ -2415,6 +2505,45 @@ class ScreenPilotManager:
                 threading.Thread(target=self.speak_pc, args=(final_summary,), daemon=True).start()
 
     def _emit(self, **payload) -> None:
+        phase = payload.get("phase")
+        ov = self._overlay
+        if ov is not None and ov.active:
+            if phase == "level":
+                self._ov_hearing = bool(payload.get("hearing"))
+                self._sync_overlay(level=float(payload.get("level") or 0.0))
+            elif phase == "hearing":
+                self._ov_hearing = bool(payload.get("hearing"))
+                self._sync_overlay()
+            elif phase == "transcribing":
+                self._ov_transcribing = bool(payload.get("active"))
+                self._sync_overlay()
+            elif phase == "speaking":
+                self._ov_speaking = bool(payload.get("active"))
+                self._sync_overlay()
+            elif phase == "start":
+                self._ov_working = True
+                self._sync_overlay()
+            elif phase == "step":
+                self._ov_working = True
+                step = payload.get("step") or {}
+                nx, ny = step.get("nx"), step.get("ny")
+                if isinstance(nx, (int, float)) and isinstance(ny, (int, float)) and (nx != 0.5 or ny != 0.5):
+                    ov.glide_to(float(nx), float(ny))
+                self._sync_overlay()
+            elif phase == "done":
+                self._ov_working = False
+                self._ov_done_until = time.monotonic() + 1.6
+                self._sync_overlay()
+                ov.reset_pos()
+            elif phase == "stopped":
+                self._ov_working = False
+                self._ov_speaking = False
+                self._ov_done_until = 0.0
+                self._sync_overlay()
+                ov.reset_pos()
+            elif phase == "listen_state":
+                self._sync_overlay()
+
         if self._hub:
             try:
                 self._hub.emit("pilot", to="admin", **payload)
@@ -2426,6 +2555,7 @@ class ScreenPilotManager:
             snap = dict(self._state)
             snap["steps"] = list(self._state.get("steps") or [])
         snap["halted"] = safety.halted()
+        snap["overlay"] = bool(self._overlay and self._overlay.active)
         snap["recommended_model"] = pick_vision_model("")
         return snap
 
