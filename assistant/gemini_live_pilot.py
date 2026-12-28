@@ -174,7 +174,7 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "   - Search YouTube -> call open_url(url='https://www.youtube.com/results?search_query=<query>').\n"
         "   - Search Google -> call open_url(url='https://www.google.com/search?q=<query>').\n"
         "   - Read/explain screen -> call read_screen(question='...').\n"
-        "   - Click UI / multi-step GUI -> call do_on_screen(task='...').\n"
+        "   - Click UI / open a chat / write a message / multi-step GUI -> call do_on_screen(task='<full goal in one clear sentence>') directly (do NOT call read_screen first; do_on_screen sees the screen and runs all steps itself).\n"
         "6. Ignore faint room noise, breathing, or unrelated background audio.\n"
         f"{wake_line}"
     )

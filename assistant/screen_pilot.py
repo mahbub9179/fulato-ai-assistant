@@ -1001,6 +1001,132 @@ def render_neural_mp3_b64(text: str) -> str:
     return base64.b64encode(raw).decode("ascii") if raw else ""
 
 
+_GUI_GROUNDING_PROMPT = """You are FULATO Desktop GUI Agent controlling a live Windows PC.
+You see a live screenshot of the user's screen and must complete the user's task step-by-step across turns.
+Reply ONLY with one command per line — no markdown fences, no commentary outside commands.
+
+COORDINATE SYSTEM (CRITICAL):
+- All x and y coordinates MUST be normalized integers from 0 to 1000:
+  - x = 0 is the left edge, x = 500 is horizontal center, x = 1000 is the right edge.
+  - y = 0 is the top edge, y = 500 is vertical center, y = 1000 is the bottom edge.
+- Aim for the EXACT CENTER of the target text, chat row, button, or input field.
+
+Available commands:
+  click <x> <y>
+  double_click <x> <y>
+  right_click <x> <y>
+  drag <x1> <y1> <x2> <y2>
+  type "<exact text to type (supports Bengali, English, Unicode, code, \\n)>"
+  press <key or combo: enter, tab, escape, ctrl+f, ctrl+l, ctrl+a, ctrl+c, ctrl+v, alt+tab>
+  scroll <amount: -500 down, 500 up>
+  wait <ms>
+  open_url "<https://...>"
+  open_app "<Windows app name>"
+  done "<concise confirmation of what was completed>"
+
+Rules:
+- Look carefully at the CURRENT screenshot before deciding.
+- In chat apps (Telegram, WhatsApp, Discord, Slack): if the contact/chat is visible in the left sidebar, `click` its exact center `(x, y)`. If not visible, click the Search box (or `press ctrl+f`), `type "<name>"`, `wait 400`, then in the next turn click the matching result.
+- After clicking a chat, if the task also asks to write/send a message: click the message input box (bottom area) or verify cursor focus, `type "<message>"`, and `press enter` (if asked to send) — then `done`.
+- If a step opens a new panel/chat/search result, stop the turn with `wait 450` so you receive a fresh screenshot for the next step.
+- Only output `done` AFTER the requested action is actually visible/completed on screen.
+- Never guess passwords, payment details, or destructive deletions.
+"""
+
+
+def _pick_grounding_models(requested: str = "") -> list[str]:
+    """Pick the most accurate vision grounding API models (prefer full Flash/Pro/GPT-4o/Claude over tiny lite)."""
+    req = (requested or "").strip()
+    out: list[str] = []
+    if req and req.lower() != "auto" and providers.is_api_model(req):
+        out.append(req)
+    try:
+        models = providers.all_models()
+        vision_vals = [m["value"] for m in models if m.get("value") and m.get("vision")]
+        grounding_order = (
+            "gemini-3-flash-preview",
+            "gemini-2.5-flash",
+            "gemini-3.5-flash",
+            "gpt-4o",
+            "claude",
+            "gemini-3.1-flash-lite",
+        )
+        vision_vals.sort(key=lambda v: next((i for i, k in enumerate(grounding_order) if k in v.lower()), 99))
+        for v in vision_vals:
+            if v not in out:
+                out.append(v)
+    except Exception:
+        pass
+    return out[:4]
+
+
+def _norm1000_to_screen_xy(x: float, y: float) -> tuple[int, int]:
+    """Map normalized 0..1000 coordinates directly to pyautogui's logical screen size (DPI-safe)."""
+    import pyautogui
+    sw, sh = pyautogui.size()
+    px = int(round(max(0.0, min(1000.0, float(x))) / 1000.0 * max(1, sw - 1)))
+    py = int(round(max(0.0, min(1000.0, float(y))) / 1000.0 * max(1, sh - 1)))
+    return px, py
+
+
+def _execute_gui_norm_command(cmd: PilotCommand) -> str:
+    """Execute one GUI command using normalized 0..1000 coordinates."""
+    import pyautogui
+    pyautogui.FAILSAFE = True
+    pyautogui.PAUSE = 0.04
+
+    if cmd.op == "click":
+        px, py = _norm1000_to_screen_xy(cmd.args["x"], cmd.args["y"])
+        pyautogui.moveTo(px, py, duration=0.10)
+        pyautogui.click(px, py)
+        return f"clicked ({px}, {py})"
+    if cmd.op == "double_click":
+        px, py = _norm1000_to_screen_xy(cmd.args["x"], cmd.args["y"])
+        pyautogui.moveTo(px, py, duration=0.10)
+        pyautogui.doubleClick(px, py)
+        return f"double-clicked ({px}, {py})"
+    if cmd.op == "right_click":
+        px, py = _norm1000_to_screen_xy(cmd.args["x"], cmd.args["y"])
+        pyautogui.moveTo(px, py, duration=0.10)
+        pyautogui.rightClick(px, py)
+        return f"right-clicked ({px}, {py})"
+    if cmd.op == "drag":
+        x1, y1 = _norm1000_to_screen_xy(cmd.args["x1"], cmd.args["y1"])
+        x2, y2 = _norm1000_to_screen_xy(cmd.args["x2"], cmd.args["y2"])
+        pyautogui.moveTo(x1, y1, duration=0.10)
+        pyautogui.dragTo(x2, y2, duration=0.22, button="left")
+        return f"dragged ({x1},{y1})->({x2},{y2})"
+    _execute_os_command(cmd, None)
+    return _describe_cmd(cmd)
+
+
+def _call_gui_grounder(models: list[str], task: str, frame: ScreenFrame, history: list[str]) -> tuple[str, str]:
+    """Call grounding-grade vision API with normalized 0..1000 coordinate prompt."""
+    hist_txt = "\n".join(f"- {h}" for h in history[-8:]) if history else "None yet."
+    user_prompt = (
+        f"Goal: {task}\n"
+        f"Completed steps so far:\n{hist_txt}\n\n"
+        f"Output the next command(s) using 0..1000 normalized coordinates (one per line)."
+    )
+    msgs = [
+        {"role": "system", "content": _GUI_GROUNDING_PROMPT},
+        {"role": "user", "content": user_prompt, "images": [frame.jpeg_b64]},
+    ]
+    last_err = None
+    for model in models:
+        if not providers.is_api_model(model):
+            continue
+        try:
+            res = providers.chat(model, msgs, tools=[], temperature=0.1, timeout=25)
+            content = (getattr(getattr(res, "message", None), "content", "") or "").strip()
+            if content:
+                return content, model
+        except Exception as exc:
+            last_err = exc
+            log.warning("Pilot GUI grounder %s failed: %s", model, exc)
+    raise RuntimeError(str(last_err or "No vision API model available."))
+
+
 # ── Pilot Manager (singleton session controller) ─────────────────────────────
 class ScreenPilotManager:
     def __init__(self) -> None:
@@ -1181,26 +1307,51 @@ class ScreenPilotManager:
             task = str(args.get("task") or "").strip()
             if not task:
                 return "No task specified."
-            frame = capture_screen(max_width=1024, quality=72)
-            models = pick_vision_models(self._listen_model)
+            models = _pick_grounding_models(self._listen_model)
             if not models:
-                return "No API model configured."
-            raw_reply, _, _ = _call_vision_planner(models, task, frame, [])
-            cmds = parse_commands(raw_reply)
-            done_steps = []
-            for cmd in cmds:
-                if cmd.op == "done":
-                    done_steps.append(str(cmd.args.get("text") or "Done"))
+                return "No vision API model configured."
+
+            history: list[str] = []
+            summary = ""
+            for turn in range(1, 7):
+                if self._stop_ev.is_set() or safety.halted():
+                    return "Stopped by safety gate."
+                frame = capture_screen(max_width=1280, quality=76)
+                raw_reply, used_model = _call_gui_grounder(models, task, frame, history)
+                cmds = parse_commands(raw_reply)
+                log.info("Pilot GUI turn %d (%s): %s", turn, used_model, [c.raw for c in cmds])
+                if not cmds:
+                    summary = raw_reply[:240]
                     break
-                if cmd.op == "say":
-                    continue
-                gate, reason = evaluate_safety(cmd, self._listen_mode)
-                if gate == "allow" and self._listen_mode == "drive":
-                    _execute_os_command(cmd, frame)
-                    done_steps.append(_describe_cmd(cmd))
-                elif gate in ("block", "confirm"):
-                    return f"Paused by safety gate ({reason})."
-            return "; ".join(done_steps) if done_steps else "Completed screen action."
+                finished = False
+                for cmd in cmds:
+                    if cmd.op == "done":
+                        summary = str(cmd.args.get("text") or "Done")
+                        finished = True
+                        break
+                    if cmd.op == "say":
+                        continue
+                    gate, reason = evaluate_safety(cmd, self._listen_mode)
+                    if gate == "allow" and self._listen_mode == "drive":
+                        note = _execute_gui_norm_command(cmd)
+                        history.append(f"Turn {turn}: {cmd.op} -> {note}")
+                        self._emit(
+                            phase="step",
+                            step={
+                                "index": len(history),
+                                "op": cmd.op,
+                                "label": _describe_cmd(cmd),
+                                "gate": gate,
+                                "nx": round(float(cmd.args.get("x", 500)) / 1000.0, 3) if "x" in cmd.args else 0.5,
+                                "ny": round(float(cmd.args.get("y", 500)) / 1000.0, 3) if "y" in cmd.args else 0.5,
+                            },
+                        )
+                    elif gate in ("block", "confirm"):
+                        return f"Paused by safety gate ({reason})."
+                if finished:
+                    break
+                time.sleep(0.35)
+            return summary or ("; ".join(history[-3:]) if history else "Completed screen action.")
 
         return f"Unknown tool: {name}"
 
