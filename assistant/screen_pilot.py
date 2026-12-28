@@ -935,6 +935,7 @@ class ScreenPilotManager:
         elif now_awake:
             self._awake_until = 0.0
 
+        log.info("Pilot starting task (%s): %s", self._listen_mode, cmd)
         res = self.start(task=cmd, mode=self._listen_mode, model=self._listen_model, max_turns=12)
         if not res.get("ok"):
             err = res.get("error") or "Could not start Pilot."
@@ -971,9 +972,9 @@ class ScreenPilotManager:
         task = (task or "").strip()
         if not task:
             return {"ok": False, "error": "Please enter a task for Screen Pilot."}
-        mode = mode if mode in VALID_MODES else "dry-run"
-        if mode == "drive" and safety.halted():
-            return {"ok": False, "error": "Emergency Stop is active. Turn it off before using Drive mode."}
+        mode = mode if mode in VALID_MODES else "drive"
+        # Allow Pilot to always answer questions & read the screen in any language even if
+        # Emergency Stop is active; evaluate_safety() still blocks physical clicks/keys/apps.
 
         candidates = pick_vision_models(model)
         if not candidates and not try_instant_command(task):

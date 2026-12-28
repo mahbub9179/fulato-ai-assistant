@@ -7,7 +7,7 @@ import { Logo, type FlowerMood } from './brand'
 
 export type PilotMode = 'drive' | 'dry-run'
 
-const WAKE_KEY = 'fulato.pilot_wake_name'
+const WAKE_KEY = 'fulato.pilot_wake_v2'
 
 export function getPilotWakeName(): string {
   try {
@@ -109,6 +109,11 @@ export function PilotIsland({
       setAudioLevel(0)
       setNoteOpen(false)
       setSt({ running: false, run_id: '', status: 'idle', task: '', lastLabel: '', summary: '', error: '', nx: null, ny: null })
+      // Unlock HTML5 audio playback on the user gesture that opened Pilot
+      try {
+        const AC = (window as any).AudioContext || (window as any).webkitAudioContext
+        if (AC) { const c = new AC(); c.resume().catch(() => {}); setTimeout(() => c.close().catch(() => {}), 200) }
+      } catch {}
       post('/api/pilot/listen', { on: true, wake_name: w, mode, model: modelId })
         .then((res) => setMicReady(Boolean(res?.listening)))
         .catch(() => setMicReady(false))
