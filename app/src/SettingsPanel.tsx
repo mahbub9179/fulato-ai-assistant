@@ -55,10 +55,10 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
 
   useEffect(() => {
     let alive = true
-    api<{ models?: ApiModel[] }>('/api/models')
+    api<S>('/api/settings')
       .then((res) => {
         if (!alive) return
-        const list = (res?.models || []).filter((m) => String(m?.value || '').startsWith('api:'))
+        const list = (res?.choices?.api_models || []).filter((m) => String(m?.value || '').startsWith('api:'))
         setApiModels(list)
       })
       .catch(() => {})
