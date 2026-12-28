@@ -974,20 +974,20 @@ function Hero({ paused = false }: { paused?: boolean }) {
   const forced = new URLSearchParams(location.search).get('sky') as any  // ?sky=morning to preview a scene
   const phase = ['morning', 'noon', 'afternoon', 'evening', 'night'].includes(forced) ? forced : phaseOf(now.getHours() + now.getMinutes() / 60)
   return (
-    <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 min-h-[168px] lg:min-h-[204px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
+    <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[240px] lg:min-h-[280px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
       <AnimatePresence initial={false}>
         <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 1 }}>
           <Scenery phase={phase} paused={paused} className="saturate-[.8]" />
         </motion.div>
       </AnimatePresence>
       <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(8,11,17,.78)_0%,rgba(8,11,17,.5)_45%,rgba(8,11,17,.18)_75%)]" />
-      <div className="relative h-full flex flex-col justify-between gap-5 p-5 lg:p-7">
+      <div className="relative h-full flex flex-col justify-between gap-6 p-6 lg:p-8">
         <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
           <div className="mb-3"><StatusPill /></div>
-          <h1 className="hero-title text-[32px] lg:text-[42px] 2xl:text-[48px] font-medium tracking-[-0.02em] leading-[1.06]">
+          <h1 className="hero-title text-[36px] lg:text-[48px] 2xl:text-[58px] font-semibold tracking-[-0.025em] leading-[1.06]">
             {greeting(now)}, {user?.first || 'there'}
           </h1>
-          <p dir="auto" className="hero-sub bn mt-2 text-[15px] lg:text-[17px]">{site.headline || 'What would you like to work on today?'}</p>
+          <p dir="auto" className="hero-sub bn mt-2.5 text-[16px] lg:text-[18px]">{site.headline || 'What would you like to work on today?'}</p>
         </motion.div>
         <div className="flex flex-wrap gap-2">
           <WeatherChip />
@@ -1040,18 +1040,16 @@ function TodayTasks({ onOpen }: { onOpen: (t: string) => void }) {
 function Home({ onApps, onOpen, paused = false }: { onApps: () => void; onOpen: (t: string) => void; paused?: boolean }) {
   return (
     <section className="glass min-h-0 flex flex-col overflow-hidden">
-      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3.5 lg:p-5">
-        <div className="max-w-[1080px] mx-auto w-full flex flex-col gap-3.5">
-          <Hero paused={paused} />
-          <Announcement />
-          <TaskCards onApps={onApps} className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 shrink-0" />
-          <div className="grid xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-3 shrink-0">
-            <SystemStatus />
-            <TodayTasks onOpen={onOpen} />
-          </div>
+      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3.5 lg:p-5 flex flex-col gap-3.5 lg:gap-4">
+        <Hero paused={paused} />
+        <Announcement />
+        <TaskCards onApps={onApps} className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 shrink-0" />
+        <div className="grid xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-3 shrink-0">
+          <SystemStatus />
+          <TodayTasks onOpen={onOpen} />
         </div>
       </div>
-      <div className="home-footer shrink-0 border-t border-[var(--line)] px-3.5 py-2.5 lg:px-5 lg:py-3 flex flex-col items-center gap-2">
+      <div className="home-footer shrink-0 border-t border-[var(--border-1)] px-3.5 py-2.5 lg:px-5 lg:py-3 flex flex-col items-center gap-2">
         <div className="w-full max-w-[760px]"><ActionStrip /></div>
         <div className="composer-shell w-full max-w-[760px]"><Composer big /></div>
       </div>
@@ -1139,11 +1137,11 @@ const DEFAULT_TASKS = [
 
 function describe(t: string, apps: boolean) {
   return apps ? 'Open and control your PC apps'
-    : /pdf|doc/i.test(t) ? 'Read, summarize and fix files'
-    : /code|develop|build/i.test(t) ? 'Generate, fix and explain code'
-    : /research|search/i.test(t) ? 'Up-to-date answers with sources'
-    : /video/i.test(t) ? 'Cut, caption and polish videos'
-    : /write|creat|draft/i.test(t) ? 'Draft, rewrite or improve text'
+    : /pdf|doc/i.test(t) ? 'Read, summarize & edit'
+    : /code|develop|build/i.test(t) ? 'Build, debug & explain'
+    : /research|search/i.test(t) ? 'Live web answers'
+    : /video/i.test(t) ? 'Cut, caption & polish'
+    : /write|creat|draft/i.test(t) ? 'Draft, rewrite & polish'
     : 'Ask in your own words'
 }
 
@@ -1189,16 +1187,16 @@ function TaskCards({ className = '' }: { onApps?: () => void; className?: string
     }),
     ...(base.some((t) => /image|picture|photo/i.test(t.label))
       ? []
-      : [{ label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#ec4899', apps: false, image: true, translate: false, autopilot: false, desc: 'Upload a picture and ask about it' }]),
-    { label: 'Translate', short: 'Translate', prompt: '', icon: Languages, color: '#2f8cff', apps: false, image: false, translate: true, autopilot: false, desc: '100+ languages — text, voice & camera' },
-    { label: 'Autopilot', short: 'Autopilot', prompt: '', icon: Rocket, color: '#6366f1', apps: false, image: false, translate: false, autopilot: true, desc: 'Autonomous multi-step goals' },
+      : [{ label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#ec4899', apps: false, image: true, translate: false, autopilot: false, desc: 'Ask about any photo' }]),
+    { label: 'Translate', short: 'Translate', prompt: '', icon: Languages, color: '#2f8cff', apps: false, image: false, translate: true, autopilot: false, desc: '100+ languages live' },
+    { label: 'Autopilot', short: 'Autopilot', prompt: '', icon: Rocket, color: '#6366f1', apps: false, image: false, translate: false, autopilot: true, desc: 'Multi-step auto tasks' },
   ]
   return (
     <div className={className}>
       {tasks.map((t) => (
         <button
           key={t.label}
-          className="task-card group flex items-center gap-2.5 p-3 rounded-xl text-left min-w-0"
+          className="task-card group flex items-center gap-2.5 p-3.5 rounded-xl text-left min-w-0"
           onClick={() => {
             if (t.autopilot) return openAutopilot()
             if (t.translate) return openTranslate()

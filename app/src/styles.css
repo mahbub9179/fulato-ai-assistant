@@ -373,6 +373,7 @@ html[data-theme="light"] .task-card:hover {
 }
 html[data-theme="light"] .home-footer {
   background: rgba(255, 255, 255, 0.92);
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
   backdrop-filter: blur(12px);
 }
 html[data-theme="light"] .composer-shell {
