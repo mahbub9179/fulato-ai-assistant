@@ -976,6 +976,8 @@ function providersPayload() {
   }
 }
 
+let _activeCmdAbort: AbortController | null = null
+
 export async function standaloneApi<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   await initStandaloneVault()
   const reqUrl = new URL(path, 'http://local')
@@ -986,6 +988,12 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
 
   if (pathname.startsWith('/api/video/')) return (await import('./phoneStudioApi')).studioApi(reqUrl, method, body) as Promise<T>
   if (path === '/api/ping') return { ok: true } as T
+  if ((path === '/api/cancel' || path === '/api/stop') && method === 'POST') {
+    try { _activeCmdAbort?.abort() } catch {}
+    _activeCmdAbort = null
+    st.set({ partial: '', state: 'idle', status: 'Ready (API Mode)' })
+    return { ok: true, cancelled: true } as T
+  }
   if (path === '/api/site') return { ...DEFAULT_SITE, signup_open: true } as T
   if (path === '/api/auth/me') {
     _vault ??= emptyVault()
@@ -1398,6 +1406,12 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       st.set({ state: 'idle', status: 'Ready' })
       return { ok: true, reply: replyText } as T
     }
+    const ac = new AbortController()
+    _activeCmdAbort = ac
+    if (opts.signal) {
+      if (opts.signal.aborted) ac.abort()
+      else opts.signal.addEventListener('abort', () => ac.abort(), { once: true })
+    }
     try {
       const hasCloud = loadStandaloneProviders().some((p) => p.enabled && p.models.length)
       const requestedLocalId = typeof body.model === 'string' && body.model.startsWith('local:') ? body.model.slice(6) : ''
@@ -1457,8 +1471,10 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       let usedModel = candidates[0]?.model || ''
       let lastErr: any = null
       for (const c of candidates) {
+        if (ac.signal.aborted) break
         try {
-          const raw = await callProviderChat(c.provider, c.model, hist, text, images)
+          const raw = await callProviderChat(c.provider, c.model, hist, text, images, undefined, ac.signal)
+          if (ac.signal.aborted) break
           if (isDegenerateReply(raw)) {
             lastErr = new Error(`${c.provider.name} (${c.model}) returned an unreadable response`)
             continue
@@ -1468,6 +1484,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
           lastErr = null
           break
         } catch (err: any) {
+          if (ac.signal.aborted || err?.name === 'AbortError') break
           lastErr = err
           const msg = String(err?.message || '')
           if (/400|403|404|not enabled|not supported|not found|not available|billing|credit/i.test(msg)) {
@@ -1477,6 +1494,11 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
           if (!/400|404|429|503|not enabled|not supported|not found/i.test(msg)) break
         }
       }
+      if (ac.signal.aborted) {
+        if (_activeCmdAbort === ac) _activeCmdAbort = null
+        st.set({ partial: '', state: 'idle', status: 'Ready (API Mode)' })
+        return { ok: true, cancelled: true } as T
+      }
       if (lastErr) throw lastErr
       const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: usedModel }
       st.add(replyMsg)
@@ -1484,10 +1506,17 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       st.set({ state: 'idle', status: 'Ready (API Mode)' })
       return { ok: true, reply: replyText } as T
     } catch (e: any) {
+      if (ac.signal.aborted || e?.name === 'AbortError') {
+        if (_activeCmdAbort === ac) _activeCmdAbort = null
+        st.set({ partial: '', state: 'idle', status: 'Ready (API Mode)' })
+        return { ok: true, cancelled: true } as T
+      }
       st.set({ state: 'idle', status: 'Ready (API Mode)' })
       const errMsg: Msg = { type: 'reply', text: `Error: ${e?.message || e}`, t: Date.now() / 1000 }
       st.add(errMsg)
       throw e
+    } finally {
+      if (_activeCmdAbort === ac) _activeCmdAbort = null
     }
   }
   if (path === '/api/clear' && method === 'POST') {

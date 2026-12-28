@@ -1,17 +1,23 @@
 """Brain: a local model in Ollama that talks and calls the PC tools."""
 from __future__ import annotations
 
+import contextvars
 import datetime as dt
 import logging
 import re
 import shutil
 import subprocess
+import threading
 import time
 
 import requests
 
 from . import providers, sandbox, tools
 from . import audit, safety
+
+
+class CancelledError(Exception):
+    """Raised when the user cancels an active response generation."""
 
 log = logging.getLogger("assistant.brain")
 OLLAMA = "http://127.0.0.1:11434"
@@ -184,7 +190,27 @@ class Brain:
             if not api:
                 fit_context(msgs, weight)
             if api:
-                m = providers.chat(model, msgs, mine, timeout=limit).message
+                if stop:
+                    res: list = []
+                    err: list = []
+                    done = threading.Event()
+                    def _run_api():
+                        try:
+                            res.append(providers.chat(model, msgs, mine, timeout=limit))
+                        except BaseException as exc:
+                            err.append(exc)
+                        finally:
+                            done.set()
+                    ctx = contextvars.copy_context()
+                    threading.Thread(target=ctx.run, args=(_run_api,), daemon=True, name="api-chat").start()
+                    while not done.wait(0.1):
+                        stop()
+                    stop()
+                    if err:
+                        raise err[0]
+                    m = res[0].message
+                else:
+                    m = providers.chat(model, msgs, mine, timeout=limit).message
                 msgs.append(m.raw)
             elif on_text:
                 import ollama
@@ -192,6 +218,8 @@ class Brain:
                 for part in self.client.chat(model=model, messages=msgs, tools=mine, think=False,
                                              keep_alive=KEEP, stream=True,
                                              options={"temperature": 0.4, "num_ctx": CHAT_CTX}):
+                    if stop:
+                        stop()
                     pm = part.message
                     if pm.tool_calls:
                         calls.extend(pm.tool_calls)
@@ -222,6 +250,8 @@ class Brain:
                 return m.content or ""
             used = True
             for tc in m.tool_calls:
+                if stop:
+                    stop()
                 name, args = tc.function.name, dict(tc.function.arguments or {})
                 fn = tools.REGISTRY.get(name)
                 if fn and fn in tools._VIDEO and not tools.video_on():
@@ -408,16 +438,17 @@ class Brain:
         return None if out.startswith("Could not") else out
 
     def ask(self, text: str, online: bool = False, images: list[str] | None = None, lang: str = "",
-            on_text=None, model: str = "", limit: float = 180) -> str:
+            on_text=None, model: str = "", limit: float = 180, stop=None) -> str:
         """images: base64 pictures sent from the app; the local model looks at them (it has vision).
         A member (customer) account gets its own conversation, never the owner's history or memories."""
         uid = tools.who()["uid"]
+        kw = {"stop": stop} if stop is not None else {}
         if not uid or (not tools.is_member() and uid == self._owner_uid()):
-            return self._ask(text, online, images, lang, on_text, model, limit)  # the PC owner (voice and own account)
+            return self._ask(text, online, images, lang, on_text, model, limit, **kw)  # the PC owner (voice and own account)
         owner = self.history  # every other account, admins included, has its own conversation
         self.history = self._members.setdefault(uid, [])
         try:
-            return self._ask(text, online, images, lang, on_text, model, limit)
+            return self._ask(text, online, images, lang, on_text, model, limit, **kw)
         finally:
             self._members[uid] = self.history[-24:]
             self.history = owner
@@ -436,7 +467,7 @@ class Brain:
         return next((u["id"] for u in accounts.users() if u.get("role") == "admin"), "")
 
     def _ask(self, text: str, online: bool, images: list[str] | None, lang: str, on_text, pick: str = "",
-             limit: float = 180) -> str:
+             limit: float = 180, stop=None) -> str:
         """pick: a model the user chose by hand. It is used exactly (never swapped for another); "" = Auto."""
         self._query = text  # lets the prompt list only the skills that fit this request
         self.last_model = "instant answer"
@@ -467,7 +498,7 @@ class Brain:
         if pick:
             model = pick
         self.last_model = model
-        reply = self._loop(msgs, model, online, on_text=on_text, limit=limit)
+        reply = self._loop(msgs, model, online, on_text=on_text, stop=stop, limit=limit)
         reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.S)
         reply = plain(reply) or "..."
         said = f"[sent {len(images)} picture(s)] {text}" if images else text

@@ -882,9 +882,16 @@ def create_app(hub: Hub, asst) -> FastAPI:
         asst.listen_now()
         return {"ok": True}
 
+    @app.post("/api/cancel")
+    def cancel_cmd(request: Request):
+        u = request.state.user
+        asst.cancel_generation(uid=u["id"], is_admin=(u.get("role") == "admin"))
+        return {"ok": True, "cancelled": True}
+
     @app.post("/api/stop")
-    def stop():
+    def stop(request: Request):
         asst.stop_speaking()
+        asst.cancel_generation(uid=request.state.user["id"], is_admin=True)
         screen_pilot.pilot.stop("Stopped")
         return {"ok": True}
 

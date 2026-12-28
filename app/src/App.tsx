@@ -7,7 +7,7 @@ import {
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
 import Scenery, { phaseOf } from './Scenery'
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { nextAlerts, api, connectLive, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
 import { Logo, greeting, phaseSubtitle } from './brand'
@@ -1539,9 +1539,18 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
           <VideoNotice />
           {rows}
           {state === 'thinking' && !partial && (msgs[msgs.length - 1]?.type === 'user' || !wide) && (
-            <div className={`flex items-center gap-2 text-[13.5px] ${wide && full ? 'text-[var(--text-3)] pl-11' : 'text-slate-400'}`}>
+            <div className={`flex items-center gap-2.5 text-[13.5px] ${wide && full ? 'text-[var(--text-3)] pl-11' : 'text-slate-400'}`}>
               <Loader2 size={14} className="animate-spin text-[#5b9dff]" />
               <span>Thinking…</span>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event('fulato:cancel'))}
+                className="thinking-cancel-btn inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11.5px] font-medium transition-colors"
+                title="Cancel response (Esc)"
+              >
+                <Square size={9} fill="currentColor" strokeWidth={0} />
+                <span>Cancel</span>
+              </button>
             </div>
           )}
           {partial && (
@@ -1605,8 +1614,8 @@ function shrink(file: File): Promise<string> {
 }
 
 function Composer({ big = false }: { big?: boolean }) {
-  const { conn, local, state, set, listenUntil, mic: micOn, draft, toolsOpen: storeToolsOpen } = useStore(useShallow((s) => ({
-    conn: s.conn, local: s.local, state: s.state, set: s.set, listenUntil: s.listenUntil,
+  const { conn, local, state, partial, set, listenUntil, mic: micOn, draft, toolsOpen: storeToolsOpen } = useStore(useShallow((s) => ({
+    conn: s.conn, local: s.local, state: s.state, partial: s.partial, set: s.set, listenUntil: s.listenUntil,
     mic: s.mic, draft: s.draft, toolsOpen: s.toolsOpen,
   })))
   const standalone = isStandaloneConn(conn)
@@ -1622,10 +1631,24 @@ function Composer({ big = false }: { big?: boolean }) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const canPilot = isAdmin && !standalone
   const fileRef = useRef<HTMLInputElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const plusRef = useRef<HTMLButtonElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
   const listening = local && listenUntil > Date.now()
   const setToolsOpen = (v: boolean) => { setLocalToolsOpen(v); set({ toolsOpen: v }) }
+
+  const generating = busy || state === 'thinking' || Boolean(partial)
+  const canCancel = generating || state === 'speaking'
+
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    const maxH = big ? 180 : 120
+    el.style.height = 'auto'
+    const next = Math.min(el.scrollHeight, maxH)
+    el.style.height = next + 'px'
+    el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden'
+  }, [text, big])
 
   useEffect(() => {
     if (!storeToolsOpen && toolsOpen) setLocalToolsOpen(false)
@@ -1660,6 +1683,23 @@ function Composer({ big = false }: { big?: boolean }) {
     return () => window.removeEventListener('fulato:member-voice', onVoice)
   }, [])
 
+  const cancel = () => {
+    try { abortRef.current?.abort() } catch {}
+    abortRef.current = null
+    setBusy(false)
+    const cur = useStore.getState()
+    set({ partial: '', state: cur.mic && cur.micOn ? 'listening' : 'idle' })
+    post('/api/cancel', {}).catch(() => {})
+    toast('Cancelled')
+  }
+  const cancelRef = useRef(cancel)
+  cancelRef.current = cancel
+  useEffect(() => {
+    const onCancel = () => cancelRef.current()
+    window.addEventListener('fulato:cancel', onCancel)
+    return () => window.removeEventListener('fulato:cancel', onCancel)
+  }, [])
+
   const send = async () => {
     const t = text.trim()
     if (!t && !pics.length) return
@@ -1672,13 +1712,23 @@ function Composer({ big = false }: { big?: boolean }) {
       const frame = await captureMemberScreenFrame()
       if (frame) images.push(frame)
     }
+    const ac = new AbortController()
+    abortRef.current = ac
     setText(''); setPics([])
     setBusy(true)
     if (images.length) set({ thumbs: images })
     const model = chatModel()
-    try { const r = await post('/api/command', { text: t, speak: true, images, model, mode: memberMode() }); play(r.audio) }
-    catch (e: any) { toast(String(e.message || e) + (model !== 'auto' ? ' Pick Auto in the model menu to use the best available model.' : ''), false); if (t) setText(t) }
-    finally { setBusy(false) }
+    try {
+      const r = await post('/api/command', { text: t, speak: true, images, model, mode: memberMode() }, ac.signal)
+      if (!ac.signal.aborted && !r?.cancelled) play(r.audio)
+    } catch (e: any) {
+      if (ac.signal.aborted || e?.name === 'AbortError') return
+      toast(String(e.message || e) + (model !== 'auto' ? ' Pick Auto in the model menu to use the best available model.' : ''), false)
+      if (t) setText(t)
+    } finally {
+      if (abortRef.current === ac) abortRef.current = null
+      setBusy(false)
+    }
   }
 
   // Mic button = dictation: what you say is typed into the box; nothing is sent until you press Enter / Send.
@@ -1762,11 +1812,10 @@ function Composer({ big = false }: { big?: boolean }) {
     toast('Listening… tap the mic again when you finish')
   }
 
-  const speaking = state === 'speaking'
   const active = rec || speechRec || listening
   const h = 'h-8 w-8'
   return (
-    <div className={`rounded-[22px] ${drag ? 'bg-[#2f8cff]/10' : ''}`}
+    <div className={`rounded-[18px] ${drag ? 'bg-[#2f8cff]/10' : ''}`}
       onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
       {canPilot && (
@@ -1789,63 +1838,95 @@ function Composer({ big = false }: { big?: boolean }) {
           ))}
         </div>
       )}
-      <div className={`flex items-center ${big ? 'gap-1.5 px-2 py-1.5' : 'gap-1 px-1.5 py-1'}`}>
-        <div className="relative shrink-0">
-          <button
-            ref={plusRef}
-            type="button"
-            onClick={() => setToolsOpen(!toolsOpen)}
-            title="Tools & attach"
-            aria-label="Tools and attach"
-            aria-expanded={toolsOpen}
-            aria-haspopup="menu"
-            className={`${h} rounded-full grid place-items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${toolsOpen ? 'bg-[var(--accent-soft)] text-[var(--accent-hi)]' : 'bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)]'}`}
-          >
-            <Plus size={16} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
-          </button>
-          <ToolsMenu
-            open={toolsOpen}
-            onClose={() => setToolsOpen(false)}
-            onAttach={() => fileRef.current?.click()}
-            anchorRef={plusRef}
-          />
+      <div className={`flex flex-col ${big ? 'px-3 pt-2.5 pb-2 gap-1.5' : 'px-2.5 pt-2 pb-1.5 gap-1'}`}>
+        <textarea
+          ref={inputRef}
+          rows={1}
+          dir="auto"
+          className="composer-textarea bn w-full resize-none bg-transparent outline-none text-[14.5px] leading-[1.55] text-[var(--text-1)] placeholder:text-[var(--text-4)] scroll-thin"
+          placeholder={pics.length ? 'Ask about this image…' : 'Message FULATO… (Shift+Enter for new line)'}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && canCancel && !toolsOpen) {
+              e.preventDefault()
+              cancel()
+              return
+            }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              if (!canCancel) send()
+            }
+          }}
+          onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files) } }}
+        />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="relative shrink-0">
+              <button
+                ref={plusRef}
+                type="button"
+                onClick={() => setToolsOpen(!toolsOpen)}
+                title="Tools & attach"
+                aria-label="Tools and attach"
+                aria-expanded={toolsOpen}
+                aria-haspopup="menu"
+                className={`${h} rounded-full grid place-items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${toolsOpen ? 'bg-[var(--accent-soft)] text-[var(--accent-hi)]' : 'bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)]'}`}
+              >
+                <Plus size={16} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
+              </button>
+              <ToolsMenu
+                open={toolsOpen}
+                onClose={() => setToolsOpen(false)}
+                onAttach={() => fileRef.current?.click()}
+                anchorRef={plusRef}
+              />
+            </div>
+            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+            {canPilot && (
+              <button
+                type="button"
+                onClick={() => setPilotOpen((v) => !v)}
+                title={pilotOpen ? 'Close FULATO Screen Pilot' : 'Open FULATO Screen Pilot at top-center'}
+                aria-pressed={pilotOpen}
+                className={`pilot-toggle ${pilotOpen ? 'is-on' : ''}`}
+              >
+                <Logo size={18} mood={pilotOpen ? 'dance' : 'calm'} />
+                <span className="max-[480px]:hidden">Pilot</span>
+              </button>
+            )}
+            <ModelPicker compact={false} />
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec && !speechRec}
+              title={rec || speechRec ? 'Stop listening' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec || speechRec ? 'Stop recording' : 'Speak to type'}
+              className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
+                rec || speechRec ? 'bg-rose-500/25 text-rose-500' : listening ? 'bg-emerald-400/20 text-emerald-500' : 'text-[var(--text-3)] hover:bg-[var(--surface-2)] hover:text-[var(--text-1)]'}`}>
+              {active && [0, 0.6].map((d) => (
+                <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec || speechRec ? 'border-rose-400' : 'border-emerald-300'}`}
+                  animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
+              ))}
+              {rec || speechRec ? <MicOff size={15} /> : <Mic size={15} />}
+            </motion.button>
+            {canCancel ? (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.88 }}
+                className={`composer-stop-btn ${h} shrink-0 rounded-full grid place-items-center transition-colors`}
+                onClick={cancel}
+                title="Cancel response (Esc)"
+                aria-label="Cancel response"
+              >
+                <Square size={12} fill="currentColor" strokeWidth={0} />
+              </motion.button>
+            ) : (
+              <motion.button whileTap={{ scale: 0.88 }} className={`${h} shrink-0 rounded-full grid place-items-center btn-primary disabled:opacity-40`}
+                onClick={send} disabled={busy || (!text.trim() && !pics.length)} title="Send (Enter)" aria-label="Send message">
+                <Send size={14} className="-ml-0.5" />
+              </motion.button>
+            )}
+          </div>
         </div>
-        <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
-        {canPilot && (
-          <button
-            type="button"
-            onClick={() => setPilotOpen((v) => !v)}
-            title={pilotOpen ? 'Close FULATO Screen Pilot' : 'Open FULATO Screen Pilot at top-center'}
-            aria-pressed={pilotOpen}
-            className={`pilot-toggle ${pilotOpen ? 'is-on' : ''}`}
-          >
-            <Logo size={18} mood={pilotOpen ? 'dance' : 'calm'} />
-            <span className="max-[480px]:hidden">Pilot</span>
-          </button>
-        )}
-        <input ref={inputRef} className={`bn min-w-0 flex-1 bg-transparent outline-none text-[var(--text-1)] placeholder:text-[var(--text-4)] ${big ? 'text-[14px] px-1.5' : 'text-[14px] px-1'}`}
-          placeholder={pics.length ? 'Ask about this image' : 'Message FULATO'} value={text}
-          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()}
-          onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files) } }} />
-        <ModelPicker compact={false} />
-        <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec && !speechRec}
-          title={rec || speechRec ? 'Stop listening' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec || speechRec ? 'Stop recording' : 'Speak to type'}
-          className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
-            rec || speechRec ? 'bg-rose-500/25 text-rose-500' : listening ? 'bg-emerald-400/20 text-emerald-500' : 'text-[var(--text-3)] hover:bg-[var(--surface-2)] hover:text-[var(--text-1)]'}`}>
-          {active && [0, 0.6].map((d) => (
-            <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec || speechRec ? 'border-rose-400' : 'border-emerald-300'}`}
-              animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
-          ))}
-          {rec || speechRec ? <MicOff size={15} /> : <Mic size={15} />}
-        </motion.button>
-        {speaking ? (
-          <button className={`${h} shrink-0 rounded-full grid place-items-center btn-primary`} onClick={() => post('/api/stop', {})} title="Stop speaking"><Square size={13} /></button>
-        ) : (
-          <motion.button whileTap={{ scale: 0.88 }} className={`${h} shrink-0 rounded-full grid place-items-center btn-primary disabled:opacity-40`}
-            onClick={send} disabled={busy || (!text.trim() && !pics.length)} title="Send">
-            {busy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} className="-ml-0.5" />}
-          </motion.button>
-        )}
       </div>
     </div>
   )

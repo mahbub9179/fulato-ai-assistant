@@ -26,6 +26,8 @@ class Assistant:
         self.use_mic, self.use_voice = use_mic, use_voice
         self._alarm_stop = threading.Event()
         self._stop = threading.Event()
+        self._cancel_lock = threading.Lock()
+        self._cancel_events: dict[str, threading.Event] = {}
         self.brain = self.speaker = self.listener = None
         self._cut_in = False  # the next phrase was said over an answer
         self.await_command = 0.0  # until then the next phrase is a command even without the name
@@ -151,11 +153,56 @@ class Assistant:
         return self.cfg.get("mode", "auto") != "offline" and self.internet()
 
     # ── conversation ────────────────────────────────────────────────────────
+    def cancel_generation(self, uid: str = "", is_admin: bool = False) -> bool:
+        """Cancel any active/queued reply generation for this user (and stop PC speech for admin)."""
+        keys = {uid or "__owner__"}
+        if is_admin:
+            keys.add("__owner__")
+        with self._cancel_lock:
+            for k in keys:
+                ev = self._cancel_events.get(k)
+                if ev is not None:
+                    ev.set()
+        kept: list = []
+        while True:
+            try:
+                item = self.pc_queue.get_nowait()
+            except queue.Empty:
+                break
+            src = item[1] if len(item) > 1 else ""
+            who = item[4] if len(item) > 4 else None
+            item_uid = (who or {}).get("uid", "") if isinstance(who, dict) else ""
+            if src in ("__alarm__", "__remind__", "__say__"):
+                kept.append(item)
+            elif item_uid and item_uid in keys:
+                continue
+            elif is_admin and not item_uid:
+                continue
+            else:
+                kept.append(item)
+        for item in kept:
+            self.pc_queue.put(item)
+        if is_admin:
+            self.stop_speaking()
+        self.hub.emit("cancelled")
+        self.hub.emit("state", state="listening" if self.mic_live() else "idle")
+        return True
+
     def ask(self, text: str, source: str, images: list[str] | None = None, on_text=None, settle: bool = True,
             model: str = "", online: bool | None = None, failed: list | None = None) -> str:
         """failed: gets the reason when there is no real answer. online: False keeps this one answer off the internet (a member's own Offline choice)."""
+        from .brain import CancelledError
         if not self.ready.wait(300):
             return "I am still starting, please try again in a moment."
+        uid = tools.who()["uid"] or "__owner__"
+        cancel_ev = threading.Event()
+        with self._cancel_lock:
+            self._cancel_events[uid] = cancel_ev
+
+        def check_cancel() -> None:
+            if cancel_ev.is_set():
+                raise CancelledError()
+
         self.hub.emit("user", text=text, source=source, images=len(images or []))
         if self.speaker and source not in ("voice", "phone-voice"):
             from .voice_out import text_lang
@@ -167,19 +214,33 @@ class Assistant:
                 on_text(reply)
             if settle:
                 self.hub.emit("state", state="listening" if self.mic_live() else "idle")
+            with self._cancel_lock:
+                if self._cancel_events.get(uid) is cancel_ev:
+                    self._cancel_events.pop(uid, None)
             return reply
         online = self.online() if online is None else online and self.online()
         try:
+            check_cancel()
             lang = getattr(self.speaker, "lang_hint", "") if self.speaker else ""
             if on_text is None and source in ("phone", "app"):  # an app: show the words while they are written
-                on_text = lambda piece: self.hub.emit("partial", text=piece, source=source)
+                def _on_piece(piece: str) -> None:
+                    check_cancel()
+                    self.hub.emit("partial", text=piece, source=source)
+                on_text = _on_piece
             with self._lock:
-                reply = None if model else self._auto(text, online, images, lang, on_text)
+                check_cancel()
+                reply = None if model else self._auto(text, online, images, lang, on_text, stop=check_cancel)
                 if reply is None:
-                    reply = self.brain.ask(text, online=online, images=images, lang=lang, on_text=on_text, model=model)
+                    reply = self.brain.ask(text, online=online, images=images, lang=lang, on_text=on_text, model=model, stop=check_cancel)
+            check_cancel()
             if model:
                 from . import workspace
                 workspace.record(model, True)
+        except CancelledError:
+            self.hub.emit("cancelled")
+            if settle:
+                self.hub.emit("state", state="listening" if self.mic_live() else "idle")
+            return ""
         except Exception as e:
             if model:
                 from . import workspace
@@ -192,26 +253,40 @@ class Assistant:
                      else f"Sorry, something went wrong: {e}")
             if self.brain:
                 self.brain.last_model = ""
+        finally:
+            with self._cancel_lock:
+                if self._cancel_events.get(uid) is cancel_ev:
+                    self._cancel_events.pop(uid, None)
+        if cancel_ev.is_set():
+            self.hub.emit("cancelled")
+            if settle:
+                self.hub.emit("state", state="listening" if self.mic_live() else "idle")
+            return ""
         self.hub.emit("reply", text=reply, source=source, model=getattr(self.brain, "last_model", ""))
         if settle:
             self.hub.emit("state", state="listening" if self.mic_live() else "idle")
         return reply
 
-    def _auto(self, text: str, online: bool, images: list[str] | None, lang: str, on_text) -> str | None:
+    def _auto(self, text: str, online: bool, images: list[str] | None, lang: str, on_text, stop=None) -> str | None:
         """Auto with an AI account connected: its best model for this message. None: the model on this PC answers."""
+        from .brain import CancelledError
         from . import router, workspace
         if not online or (not images and self.brain.quick(text)):
             return None
         if self.cfg.get("mode") == "online" and self.cfg.get("online", {}).get("llm") and providers.account() == "":
             return None  # the owner chose one online model in Settings: the brain uses exactly that
         for model in router.online_models(text, bool(images), workspace._health)[:2]:
+            if stop:
+                stop()
             self.brain.acted = []
             try:
                 reply = self.brain.ask(text, online=True, images=images, lang=lang, on_text=on_text, model=model,
-                                       limit=router.TIMEOUT)
+                                       limit=router.TIMEOUT, stop=stop)
                 if reply != "...":
                     return reply
                 raise RuntimeError("it returned an empty answer")
+            except CancelledError:
+                raise
             except Exception as e:
                 router.failed(model, e)
                 if self.brain.acted:  # it already did something on the PC: never do that twice
@@ -255,7 +330,9 @@ class Assistant:
         try:
             reply = self.ask(text, source, images, on_text=feed, settle=False, model=model)
         finally:
-            if not streamed:
+            if not reply:
+                self.stop_speaking()
+            elif not streamed:
                 q.put(reply)
             q.put(None)
         th.join()

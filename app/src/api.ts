@@ -293,7 +293,8 @@ export async function api<T = any>(path: string, opts: RequestInit = {}, conn?: 
   return r.json()
 }
 
-export const post = (path: string, body: unknown) => api(path, { method: 'POST', body: JSON.stringify(body) })
+export const post = (path: string, body: unknown, signal?: AbortSignal) =>
+  api(path, { method: 'POST', body: JSON.stringify(body), ...(signal ? { signal } : {}) })
 
 /** Live events from the assistant over a WebSocket, reconnecting on its own. */
 export function connectLive(): () => void {
@@ -354,6 +355,10 @@ export function connectLive(): () => void {
       else if (m.type === 'users') st.set({ usersTick: Date.now() })
       else if (m.type === 'mic') st.set({ micOn: !!m.on })
       else if (m.type === 'partial') st.set({ partial: useStore.getState().partial + m.text })
+      else if (m.type === 'cancelled') {
+        const cur = useStore.getState()
+        st.set({ partial: '', state: cur.mic && cur.micOn ? 'listening' : 'idle' })
+      }
       else if (m.type === 'schedule') st.set({ scheduleTick: Date.now() })
       else if (m.type === 'alert') {
         const a: Alert = { kind: m.kind, text: m.text, id: m.id, t: Date.now(), failed: m.failed }
