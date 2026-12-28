@@ -59,8 +59,8 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             {
                 "name": "open_app",
                 "description": (
-                    "Open any Windows application by name, such as Chrome, Notepad, Calculator, "
-                    "VS Code, File Explorer, Spotify, Settings, Terminal, Word, Excel, Paint."
+                    "Open any Windows application visibly in the foreground (Chrome, PowerShell, Terminal, "
+                    "CMD, Telegram, Notepad, Calculator, VS Code, File Explorer, Spotify, Settings, Word, Excel, Paint, etc.)."
                 ),
                 "parameters": {
                     "type": "OBJECT",
@@ -68,6 +68,63 @@ LIVE_TOOLS: list[dict[str, Any]] = [
                         "app": {"type": "STRING", "description": "Windows application name."},
                     },
                     "required": ["app"],
+                },
+            },
+            {
+                "name": "close_app",
+                "description": (
+                    "Close any running Windows application or window by name (e.g. Chrome, Telegram, PowerShell, "
+                    "Notepad, Calculator, VS Code, Spotify, Edge), or pass 'current' to close the active window."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "app": {"type": "STRING", "description": "App name to close, or 'current' for the active window."},
+                    },
+                    "required": ["app"],
+                },
+            },
+            {
+                "name": "focus_window",
+                "description": (
+                    "Switch to, maximize, or minimize an already-open Windows window by title/app name."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Part of the window title or app name (e.g. Chrome, Telegram, VS Code)."},
+                        "action": {"type": "STRING", "description": "Optional: 'focus' (default), 'maximize', or 'minimize'."},
+                    },
+                    "required": ["title"],
+                },
+            },
+            {
+                "name": "system_control",
+                "description": (
+                    "Control Windows system settings & media: volume_up, volume_down, mute, play_pause, "
+                    "next_track, prev_track, show_desktop, minimize_all, task_view, screenshot."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: volume_up, volume_down, mute, play_pause, next_track, prev_track, show_desktop, minimize_all, task_view, screenshot."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
+                "name": "run_shell",
+                "description": (
+                    "Run a Windows PowerShell command to do ANY general PC task not covered by other tools: "
+                    "create/list/open folders or files, check battery/disk/IP/time, open Desktop/Downloads, "
+                    "write a code file, launch scripts, check running apps, etc."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "command": {"type": "STRING", "description": "PowerShell command to execute."},
+                    },
+                    "required": ["command"],
                 },
             },
             {
@@ -168,13 +225,15 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "with zero filler speech, then briefly confirm.\n"
         "4. ALWAYS match the user's exact spoken language (Bengali -> natural Bengali, English -> English, "
         "Hindi -> Hindi, Arabic -> Arabic, etc.). Keep all spoken replies super short (1 crisp sentence).\n"
-        "5. TOOL ROUTING:\n"
-        "   - Open any Windows app -> call open_app(app='<name>').\n"
-        "   - Open any website -> call open_url(url='https://...').\n"
-        "   - Search YouTube -> call open_url(url='https://www.youtube.com/results?search_query=<query>').\n"
-        "   - Search Google -> call open_url(url='https://www.google.com/search?q=<query>').\n"
-        "   - Read/explain screen -> call read_screen(question='...').\n"
-        "   - Click UI / open a chat / write a message / multi-step GUI -> call do_on_screen(task='<full goal in one clear sentence>') directly (do NOT call read_screen first; do_on_screen sees the screen and runs all steps itself).\n"
+        "5. TOOL ROUTING (YOU CAN DO EVERYTHING ON THIS WINDOWS PC — NEVER SAY YOU CANNOT):\n"
+        "   - Open any Windows app (Chrome, PowerShell, Terminal, Telegram, Notepad, etc.) -> open_app(app='<name>').\n"
+        "   - Close any app or window -> close_app(app='<name or current>').\n"
+        "   - Switch to / maximize / minimize a window -> focus_window(title='<name>', action='focus|maximize|minimize').\n"
+        "   - Volume, mute, media play/pause/next, show desktop -> system_control(action='...').\n"
+        "   - Files, folders, downloads, system info, scripts, anything else -> run_shell(command='<PowerShell>').\n"
+        "   - Open any website / YouTube search / Google search -> open_url(url='https://...').\n"
+        "   - Read/explain screen -> read_screen(question='...').\n"
+        "   - Click UI / open a chat / write a message / multi-step GUI -> do_on_screen(task='<full goal in one clear sentence>') directly.\n"
         "6. Ignore faint room noise, breathing, or unrelated background audio.\n"
         f"{wake_line}"
     )

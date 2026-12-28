@@ -53,8 +53,12 @@ _SAFE_APPS: dict[str, list[str]] = {
     "browser": ["cmd", "/c", "start", "chrome"],
     "edge": ["cmd", "/c", "start", "msedge"],
     "microsoft edge": ["cmd", "/c", "start", "msedge"],
-    "terminal": ["wt.exe"],
-    "powershell": ["powershell.exe"],
+    "terminal": ["cmd", "/c", "start", "", "wt.exe"],
+    "windows terminal": ["cmd", "/c", "start", "", "wt.exe"],
+    "powershell": ["cmd", "/c", "start", "", "powershell.exe"],
+    "windows powershell": ["cmd", "/c", "start", "", "powershell.exe"],
+    "cmd": ["cmd", "/c", "start", "", "cmd.exe"],
+    "command prompt": ["cmd", "/c", "start", "", "cmd.exe"],
     "vs code": ["cmd", "/c", "start", "code"],
     "vscode": ["cmd", "/c", "start", "code"],
     "visual studio code": ["cmd", "/c", "start", "code"],
@@ -1157,6 +1161,199 @@ def _call_gui_grounder(models: list[str], task: str, frame: ScreenFrame, history
     raise RuntimeError(str(last_err or "No vision API model available."))
 
 
+_APP_PROCESS_NAMES: dict[str, list[str]] = {
+    "chrome": ["chrome.exe"],
+    "google chrome": ["chrome.exe"],
+    "browser": ["chrome.exe", "msedge.exe"],
+    "edge": ["msedge.exe"],
+    "microsoft edge": ["msedge.exe"],
+    "telegram": ["Telegram.exe"],
+    "telegram desktop": ["Telegram.exe"],
+    "whatsapp": ["WhatsApp.exe"],
+    "discord": ["Discord.exe"],
+    "notepad": ["notepad.exe"],
+    "calculator": ["CalculatorApp.exe", "calc.exe"],
+    "calc": ["CalculatorApp.exe", "calc.exe"],
+    "paint": ["mspaint.exe"],
+    "powershell": ["powershell.exe", "pwsh.exe"],
+    "windows powershell": ["powershell.exe", "pwsh.exe"],
+    "cmd": ["cmd.exe"],
+    "command prompt": ["cmd.exe"],
+    "terminal": ["WindowsTerminal.exe"],
+    "windows terminal": ["WindowsTerminal.exe"],
+    "vs code": ["Code.exe"],
+    "vscode": ["Code.exe"],
+    "visual studio code": ["Code.exe"],
+    "spotify": ["Spotify.exe"],
+    "word": ["WINWORD.EXE"],
+    "excel": ["EXCEL.EXE"],
+    "powerpoint": ["POWERPNT.EXE"],
+    "vlc": ["vlc.exe"],
+    "obs": ["obs64.exe"],
+    "zoom": ["Zoom.exe"],
+    "slack": ["slack.exe"],
+    "steam": ["steam.exe"],
+    "task manager": ["Taskmgr.exe"],
+    "settings": ["SystemSettings.exe"],
+}
+
+_DANGEROUS_SHELL = (
+    "format ", "rm -rf /", "remove-item -recurse -force c:\\", "del /s /q c:\\",
+    "bcdedit", "diskpart", "reg delete hklm", "shutdown /s", "stop-computer",
+)
+
+
+def _close_windows_app(app_name: str) -> str:
+    """Close any running Windows app cleanly by process name or close the active window."""
+    low = (app_name or "").strip().lower()
+    if not low or low in ("current", "active", "this", "window", "active window"):
+        import pyautogui
+        pyautogui.hotkey("alt", "f4")
+        return "Closed the active window."
+
+    if os.name != "nt":
+        return "App closing is only supported on Windows."
+
+    exes = list(_APP_PROCESS_NAMES.get(low, []))
+    if not exes:
+        clean = re.sub(r"[^a-zA-Z0-9._-]", "", low)
+        if clean:
+            exes.append(clean if clean.endswith(".exe") else f"{clean}.exe")
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    # For terminal/shell apps, only close visible top-level windows (never kill our own parent process!)
+    if low in ("powershell", "windows powershell", "cmd", "command prompt"):
+        ps = (
+            f"$myPid = {os.getpid()}; $parPid = {os.getppid()}; "
+            f"$p = Get-Process | Where-Object {{ $_.MainWindowHandle -ne 0 -and $_.Id -ne $myPid -and $_.Id -ne $parPid -and ($_.ProcessName -match '^(powershell|pwsh|cmd|WindowsTerminal)$') }}; "
+            f"if ($p) {{ $p | ForEach-Object {{ $_.CloseMainWindow() | Out-Null }}; 'CLOSED' }} else {{ 'NOT_FOUND' }}"
+        )
+        r_term = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, creationflags=flags, timeout=6)
+        if "CLOSED" in (r_term.stdout or ""):
+            return f"Closed {app_name}."
+        return f"{app_name} was not running."
+
+    closed_any = False
+    for exe in exes:
+        # Try graceful close first (no /F), then force if still alive
+        r1 = subprocess.run(["taskkill", "/IM", exe, "/T"], capture_output=True, text=True, creationflags=flags, timeout=5)
+        if r1.returncode == 0:
+            closed_any = True
+            continue
+        r2 = subprocess.run(["taskkill", "/F", "/IM", exe, "/T"], capture_output=True, text=True, creationflags=flags, timeout=5)
+        if r2.returncode == 0:
+            closed_any = True
+
+    if closed_any:
+        return f"Closed {app_name}."
+
+    # Fallback: match window title via PowerShell and close its process
+    ps = (
+        f"$p = Get-Process | Where-Object {{ $_.MainWindowTitle -and $_.MainWindowTitle -like '*{app_name.replace(chr(39), '')}*' }}; "
+        f"if ($p) {{ $p | ForEach-Object {{ $_.CloseMainWindow() | Out-Null }}; 'CLOSED' }} else {{ 'NOT_FOUND' }}"
+    )
+    r3 = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, creationflags=flags, timeout=6)
+    if "CLOSED" in (r3.stdout or ""):
+        return f"Closed {app_name}."
+    return f"{app_name} was not running."
+
+
+def _focus_windows_window(title: str, action: str = "focus") -> str:
+    """Bring to front, maximize, or minimize any open Windows window matching title."""
+    if os.name != "nt":
+        return "Window control is only supported on Windows."
+    needle = (title or "").strip().lower()
+    act = (action or "focus").strip().lower()
+    user32 = ctypes.windll.user32
+    found_hwnds: list[tuple[int, str]] = []
+
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def _cb(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            ln = user32.GetWindowTextLengthW(hwnd)
+            if ln > 0:
+                buf = ctypes.create_unicode_buffer(ln + 1)
+                user32.GetWindowTextW(hwnd, buf, ln + 1)
+                txt = buf.value
+                if needle in txt.lower():
+                    found_hwnds.append((hwnd, txt))
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    if not found_hwnds:
+        return f"No open window matching '{title}'."
+    hwnd, matched = found_hwnds[0]
+    SW_RESTORE, SW_MAXIMIZE, SW_MINIMIZE = 9, 3, 6
+    if act == "minimize":
+        user32.ShowWindow(hwnd, SW_MINIMIZE)
+        return f"Minimized {matched}."
+    if act == "maximize":
+        user32.ShowWindow(hwnd, SW_MAXIMIZE)
+        user32.SetForegroundWindow(hwnd)
+        return f"Maximized {matched}."
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    user32.SetForegroundWindow(hwnd)
+    return f"Switched to {matched}."
+
+
+def _run_system_control(action: str) -> str:
+    import pyautogui
+    act = (action or "").strip().lower()
+    if act == "volume_up":
+        for _ in range(5):
+            pyautogui.press("volumeup")
+        return "Volume increased."
+    if act == "volume_down":
+        for _ in range(5):
+            pyautogui.press("volumedown")
+        return "Volume decreased."
+    if act in ("mute", "unmute"):
+        pyautogui.press("volumemute")
+        return "Toggled mute."
+    if act == "play_pause":
+        pyautogui.press("playpause")
+        return "Toggled play/pause."
+    if act == "next_track":
+        pyautogui.press("nexttrack")
+        return "Skipped to next track."
+    if act == "prev_track":
+        pyautogui.press("prevtrack")
+        return "Went to previous track."
+    if act in ("show_desktop", "minimize_all"):
+        pyautogui.hotkey("win", "d")
+        return "Toggled desktop."
+    if act == "task_view":
+        pyautogui.hotkey("win", "tab")
+        return "Opened Task View."
+    if act == "screenshot":
+        pyautogui.hotkey("win", "shift", "s")
+        return "Opened screenshot tool."
+    return f"Unknown system control action: {action}"
+
+
+def _run_safe_shell(command: str) -> str:
+    cmd = (command or "").strip()
+    if not cmd:
+        return "No command provided."
+    low = cmd.lower()
+    if any(bad in low for bad in _DANGEROUS_SHELL):
+        return "Blocked destructive command for safety."
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    r = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", cmd],
+        capture_output=True,
+        text=True,
+        creationflags=flags,
+        timeout=12,
+    )
+    out = (r.stdout or "").strip()
+    err = (r.stderr or "").strip()
+    if r.returncode == 0:
+        return (out or "Command completed successfully.")[:600]
+    return f"Command returned error: {(err or out)[:300]}"
+
+
 # ── Pilot Manager (singleton session controller) ─────────────────────────────
 class ScreenPilotManager:
     def __init__(self) -> None:
@@ -1304,6 +1501,31 @@ class ScreenPilotManager:
                 return f"Blocked by safety gate: {reason}"
             _execute_os_command(cmd, None)
             return f"Opened {app}."
+
+        if name == "close_app":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            app = str(args.get("app") or "current").strip()
+            return _close_windows_app(app)
+
+        if name == "focus_window":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            title = str(args.get("title") or "").strip()
+            action = str(args.get("action") or "focus").strip()
+            return _focus_windows_window(title, action)
+
+        if name == "system_control":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            action = str(args.get("action") or "").strip()
+            return _run_system_control(action)
+
+        if name == "run_shell":
+            if safety.halted():
+                return "Blocked by safety gate: Emergency Stop is active"
+            command = str(args.get("command") or "").strip()
+            return _run_safe_shell(command)
 
         if name == "type_text":
             txt = str(args.get("text") or "")
