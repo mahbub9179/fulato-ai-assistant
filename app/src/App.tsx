@@ -117,8 +117,16 @@ export default function App() {
 
   useEffect(() => {
     const openWiz = () => setWizard(true)
+    const openSettings = (ev: Event) => {
+      const tab = String((ev as CustomEvent).detail || 'apis')
+      setPanel(tab)
+    }
     window.addEventListener('fulato:open-setup', openWiz)
-    return () => window.removeEventListener('fulato:open-setup', openWiz)
+    window.addEventListener('fulato:open-settings', openSettings)
+    return () => {
+      window.removeEventListener('fulato:open-setup', openWiz)
+      window.removeEventListener('fulato:open-settings', openSettings)
+    }
   }, [])
 
   // Native Android hardware/gesture Back button: close active modal/settings/drawer/workspace

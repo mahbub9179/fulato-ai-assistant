@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { registerPlugin } from '@capacitor/core'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Square, X } from 'lucide-react'
-import { api, post, toast } from './api'
+import { KeyRound, Sparkles, ShieldCheck, Square, X, ArrowRight } from 'lucide-react'
+import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { Logo, type FlowerMood } from './brand'
 import { getActiveStandalonePilotConfig } from './standalone'
 import { playPilotClose, playPilotOpen } from './sounds'
@@ -150,6 +150,7 @@ export function PilotIsland({
 }) {
   const [micReady, setMicReady] = useState(false)
   const [nativeOverlay, setNativeOverlay] = useState(false)
+  const [needsApiKey, setNeedsApiKey] = useState(false)
   const [hearing, setHearing] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
   const [speaking, setSpeaking] = useState(false)
@@ -165,8 +166,10 @@ export function PilotIsland({
   const clientSpeakingRef = useRef(false)
   const wasOpenRef = useRef(false)
   const prevOpenEngineRef = useRef(false)
+  const needsApiKeyRef = useRef(false)
   openRef.current = open
   onCloseRef.current = onClose
+  needsApiKeyRef.current = needsApiKey
 
   const [st, setSt] = useState<PilotState>({
     running: false,
@@ -230,6 +233,7 @@ export function PilotIsland({
         setWakeName(w)
         setPilotModelState(pm)
         const activeM = pm && pm !== 'auto' ? pm : (effectiveModelRef.current || 'auto')
+        setNeedsApiKey(false)
         setHearing(false)
         setTranscribing(false)
         setSpeaking(false)
@@ -237,6 +241,12 @@ export function PilotIsland({
         setSt({ running: false, run_id: '', status: 'idle', nx: null, ny: null })
         post('/api/pilot/listen', { on: true, wake_name: w, mode, model: activeM })
           .then((res) => {
+            if (res?.needs_api_key) {
+              setNeedsApiKey(true)
+              setMicReady(false)
+              setNativeOverlay(false)
+              return
+            }
             setMicReady(Boolean(res?.listening))
             setNativeOverlay(Boolean(res?.overlay))
           })
@@ -245,13 +255,17 @@ export function PilotIsland({
             setNativeOverlay(false)
           })
       } else if (wasOpen) {
+        const wasKeyPrompt = needsApiKeyRef.current
+        setNeedsApiKey(false)
         setMicReady(false)
         setNativeOverlay(false)
         setHearing(false)
         setTranscribing(false)
         setSpeaking(false)
         setAudioLevel(0)
-        post('/api/pilot/listen', { on: false }).catch(() => {})
+        if (!wasKeyPrompt) {
+          post('/api/pilot/listen', { on: false }).catch(() => {})
+        }
       }
       return
     }
@@ -262,11 +276,18 @@ export function PilotIsland({
         const pm = getPilotModel()
         const activeM = pm && pm !== 'auto' ? pm : (effectiveModelRef.current || 'auto')
         const cfg = getActiveStandalonePilotConfig(activeM)
+        if (!cfg || !cfg.apiKey) {
+          setNeedsApiKey(true)
+          setMicReady(false)
+          setNativeOverlay(false)
+          return
+        }
+        setNeedsApiKey(false)
         PilotOverlay.start({
-          providerKind: cfg?.providerKind || '',
-          apiKey: cfg?.apiKey || '',
-          baseUrl: cfg?.baseUrl || '',
-          model: cfg?.model || '',
+          providerKind: cfg.providerKind || '',
+          apiKey: cfg.apiKey || '',
+          baseUrl: cfg.baseUrl || '',
+          model: cfg.model || '',
           wakeName: w,
         })
           .then((res) => {
@@ -286,9 +307,13 @@ export function PilotIsland({
             onCloseRef.current()
           })
       } else if (wasOpen) {
+        const wasKeyPrompt = needsApiKeyRef.current
+        setNeedsApiKey(false)
         setMicReady(false)
         setNativeOverlay(false)
-        PilotOverlay.stop().catch(() => {})
+        if (!wasKeyPrompt) {
+          PilotOverlay.stop().catch(() => {})
+        }
       }
       return
     }
@@ -383,11 +408,34 @@ export function PilotIsland({
 
     if (open) {
       setNativeOverlay(false)
+      setNeedsApiKey(false)
       setWakeName(getPilotWakeName())
-      startClientListen()
+      const activeM = effectiveModelRef.current || 'auto'
+      const verifyKey = async (): Promise<boolean> => {
+        if (isStandaloneConn(useStore.getState().conn)) {
+          const cfg = getActiveStandalonePilotConfig(activeM)
+          return Boolean(cfg && cfg.apiKey)
+        }
+        try {
+          const r = await api('/api/providers')
+          return (r?.providers || []).some((p: any) => p.enabled !== false && Boolean(String(p.key || '').trim()))
+        } catch {
+          return true
+        }
+      }
+      verifyKey().then((hasKey) => {
+        if (cancelled || !openRef.current) return
+        if (!hasKey) {
+          setNeedsApiKey(true)
+          setMicReady(false)
+          return
+        }
+        startClientListen()
+      })
     } else {
       stopClientRec()
       try { window.speechSynthesis?.cancel() } catch {}
+      setNeedsApiKey(false)
       setMicReady(false)
       setHearing(false)
       setSpeaking(false)
@@ -400,11 +448,17 @@ export function PilotIsland({
     }
   }, [engine, open, mode])
 
-  // Esc stops running action
+  // Esc closes API key prompt or stops running action
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && runningRef.current) {
+      if (e.key !== 'Escape') return
+      if (needsApiKeyRef.current) {
+        setNeedsApiKey(false)
+        onCloseRef.current()
+        return
+      }
+      if (runningRef.current) {
         if (engine === 'pc') post('/api/pilot/stop', {}).catch(() => {})
         else if (engine === 'client') {
           try { window.speechSynthesis?.cancel() } catch {}
@@ -531,12 +585,146 @@ export function PilotIsland({
   const targetTop = st.running && st.ny !== null ? `${Math.max(6, Math.min(82, st.ny * 100))}%` : '14px'
   const auraScale = 1 + audioLevel * 0.52
 
-  if (nativeOverlay) return null
+  const closeKeyPrompt = () => {
+    setNeedsApiKey(false)
+    onClose()
+  }
+
+  const openApiKeys = () => {
+    setNeedsApiKey(false)
+    onClose()
+    window.dispatchEvent(new CustomEvent('fulato:open-settings', { detail: 'apis' }))
+  }
+
+  if (nativeOverlay && !needsApiKey) return null
 
   return createPortal(
     <AnimatePresence>
-      {open && (
+      {open && needsApiKey && (
         <motion.div
+          key="pilot-key-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="pilot-key-backdrop"
+          onClick={closeKeyPrompt}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pilot-key-title"
+        >
+          <motion.div
+            key="pilot-key-card"
+            initial={{ opacity: 0, scale: 0.92, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.94, y: 12 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+            className="pilot-key-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="pilot-key-close"
+              onClick={closeKeyPrompt}
+              aria-label="Close"
+            >
+              <X size={16} />
+            </button>
+
+            <div className="pilot-key-hero">
+              <div className="pilot-key-hero-ring">
+                <div className="pilot-key-flower">
+                  <Logo size={54} mood="glad" />
+                </div>
+                <motion.span
+                  className="pilot-key-badge"
+                  animate={{ y: [0, -3, 0], rotate: [0, -6, 6, 0] }}
+                  transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
+                  aria-hidden="true"
+                >
+                  <KeyRound size={14} strokeWidth={2.2} />
+                </motion.span>
+              </div>
+            </div>
+
+            <h2 id="pilot-key-title" className="pilot-key-title">
+              Connect an API Key to Activate Pilot
+            </h2>
+            <p className="pilot-key-sub">
+              FULATO Pilot uses your AI API key for real-time voice, live screen vision across all monitors, and hands-free automation.
+            </p>
+
+            <div className="pilot-key-steps">
+              {[
+                {
+                  icon: Sparkles,
+                  title: '1. Pick a Free Provider',
+                  desc: 'Google Gemini, Groq, or OpenRouter (free tier available)',
+                },
+                {
+                  icon: ShieldCheck,
+                  title: '2. Paste Your Key Once',
+                  desc: 'Encrypted privately under your own account',
+                },
+                {
+                  icon: KeyRound,
+                  title: '3. Tap Pilot Anywhere',
+                  desc: 'Instant floating voice & screen control',
+                },
+              ].map((step, i) => {
+                const Icon = step.icon
+                return (
+                  <motion.div
+                    key={step.title}
+                    className="pilot-key-step"
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: 0.06 * i + 0.08, duration: 0.25 }}
+                  >
+                    <span className="pilot-key-step-ico" aria-hidden="true">
+                      <Icon size={15} strokeWidth={1.9} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="pilot-key-step-title">{step.title}</div>
+                      <div className="pilot-key-step-desc">{step.desc}</div>
+                    </div>
+                  </motion.div>
+                )
+              })}
+            </div>
+
+            <div className="pilot-key-pills" aria-label="Supported providers">
+              {['Gemini (Free)', 'Groq (Free)', 'OpenRouter', 'OpenAI', 'Claude', '+11 more'].map((name) => (
+                <span key={name} className="pilot-key-pill">{name}</span>
+              ))}
+            </div>
+
+            <div className="pilot-key-actions">
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.015 }}
+                whileTap={{ scale: 0.97 }}
+                className="pilot-key-cta"
+                onClick={openApiKeys}
+              >
+                <KeyRound size={15} strokeWidth={2} />
+                <span>Add API Key Now</span>
+                <ArrowRight size={15} strokeWidth={2} />
+              </motion.button>
+              <button
+                type="button"
+                className="pilot-key-cancel"
+                onClick={closeKeyPrompt}
+              >
+                Maybe later
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+      {open && !needsApiKey && !nativeOverlay && (
+        <motion.div
+          key="pilot-orb"
           drag
           dragMomentum={false}
           initial={{ opacity: 0, y: -26, x: '-50%', scale: 0.88 }}

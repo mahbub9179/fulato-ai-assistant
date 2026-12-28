@@ -779,6 +779,20 @@ def _pcm_to_wav_bytes(samples: np.ndarray, sample_rate: int = 16000) -> bytes:
     return buf.getvalue()
 
 
+def _has_configured_api_key() -> bool:
+    """Return True if the active account has at least one enabled AI API provider with a key."""
+    try:
+        d = providers._load()
+        for p in (d.get("providers") or []):
+            if not p.get("enabled", True):
+                continue
+            if (p.get("api_key") or "").strip():
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def _get_gemini_provider() -> dict[str, Any] | None:
     d = providers._load()
     provs = [p for p in (d.get("providers") or []) if p.get("enabled", True) and p.get("api_key")]
@@ -2448,6 +2462,16 @@ class ScreenPilotManager:
                 self._ov_transcribing = False
             self._emit(phase="listen_state", listening=False, overlay=False)
             return {"ok": True, "listening": False, "overlay": False}
+
+        # Require at least one enabled AI API key for this account before starting overlay/mic
+        if not _has_configured_api_key():
+            return {
+                "ok": False,
+                "needs_api_key": True,
+                "listening": False,
+                "overlay": False,
+                "error": "Connect an AI API key in Settings → API Keys to activate FULATO Pilot.",
+            }
 
         # Turning Pilot ON explicitly from Admin on this PC clears any stale Emergency Stop flag
         if safety.halted():

@@ -190,6 +190,7 @@ done "Search submitted"
         with (
             patch.object(pilot_overlay.os, "name", "posix"),
             patch.object(screen_pilot.safety, "halted", return_value=False),
+            patch.object(screen_pilot, "_has_configured_api_key", return_value=True),
             patch.object(screen_pilot, "_get_gemini_provider", return_value=None),
             patch.object(mgr, "_mic_vad_loop", return_value=None),
         ):
@@ -200,6 +201,15 @@ done "Search submitted"
             self.assertEqual(mgr.status()["overlay"], False)
             off = mgr.set_listening(False)
             self.assertFalse(off["overlay"])
+
+    def test_set_listening_requires_api_key(self):
+        mgr = screen_pilot.ScreenPilotManager()
+        with patch.object(screen_pilot, "_has_configured_api_key", return_value=False):
+            res = mgr.set_listening(True, wake_name="siri", mode="drive", model="auto")
+        self.assertFalse(res["ok"])
+        self.assertTrue(res.get("needs_api_key"))
+        self.assertFalse(res["listening"])
+        self.assertFalse(res["overlay"])
 
 
 if __name__ == "__main__":

@@ -3108,3 +3108,246 @@ html[data-theme="light"] .thinking-cancel-btn:hover {
   border-color: #fda4af;
   color: #be123c;
 }
+
+/* ── Pilot API Key Setup Guided Modal (Dark & Light) ─────────────────────── */
+@keyframes pilotKeyFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+@keyframes pilotKeyPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.34), 0 12px 30px -10px rgba(37, 99, 235, 0.45); }
+  50% { box-shadow: 0 0 0 10px rgba(59, 130, 246, 0), 0 16px 36px -8px rgba(37, 99, 235, 0.62); }
+}
+.pilot-key-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(6, 10, 18, 0.62);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.pilot-key-modal {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  border-radius: 22px;
+  padding: 26px 24px 22px;
+  background: linear-gradient(180deg, #121a2a 0%, #0d1422 100%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 28px 70px -20px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(59, 130, 246, 0.12);
+  color: #f1f5f9;
+  text-align: center;
+}
+.pilot-key-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 9999px;
+  color: #94a3b8;
+  background: rgba(255, 255, 255, 0.05);
+  transition: background 140ms, color 140ms;
+}
+.pilot-key-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+.pilot-key-hero {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+.pilot-key-hero-ring {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 30% 30%, rgba(59, 130, 246, 0.28), rgba(14, 165, 233, 0.08));
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  animation: pilotKeyPulse 2.8s ease-in-out infinite;
+}
+.pilot-key-flower {
+  animation: pilotKeyFloat 3.1s ease-in-out infinite;
+  display: grid;
+  place-items: center;
+}
+.pilot-key-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #2563eb, #38bdf8);
+  color: #ffffff;
+  border: 2px solid #0f172a;
+  box-shadow: 0 6px 14px -4px rgba(37, 99, 235, 0.7);
+}
+.pilot-key-title {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: #f8fafc;
+}
+.pilot-key-sub {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #94a3b8;
+}
+.pilot-key-steps {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+.pilot-key-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.pilot-key-step-ico {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: rgba(59, 130, 246, 0.16);
+  color: #60a5fa;
+}
+.pilot-key-step-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #e2e8f0;
+  line-height: 1.3;
+}
+.pilot-key-step-desc {
+  font-size: 11.5px;
+  color: #94a3b8;
+  line-height: 1.35;
+  margin-top: 2px;
+}
+.pilot-key-pills {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.pilot-key-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #cbd5e1;
+}
+.pilot-key-actions {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pilot-key-cta {
+  width: 100%;
+  height: 42px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #ffffff;
+  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
+  box-shadow: 0 8px 22px -6px rgba(37, 99, 235, 0.65);
+  cursor: pointer;
+}
+.pilot-key-cta:hover {
+  filter: brightness(1.06);
+}
+.pilot-key-cancel {
+  width: 100%;
+  height: 34px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #94a3b8;
+  transition: color 140ms, background 140ms;
+  cursor: pointer;
+}
+.pilot-key-cancel:hover {
+  color: #f1f5f9;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+html[data-theme="light"] .pilot-key-backdrop {
+  background: rgba(15, 23, 42, 0.36);
+}
+html[data-theme="light"] .pilot-key-modal {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow: 0 24px 64px -20px rgba(15, 23, 42, 0.28), 0 1px 4px rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+html[data-theme="light"] .pilot-key-close {
+  color: #64748b;
+  background: #f1f5f9;
+}
+html[data-theme="light"] .pilot-key-close:hover {
+  color: #0f172a;
+  background: #e2e8f0;
+}
+html[data-theme="light"] .pilot-key-badge {
+  border-color: #ffffff;
+}
+html[data-theme="light"] .pilot-key-title {
+  color: #0f172a;
+}
+html[data-theme="light"] .pilot-key-sub {
+  color: #475569;
+}
+html[data-theme="light"] .pilot-key-step {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.08);
+}
+html[data-theme="light"] .pilot-key-step-ico {
+  background: #eff6ff;
+  color: #2563eb;
+}
+html[data-theme="light"] .pilot-key-step-title {
+  color: #0f172a;
+}
+html[data-theme="light"] .pilot-key-step-desc {
+  color: #475569;
+}
+html[data-theme="light"] .pilot-key-pill {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.09);
+  color: #334155;
+}
+html[data-theme="light"] .pilot-key-cancel {
+  color: #64748b;
+}
+html[data-theme="light"] .pilot-key-cancel:hover {
+  color: #0f172a;
+  background: #f1f5f9;
+}
