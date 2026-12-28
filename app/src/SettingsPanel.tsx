@@ -13,6 +13,7 @@ import { applyTheme, getGlass, getTheme, setGlass, ThemeMode } from './theme'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, NEEDS_APK, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
 import { ProviderLogo } from './ProviderLogos'
+import { getPilotWakeName, setPilotWakeName } from './FlowerPilot'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -47,6 +48,8 @@ const REPLY_LANGUAGES: [string, string][] = [
 
 function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: string; onChange: (v: string) => void; say: (t: string) => void; onOpenTranslate: () => void }) {
   const [busy, setBusy] = useState(false)
+  const [wake, setWake] = useState(() => getPilotWakeName())
+  const [savedWake, setSavedWake] = useState(() => getPilotWakeName())
   const pick = async (lang: string) => {
     onChange(lang)
     setBusy(true)
@@ -66,6 +69,38 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
           <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
             {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
           </select>
+        </Row>
+        <Row label="Screen Pilot wake name" hint="Say this name before a command in Screen Pilot (leave blank to listen without a wake name).">
+          <div className="flex items-center gap-2">
+            <input
+              className="field flex-1 min-w-0"
+              maxLength={32}
+              placeholder="e.g. FULATO, Nova, Jarvis"
+              value={wake}
+              onChange={(e) => setWake(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const clean = setPilotWakeName(wake)
+                  setWake(clean)
+                  setSavedWake(clean)
+                  say(clean ? `Pilot wake name saved: "${clean}"` : 'Pilot wake name cleared (listens to all speech)')
+                }
+              }}
+            />
+            <button
+              type="button"
+              disabled={wake.trim() === savedWake}
+              onClick={() => {
+                const clean = setPilotWakeName(wake)
+                setWake(clean)
+                setSavedWake(clean)
+                say(clean ? `Pilot wake name saved: "${clean}"` : 'Pilot wake name cleared (listens to all speech)')
+              }}
+              className="btn !h-8 !px-3 text-xs shrink-0"
+            >
+              Save
+            </button>
+          </div>
         </Row>
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           <button type="button" onClick={onOpenTranslate} className="btn !h-8 !px-3 text-xs">
