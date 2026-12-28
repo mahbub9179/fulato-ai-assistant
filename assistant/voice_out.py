@@ -78,8 +78,19 @@ class Speaker:
         self.interrupted = None  # called when somebody talks over an answer (core.Assistant.interrupted)
         self._gpu = threading.Lock()
         self._online_down_until: float = 0.0
-        threading.Thread(target=self._load_bn, daemon=True, name="load-bangla-voice").start()
-        threading.Thread(target=self._preload_kokoro, daemon=True, name="load-kokoro-voice").start()
+        self._bn_started = False
+        self._bn_start_lock = threading.Lock()
+        eager = (cfg.get("mode", "auto") == "offline") or not cfg.get("online", {}).get("voices", True)
+        if eager:
+            self._bn_started = True
+            threading.Thread(target=self._load_bn, daemon=True, name="load-bangla-voice").start()
+            threading.Thread(target=self._preload_kokoro, daemon=True, name="load-kokoro-voice").start()
+
+    def _ensure_bn_loaded(self) -> None:
+        with self._bn_start_lock:
+            if not self._bn_started and not self.bn_ready.is_set():
+                self._bn_started = True
+                self._load_bn()
 
     # ── loading ─────────────────────────────────────────────────────────────
     def _load_bn(self):
@@ -238,6 +249,7 @@ class Speaker:
             except Exception as e:
                 log.warning("offline %s voice failed: %s", lang, e)
         if lang == "bn":
+            self._ensure_bn_loaded()
             self.bn_ready.wait(180)
             if self.bn is not None:
                 return self._synth_bn(text)

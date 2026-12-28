@@ -70,28 +70,26 @@ class Assistant:
                 except Exception as e:
                     log.info("Offline voice output not installed (API-only mode): %s", e)
                     self.speaker = None
-                try:
-                    from .voice_in import Listener
-                    self.status("Loading speech recognition...")
-                    self.listener = Listener(self.cfg)
-                    # Keep background PC wake-word listener off on boot so FULATO stays silent
-                    # and never fights with Screen Pilot for the microphone.
-                    self.listener.set_on(False)
-                    self.cfg["mic_on"] = False
-                except Exception as e:
-                    log.info("Offline speech models not installed (API-only mode): %s", e)
+                if self.use_mic:
+                    # Keep offline STT/VAD completely unloaded on boot (0 GPU VRAM, ~1 GB RAM saved).
+                    # Screen Pilot manages its own lightweight mic stream; legacy PC wake-word
+                    # listener is loaded lazily only if the user explicitly turns it on.
                     self.listener = None
+                    self.cfg["mic_on"] = False
                 if self.speaker:
-                    self.speaker.listener = self.listener if self.use_mic else None
+                    self.speaker.listener = None
                     self.set_interrupt()
-            self.status("Warming up the brain...")
+            self.status("Preparing assistant...")
             threading.Thread(target=tools._store_apps, daemon=True).start()  # app list ready before the first 'open X'
-            self.brain.warm_up(online=self.online())
+            online_now = self.online()
+            if self.brain.is_api_first(online_now):
+                # API-first mode: ready immediately; evict any lingering local Ollama model in background.
+                threading.Thread(target=self.brain.warm_up, kwargs={"online": True}, daemon=True, name="brain-evict").start()
+            else:
+                threading.Thread(target=self.brain.warm_up, kwargs={"online": online_now}, daemon=True, name="brain-warm").start()
             self.ready.set()
-            self.hub.emit("state", state="listening" if self.mic_live() else "idle")
+            self.hub.emit("state", state="idle")
             self.status("Ready")
-            from . import picture_ask
-            threading.Thread(target=picture_ask.warm, daemon=True, name="picture-warm").start()
             threading.Thread(target=self._pc_worker, daemon=True, name="pc-worker").start()
             tools._ctx["say_later"] = lambda t: self.pc_queue.put((t, "__say__", None))
             from .companion import Companion
@@ -408,10 +406,25 @@ class Assistant:
         if self.speaker:
             self.speaker.stop()
 
+    def _ensure_listener(self) -> None:
+        if self.listener is not None or not self.use_mic:
+            return
+        try:
+            from .voice_in import Listener
+            self.listener = Listener(self.cfg)
+            if self.speaker:
+                self.speaker.listener = self.listener
+                self.set_interrupt()
+        except Exception as e:
+            log.info("Offline speech models not installed (API-only mode): %s", e)
+            self.listener = None
+
     def set_mic(self, on: bool) -> None:
         """Turn the PC microphone on or off. Off closes the device: nothing is heard until it is turned on."""
         self.cfg["mic_on"] = bool(on)
         config.save(self.cfg)
+        if on and self.listener is None:
+            self._ensure_listener()
         if self.listener:
             self.listener.set_on(bool(on))
         self.hub.emit("mic", on=bool(on))
@@ -422,6 +435,8 @@ class Assistant:
 
     def listen_now(self) -> None:
         """Push-to-talk: the next phrase is a command even without the wake name."""
+        if self.listener is None and self.use_mic:
+            self._ensure_listener()
         if self.listener and not self.listener.is_on:
             self.set_mic(True)  # pressing "listen" means the user wants to be heard now
         self.last_active = time.time() + 4
@@ -545,8 +560,10 @@ class Assistant:
         if "reply_language" in new:
             lang = str(new["reply_language"] or "auto").strip()[:40]
             c["reply_language"] = lang or "auto"
+        mode_before = c.get("mode", "auto")
         if new.get("mode") in ("auto", "online", "offline"):
             c["mode"] = new["mode"]
+        mode_now = c.get("mode", "auto")
         for k, lo, hi in (("voice_rate", -20, 40), ("voice_gain", 50, 200), ("companion_minutes", 10, 240),
                           ("screen_minutes", 2, 60)):
             if k in new:
@@ -585,6 +602,11 @@ class Assistant:
         self.hub.emit("settings", name=c["name"])
         if c.get("lan", False) != lan_before and self.on_lan_change:
             threading.Thread(target=self.on_lan_change, daemon=True).start()
+        if mode_now != mode_before and self.brain:
+            if mode_now in ("online", "auto") and self.brain.is_api_first(self.online()):
+                threading.Thread(target=self.brain.unload_local_models, daemon=True, name="brain-evict").start()
+            elif mode_now == "offline":
+                threading.Thread(target=self.brain.warm_up, kwargs={"online": False}, daemon=True, name="brain-warm").start()
         return self.settings()
 
     def quick_action(self, name: str, args: dict) -> str:
