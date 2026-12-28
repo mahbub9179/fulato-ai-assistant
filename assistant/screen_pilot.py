@@ -63,6 +63,15 @@ _SAFE_APPS: dict[str, list[str]] = {
     "powerpoint": ["cmd", "/c", "start", "powerpnt"],
     "spotify": ["cmd", "/c", "start", "spotify:"],
     "task manager": ["taskmgr.exe"],
+    "telegram": ["cmd", "/c", "start", "tg://"],
+    "telegram desktop": ["cmd", "/c", "start", "tg://"],
+    "whatsapp": ["cmd", "/c", "start", "whatsapp:"],
+    "discord": ["cmd", "/c", "start", "discord:"],
+    "steam": ["cmd", "/c", "start", "steam:"],
+    "vlc": ["cmd", "/c", "start", "vlc"],
+    "obs": ["cmd", "/c", "start", "obs64"],
+    "zoom": ["cmd", "/c", "start", "zoommtg:"],
+    "slack": ["cmd", "/c", "start", "slack:"],
 }
 
 _QUICK_URLS: dict[str, str] = {
@@ -509,17 +518,61 @@ def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
             webbrowser.open(url)
     elif cmd.op == "open_app":
         app_name = str(cmd.args.get("app") or "").strip()
-        argv = _SAFE_APPS.get(app_name.lower())
-        if argv:
-            subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        elif app_name:
-            # Universal fallback: open ANY installed Windows app via Start Search
-            pyautogui.press("win")
-            time.sleep(0.35)
-            if not _clipboard_paste(app_name):
-                pyautogui.write(app_name, interval=0.02)
-            time.sleep(0.45)
-            pyautogui.press("enter")
+        low_app = app_name.lower()
+        launched = False
+        # 1. Check direct known Windows executable / Start Menu shortcut first (instant <5ms launch!)
+        if os.name == "nt" and low_app:
+            appdata = os.environ.get("APPDATA", "")
+            localapp = os.environ.get("LOCALAPPDATA", "")
+            progdata = os.environ.get("PROGRAMDATA", "")
+            direct_exes = {
+                "telegram": [os.path.join(appdata, "Telegram Desktop", "Telegram.exe")],
+                "telegram desktop": [os.path.join(appdata, "Telegram Desktop", "Telegram.exe")],
+                "discord": [os.path.join(localapp, "Discord", "Update.exe")],
+            }
+            for exe in direct_exes.get(low_app, []):
+                if os.path.isfile(exe):
+                    if low_app == "discord":
+                        subprocess.Popen([exe, "--processStart", "Discord.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    else:
+                        subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    launched = True
+                    break
+            if not launched:
+                # Search Windows Start Menu .lnk shortcuts (instant, no flaky Win-key typing!)
+                start_dirs = [
+                    os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs"),
+                    os.path.join(progdata, "Microsoft", "Windows", "Start Menu", "Programs"),
+                ]
+                for sdir in start_dirs:
+                    if not os.path.isdir(sdir):
+                        continue
+                    for root, _, files in os.walk(sdir):
+                        for fn in files:
+                            if fn.lower().endswith(".lnk") and low_app in fn.lower():
+                                try:
+                                    os.startfile(os.path.join(root, fn))
+                                    launched = True
+                                    break
+                                except OSError:
+                                    pass
+                        if launched:
+                            break
+                    if launched:
+                        break
+        if not launched:
+            argv = _SAFE_APPS.get(low_app)
+            if argv:
+                subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                launched = True
+            elif app_name:
+                # Universal fallback: open ANY installed Windows app via Start Search
+                pyautogui.press("win")
+                time.sleep(0.35)
+                if not _clipboard_paste(app_name):
+                    pyautogui.write(app_name, interval=0.02)
+                time.sleep(0.45)
+                pyautogui.press("enter")
 
     return int(round((time.perf_counter() - t0) * 1000))
 
