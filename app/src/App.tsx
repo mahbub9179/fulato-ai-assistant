@@ -1613,6 +1613,17 @@ function shrink(file: File): Promise<string> {
   })
 }
 
+const COMPOSER_PLACEHOLDERS = [
+  'Ask FULATO anything…',
+  'Message FULATO…',
+  'What would you like to create today?',
+  'How can FULATO help right now?',
+  'Ask a question, write code, or explore an idea…',
+  'What are we working on today?',
+  'Brainstorm, write, code, or research…',
+  'Tell FULATO what you need…',
+]
+
 function Composer({ big = false }: { big?: boolean }) {
   const { conn, local, state, partial, set, listenUntil, mic: micOn, draft, toolsOpen: storeToolsOpen } = useStore(useShallow((s) => ({
     conn: s.conn, local: s.local, state: s.state, partial: s.partial, set: s.set, listenUntil: s.listenUntil,
@@ -1628,6 +1639,7 @@ function Composer({ big = false }: { big?: boolean }) {
   const [toolsOpen, setLocalToolsOpen] = useState(false)
   const [pilotOpen, setPilotOpen] = useState(false)
   const [pilotMode, setPilotMode] = useState<PilotMode>('drive')
+  const [hintIdx, setHintIdx] = useState(() => Math.floor(Math.random() * COMPOSER_PLACEHOLDERS.length))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const canPilot = isAdmin && !standalone
   const fileRef = useRef<HTMLInputElement>(null)
@@ -1653,6 +1665,14 @@ function Composer({ big = false }: { big?: boolean }) {
   useEffect(() => {
     if (!storeToolsOpen && toolsOpen) setLocalToolsOpen(false)
   }, [storeToolsOpen, toolsOpen])
+
+  useEffect(() => {
+    if (text || pics.length) return
+    const id = window.setInterval(() => {
+      setHintIdx((i) => (i + 1) % COMPOSER_PLACEHOLDERS.length)
+    }, 8000)
+    return () => window.clearInterval(id)
+  }, [text, pics.length])
 
   useEffect(() => { if (draft.n) { setText(draft.text); setTimeout(() => inputRef.current?.focus(), 30) } }, [draft.n])
   useEffect(() => {
@@ -1715,6 +1735,7 @@ function Composer({ big = false }: { big?: boolean }) {
     const ac = new AbortController()
     abortRef.current = ac
     setText(''); setPics([])
+    setHintIdx((i) => (i + 1) % COMPOSER_PLACEHOLDERS.length)
     setBusy(true)
     if (images.length) set({ thumbs: images })
     const model = chatModel()
@@ -1844,7 +1865,7 @@ function Composer({ big = false }: { big?: boolean }) {
           rows={1}
           dir="auto"
           className="composer-textarea bn w-full resize-none bg-transparent outline-none text-[14.5px] leading-[1.55] text-[var(--text-1)] placeholder:text-[var(--text-4)] scroll-thin"
-          placeholder={pics.length ? 'Ask about this image…' : 'Message FULATO… (Shift+Enter for new line)'}
+          placeholder={pics.length ? 'Ask about this image…' : COMPOSER_PLACEHOLDERS[hintIdx]}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
