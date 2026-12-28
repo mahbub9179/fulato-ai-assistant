@@ -22,9 +22,12 @@ import subprocess
 import threading
 import time
 import uuid
+import wave
 import webbrowser
 from dataclasses import dataclass, field
 from typing import Any
+
+import numpy as np
 
 from . import providers, safety
 
@@ -336,8 +339,15 @@ def pick_vision_models(requested: str = "") -> list[str]:
         # Prefer vision-capable API models first, then any configured API model
         vision_vals = [m["value"] for m in models if m.get("value") and m.get("vision")]
         other_vals = [m["value"] for m in models if m.get("value") and not m.get("vision")]
-        # Prefer stable fast Gemini/GPT/Claude models if present
-        preferred_order = ("gemini-2.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash-lite", "gpt-4o", "claude")
+        # Prefer active fast Gemini 3 / 3.5 / GPT-4o / Claude vision models first (avoid deprecated 2.5)
+        preferred_order = (
+            "gemini-3-flash-preview",
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gpt-4o",
+            "claude",
+        )
         vision_vals.sort(key=lambda v: next((i for i, k in enumerate(preferred_order) if k in v.lower()), 99))
         for v in vision_vals + other_vals:
             if v not in out:
@@ -541,17 +551,160 @@ def _watch_esc_twice(stop_ev: threading.Event, on_trigger) -> None:
         return
 
 
+# ── API-powered audio transcription (Google Gemini native audio / OpenAI) ────
+def _pcm_to_wav_bytes(samples: np.ndarray, sample_rate: int = 16000) -> bytes:
+    pcm16 = np.clip(samples, -1.0, 1.0)
+    pcm16 = (pcm16 * 32767.0).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm16.tobytes())
+    return buf.getvalue()
+
+
+def transcribe_audio_via_api(wav_bytes: bytes) -> str:
+    """Transcribe recorded WAV audio strictly via the user's configured cloud API (Gemini / OpenAI)."""
+    import requests
+
+    d = providers._load()
+    provs = [p for p in (d.get("providers") or []) if p.get("enabled", True) and p.get("api_key")]
+
+    # 1. Google Gemini native multimodal audio transcription
+    gem = next(
+        (
+            p for p in provs
+            if p.get("kind") == "gemini" or "generativelanguage.googleapis.com" in (p.get("base_url") or "")
+        ),
+        None,
+    )
+    if gem:
+        # Build ordered candidate Gemini audio models from user's configured list + known active Gemini 3 models
+        gem_models: list[str] = []
+        for pref in ("gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite"):
+            if pref not in gem_models:
+                gem_models.append(pref)
+        for m in (gem.get("models") or []):
+            if "gemini" in m.lower() and "2.5" not in m.lower() and m not in gem_models:
+                gem_models.append(m)
+
+        b64 = base64.b64encode(wav_bytes).decode("ascii")
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {
+                            "text": (
+                                "Transcribe this spoken audio accurately in its original language. "
+                                "If it is only background noise or silence, return an empty string. "
+                                "Return ONLY the transcript text, nothing else."
+                            )
+                        },
+                        {"inline_data": {"mime_type": "audio/wav", "data": b64}},
+                    ]
+                }
+            ]
+        }
+        for mid in gem_models[:4]:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={gem['api_key']}"
+            try:
+                r = requests.post(url, json=payload, timeout=20)
+                if r.ok:
+                    cands = r.json().get("candidates") or []
+                    if cands:
+                        parts = (cands[0].get("content") or {}).get("parts") or []
+                        txt = "".join(str(pt.get("text") or "") for pt in parts).strip()
+                        return txt
+            except Exception as exc:
+                log.warning("Gemini audio STT %s failed: %s", mid, exc)
+
+    # 2. OpenAI / Groq Whisper API fallback if configured
+    for p in provs:
+        kind = (p.get("kind") or "").lower()
+        if kind in ("openai", "groq"):
+            base = (p.get("base_url") or "").rstrip("/")
+            model_name = "whisper-large-v3-turbo" if kind == "groq" else "whisper-1"
+            try:
+                r = requests.post(
+                    f"{base}/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {p['api_key']}"},
+                    files={"file": ("pilot.wav", wav_bytes, "audio/wav")},
+                    data={"model": model_name},
+                    timeout=20,
+                )
+                if r.ok:
+                    return str(r.json().get("text") or "").strip()
+            except Exception as exc:
+                log.warning("%s audio STT failed: %s", kind, exc)
+
+    return ""
+
+
+# ── Fuzzy wake-name matcher ──────────────────────────────────────────────────
+_STOP_WORDS = {"stop", "cancel", "pause", "halt", "stop it", "থামো", "স্টপ"}
+_FULATO_ALIASES = {"fulato", "flato", "plato", "pluto", "foolato", "fulatto", "folato", "ফ্লাটো", "ফুলাটো", "প্লাটো"}
+
+
+def _edit_dist(a: str, b: str) -> int:
+    m, n = len(a), len(b)
+    if abs(m - n) > 2:
+        return 3
+    dp = list(range(m + 1))
+    for j in range(1, n + 1):
+        prev, dp[0] = dp[0], j
+        for i in range(1, m + 1):
+            tmp = dp[i]
+            dp[i] = prev if a[i - 1] == b[j - 1] else 1 + min(prev, dp[i], dp[i - 1])
+            prev = tmp
+    return dp[m]
+
+
+def match_wake_command(spoken: str, wake_name: str) -> tuple[bool, str]:
+    raw = (spoken or "").strip()
+    if not raw:
+        return False, ""
+    w = (wake_name or "").strip()
+    if not w:
+        return True, raw
+    w_low = w.lower()
+    aliases = _FULATO_ALIASES if w_low == "fulato" else {w_low}
+    tokens = raw.split()
+    for i, tok in enumerate(tokens[:4]):
+        clean = re.sub(r"^[^\w\u0980-\u09ff]+|[^\w\u0980-\u09ff]+$", "", tok.lower())
+        if not clean:
+            continue
+        hit = (
+            clean in aliases
+            or (len(w_low) >= 5 and _edit_dist(clean, w_low) <= 2)
+            or (3 <= len(w_low) < 5 and _edit_dist(clean, w_low) <= 1)
+        )
+        if hit:
+            rest = " ".join(tokens[i + 1 :]).lstrip(",:;.!?- ").strip()
+            return True, rest
+    return False, ""
+
+
 # ── Pilot Manager (singleton session controller) ─────────────────────────────
 class ScreenPilotManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._hub = None
+        self._speaker = None
         self._stop_ev = threading.Event()
+        self._listen_stop = threading.Event()
+        self._listen_thread: threading.Thread | None = None
+        self._listening = False
+        self._speaking = False
+        self._wake_name = "FULATO"
+        self._awake_until = 0.0
+        self._listen_mode = "drive"
+        self._listen_model = "auto"
         self._running = False
         self._state: dict[str, Any] = {
             "running": False,
             "run_id": "",
-            "mode": "dry-run",
+            "mode": "drive",
             "status": "idle",
             "task": "",
             "model": "",
@@ -561,8 +714,167 @@ class ScreenPilotManager:
             "frame": "",
         }
 
-    def attach(self, hub) -> None:
+    def attach(self, hub, speaker=None) -> None:
         self._hub = hub
+        if speaker is not None:
+            self._speaker = speaker
+
+    def set_speaker(self, speaker) -> None:
+        self._speaker = speaker
+
+    def speak_pc(self, text: str) -> None:
+        msg = (text or "").strip()
+        if not msg:
+            return
+        self._emit(phase="speak", text=msg)
+        spk = self._speaker
+        if not spk:
+            return
+        self._speaking = True
+        try:
+            spk.say(msg[:220], online=True)
+        except Exception as exc:
+            log.warning("Pilot speaker failed: %s", exc)
+        finally:
+            time.sleep(0.25)
+            self._speaking = False
+
+    def wake_now(self) -> dict[str, Any]:
+        self._awake_until = time.monotonic() + 16.0
+        self._emit(phase="awake", text="Yes? I am listening.")
+        threading.Thread(target=self.speak_pc, args=("Yes? I am listening.",), daemon=True).start()
+        return {"ok": True, "awake": True}
+
+    def set_listening(self, on: bool, wake_name: str = "FULATO", mode: str = "drive", model: str = "auto") -> dict[str, Any]:
+        if not on:
+            self._listen_stop.set()
+            with self._lock:
+                self._listening = False
+            self._emit(phase="listen_state", listening=False)
+            return {"ok": True, "listening": False}
+
+        with self._lock:
+            self._wake_name = (wake_name or "").strip()[:32]
+            self._listen_mode = mode if mode in VALID_MODES else "drive"
+            self._listen_model = (model or "auto").strip()
+            if self._listening and self._listen_thread and self._listen_thread.is_alive():
+                return {"ok": True, "listening": True, "wake_name": self._wake_name}
+            self._listen_stop = threading.Event()
+            self._listening = True
+            self._listen_thread = threading.Thread(target=self._mic_vad_loop, daemon=True, name="pilot-mic")
+            self._listen_thread.start()
+        self._emit(phase="listen_state", listening=True, wake_name=self._wake_name)
+        return {"ok": True, "listening": True, "wake_name": self._wake_name}
+
+    def _mic_vad_loop(self) -> None:
+        try:
+            import sounddevice as sd
+        except Exception as exc:
+            log.warning("sounddevice unavailable for Pilot mic: %s", exc)
+            self._emit(phase="error", error="Microphone library unavailable.")
+            with self._lock:
+                self._listening = False
+            return
+
+        sr = 16000
+        block_ms = 80
+        block_len = int(sr * block_ms / 1000)
+        noise_floor = 0.0025
+        recording = False
+        buf: list[np.ndarray] = []
+        speech_start = 0.0
+        last_loud = 0.0
+        last_level_emit = 0.0
+
+        try:
+            with sd.InputStream(samplerate=sr, channels=1, dtype="float32", blocksize=block_len) as stream:
+                while not self._listen_stop.is_set():
+                    data, _ = stream.read(block_len)
+                    if self._listen_stop.is_set():
+                        break
+                    chunk = data[:, 0].copy()
+                    rms = float(np.sqrt(np.mean(chunk * chunk)))
+                    now = time.monotonic()
+
+                    busy = self._speaking or self._running
+                    if not recording and not busy:
+                        noise_floor = noise_floor * 0.94 + min(rms, 0.02) * 0.06
+
+                    thresh = max(0.0065, noise_floor * 3.4)
+                    level = 0.0 if busy else min(1.0, rms / max(thresh * 2.5, 0.02))
+
+                    if now - last_level_emit >= 0.09:
+                        last_level_emit = now
+                        self._emit(phase="level", level=round(level, 3), hearing=recording)
+
+                    if not busy and rms > thresh:
+                        last_loud = now
+                        if not recording:
+                            recording = True
+                            speech_start = now
+                            buf = [chunk]
+                            self._emit(phase="hearing", hearing=True)
+                        else:
+                            buf.append(chunk)
+                    elif recording:
+                        buf.append(chunk)
+                        silent_s = now - last_loud
+                        total_s = now - speech_start
+                        if silent_s >= 0.85 or total_s >= 8.0 or busy:
+                            recording = False
+                            self._emit(phase="hearing", hearing=False)
+                            if total_s >= 0.28 and not busy:
+                                audio = np.concatenate(buf)
+                                buf = []
+                                self._process_voice_clip(audio, sr)
+                            else:
+                                buf = []
+        except Exception as exc:
+            log.exception("Pilot mic loop failed")
+            self._emit(phase="error", error=f"Microphone error: {str(exc)[:140]}")
+        finally:
+            with self._lock:
+                self._listening = False
+            self._emit(phase="listen_state", listening=False)
+
+    def _process_voice_clip(self, audio: np.ndarray, sr: int) -> None:
+        self._emit(phase="transcribing", active=True)
+        try:
+            wav_bytes = _pcm_to_wav_bytes(audio, sr)
+            text = transcribe_audio_via_api(wav_bytes).strip()
+        finally:
+            self._emit(phase="transcribing", active=False)
+
+        if not text or len(text) < 2:
+            return
+
+        log.info("Pilot heard: %s", text)
+        self._emit(phase="heard", text=text)
+
+        if text.lower().strip(" .!?") in _STOP_WORDS:
+            self.stop("Stopped")
+            threading.Thread(target=self.speak_pc, args=("Stopped.",), daemon=True).start()
+            return
+
+        now_awake = time.monotonic() < self._awake_until
+        wake = self._wake_name
+        cmd = text
+        if wake and not now_awake:
+            matched, rest = match_wake_command(text, wake)
+            if not matched:
+                return
+            if not rest:
+                self.wake_now()
+                return
+            cmd = rest
+        elif now_awake:
+            self._awake_until = 0.0
+
+        res = self.start(task=cmd, mode=self._listen_mode, model=self._listen_model, max_turns=12)
+        if not res.get("ok"):
+            err = res.get("error") or "Could not start Pilot."
+            self._emit(phase="error", error=err)
+            threading.Thread(target=self.speak_pc, args=(err,), daemon=True).start()
 
     def _emit(self, **payload) -> None:
         if self._hub:
@@ -768,6 +1080,9 @@ class ScreenPilotManager:
                         "disp_ms": disp_ms,
                     })
 
+                    if cmd.op == "say" and label:
+                        threading.Thread(target=self.speak_pc, args=(label,), daemon=True).start()
+
                     if cmd.op == "done":
                         final_summary = str(cmd.args.get("text") or "Completed.")
                         finished = True
@@ -789,6 +1104,8 @@ class ScreenPilotManager:
                 self._state["status"] = "done"
                 self._state["summary"] = final_summary
             self._emit(phase="done", run_id=run_id, summary=final_summary)
+            if final_summary:
+                threading.Thread(target=self.speak_pc, args=(final_summary,), daemon=True).start()
 
         except Exception as exc:
             log.exception("Screen Pilot error")

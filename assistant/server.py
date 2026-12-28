@@ -906,6 +906,25 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def pilot_stop():
         return screen_pilot.pilot.stop("Stopped by user")
 
+    @app.post("/api/pilot/listen")
+    async def pilot_listen(request: Request):
+        body = await request.json()
+        on = bool(body.get("on", False))
+        wake_name = str(body.get("wake_name") or "").strip()
+        mode = str(body.get("mode") or "drive").strip().lower()
+        model = str(body.get("model") or "auto").strip()
+        if on:
+            asst.set_mic(False)
+            if asst.speaker:
+                screen_pilot.pilot.set_speaker(asst.speaker)
+        return screen_pilot.pilot.set_listening(on=on, wake_name=wake_name, mode=mode, model=model)
+
+    @app.post("/api/pilot/wake")
+    def pilot_wake():
+        if asst.speaker:
+            screen_pilot.pilot.set_speaker(asst.speaker)
+        return screen_pilot.pilot.wake_now()
+
     # ── component catalog (admin only: every /api/admin/ path is) ───────────
     def cat_call(fn, *a, **k):
         async def run():

@@ -63,6 +63,8 @@ class Assistant:
                     from .voice_out import Speaker
                     self.status("Loading voices...")
                     self.speaker = Speaker(self.cfg)
+                    from . import screen_pilot
+                    screen_pilot.pilot.set_speaker(self.speaker)
                 except Exception as e:
                     log.info("Offline voice output not installed (API-only mode): %s", e)
                     self.speaker = None

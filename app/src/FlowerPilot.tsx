@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Square, X } from 'lucide-react'
-import { api, post, toast } from './api'
+import { api, post } from './api'
 import { Logo, type FlowerMood } from './brand'
 
 export type PilotMode = 'drive' | 'dry-run'
@@ -39,79 +39,11 @@ export interface PilotState {
   ny: number | null
 }
 
-const STOP_WORDS = new Set(['stop', 'cancel', 'pause', 'halt', 'stop it', 'থামো', 'স্টপ'])
-
-const FULATO_ALIASES = ['fulato', 'flato', 'plato', 'pluto', 'foolato', 'fulatto', 'folato', 'ফ্লাটো', 'ফুলাটো', 'প্লাটো']
-
-function editDistance(a: string, b: string): number {
-  const m = a.length, n = b.length
-  if (Math.abs(m - n) > 2) return 3
-  const dp = Array.from({ length: m + 1 }, (_, i) => i)
-  for (let j = 1; j <= n; j++) {
-    let prev = dp[0]
-    dp[0] = j
-    for (let i = 1; i <= m; i++) {
-      const tmp = dp[i]
-      dp[i] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[i], dp[i - 1])
-      prev = tmp
-    }
-  }
-  return dp[m]
-}
-
-function extractAfterWake(spoken: string, wakeName: string): { matched: boolean; command: string } {
-  const raw = spoken.trim()
-  if (!raw) return { matched: false, command: '' }
-  const w = wakeName.trim()
-  if (!w) return { matched: true, command: raw }
-
-  const wLow = w.toLowerCase()
-  const aliases = wLow === 'fulato' ? FULATO_ALIASES : [wLow]
-
-  // Token-level exact + alias + fuzzy matching so STT misspellings ("Plato", "Flato") still wake Pilot
-  const tokens = raw.split(/\s+/)
-  for (let i = 0; i < Math.min(tokens.length, 4); i++) {
-    const cleanTok = tokens[i].toLowerCase().replace(/^[^a-z0-9\u0980-\u09ff]+|[^a-z0-9\u0980-\u09ff]+$/g, '')
-    if (!cleanTok) continue
-    const isHit =
-      aliases.includes(cleanTok) ||
-      (wLow.length >= 5 && editDistance(cleanTok, wLow) <= 2) ||
-      (wLow.length >= 3 && wLow.length < 5 && editDistance(cleanTok, wLow) <= 1)
-    if (isHit) {
-      const rest = tokens.slice(i + 1).join(' ').replace(/^[,:;.!?\-\s]+/, '').trim()
-      return { matched: true, command: rest }
-    }
-  }
-
-  return { matched: false, command: '' }
-}
-
-function speakAloud(text: string, onEnd?: () => void) {
-  const msg = (text || '').trim()
-  if (!msg || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    onEnd?.()
-    return
-  }
-  try {
-    window.speechSynthesis.cancel()
-    const u = new SpeechSynthesisUtterance(msg.slice(0, 220))
-    u.rate = 1.06
-    u.pitch = 1.02
-    if (/[\u0980-\u09ff]/.test(msg)) u.lang = 'bn-BD'
-    u.onend = () => onEnd?.()
-    u.onerror = () => onEnd?.()
-    window.speechSynthesis.speak(u)
-  } catch {
-    onEnd?.()
-  }
-}
-
 /**
  * Single crisp vector-SVG Skydive-style voice-only floating FULATO Flower orb.
- * - Uses real PC microphone + AudioContext live voice level + automatic silence detection (VAD)
- *   + FULATO's local GPU Whisper (/api/transcribe) — works in Chrome, Edge, Tauri, English & Bengali!
- * - Speaks back naturally via TTS when awakened or when completing a task.
- * - Responds to the custom wake name from Settings → General (with fuzzy phonetic matching).
+ * - Uses the PC's real microphone directly via backend sounddevice + adaptive VAD + Google Gemini audio API.
+ * - Speaks replies aloud through the PC's real speakers via FULATO Speaker (with live text pill).
+ * - Responds to the custom wake name from Settings → General (or click the Flower to wake immediately).
  * - Freely draggable anywhere on screen and glides smoothly when acting.
  */
 export function PilotIsland({
@@ -136,13 +68,7 @@ export function PilotIsland({
 
   const openRef = useRef(open)
   const runningRef = useRef(false)
-  const speakingRef = useRef(false)
-  const wakeRef = useRef(wakeName)
-  const awakeRef = useRef(awakeUntil)
-  const lastSpokenRef = useRef('')
   openRef.current = open
-  wakeRef.current = wakeName
-  awakeRef.current = awakeUntil
 
   const [st, setSt] = useState<PilotState>({
     running: false,
@@ -157,221 +83,45 @@ export function PilotIsland({
   })
   runningRef.current = st.running
 
+  // Sync wake name changes from Settings → General live to backend mic loop
   useEffect(() => {
     const onWake = (e: Event) => {
       const next = typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent).detail : getPilotWakeName()
       setWakeName(next)
+      if (openRef.current) {
+        post('/api/pilot/listen', { on: true, wake_name: next, mode, model: modelId }).catch(() => {})
+      }
     }
     window.addEventListener('fulato:pilot-wake-changed', onWake)
     return () => window.removeEventListener('fulato:pilot-wake-changed', onWake)
-  }, [])
+  }, [mode, modelId])
 
-  const sayBack = (msg: string) => {
-    const clean = (msg || '').trim()
-    if (!clean || clean === lastSpokenRef.current) return
-    lastSpokenRef.current = clean
-    speakingRef.current = true
-    speakAloud(clean, () => {
-      setTimeout(() => {
-        speakingRef.current = false
-      }, 350)
-    })
-  }
-
-  const handleTranscript = async (spoken: string) => {
-    const raw = spoken.trim()
-    if (!raw || raw.length < 2) return
-    if (STOP_WORDS.has(raw.toLowerCase())) {
-      post('/api/pilot/stop', {}).catch(() => {})
-      sayBack('Stopped.')
-      return
-    }
-
-    const nowAwake = Date.now() < awakeRef.current
-    const wake = wakeRef.current
-    let cmd = raw
-
-    if (wake && !nowAwake) {
-      const hit = extractAfterWake(raw, wake)
-      if (!hit.matched) {
-        // Show briefly what was heard without executing if wake word was missing
-        setSt((old) => ({ ...old, lastLabel: '' }))
-        return
-      }
-      if (!hit.command) {
-        setAwakeUntil(Date.now() + 15000)
-        setSt((old) => ({ ...old, status: 'done', lastLabel: 'Yes? Listening…' }))
-        sayBack('Yes? I am listening.')
-        return
-      }
-      cmd = hit.command
-    } else if (nowAwake) {
-      setAwakeUntil(0)
-    }
-
-    setNoteOpen(false)
-    setSt((old) => ({ ...old, lastLabel: cmd }))
-    try {
-      const res = await post('/api/pilot/run', { text: cmd, mode, model: modelId, max_turns: 12 })
-      if (!res?.ok) {
-        const err = res?.error || 'Could not start Pilot'
-        setSt((old) => ({ ...old, running: false, status: 'error', error: err, lastLabel: '' }))
-        setNoteOpen(true)
-        sayBack(err)
-      }
-    } catch (e: any) {
-      toast(String(e?.message || e), false)
-    }
-  }
-
-  // Real Microphone + AudioContext VAD + GPU Whisper (/api/transcribe) loop
+  // Start / stop backend PC microphone + Gemini audio API loop when Pilot opens / closes
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      const w = getPilotWakeName()
+      setWakeName(w)
+      setAwakeUntil(0)
+      setHearing(false)
+      setTranscribing(false)
+      setAudioLevel(0)
+      setNoteOpen(false)
+      setSt({ running: false, run_id: '', status: 'idle', task: '', lastLabel: '', summary: '', error: '', nx: null, ny: null })
+      post('/api/pilot/listen', { on: true, wake_name: w, mode, model: modelId })
+        .then((res) => setMicReady(Boolean(res?.listening)))
+        .catch(() => setMicReady(false))
+    } else {
       setMicReady(false)
       setHearing(false)
       setTranscribing(false)
       setAudioLevel(0)
       setNoteOpen(false)
-      try { window.speechSynthesis?.cancel() } catch {}
-      return
+      post('/api/pilot/listen', { on: false }).catch(() => {})
     }
-
-    setWakeName(getPilotWakeName())
-    setAwakeUntil(0)
-    setSt({ running: false, run_id: '', status: 'idle', task: '', lastLabel: '', summary: '', error: '', nx: null, ny: null })
-    setNoteOpen(false)
-
-    // Ensure legacy background PC mic listener is OFF so there is zero mic conflict
-    post('/api/mic', { on: false }).catch(() => {})
-
-    let alive = true
-    let stream: MediaStream | null = null
-    let ctx: AudioContext | null = null
-    let raf = 0
-    let recorder: MediaRecorder | null = null
-    let chunks: Blob[] = []
-    let recording = false
-    let speechStart = 0
-    let lastLoud = 0
-
-    const finishClip = async (mime: string) => {
-      const blob = new Blob(chunks, { type: mime })
-      chunks = []
-      if (!alive || blob.size < 1800) return
-      setTranscribing(true)
-      try {
-        const fd = new FormData()
-        const ext = mime.includes('mp4') ? 'mp4' : mime.includes('ogg') ? 'ogg' : 'webm'
-        fd.append('file', blob, `pilot.${ext}`)
-        const res = await api('/api/transcribe', { method: 'POST', body: fd })
-        const txt = String(res?.text || '').trim()
-        if (alive && txt) {
-          await handleTranscript(txt)
-        }
-      } catch {
-        // Ignore transient transcription errors and keep listening
-      } finally {
-        if (alive) setTranscribing(false)
-      }
-    }
-
-    const startMic = async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        })
-        if (!alive) {
-          stream.getTracks().forEach((t) => t.stop())
-          return
-        }
-        ctx = new AudioContext()
-        const src = ctx.createMediaStreamSource(stream)
-        const analyser = ctx.createAnalyser()
-        analyser.fftSize = 512
-        src.connect(analyser)
-        const buf = new Float32Array(analyser.fftSize)
-        setMicReady(true)
-
-        const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : MediaRecorder.isTypeSupported('audio/webm')
-            ? 'audio/webm'
-            : ''
-
-        const loop = () => {
-          if (!alive) return
-          analyser.getFloatTimeDomainData(buf)
-          let sum = 0
-          for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i]
-          const rms = Math.sqrt(sum / buf.length)
-          const level = Math.min(1, rms * 14)
-          setAudioLevel(speakingRef.current ? 0 : level)
-
-          const now = performance.now()
-          const busyNow = speakingRef.current || runningRef.current
-
-          if (!busyNow && rms > 0.016) {
-            lastLoud = now
-            if (!recording && stream) {
-              recording = true
-              speechStart = now
-              chunks = []
-              setHearing(true)
-              try {
-                recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream)
-                recorder.ondataavailable = (ev) => {
-                  if (ev.data && ev.data.size > 0) chunks.push(ev.data)
-                }
-                const recMime = recorder.mimeType || mime || 'audio/webm'
-                recorder.onstop = () => {
-                  recording = false
-                  setHearing(false)
-                  finishClip(recMime)
-                }
-                recorder.start(200)
-              } catch {
-                recording = false
-                setHearing(false)
-              }
-            }
-          } else if (recording) {
-            const silentMs = now - lastLoud
-            const totalMs = now - speechStart
-            if (silentMs > 950 || totalMs > 8500 || busyNow) {
-              try {
-                if (recorder && recorder.state !== 'inactive') recorder.stop()
-              } catch {
-                recording = false
-                setHearing(false)
-              }
-            }
-          }
-
-          raf = requestAnimationFrame(loop)
-        }
-        raf = requestAnimationFrame(loop)
-      } catch {
-        if (alive) {
-          setMicReady(false)
-          setSt((old) => ({ ...old, status: 'error', error: 'Allow microphone permission to talk to FULATO Pilot.' }))
-          setNoteOpen(true)
-        }
-      }
-    }
-
-    startMic()
-
     return () => {
-      alive = false
-      cancelAnimationFrame(raf)
-      try {
-        if (recorder && recorder.state !== 'inactive') recorder.stop()
-      } catch {}
-      try { stream?.getTracks().forEach((t) => t.stop()) } catch {}
-      try { ctx?.close() } catch {}
-      try { window.speechSynthesis?.cancel() } catch {}
+      if (open) post('/api/pilot/listen', { on: false }).catch(() => {})
     }
-  }, [open])
+  }, [open, mode, modelId])
 
   // Esc stops running action
   useEffect(() => {
@@ -385,12 +135,30 @@ export function PilotIsland({
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  // Live WebSocket updates + spoken TTS feedback
+  // Live WebSocket events from Python PC mic + Gemini API + Speaker
   useEffect(() => {
     const onEv = (e: Event) => {
       const m = (e as CustomEvent).detail || {}
-      if (m.phase === 'start') {
-        lastSpokenRef.current = ''
+      if (m.phase === 'listen_state') {
+        setMicReady(Boolean(m.listening))
+        if (!m.listening) {
+          setHearing(false)
+          setAudioLevel(0)
+        }
+      } else if (m.phase === 'level') {
+        setAudioLevel(typeof m.level === 'number' ? m.level : 0)
+        setHearing(Boolean(m.hearing))
+      } else if (m.phase === 'hearing') {
+        setHearing(Boolean(m.hearing))
+      } else if (m.phase === 'transcribing') {
+        setTranscribing(Boolean(m.active))
+      } else if (m.phase === 'heard' && m.text) {
+        setSt((old) => ({ ...old, lastLabel: String(m.text) }))
+      } else if (m.phase === 'awake') {
+        setAwakeUntil(Date.now() + 16000)
+        setSt((old) => ({ ...old, status: 'done', lastLabel: m.text || 'Yes? Listening…' }))
+      } else if (m.phase === 'start') {
+        setAwakeUntil(0)
         setSt({
           running: true,
           run_id: m.run_id || '',
@@ -403,29 +171,23 @@ export function PilotIsland({
           ny: null,
         })
       } else if (m.phase === 'step' && m.step) {
-        const lbl = m.step.label || ''
         setSt((old) => ({
           ...old,
           status: 'acting',
-          lastLabel: lbl || old.lastLabel,
+          lastLabel: m.step.label || old.lastLabel,
           nx: typeof m.step.nx === 'number' ? m.step.nx : old.nx,
           ny: typeof m.step.ny === 'number' ? m.step.ny : old.ny,
         }))
-        if (m.step.op === 'say' && lbl) sayBack(lbl)
       } else if (m.phase === 'done') {
         const sum = m.summary || ''
         setSt((old) => ({ ...old, running: false, status: 'done', summary: sum, lastLabel: '', nx: null, ny: null }))
-        if (sum) {
-          setNoteOpen(true)
-          sayBack(sum)
-        }
+        if (sum) setNoteOpen(true)
       } else if (m.phase === 'stopped') {
         setSt((old) => ({ ...old, running: false, status: 'stopped', summary: '', lastLabel: '', nx: null, ny: null }))
       } else if (m.phase === 'error') {
         const err = m.error || 'Error'
         setSt((old) => ({ ...old, running: false, status: 'error', error: err, lastLabel: '', nx: null, ny: null }))
         setNoteOpen(true)
-        sayBack(err)
       }
     }
     window.addEventListener('fulato:pilot-event', onEv)
@@ -491,12 +253,11 @@ export function PilotIsland({
 
   const stopNow = () => {
     post('/api/pilot/stop', {}).catch(() => {})
-    try { window.speechSynthesis?.cancel() } catch {}
   }
 
   const targetLeft = st.running && st.nx !== null ? `${Math.max(8, Math.min(92, st.nx * 100))}%` : '50%'
   const targetTop = st.running && st.ny !== null ? `${Math.max(6, Math.min(82, st.ny * 100))}%` : '14px'
-  const auraScale = 1 + audioLevel * 0.48
+  const auraScale = 1 + audioLevel * 0.52
 
   return createPortal(
     <AnimatePresence>
@@ -519,23 +280,21 @@ export function PilotIsland({
               if (st.running) {
                 stopNow()
               } else {
-                setAwakeUntil(Date.now() + 15000)
-                setSt((old) => ({ ...old, lastLabel: 'Yes? Listening…' }))
-                sayBack('Yes? I am listening.')
+                post('/api/pilot/wake', {}).catch(() => {})
               }
             }}
-            title={st.running ? 'Click to stop' : `${idlePrompt} — click to speak directly or drag anywhere`}
+            title={st.running ? 'Click to stop' : `${idlePrompt} — click to wake or drag anywhere`}
           >
             <span
               className="pilot-orb-aura"
-              style={{ transform: `scale(${auraScale.toFixed(2)})`, opacity: Math.min(1, 0.55 + audioLevel * 0.45) }}
+              style={{ transform: `scale(${auraScale.toFixed(2)})`, opacity: Math.min(1, 0.52 + audioLevel * 0.48) }}
             />
             <Logo size={56} mood={flowerMood} />
           </button>
 
           {/* Pure voice-only whisper pill */}
           <div className="pilot-orb-pill">
-            <span className={`pilot-orb-dot ${st.running ? 'is-act' : hearing ? 'is-act' : 'is-live'}`} />
+            <span className={`pilot-orb-dot ${st.running || hearing ? 'is-act' : 'is-live'}`} />
             <span className="pilot-orb-text">{statusText}</span>
             <div className="pilot-orb-actions">
               {st.running ? (
