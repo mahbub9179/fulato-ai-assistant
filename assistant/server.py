@@ -246,7 +246,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     OWNER_WRITES = ("/api/skills", "/api/agents")  # /api/providers: every account manages its own keys
 
     def admin_only(path: str, method: str) -> bool:
-        if path.startswith(("/api/admin/", "/api/mcp", "/api/pilot")) or path.startswith("/api/tls/") or path == "/api/pair":
+        if path.startswith(("/api/admin/", "/api/mcp")) or path.startswith("/api/tls/") or path == "/api/pair":
             return True
         if any(path == p or path.startswith(p + "/") for p in studio_more.ADMIN_ONLY):
             return True
@@ -300,6 +300,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 if admin_only(path, request.method) and user.get("role") != "admin":
                     return JSONResponse({"error": "Only an admin can change this. Ask the admin, or sign in "
                                                   "with an admin account."}, status_code=403)
+                if path.startswith("/api/pilot") and not local and user.get("role") != "admin":
+                    return JSONResponse({"error": "Only an admin can use Screen Pilot remotely."}, status_code=403)
                 if (path.startswith("/api/video/") and user.get("role") != "admin"
                         and not await asyncio.to_thread(accounts.feature, "video_studio")):
                     return JSONResponse({"error": "Video Studio is not available yet."}, status_code=403)
@@ -895,7 +897,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         screen_pilot.pilot.stop("Stopped")
         return {"ok": True}
 
-    # ── Screen Pilot (Admin-only live screen & voice computer control) ──────
+    # ── Screen Pilot (local PC users + remote Admin live screen & voice control) ──
     @app.get("/api/pilot/status")
     def pilot_status():
         return screen_pilot.pilot.status()
@@ -907,7 +909,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
         mode = str(body.get("mode") or "dry-run").strip().lower()
         model = str(body.get("model") or "").strip()
         max_turns = int(body.get("max_turns") or 3)
-        return screen_pilot.pilot.start(task=task, mode=mode, model=model, max_turns=max_turns)
+        user = getattr(request.state, "user", None)
+        return screen_pilot.pilot.start(task=task, mode=mode, model=model, max_turns=max_turns, user=user)
 
     @app.post("/api/pilot/stop")
     def pilot_stop():
@@ -920,17 +923,19 @@ def create_app(hub: Hub, asst) -> FastAPI:
         wake_name = str(body.get("wake_name") or "").strip()
         mode = str(body.get("mode") or "drive").strip().lower()
         model = str(body.get("model") or "auto").strip()
+        user = getattr(request.state, "user", None)
         if on:
             asst.set_mic(False)
             if asst.speaker:
                 screen_pilot.pilot.set_speaker(asst.speaker)
-        return screen_pilot.pilot.set_listening(on=on, wake_name=wake_name, mode=mode, model=model)
+        return screen_pilot.pilot.set_listening(on=on, wake_name=wake_name, mode=mode, model=model, user=user)
 
     @app.post("/api/pilot/wake")
-    def pilot_wake():
+    def pilot_wake(request: Request):
         if asst.speaker:
             screen_pilot.pilot.set_speaker(asst.speaker)
-        return screen_pilot.pilot.wake_now()
+        user = getattr(request.state, "user", None)
+        return screen_pilot.pilot.wake_now(user=user)
 
     # ── component catalog (admin only: every /api/admin/ path is) ───────────
     def cat_call(fn, *a, **k):

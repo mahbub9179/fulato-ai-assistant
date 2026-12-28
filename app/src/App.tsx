@@ -1645,7 +1645,7 @@ function Composer({ big = false }: { big?: boolean }) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const isLocalHost = typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\]|tauri\.localhost)$/i.test(window.location.hostname)
   const isLocalConn = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(conn?.base || '')
-  const pilotEngine: PilotEngine = isNative ? 'android' : (isAdmin && !standalone && (local || isLocalHost || isLocalConn)) ? 'pc' : 'client'
+  const pilotEngine: PilotEngine = isNative ? 'android' : (!standalone && (local || isLocalHost || isLocalConn || isAdmin)) ? 'pc' : 'client'
   const canPilot = true
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)

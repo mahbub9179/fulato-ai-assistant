@@ -1926,6 +1926,7 @@ class ScreenPilotManager:
         self._ov_task_label = ""
         self._hub = None
         self._speaker = None
+        self._owner_user: dict[str, Any] | None = None
         self._stop_ev = threading.Event()
         self._listen_stop = threading.Event()
         self._listen_thread: threading.Thread | None = None
@@ -1958,7 +1959,19 @@ class ScreenPilotManager:
     def set_speaker(self, speaker) -> None:
         self._speaker = speaker
 
+    def _apply_user_ctx(self, user: dict[str, Any] | None = None) -> None:
+        if user is not None:
+            self._owner_user = user
+        u = self._owner_user
+        if u is not None:
+            try:
+                from . import tools
+                tools.set_who(u, remote=False)
+            except Exception:
+                pass
+
     def speak_pc(self, text: str) -> None:
+        self._apply_user_ctx()
         msg = (text or "").strip()
         if not msg:
             return
@@ -2009,7 +2022,8 @@ class ScreenPilotManager:
                 self._speaking = False
                 self._emit(phase="speaking", active=False)
 
-    def wake_now(self) -> dict[str, Any]:
+    def wake_now(self, user: dict[str, Any] | None = None) -> dict[str, Any]:
+        self._apply_user_ctx(user)
         self._awake_until = time.monotonic() + 16.0
         self._emit(phase="awake", text="Yes? I am listening.")
         threading.Thread(target=self.speak_pc, args=("Yes? I am listening.",), daemon=True).start()
@@ -2017,6 +2031,7 @@ class ScreenPilotManager:
 
     def _run_live_tool(self, name: str, args: dict[str, Any]) -> str:
         """Execute a Windows desktop tool requested by Gemini Live or Multi-API planner."""
+        self._apply_user_ctx()
         from . import pilot_skills
 
         _TOOL_LABELS = {
@@ -2402,7 +2417,8 @@ class ScreenPilotManager:
             except Exception:
                 pass
 
-    def set_listening(self, on: bool, wake_name: str = "", mode: str = "drive", model: str = "auto") -> dict[str, Any]:
+    def set_listening(self, on: bool, wake_name: str = "", mode: str = "drive", model: str = "auto", user: dict[str, Any] | None = None) -> dict[str, Any]:
+        self._apply_user_ctx(user)
         if not on:
             self._listen_stop.set()
             live = self._live_session
@@ -2516,6 +2532,7 @@ class ScreenPilotManager:
         }
 
     def _mic_vad_loop(self) -> None:
+        self._apply_user_ctx()
         try:
             import sounddevice as sd
         except Exception as exc:
@@ -2830,7 +2847,8 @@ class ScreenPilotManager:
         self._emit(phase="stopped", run_id=rid, summary=reason)
         return {"ok": True, "stopped": True, "reason": reason}
 
-    def start(self, task: str, mode: str = "drive", model: str = "", max_turns: int = 12) -> dict[str, Any]:
+    def start(self, task: str, mode: str = "drive", model: str = "", max_turns: int = 12, user: dict[str, Any] | None = None) -> dict[str, Any]:
+        self._apply_user_ctx(user)
         task = (task or "").strip()
         if not task:
             return {"ok": False, "error": "Please enter a task for Screen Pilot."}
@@ -2888,6 +2906,7 @@ class ScreenPilotManager:
         max_turns: int,
         stop_ev: threading.Event,
     ) -> None:
+        self._apply_user_ctx()
         esc_stop = threading.Event()
         model = models[0] if models else "instant"
         if mode == "drive":
