@@ -1,9 +1,9 @@
 import { link } from './edition'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Languages, LayoutDashboard, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
+  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
   Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
-  Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, Wifi, WifiOff, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
+  Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
 import Scenery, { phaseOf } from './Scenery'
@@ -308,192 +308,6 @@ export default function App() {
   )
 }
 
-// ── screen helper on/off (it looks at the PC screen now and then and warns about mistakes) ──
-function ScreenSwitch() {
-  const [on, setOn] = useState<boolean | null>(null)
-  useEffect(() => { api('/api/settings').then((s) => setOn(!!s.screen_helper)).catch(() => {}) }, [])
-  if (on === null) return null
-  const flip = async () => {
-    const v = !on
-    setOn(v)
-    try { await post('/api/settings', { screen_helper: v }); toast(v ? 'Screen helper on: it looks at your screen now and then' : 'Screen helper off: it does not look at your screen', v) }
-    catch (e: any) { setOn(!v); toast(String(e.message || e), false) }
-  }
-  const tip = on ? 'Screen helper on: it looks at your screen now and then to warn about mistakes. Click to turn off.' : 'Screen helper off. Click to let it look at your screen and help.'
-  return (
-    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`topbar-screen-btn hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        on ? 'is-on border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
-      {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
-    </motion.button>
-  )
-}
-
-// ── microphone on/off (wake name listening) ──────────────────────────────────
-function MicSwitch() {
-  const { micOn, mic, set, state, listenUntil } = useStore(useShallow((s) => ({
-    micOn: s.micOn, mic: s.mic, set: s.set, state: s.state, listenUntil: s.listenUntil,
-  })))
-  const name = useStore((s) => s.name)
-  const [, tick] = useState(0)
-  const activeListening = !!(mic && micOn && state === 'listening' && listenUntil > Date.now())
-  useEffect(() => {
-    if (!activeListening) return
-    const t = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(t)
-  }, [activeListening, listenUntil])
-  if (!mic) return null  // engine started without a microphone
-  // One clear word for what the microphone is doing right now.
-  const hearing = micOn && state === 'listening' && Date.now() < listenUntil
-  const label = !micOn ? 'Muted' : hearing ? 'Listening…' : state === 'thinking' ? 'Thinking…' : state === 'speaking' ? 'Speaking' : 'Mic on'
-  const tip = !micOn ? 'Microphone muted: it hears nothing. Click to turn on.'
-    : hearing ? 'Listening to you now. Speak your command.'
-    : `Microphone on: say "${name}" to talk. Click to mute.`
-  const flip = async () => {
-    const on = !micOn
-    set({ micOn: on })
-    try {
-      const r = await post('/api/mic', { on })
-      set({ micOn: r.on })
-      toast(r.on ? 'Microphone on: listening for its name' : 'Microphone off: it hears nothing now', r.on)
-    } catch (e: any) { set({ micOn: !on }); toast(String(e.message || e), false) }
-  }
-  return (
-    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip}
-      className={`topbar-mic-btn shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        !micOn ? 'is-muted border-rose-400/60 bg-rose-500/15 text-rose-200'
-          : hearing ? 'is-hearing border-emerald-400/70 bg-emerald-400/15 text-emerald-100 shadow-[0_0_14px_-2px_#34d399]'
-          : 'is-on border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
-      {micOn ? <Mic size={15} className={hearing ? 'animate-pulse' : ''} /> : <MicOff size={15} />}
-      <span className="hidden sm:inline min-w-[64px] text-left">{label}</span>
-    </motion.button>
-  )
-}
-
-// ── Member's OWN device screen share (browser getDisplayMedia, isolated from Admin PC) ──
-let _memberScreenStream: MediaStream | null = null
-const _memberScreenListeners = new Set<(on: boolean) => void>()
-function setMemberScreenStream(s: MediaStream | null) {
-  if (_memberScreenStream && _memberScreenStream !== s) {
-    _memberScreenStream.getTracks().forEach((t) => { try { t.stop() } catch {} })
-  }
-  _memberScreenStream = s
-  const active = !!s && s.getVideoTracks().some((t) => t.readyState === 'live')
-  _memberScreenListeners.forEach((fn) => fn(active))
-}
-async function captureMemberScreenFrame(): Promise<string | null> {
-  if (!_memberScreenStream) return null
-  const track = _memberScreenStream.getVideoTracks().find((t) => t.readyState === 'live')
-  if (!track) { setMemberScreenStream(null); return null }
-  try {
-    const vid = document.createElement('video')
-    vid.muted = true
-    vid.playsInline = true
-    vid.srcObject = _memberScreenStream
-    await vid.play()
-    const vw = vid.videoWidth || 1280
-    const vh = vid.videoHeight || 720
-    const scale = Math.min(1, 1280 / vw)
-    const c = document.createElement('canvas')
-    c.width = Math.round(vw * scale)
-    c.height = Math.round(vh * scale)
-    const ctx = c.getContext('2d')
-    if (!ctx) return null
-    ctx.drawImage(vid, 0, 0, c.width, c.height)
-    vid.pause()
-    vid.srcObject = null
-    return c.toDataURL('image/jpeg', 0.84)
-  } catch {
-    return null
-  }
-}
-
-const canShareScreen = !!navigator.mediaDevices?.getDisplayMedia
-const canHearHere = !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
-function MemberScreenSwitch() {
-  const [on, setOn] = useState(!!_memberScreenStream)
-  useEffect(() => {
-    _memberScreenListeners.add(setOn)
-    return () => { _memberScreenListeners.delete(setOn) }
-  }, [])
-  const flip = async () => {
-    if (on) {
-      setMemberScreenStream(null)
-      toast('Your screen share is off', false)
-      return
-    }
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      toast('Screen sharing is not supported in this browser.', false)
-      return
-    }
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
-      const track = stream.getVideoTracks()[0]
-      if (track) track.addEventListener('ended', () => setMemberScreenStream(null))
-      setMemberScreenStream(stream)
-      toast('Sharing your own screen: ask anything and FULATO sees a frame from your screen.', true)
-    } catch (e: any) {
-      if (e?.name !== 'NotAllowedError') toast(String(e?.message || 'Could not start screen share'), false)
-    }
-  }
-  const tip = on ? 'Sharing your own screen (private to your session). Click to stop.' : 'Share your own screen with FULATO (never accesses the host PC).'
-  return (
-    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`topbar-screen-btn hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        on ? 'is-on border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
-      {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
-    </motion.button>
-  )
-}
-
-function MemberMicSwitch() {
-  const [on, setOn] = useState(false)
-  const recRef = useRef<any>(null)
-  useEffect(() => () => { try { recRef.current?.stop() } catch {} }, [])
-  const flip = () => {
-    if (on) {
-      try { recRef.current?.stop() } catch {}
-      recRef.current = null
-      setOn(false)
-      toast('Your browser microphone is off', false)
-      return
-    }
-    const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-    if (!SR) {
-      toast('Voice input is not supported in this browser.', false)
-      return
-    }
-    try {
-      const sr = new SR()
-      sr.continuous = true
-      sr.interimResults = false
-      sr.lang = navigator.language || 'en-US'
-      sr.onresult = (ev: any) => {
-        const res = ev.results?.[ev.results.length - 1]
-        const said = String(res?.[0]?.transcript || '').trim()
-        if (said) window.dispatchEvent(new CustomEvent('fulato:member-voice', { detail: said }))
-      }
-      sr.onerror = () => { setOn(false); recRef.current = null }
-      sr.onend = () => { setOn(false); recRef.current = null }
-      sr.start()
-      recRef.current = sr
-      setOn(true)
-      toast('Listening on your device microphone… speak now', true)
-    } catch {
-      toast('Allow microphone permission in your browser to use voice.', false)
-    }
-  }
-  const tip = on ? 'Your device microphone is listening. Click to turn off.' : 'Turn on your own device microphone for voice input.'
-  return (
-    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`topbar-mic-btn shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        on ? 'is-hearing border-emerald-400/70 bg-emerald-400/15 text-emerald-100' : 'is-on border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
-      {on ? <Mic size={15} className="animate-pulse" /> : <MicOff size={15} />}
-      <span className="hidden sm:inline">{on ? 'Mic on' : 'Mic off'}</span>
-    </motion.button>
-  )
-}
-
 /** The signed-in member's own Auto / Online / Offline choice ('' for an admin, whose choice is the PC's). */
 const memberModeKey = (uid?: string) => `fulato.member_mode.${uid || 'member'}`
 function memberMode(): string {
@@ -513,10 +327,10 @@ function MemberModeSwitch() {
     toast(`Your chat mode: ${m[0].toUpperCase() + m.slice(1)}`, true)
   }
   return (
-    <div className="topbar-mode-seg hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]" title="Your personal chat mode">
+    <div className="topbar-mode-seg no-drag hidden md:inline-flex items-center gap-0.5 p-0.5 h-8 rounded-full text-[12.5px]" title="Your personal chat mode">
       {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
-        <button key={m} onClick={() => pick(m)}
-          className={`topbar-mode-btn px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mMode === m ? 'is-active bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
+        <button key={m} type="button" onClick={() => pick(m)} aria-pressed={mMode === m}
+          className={`topbar-mode-btn h-7 px-3 rounded-full inline-flex items-center gap-1.5 transition-all ${mMode === m ? 'is-active' : ''}`}>
           {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
         </button>
       ))}
@@ -623,9 +437,16 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
     set({ mode: m })
     try { await post('/api/settings', { mode: m }); const s = await api('/api/status'); set({ online: s.online }) } catch {}
   }
+  const statusLabel = !connected ? 'Connecting…' : online ? 'Connected' : 'Local only'
+  const statusDot = !connected ? 'bg-amber-400' : online ? 'bg-emerald-400' : 'bg-slate-400'
+  const statusTip = !connected
+    ? 'Connecting to the FULATO engine…'
+    : online
+      ? 'Connected with internet features active'
+      : 'Connected offline (using local models only)'
   return (
-    <header className="win-pad flex items-center gap-2 sm:gap-3 px-3 sm:px-5 h-14 shrink-0 border-b border-[var(--border-1)] bg-[var(--surface-solid)]">
-      <button className="lg:hidden -ml-1 w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={18} strokeWidth={1.5} /></button>
+    <header className="topbar-bar win-pad flex items-center gap-2 px-3 sm:px-4 h-14 shrink-0 border-b border-[var(--border-1)] bg-[var(--surface-solid)]">
+      <button className="no-drag lg:hidden -ml-1 w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={18} strokeWidth={1.5} /></button>
       <div className="flex items-center gap-2 lg:hidden min-w-0">
         <Logo size={24} />
         <span className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
@@ -637,7 +458,7 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
         whileTap={{ scale: 0.96 }}
         onClick={onTogglePro}
         title={proMode ? 'Pro Mode ON: Dashboard + split conversation. Click to switch to full-screen Chat.' : 'Pro Mode OFF: Full-screen Chat + right tools rail. Click to turn on Pro Dashboard.'}
-        className={`topbar-pro-btn hidden md:inline-flex items-center gap-2 h-8 pl-2.5 pr-2 rounded-full text-[12.5px] font-medium transition-colors shrink-0 ${proMode ? 'is-on' : ''}`}
+        className={`topbar-pro-btn no-drag hidden md:inline-flex items-center gap-2 h-8 pl-2.5 pr-2 rounded-full text-[12.5px] font-medium transition-colors shrink-0 ${proMode ? 'is-on' : ''}`}
       >
         <LayoutDashboard size={14} strokeWidth={1.75} />
         <span>Pro Mode</span>
@@ -645,38 +466,53 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
           <span className="pro-switch-thumb" />
         </span>
       </motion.button>
-      <div className="flex-1" />
       {hasMsgs && (
-        <button className="md:hidden w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors" onClick={newChat} title="New chat" aria-label="New chat">
-          <SquarePen size={18} strokeWidth={1.5} />
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.95 }}
+          onClick={newChat}
+          title="Start a new chat"
+          aria-label="New chat"
+          className="topbar-newchat-btn no-drag hidden md:inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-medium transition-colors shrink-0"
+        >
+          <SquarePen size={13.5} strokeWidth={1.8} />
+          <span>New chat</span>
+        </motion.button>
+      )}
+      <div className="drag flex-1 h-full min-w-[16px]" />
+      {hasMsgs && (
+        <button className="no-drag md:hidden w-8 h-8 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors" onClick={newChat} title="New chat" aria-label="New chat">
+          <SquarePen size={16} strokeWidth={1.7} />
         </button>
       )}
-      <span title={connected ? 'Connected to this PC' : 'Connecting…'}
-        className="hidden xl:flex items-center gap-2 h-8 px-3 rounded-lg text-[12.5px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)]">
-        <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />{connected ? 'Connected' : 'Connecting…'}</span>
-      <span title={connected ? 'Connected' : 'Connecting…'} className={`hidden lg:inline-block xl:hidden w-1.5 h-1.5 rounded-full shrink-0 ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />
-      {isAdmin && <><div className="topbar-mode-seg hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
-        {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
-          <button key={m} onClick={() => setMode(m)}
-            className={`topbar-mode-btn px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mode === m ? 'is-active bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
-            {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
-          </button>
-        ))}
-      </div>
-      <motion.button whileTap={{ scale: 0.92 }} onClick={togglePc} title="PC Mode: let the assistant control this PC"
-        className={`topbar-pc-btn shrink-0 whitespace-nowrap hidden md:flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
-          pcAccess ? 'is-on border-emerald-400/50 bg-emerald-400/10 text-emerald-200' : 'border-[var(--color-line)] text-slate-400'}`}>
-        <MonitorCog size={15} /><span className="hidden min-[400px]:inline">{pcAccess ? 'PC Mode' : 'Grant PC access'}</span>
-        {pcLocked ? <Lock size={11} className="topbar-pc-lock text-emerald-300/80" /> : <span className={`w-1.5 h-1.5 rounded-full ${pcAccess ? 'bg-emerald-400' : 'bg-slate-500'}`} />}
-      </motion.button>
-      <ScreenSwitch />
-      <MicSwitch />
-      <EmergencyStop /></>}
-      {!isAdmin && <><MemberModeSwitch />{canShareScreen && <MemberScreenSwitch />}{canHearHere && <MemberMicSwitch />}</>}
-      {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="hidden lg:inline">
-        {online ? <Wifi size={18} className="text-[#4aa8ff]" /> : <WifiOff size={18} className="text-slate-500" />}
-      </span>}
-      <button className="topbar-icon-btn hidden lg:inline-flex w-9 h-9 items-center justify-center rounded-xl hover:bg-white/5 text-slate-300 hover:text-white transition" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={18} /></button>
+      <span title={statusTip}
+        className="topbar-status-pill hidden sm:inline-flex items-center gap-2 h-8 px-3 rounded-full text-[12.5px] font-medium shrink-0">
+        <span className={`w-1.5 h-1.5 rounded-full ${statusDot} ${!connected ? 'animate-pulse' : ''}`} />
+        <span className="hidden lg:inline">{statusLabel}</span>
+      </span>
+      {isAdmin ? (
+        <>
+          <div className="topbar-mode-seg no-drag hidden md:inline-flex items-center gap-0.5 p-0.5 h-8 rounded-full text-[12.5px]" title="Assistant routing mode">
+            {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
+              <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
+                className={`topbar-mode-btn h-7 px-3 rounded-full inline-flex items-center gap-1.5 transition-all ${mode === m ? 'is-active' : ''}`}>
+                {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
+              </button>
+            ))}
+          </div>
+          {!pcAccess && (
+            <motion.button whileTap={{ scale: 0.94 }} onClick={togglePc} title="Grant full PC access to the assistant"
+              className="topbar-pc-btn no-drag shrink-0 whitespace-nowrap hidden md:inline-flex items-center gap-1.5 h-8 text-[12.5px] font-medium px-3 rounded-full border transition">
+              <MonitorCog size={14} /><span>Grant PC access</span>
+            </motion.button>
+          )}
+          <div className="no-drag flex items-center"><EmergencyStop /></div>
+        </>
+      ) : (
+        <MemberModeSwitch />
+      )}
+      <span className="hidden lg:block w-px h-4 bg-[var(--border-1)] mx-0.5 shrink-0" aria-hidden="true" />
+      <button className="topbar-icon-btn no-drag hidden lg:inline-flex w-8 h-8 items-center justify-center rounded-lg transition-colors shrink-0" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={17} strokeWidth={1.7} /></button>
     </header>
   )
 }
@@ -1699,15 +1535,6 @@ function Composer({ big = false }: { big?: boolean }) {
     catch (e: any) { toast(String(e.message || e), false) }
   }
 
-  useEffect(() => {
-    const onVoice = (ev: Event) => {
-      const said = String((ev as CustomEvent).detail || '').trim()
-      if (said) setText((prev) => (prev ? `${prev} ${said}` : said))
-    }
-    window.addEventListener('fulato:member-voice', onVoice)
-    return () => window.removeEventListener('fulato:member-voice', onVoice)
-  }, [])
-
   const cancel = () => {
     try { abortRef.current?.abort() } catch {}
     abortRef.current = null
@@ -1733,10 +1560,6 @@ function Composer({ big = false }: { big?: boolean }) {
     if (!images.length && backgroundAsk(t)) {  // "remove the background" right after a picture means that picture
       const last = [...useStore.getState().msgs].reverse().find((m) => m.thumbs?.length)
       if (last) images.push(...last.thumbs!)
-    }
-    if (!images.length && _memberScreenStream) {
-      const frame = await captureMemberScreenFrame()
-      if (frame) images.push(frame)
     }
     const ac = new AbortController()
     abortRef.current = ac

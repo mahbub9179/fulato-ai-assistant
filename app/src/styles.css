@@ -1806,60 +1806,106 @@ html body .nle .nle-lib-name { white-space: normal; display: -webkit-box; -webki
   .glass, .surface, .surface-solid { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
-/* ── Light theme: desktop top-bar high-contrast controls ─────────────────── */
+/* ── Desktop top-bar: unified 32px pill controls (Dark & Light) ──────────── */
+.topbar-status-pill {
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #cbd5e1;
+}
+.topbar-newchat-btn {
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #cbd5e1;
+}
+.topbar-newchat-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+.topbar-mode-seg {
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.topbar-mode-btn {
+  color: #94a3b8;
+  font-weight: 500;
+  cursor: pointer;
+}
+.topbar-mode-btn:hover:not(.is-active) {
+  color: #f1f5f9;
+  background: rgba(255, 255, 255, 0.06);
+}
+.topbar-mode-btn.is-active {
+  background: linear-gradient(135deg, #2563eb, #3b82f6);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 6px rgba(37, 99, 235, 0.42);
+}
+.topbar-mode-btn.is-active .bg-emerald-400 {
+  background: #6ee7b7;
+}
+.topbar-mode-btn.is-active .bg-slate-400 {
+  background: rgba(255, 255, 255, 0.78);
+}
+.topbar-pc-btn {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+}
+.topbar-pc-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+.topbar-icon-btn {
+  color: #cbd5e1;
+}
+.topbar-icon-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+html[data-theme="light"] .topbar-status-pill {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.1);
+  color: #334155;
+}
+html[data-theme="light"] .topbar-newchat-btn {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.1);
+  color: #334155;
+}
+html[data-theme="light"] .topbar-newchat-btn:hover {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.18);
+  color: #0f172a;
+}
 html[data-theme="light"] .topbar-mode-seg {
-  background: #f1f5f9 !important;
-  border-color: rgba(15, 23, 42, 0.14) !important;
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.1);
 }
 html[data-theme="light"] .topbar-mode-btn {
-  color: #475569 !important;
-  font-weight: 500;
+  color: #475569;
 }
 html[data-theme="light"] .topbar-mode-btn:hover:not(.is-active) {
-  color: #0f172a !important;
-  background: rgba(15, 23, 42, 0.05) !important;
+  color: #0f172a;
+  background: rgba(15, 23, 42, 0.05);
 }
 html[data-theme="light"] .topbar-mode-btn.is-active {
-  background: #2563eb !important;
-  color: #ffffff !important;
-  font-weight: 600;
-  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.35) !important;
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.32);
 }
 html[data-theme="light"] .topbar-mode-btn.is-active * {
-  color: #ffffff !important;
+  color: #ffffff;
 }
-html[data-theme="light"] .topbar-pc-btn.is-on {
-  background: #ecfdf5 !important;
-  border-color: #10b981 !important;
-  color: #047857 !important;
+html[data-theme="light"] .topbar-pc-btn {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #334155;
 }
-html[data-theme="light"] .topbar-pc-btn.is-on .topbar-pc-lock {
-  color: #047857 !important;
-}
-html[data-theme="light"] .topbar-screen-btn {
-  background: #ffffff !important;
-  border-color: rgba(15, 23, 42, 0.14) !important;
-  color: #475569 !important;
-}
-html[data-theme="light"] .topbar-screen-btn.is-on {
-  background: #f5f3ff !important;
-  border-color: #8b5cf6 !important;
-  color: #6d28d9 !important;
-}
-html[data-theme="light"] .topbar-mic-btn.is-on {
-  background: #eff6ff !important;
-  border-color: #60a5fa !important;
-  color: #1d4ed8 !important;
-}
-html[data-theme="light"] .topbar-mic-btn.is-hearing {
-  background: #ecfdf5 !important;
-  border-color: #10b981 !important;
-  color: #047857 !important;
-}
-html[data-theme="light"] .topbar-mic-btn.is-muted {
-  background: #fff1f2 !important;
-  border-color: #fda4af !important;
-  color: #be123c !important;
+html[data-theme="light"] .topbar-pc-btn:hover {
+  background: #f8fafc;
+  color: #0f172a;
 }
 html[data-theme="light"] .topbar-estop-btn {
   background: #fff1f2 !important;
@@ -1877,11 +1923,11 @@ html[data-theme="light"] .topbar-estop-btn.is-halted {
   color: #ffffff !important;
 }
 html[data-theme="light"] .topbar-icon-btn {
-  color: #334155 !important;
+  color: #334155;
 }
 html[data-theme="light"] .topbar-icon-btn:hover {
-  color: #0f172a !important;
-  background: #f1f5f9 !important;
+  color: #0f172a;
+  background: #f1f5f9;
 }
 
 /* see-through pictures in the chat are shown on a checkerboard */
