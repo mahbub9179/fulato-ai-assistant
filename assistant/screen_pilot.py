@@ -726,17 +726,14 @@ class ScreenPilotManager:
         msg = (text or "").strip()
         if not msg:
             return
-        self._emit(phase="speak", text=msg)
-        spk = self._speaker
-        if not spk:
-            return
+        # Pause mic capture briefly and let the browser UI speak cleanly via SpeechSynthesis
+        # (avoids PortAudio / PyTorch native crashes while sounddevice InputStream is open).
         self._speaking = True
+        self._emit(phase="speak", text=msg[:220])
         try:
-            spk.say(msg[:220], online=True)
-        except Exception as exc:
-            log.warning("Pilot speaker failed: %s", exc)
+            est_sec = max(1.2, min(6.0, len(msg) / 16.0))
+            time.sleep(est_sec)
         finally:
-            time.sleep(0.25)
             self._speaking = False
 
     def wake_now(self) -> dict[str, Any]:

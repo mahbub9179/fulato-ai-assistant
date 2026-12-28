@@ -154,6 +154,16 @@ export function PilotIsland({
         setTranscribing(Boolean(m.active))
       } else if (m.phase === 'heard' && m.text) {
         setSt((old) => ({ ...old, lastLabel: String(m.text) }))
+      } else if (m.phase === 'speak' && m.text) {
+        try {
+          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            window.speechSynthesis.cancel()
+            const u = new SpeechSynthesisUtterance(String(m.text).slice(0, 220))
+            u.rate = 1.05
+            if (/[\u0980-\u09ff]/.test(String(m.text))) u.lang = 'bn-BD'
+            window.speechSynthesis.speak(u)
+          }
+        } catch {}
       } else if (m.phase === 'awake') {
         setAwakeUntil(Date.now() + 16000)
         setSt((old) => ({ ...old, status: 'done', lastLabel: m.text || 'Yes? Listening…' }))
