@@ -105,11 +105,10 @@ Available commands (coordinates x, y are in the screenshot's WxH pixel space):
   done "<concise friendly spoken summary in the SAME language the user spoke>"
 
 Rules:
-- ALWAYS reply in `say` and `done` using the EXACT same language the user spoke (if the user speaks Bengali, reply in natural Bengali; if English, reply in English; etc.).
-- If the user asks a question about what is on the screen (e.g. reading text, explaining an error, summarizing a page), answer clearly using `done "<your helpful answer>"` in 1 turn without clicking anything.
-- For action tasks (opening apps/sites, searching, clicking, writing code), act autonomously step-by-step across turns until the full goal is done.
-- Prefer `open_url` to open websites and `open_app` to launch apps.
-- After opening an app or page, if more steps remain, end the turn with `wait 900` so you receive a fresh screenshot.
+- ALWAYS reply in `say` and `done` using the EXACT same language the user spoke (Bengali -> natural Bengali; English -> English; etc.).
+- Keep spoken `say` / `done` VERY short and conversational (1 brief sentence, 8-16 words max) so voice playback starts almost instantly.
+- NEVER output both `say` and `done` in the same turn. If answering a question or completing in 1 step, output ONLY `done "..."`.
+- For action tasks (opening apps/sites, searching, clicking, typing code), act autonomously. Use `open_url` for websites and `open_app` for apps.
 - Never guess passwords, payment details, or destructive deletions.
 """
 
@@ -303,7 +302,7 @@ def evaluate_safety(cmd: PilotCommand, mode: str) -> tuple[str, str]:
 
 
 # ── Change-gated screen capture ──────────────────────────────────────────────
-def capture_screen(max_width: int = 1280, prev_hash: str = "") -> ScreenFrame:
+def capture_screen(max_width: int = 1280, prev_hash: str = "", quality: int = 72) -> ScreenFrame:
     """Capture primary display via mss, downscale to <= max_width, compute change hash."""
     t0 = time.perf_counter()
     import mss
@@ -317,14 +316,14 @@ def capture_screen(max_width: int = 1280, prev_hash: str = "") -> ScreenFrame:
     orig_w, orig_h = img.size
     if orig_w > max_width:
         ratio = max_width / float(orig_w)
-        img = img.resize((max_width, max(1, int(round(orig_h * ratio)))), Image.Resampling.LANCZOS)
+        img = img.resize((max_width, max(1, int(round(orig_h * ratio)))), Image.Resampling.BILINEAR)
 
     # Fast change-gate hash on a tiny grayscale thumbnail
     thumb = img.convert("L").resize((32, 18), Image.Resampling.BILINEAR)
     fhash = hashlib.sha256(thumb.tobytes()).hexdigest()[:16]
 
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=76, optimize=True)
+    img.save(buf, format="JPEG", quality=quality)
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     ms = int(round((time.perf_counter() - t0) * 1000))
     return ScreenFrame(
@@ -354,12 +353,14 @@ def pick_vision_models(requested: str = "") -> list[str]:
         # Prefer vision-capable API models first, then any configured API model
         vision_vals = [m["value"] for m in models if m.get("value") and m.get("vision")]
         other_vals = [m["value"] for m in models if m.get("value") and not m.get("vision")]
-        # Prefer active fast Gemini 3 / 3.5 / GPT-4o / Claude vision models first (avoid deprecated 2.5)
+        # Prefer fastest active Gemini 3.1/3.5 flash-lite models first (verified ~1.5s), then flash/GPT-4o/Claude
         preferred_order = (
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite-preview",
             "gemini-3-flash-preview",
             "gemini-3.5-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
+            "gpt-4o-mini",
             "gpt-4o",
             "claude",
         )
@@ -579,6 +580,102 @@ def _pcm_to_wav_bytes(samples: np.ndarray, sample_rate: int = 16000) -> bytes:
     return buf.getvalue()
 
 
+def _get_gemini_provider() -> dict[str, Any] | None:
+    d = providers._load()
+    provs = [p for p in (d.get("providers") or []) if p.get("enabled", True) and p.get("api_key")]
+    return next(
+        (
+            p for p in provs
+            if p.get("kind") == "gemini" or "generativelanguage.googleapis.com" in (p.get("base_url") or "")
+        ),
+        None,
+    )
+
+
+def _gemini_fast_models(gem: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    for pref in (
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-3-flash-preview",
+    ):
+        if pref not in out:
+            out.append(pref)
+    for m in (gem.get("models") or []):
+        ml = m.lower()
+        if "gemini" in ml and "2.5" not in ml and "tts" not in ml and "image" not in ml and m not in out:
+            out.append(m)
+    return out[:4]
+
+
+def call_gemini_audio_vision_one_shot(
+    wav_bytes: bytes,
+    frame: ScreenFrame,
+    wake_name: str = "",
+    awake: bool = True,
+) -> tuple[str, int, str]:
+    """Single ultra-fast (~1.5s) Gemini call: hears user's spoken audio + sees screen -> returns Pilot commands."""
+    import requests
+
+    gem = _get_gemini_provider()
+    if not gem:
+        return "", 0, ""
+
+    t0 = time.perf_counter()
+    wav_b64 = base64.b64encode(wav_bytes).decode("ascii")
+    wake_rule = ""
+    if wake_name and not awake:
+        wake_rule = (
+            f"IMPORTANT: The user set the wake name '{wake_name}'. "
+            f"If the speaker did NOT say '{wake_name}' (or a close pronunciation of it), reply ONLY with: [IGNORE]\n"
+        )
+
+    prompt = (
+        f"{_PILOT_SYSTEM_PROMPT}\n"
+        f"{wake_rule}"
+        f"Listen to the attached audio clip (the speaker may speak Bengali, English, Hindi, Arabic, or any language) "
+        f"and look at the attached {frame.width}x{frame.height} screenshot.\n"
+        f"- If the audio has NO clear human speech (only silence, breathing, clicks, or background noise), reply ONLY with: [SILENCE]\n"
+        f"- If the speaker says 'stop', 'cancel', or 'থামো', reply ONLY with: [STOP]\n"
+        f"- Otherwise, output the Pilot command lines directly (one per line)."
+    )
+
+    payload: dict[str, Any] = {
+        "contents": [
+            {
+                "parts": [
+                    {"inline_data": {"mime_type": "audio/wav", "data": wav_b64}},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": frame.jpeg_b64}},
+                    {"text": prompt},
+                ]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 120,
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
+    }
+
+    for mid in _gemini_fast_models(gem):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={gem['api_key']}"
+        try:
+            r = requests.post(url, json=payload, timeout=15)
+            if r.ok:
+                cands = r.json().get("candidates") or []
+                if cands:
+                    parts = (cands[0].get("content") or {}).get("parts") or []
+                    txt = "".join(str(pt.get("text") or "") for pt in parts).strip()
+                    if txt:
+                        return txt, int(round((time.perf_counter() - t0) * 1000)), f"gemini:{mid}"
+            else:
+                log.warning("Pilot 1-call %s HTTP %s: %s", mid, r.status_code, r.text[:140])
+        except Exception as exc:
+            log.warning("Pilot 1-call %s failed: %s", mid, exc)
+    return "", int(round((time.perf_counter() - t0) * 1000)), ""
+
+
 def transcribe_audio_via_api(wav_bytes: bytes) -> str:
     """Transcribe recorded WAV audio strictly via the user's configured cloud API (Gemini / OpenAI)."""
     import requests
@@ -587,22 +684,9 @@ def transcribe_audio_via_api(wav_bytes: bytes) -> str:
     provs = [p for p in (d.get("providers") or []) if p.get("enabled", True) and p.get("api_key")]
 
     # 1. Google Gemini native multimodal audio transcription
-    gem = next(
-        (
-            p for p in provs
-            if p.get("kind") == "gemini" or "generativelanguage.googleapis.com" in (p.get("base_url") or "")
-        ),
-        None,
-    )
+    gem = _get_gemini_provider()
     if gem:
-        # Build ordered candidate Gemini audio models from user's configured list + known active Gemini 3 models
-        gem_models: list[str] = []
-        for pref in ("gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite"):
-            if pref not in gem_models:
-                gem_models.append(pref)
-        for m in (gem.get("models") or []):
-            if "gemini" in m.lower() and "2.5" not in m.lower() and m not in gem_models:
-                gem_models.append(m)
+        gem_models = _gemini_fast_models(gem)
 
         b64 = base64.b64encode(wav_bytes).decode("ascii")
         payload = {
@@ -620,12 +704,13 @@ def transcribe_audio_via_api(wav_bytes: bytes) -> str:
                         {"inline_data": {"mime_type": "audio/wav", "data": b64}},
                     ]
                 }
-            ]
+            ],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 120, "thinkingConfig": {"thinkingBudget": 0}},
         }
         for mid in gem_models[:4]:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent?key={gem['api_key']}"
             try:
-                r = requests.post(url, json=payload, timeout=20)
+                r = requests.post(url, json=payload, timeout=15)
                 if r.ok:
                     cands = r.json().get("candidates") or []
                     if cands:
@@ -649,7 +734,7 @@ def transcribe_audio_via_api(wav_bytes: bytes) -> str:
                     headers={"Authorization": f"Bearer {p['api_key']}"},
                     files={"file": ("pilot.wav", wav_bytes, "audio/wav")},
                     data={"model": model_name},
-                    timeout=20,
+                    timeout=15,
                 )
                 if r.ok:
                     return str(r.json().get("text") or "").strip()
@@ -704,9 +789,9 @@ def match_wake_command(spoken: str, wake_name: str) -> tuple[bool, str]:
 
 
 def _pick_edge_voice(text: str) -> str:
-    """Pick a natural neural voice matching the reply's script/language."""
+    """Pick a fast, verified neural voice matching the reply's script/language."""
     if re.search(r"[\u0980-\u09ff]", text):
-        return "bn-BD-NabanitaNeural"
+        return "bn-IN-TanishaaNeural"
     if re.search(r"[\u0900-\u097f]", text):
         return "hi-IN-SwaraNeural"
     if re.search(r"[\u0600-\u06ff]", text):
@@ -722,18 +807,80 @@ def _pick_edge_voice(text: str) -> str:
     return "en-US-AriaNeural"
 
 
-def render_neural_mp3_b64(text: str) -> str:
-    """Render natural multilingual neural TTS MP3 via edge-tts (zero PortAudio/PyTorch crash)."""
-    msg = (text or "").strip()[:240]
-    if not msg:
-        return ""
+def _render_gemini_tts_wav(text: str) -> bytes:
+    """Render natural multilingual API voice via Google Gemini native TTS (24kHz PCM WAV)."""
+    import requests
+
+    gem = _get_gemini_provider()
+    if not gem:
+        return b""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={gem['api_key']}"
+    payload = {
+        "contents": [{"parts": [{"text": text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Aoede"}}},
+        },
+    }
+    try:
+        r = requests.post(url, json=payload, timeout=9.0)
+        if not r.ok:
+            log.warning("Pilot Gemini TTS HTTP %s: %s", r.status_code, r.text[:120])
+            return b""
+        cands = r.json().get("candidates") or []
+        parts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
+        idata = next((p.get("inlineData") for p in parts if p.get("inlineData")), None)
+        if not idata or not idata.get("data"):
+            return b""
+        pcm = base64.b64decode(idata["data"])
+        if not pcm:
+            return b""
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(pcm)
+        return buf.getvalue()
+    except Exception as exc:
+        log.warning("Pilot Gemini TTS failed (%s): %s", type(exc).__name__, exc)
+        return b""
+
+
+def _render_openai_tts_mp3(text: str) -> bytes:
+    """Render voice via OpenAI TTS API if configured."""
+    import requests
+
+    d = providers._load()
+    oai = next(
+        (p for p in (d.get("providers") or []) if p.get("enabled", True) and p.get("api_key") and (p.get("kind") or "").lower() == "openai"),
+        None,
+    )
+    if not oai:
+        return b""
+    base = (oai.get("base_url") or "https://api.openai.com/v1").rstrip("/")
+    try:
+        r = requests.post(
+            f"{base}/audio/speech",
+            headers={"Authorization": f"Bearer {oai['api_key']}"},
+            json={"model": "tts-1", "voice": "nova", "input": text},
+            timeout=6.0,
+        )
+        return r.content if r.ok and len(r.content) > 500 else b""
+    except Exception as exc:
+        log.warning("Pilot OpenAI TTS failed (%s): %s", type(exc).__name__, exc)
+        return b""
+
+
+def _render_edge_tts_mp3(text: str) -> bytes:
+    """Render natural multilingual neural TTS MP3 via edge-tts."""
     try:
         import edge_tts
 
-        voice = _pick_edge_voice(msg)
+        voice = _pick_edge_voice(text)
 
         async def _gen() -> bytes:
-            comm = edge_tts.Communicate(msg, voice=voice)
+            comm = edge_tts.Communicate(text, voice=voice)
             out = bytearray()
             async for ch in comm.stream():
                 if ch.get("type") == "audio":
@@ -742,19 +889,48 @@ def render_neural_mp3_b64(text: str) -> str:
 
         loop = asyncio.new_event_loop()
         try:
-            mp3 = loop.run_until_complete(asyncio.wait_for(_gen(), timeout=6.0))
+            return loop.run_until_complete(asyncio.wait_for(_gen(), timeout=6.0))
         finally:
             loop.close()
-        return base64.b64encode(mp3).decode("ascii") if mp3 else ""
     except Exception as exc:
-        log.warning("Pilot edge-tts render failed: %s", exc)
-        return ""
+        log.warning("Pilot edge-tts render failed (%s): %s", type(exc).__name__, exc)
+        return b""
+
+
+def render_voice_audio(text: str) -> tuple[bytes, str, str]:
+    """Return (audio_bytes, suffix, backend_name) using API voice first, then fast neural fallback."""
+    msg = (text or "").strip()[:260]
+    if not msg:
+        return b"", "", ""
+
+    # 1. User's configured API native voice (Google Gemini TTS or OpenAI TTS)
+    wav = _render_gemini_tts_wav(msg)
+    if wav:
+        return wav, ".wav", "gemini-tts"
+
+    mp3 = _render_openai_tts_mp3(msg)
+    if mp3:
+        return mp3, ".mp3", "openai-tts"
+
+    # 2. Fast neural edge-tts fallback (verified bn-IN-TanishaaNeural / en-US-AriaNeural)
+    mp3 = _render_edge_tts_mp3(msg)
+    if mp3:
+        return mp3, ".mp3", "edge-tts"
+
+    return b"", "", ""
+
+
+def render_neural_mp3_b64(text: str) -> str:
+    """Legacy helper returning base64 audio string for browser fallback."""
+    raw, _, _ = render_voice_audio(text)
+    return base64.b64encode(raw).decode("ascii") if raw else ""
 
 
 # ── Pilot Manager (singleton session controller) ─────────────────────────────
 class ScreenPilotManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._speak_lock = threading.Lock()
         self._hub = None
         self._speaker = None
         self._stop_ev = threading.Event()
@@ -793,48 +969,52 @@ class ScreenPilotManager:
         msg = (text or "").strip()
         if not msg:
             return
-        # Render natural all-language neural MP3 via edge-tts and play directly on Windows
-        # speakers via isolated ffplay subprocess (works even when browser tab is muted,
-        # zero PortAudio/PyTorch crash risk, zero visible console window).
-        self._speaking = True
-        self._emit(phase="speaking", active=True)
-        tmp_path = ""
-        try:
-            audio_b64 = render_neural_mp3_b64(msg)
-            if audio_b64:
-                mp3 = base64.b64decode(audio_b64)
-                ffplay = shutil.which("ffplay")
-                if ffplay:
-                    fd, tmp_path = tempfile.mkstemp(suffix=".mp3")
-                    with os.fdopen(fd, "wb") as f:
-                        f.write(mp3)
-                    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                    proc = subprocess.Popen(
-                        [ffplay, "-nodisp", "-autoexit", "-loglevel", "quiet", tmp_path],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        creationflags=flags,
-                    )
-                    self._speak_proc = proc
-                    try:
-                        proc.wait(timeout=18)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                    finally:
-                        self._speak_proc = None
+        # Serialize speech so two turns never overlap or contend for the TTS API
+        with self._speak_lock:
+            self._speaking = True
+            self._emit(phase="speaking", active=True)
+            tmp_path = ""
+            t0 = time.perf_counter()
+            try:
+                audio_bytes, suffix, backend = render_voice_audio(msg)
+                tts_ms = int(round((time.perf_counter() - t0) * 1000))
+                if audio_bytes:
+                    log.info("Pilot TTS (%s): %d bytes in %d ms", backend, len(audio_bytes), tts_ms)
+                    ffplay = shutil.which("ffplay")
+                    if ffplay:
+                        fd, tmp_path = tempfile.mkstemp(suffix=suffix or ".wav")
+                        with os.fdopen(fd, "wb") as f:
+                            f.write(audio_bytes)
+                        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                        proc = subprocess.Popen(
+                            [ffplay, "-nodisp", "-autoexit", "-loglevel", "quiet", tmp_path],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            creationflags=flags,
+                        )
+                        self._speak_proc = proc
+                        try:
+                            proc.wait(timeout=22)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                        finally:
+                            self._speak_proc = None
+                    else:
+                        b64 = base64.b64encode(audio_bytes).decode("ascii")
+                        self._emit(phase="speak", text=msg[:240], audio=b64)
+                        time.sleep(max(1.4, min(6.0, len(msg) / 14.0)))
                 else:
-                    self._emit(phase="speak", text=msg[:240], audio=audio_b64)
-                    time.sleep(max(1.4, min(6.0, len(msg) / 14.0)))
-        except Exception as exc:
-            log.warning("Pilot ffplay speak failed: %s", exc)
-        finally:
-            if tmp_path:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-            self._speaking = False
-            self._emit(phase="speaking", active=False)
+                    log.warning("Pilot TTS returned empty audio after %d ms for: %s", tts_ms, msg[:80])
+            except Exception as exc:
+                log.warning("Pilot ffplay speak failed: %s", exc)
+            finally:
+                if tmp_path:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+                self._speaking = False
+                self._emit(phase="speaking", active=False)
 
     def wake_now(self) -> dict[str, Any]:
         self._awake_until = time.monotonic() + 16.0
@@ -917,10 +1097,10 @@ class ScreenPilotManager:
                         buf.append(chunk)
                         silent_s = now - last_loud
                         total_s = now - speech_start
-                        if silent_s >= 0.90 or total_s >= 9.0 or busy:
+                        if silent_s >= 0.55 or total_s >= 9.0 or busy:
                             recording = False
                             self._emit(phase="hearing", hearing=False)
-                            if total_s >= 0.45 and not busy:
+                            if total_s >= 0.40 and not busy:
                                 audio = np.concatenate(buf)
                                 peak = float(np.sqrt(np.mean(audio * audio)))
                                 buf = []
@@ -937,9 +1117,56 @@ class ScreenPilotManager:
             self._emit(phase="listen_state", listening=False)
 
     def _process_voice_clip(self, audio: np.ndarray, sr: int) -> None:
+        t_start = time.perf_counter()
+        wav_bytes = _pcm_to_wav_bytes(audio, sr)
+        now_awake = time.monotonic() < self._awake_until
+        wake = self._wake_name
+
+        # Fast path: single 1-call Gemini Audio + Screenshot (~1.5s total)
+        if _get_gemini_provider() is not None:
+            self._emit(phase="transcribing", active=True)
+            try:
+                frame = capture_screen(max_width=768, quality=60)
+                raw_reply, inf_ms, used_model = call_gemini_audio_vision_one_shot(
+                    wav_bytes, frame, wake_name=wake, awake=(not wake or now_awake)
+                )
+            finally:
+                self._emit(phase="transcribing", active=False)
+
+            up = (raw_reply or "").strip().upper()
+            if not up or "[SILENCE]" in up or "[IGNORE]" in up:
+                return
+            if "[STOP]" in up:
+                self.stop("Stopped")
+                threading.Thread(target=self.speak_pc, args=("Stopped.",), daemon=True).start()
+                return
+
+            if now_awake:
+                self._awake_until = 0.0
+
+            cmds = parse_commands(raw_reply)
+            if not cmds:
+                # Model answered in plain text directly — speak it right away
+                summary = raw_reply.strip()[:260]
+                log.info("Pilot 1-call reply (%s, %d ms): %s", used_model, inf_ms, summary)
+                self._emit(phase="done", run_id=uuid.uuid4().hex[:10], summary=summary)
+                threading.Thread(target=self.speak_pc, args=(summary,), daemon=True).start()
+                return
+
+            log.info(
+                "Pilot 1-call plan (%s, obs=%dms, api=%dms, total=%dms): %d cmd(s)",
+                used_model,
+                frame.capture_ms,
+                inf_ms,
+                int(round((time.perf_counter() - t_start) * 1000)),
+                len(cmds),
+            )
+            self._execute_one_shot_commands(cmds, frame, used_model, inf_ms)
+            return
+
+        # Fallback path for non-Gemini API providers (OpenAI / Groq / Claude)
         self._emit(phase="transcribing", active=True)
         try:
-            wav_bytes = _pcm_to_wav_bytes(audio, sr)
             text = transcribe_audio_via_api(wav_bytes).strip()
         finally:
             self._emit(phase="transcribing", active=False)
@@ -955,8 +1182,6 @@ class ScreenPilotManager:
             threading.Thread(target=self.speak_pc, args=("Stopped.",), daemon=True).start()
             return
 
-        now_awake = time.monotonic() < self._awake_until
-        wake = self._wake_name
         cmd = text
         if wake and not now_awake:
             matched, rest = match_wake_command(text, wake)
@@ -975,6 +1200,84 @@ class ScreenPilotManager:
             err = res.get("error") or "Could not start Pilot."
             self._emit(phase="error", error=err)
             threading.Thread(target=self.speak_pc, args=(err,), daemon=True).start()
+
+    def _execute_one_shot_commands(
+        self,
+        cmds: list[PilotCommand],
+        frame: ScreenFrame,
+        used_model: str,
+        inf_ms: int,
+    ) -> None:
+        run_id = uuid.uuid4().hex[:10]
+        mode = self._listen_mode
+        with self._lock:
+            self._running = True
+            self._stop_ev = threading.Event()
+            self._state = {
+                "running": True,
+                "run_id": run_id,
+                "mode": mode,
+                "status": "acting",
+                "task": "Voice request",
+                "model": used_model,
+                "steps": [],
+                "summary": "",
+                "error": "",
+                "frame": "",
+            }
+        self._emit(phase="start", run_id=run_id, mode=mode, model=used_model, task="Voice request")
+
+        final_summary = ""
+        has_done = any(c.op == "done" for c in cmds)
+        spoken_any = False
+        try:
+            for idx, cmd in enumerate(cmds, 1):
+                if self._stop_ev.is_set():
+                    return
+                gate, reason = evaluate_safety(cmd, mode)
+                nx, ny = (0.5, 0.5)
+                if "x" in cmd.args and "y" in cmd.args:
+                    nx, ny = frame.to_norm_xy(cmd.args["x"], cmd.args["y"])
+                disp_ms = 0
+                if gate == "allow" and mode == "drive" and cmd.op not in ("say", "done"):
+                    disp_ms = _execute_os_command(cmd, frame)
+
+                label = _describe_cmd(cmd)
+                self._record_step({
+                    "index": idx,
+                    "op": cmd.op,
+                    "label": label,
+                    "gate": gate,
+                    "reason": reason,
+                    "nx": nx,
+                    "ny": ny,
+                    "instant": False,
+                    "obs_ms": frame.capture_ms,
+                    "inf_ms": inf_ms,
+                    "disp_ms": disp_ms,
+                })
+
+                # Only speak `say` if this batch doesn't already end with `done` (prevents double-speaking!)
+                if cmd.op == "say" and label and not has_done:
+                    spoken_any = True
+                    threading.Thread(target=self.speak_pc, args=(label,), daemon=True).start()
+                elif cmd.op == "done":
+                    final_summary = str(cmd.args.get("text") or "Done.")
+                    break
+                elif gate in ("block", "confirm"):
+                    final_summary = f"Paused by Safety Gate ({reason}): {label}"
+                    break
+        finally:
+            if not final_summary:
+                final_summary = "Done."
+            with self._lock:
+                self._running = False
+                self._state["running"] = False
+                self._state["status"] = "done"
+                self._state["summary"] = final_summary
+            self._emit(phase="done", run_id=run_id, summary=final_summary)
+            if final_summary and not spoken_any:
+                threading.Thread(target=self.speak_pc, args=(final_summary,), daemon=True).start()
 
     def _emit(self, **payload) -> None:
         if self._hub:
