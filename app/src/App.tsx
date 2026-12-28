@@ -1,8 +1,8 @@
 import { link } from './edition'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Languages, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
-  Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
+  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Languages, LayoutDashboard, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
+  Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
   Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, Wifi, WifiOff, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
@@ -80,6 +80,9 @@ const STATE_LABEL: Record<string, string> = {
   listening: 'Listening', idle: 'Ready', thinking: 'Thinking', speaking: 'Speaking', starting: 'Starting', error: 'Error', offline: 'Offline',
 }
 
+const PRO_MODE_KEY = 'fulato.pro_mode'
+const RIGHT_RAIL_KEY = 'fulato.right_rail.collapsed'
+
 export default function App() {
   const { conn, needPair, connected, needSignin, user, studio, about, set } = useStore(useShallow((s) => ({
     conn: s.conn, needPair: s.needPair, connected: s.connected, needSignin: s.needSignin,
@@ -93,6 +96,16 @@ export default function App() {
   const [admin, setAdmin] = useState(false)
   const [menu, setMenu] = useState(false)
   const [wizard, setWizard] = useState(false)
+  const [proMode, setProMode] = useState<boolean>(() => {
+    try { return localStorage.getItem(PRO_MODE_KEY) === '1' } catch { return false }
+  })
+  const toggleProMode = () => {
+    setProMode((prev) => {
+      const next = !prev
+      try { localStorage.setItem(PRO_MODE_KEY, next ? '1' : '0') } catch {}
+      return next
+    })
+  }
   const wsOpen = useWs((s) => Boolean(s.open))
   const apOpen = useAutopilot((s) => s.open)
   const trOpen = useTranslate((s) => s.open)
@@ -243,13 +256,24 @@ export default function App() {
 
   return (
     <div className="h-full flex flex-col pt-safe pb-safe">
-      <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} />
+      <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} proMode={proMode} onTogglePro={toggleProMode} />
       <div className="flex-1 min-h-0 flex gap-3 p-0 md:p-3 lg:gap-4 lg:p-4">
         <Sidebar onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_minmax(265px,36%)] md:gap-3 lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
-          {wide && <Home onApps={() => setApps(true)} onOpen={setPanel} paused={overlayOpen} />}
-          <Chat wide={wide} onApps={() => setApps(true)} />
-        </main>
+        {wide && proMode ? (
+          <main className="flex-1 min-w-0 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_minmax(265px,36%)] md:gap-3 lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
+            <Home onApps={() => setApps(true)} onOpen={setPanel} paused={overlayOpen} />
+            <Chat wide={wide} onApps={() => setApps(true)} />
+          </main>
+        ) : wide ? (
+          <main className="flex-1 min-w-0 min-h-0 flex gap-3 lg:gap-4">
+            <Chat wide={wide} full onApps={() => setApps(true)} />
+            <RightToolsRail />
+          </main>
+        ) : (
+          <main className="flex-1 min-w-0 min-h-0 flex flex-col">
+            <Chat wide={false} onApps={() => setApps(true)} />
+          </main>
+        )}
       </div>
       <Toast />
       <ApprovalPrompt />
@@ -575,7 +599,7 @@ function VideoNotice() {
 }
 
 // ── title bar ────────────────────────────────────────────────────────────────
-function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () => void }) {
+function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: () => void; onMenu: () => void; proMode: boolean; onTogglePro: () => void }) {
   const { connected, online, mode, pcAccess, pcLocked, hasMsgs, set } = useStore(useShallow((s) => ({
     connected: s.connected, online: s.online, mode: s.mode, pcAccess: s.pcAccess,
     pcLocked: s.pcLocked, hasMsgs: s.msgs.length > 0, set: s.set,
@@ -604,6 +628,21 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
         <Logo size={24} />
         <span className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
       </div>
+      <motion.button
+        type="button"
+        role="switch"
+        aria-checked={proMode}
+        whileTap={{ scale: 0.96 }}
+        onClick={onTogglePro}
+        title={proMode ? 'Pro Mode ON: Dashboard + split conversation. Click to switch to full-screen Chat.' : 'Pro Mode OFF: Full-screen Chat + right tools rail. Click to turn on Pro Dashboard.'}
+        className={`topbar-pro-btn hidden md:inline-flex items-center gap-2 h-8 pl-2.5 pr-2 rounded-full text-[12.5px] font-medium transition-colors shrink-0 ${proMode ? 'is-on' : ''}`}
+      >
+        <LayoutDashboard size={14} strokeWidth={1.75} />
+        <span>Pro Mode</span>
+        <span className={`pro-switch-track ${proMode ? 'is-on' : ''}`} aria-hidden="true">
+          <span className="pro-switch-thumb" />
+        </span>
+      </motion.button>
       <div className="flex-1" />
       {hasMsgs && (
         <button className="md:hidden w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors" onClick={newChat} title="New chat" aria-label="New chat">
@@ -1171,43 +1210,66 @@ function taskLook(text: string, apps: boolean, image: boolean): [any, string] {
   return [Sparkles, '#eab308']
 }
 
-function TaskCards({ className = '' }: { onApps?: () => void; className?: string }) {
-  const draft = (t: string) => useStore.getState().set({ draft: { text: t, n: Date.now() } })
+type QuickTool = {
+  label: string
+  short: string
+  desc: string
+  icon: any
+  color: string
+  run: () => void
+}
+
+function useQuickTools(): QuickTool[] {
   const list = useStore((s) => s.site.tasks)
   const canVideo = useStore((s) => videoOn(s.site, s.user))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
-  const base = (list.length ? list : DEFAULT_TASKS).filter(
-    (t) =>
-      (canVideo || !/video/i.test(t.label + t.prompt)) &&
-      !!t.prompt.trim() &&
-      !/open my apps|apps & connect/i.test(t.label),
-  )
-  const tasks = [
-    ...base.map((t) => {
-      const [icon, color] = taskLook(`${t.label} ${t.prompt}`, false, false)
-      return { ...t, icon, color, apps: false, image: false, translate: false, autopilot: false, desc: describe(t.label + ' ' + t.prompt, false) }
-    }),
-    ...(base.some((t) => /image|picture|photo/i.test(t.label))
-      ? []
-      : [{ label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#ec4899', apps: false, image: true, translate: false, autopilot: false, desc: 'Ask about any photo' }]),
-    { label: 'Translate', short: 'Translate', prompt: '', icon: Languages, color: '#2f8cff', apps: false, image: false, translate: true, autopilot: false, desc: '100+ languages live' },
-    { label: 'Autopilot', short: 'Autopilot', prompt: '', icon: Rocket, color: '#6366f1', apps: false, image: false, translate: false, autopilot: true, desc: 'Multi-step auto tasks' },
-  ]
+  return useMemo(() => {
+    const draft = (t: string) => useStore.getState().set({ draft: { text: t, n: Date.now() } })
+    const base = (list.length ? list : DEFAULT_TASKS).filter(
+      (t) =>
+        (canVideo || !/video/i.test(t.label + t.prompt)) &&
+        !!t.prompt.trim() &&
+        !/open my apps|apps & connect/i.test(t.label),
+    )
+    const raw = [
+      ...base.map((t) => {
+        const [icon, color] = taskLook(`${t.label} ${t.prompt}`, false, false)
+        return { ...t, icon, color, apps: false, image: false, translate: false, autopilot: false, desc: describe(t.label + ' ' + t.prompt, false) }
+      }),
+      ...(base.some((t) => /image|picture|photo/i.test(t.label))
+        ? []
+        : [{ label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#ec4899', apps: false, image: true, translate: false, autopilot: false, desc: 'Ask about any photo' }]),
+      { label: 'Translate', short: 'Translate', prompt: '', icon: Languages, color: '#2f8cff', apps: false, image: false, translate: true, autopilot: false, desc: '100+ languages live' },
+      { label: 'Autopilot', short: 'Autopilot', prompt: '', icon: Rocket, color: '#6366f1', apps: false, image: false, translate: false, autopilot: true, desc: 'Multi-step auto tasks' },
+    ]
+    return raw.map((t) => ({
+      label: t.label,
+      short: t.short,
+      desc: t.desc,
+      icon: t.icon,
+      color: t.color,
+      run: () => {
+        if (t.autopilot) return openAutopilot()
+        if (t.translate) return openTranslate()
+        if (/video/i.test(t.label + t.prompt) && isStandaloneConn(useStore.getState().conn)) {
+          return useStore.getState().set({ studio: true })
+        }
+        const w = envFor(t, isAdmin)
+        return w ? openWorkspace(w) : draft(t.prompt)
+      },
+    }))
+  }, [list, canVideo, isAdmin])
+}
+
+function TaskCards({ className = '' }: { onApps?: () => void; className?: string }) {
+  const tools = useQuickTools()
   return (
     <div className={className}>
-      {tasks.map((t) => (
+      {tools.map((t) => (
         <button
           key={t.label}
           className="task-card group flex items-center gap-2.5 p-3.5 rounded-xl text-left min-w-0"
-          onClick={() => {
-            if (t.autopilot) return openAutopilot()
-            if (t.translate) return openTranslate()
-            if (/video/i.test(t.label + t.prompt) && isStandaloneConn(useStore.getState().conn)) {
-              return useStore.getState().set({ studio: true })
-            }
-            const w = envFor(t, isAdmin)
-            return w ? openWorkspace(w) : draft(t.prompt)
-          }}
+          onClick={t.run}
         >
           <span
             className="w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-transform duration-150 group-hover:scale-105"
@@ -1222,6 +1284,79 @@ function TaskCards({ className = '' }: { onApps?: () => void; className?: string
         </button>
       ))}
     </div>
+  )
+}
+
+function RightToolsRail() {
+  const tools = useQuickTools()
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(RIGHT_RAIL_KEY)
+      if (saved === '0') return false
+      if (saved === '1') return true
+    } catch {}
+    return true
+  })
+  const toggle = () => {
+    const next = !collapsed
+    setCollapsed(next)
+    try { localStorage.setItem(RIGHT_RAIL_KEY, next ? '1' : '0') } catch {}
+  }
+  return (
+    <aside
+      aria-label="Workspace tools"
+      className={`hidden md:flex flex-col shrink-0 surface-glass rounded-2xl p-3 overflow-hidden transition-[width] duration-200 ease-out ${collapsed ? 'w-[72px]' : 'w-[244px]'}`}
+    >
+      <div className={`flex items-center gap-2 pb-3 mb-2 border-b border-[var(--border-1)] ${collapsed ? 'justify-center' : 'justify-between'}`}>
+        {!collapsed && (
+          <div className="min-w-0 leading-tight pl-1">
+            <div className="font-semibold text-[14px] text-[var(--text-1)] truncate">Tools</div>
+            <div className="text-[11.5px] text-[var(--text-3)] truncate">Quick workspaces</div>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label={collapsed ? 'Expand tools sidebar' : 'Collapse tools sidebar'}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Expand tools' : 'Collapse tools'}
+          className="w-8 h-8 shrink-0 grid place-items-center rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]"
+        >
+          {collapsed ? <PanelRightOpen size={16} strokeWidth={1.5} /> : <PanelRightClose size={16} strokeWidth={1.5} />}
+        </button>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-thin flex flex-col py-1">
+        {!collapsed && <div className="nav-section-label px-2.5 mb-2">Workspaces</div>}
+        <div className={`flex flex-col ${collapsed ? 'gap-1.5 items-center' : 'gap-1'}`}>
+          {tools.map((t) => (
+            <button
+              key={t.label}
+              type="button"
+              onClick={t.run}
+              title={collapsed ? `${t.label} — ${t.desc}` : t.label}
+              aria-label={t.label}
+              className={`right-tool-item group w-full flex items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${
+                collapsed ? 'justify-center h-11 px-0' : 'gap-2.5 px-2 py-2 text-left'
+              }`}
+            >
+              <span
+                className="w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-transform duration-150 group-hover:scale-105"
+                style={{ background: `${t.color}18`, color: t.color }}
+              >
+                <t.icon size={16} strokeWidth={1.75} />
+              </span>
+              {!collapsed && (
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13.5px] font-medium text-[var(--text-1)] leading-tight truncate">{t.label}</span>
+                  <span className="block text-[11.5px] text-[var(--text-3)] truncate mt-0.5">{t.desc}</span>
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
+    </aside>
   )
 }
 
@@ -1242,13 +1377,19 @@ function when(t: number) {
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
-function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
+function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; onApps: () => void }) {
   const { msgs, partial, state } = useStore(useShallow((s) => ({ msgs: s.msgs, partial: s.partial, state: s.state })))
   const site = useStore((s) => s.site)
   const user = useStore((s) => s.user)
+  const now = useClock(60_000)
+  const phase = phaseOf(now.getHours() + now.getMinutes() / 60)
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs.length, partial.length > 0, state === 'thinking'])
   void onApps
+  const newChat = async () => {
+    try { await post('/api/clear', {}) } catch {}
+    useStore.getState().set({ msgs: [] })
+  }
   // built once per message list: a reply being written does not redraw the whole conversation
   const rows = useMemo(() => msgs.map((m, i) => {
           const me = m.type === 'user'
@@ -1279,6 +1420,39 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
               </motion.div>
             )
           }
+          if (full) {
+            return (
+              <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
+                {me ? (
+                  <>
+                    <div dir="auto" className="chat-focus-user bn max-w-[78%] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words select-text">
+                      {!!m.thumbs?.length && <ChatPictures list={m.thumbs} />}
+                      {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-500 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
+                      <Linked text={m.text} />
+                    </div>
+                    <span className="text-[11px] text-[var(--text-4)] mt-1 px-1">{when(m.t)}</span>
+                  </>
+                ) : (
+                  <div className="flex items-start gap-3.5 w-full">
+                    <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>
+                    <div className="min-w-0 flex-1">
+                      {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made />}
+                      <div dir="auto" className="bn text-[15.5px] leading-[1.7] text-[var(--text-1)] whitespace-pre-wrap break-words select-text">
+                        <Linked text={m.text} />
+                      </div>
+                      <div className="flex items-center gap-2 mt-2 text-[var(--text-4)]">
+                        <button type="button" onClick={() => { navigator.clipboard?.writeText(m.text); toast('Copied') }}
+                          className="p-1 -ml-1 rounded-md hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors" title="Copy">
+                          <Copy size={14} />
+                        </button>
+                        <span className="text-[11.5px] truncate">{when(m.t)}{m.model ? ` · ${m.model.replace(/^api:[^/]+\//, '')}` : ''}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            )
+          }
           return (
             <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex gap-2.5 ${me ? 'flex-row-reverse' : ''}`}>
               {me ? <Avatar className="w-8 h-8 text-[11px] shrink-0 mt-0.5" />
@@ -1294,10 +1468,10 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
               </div>
             </motion.div>
           )
-        }), [msgs, wide])
+        }), [msgs, wide, full])
   return (
-    <section className={wide ? 'glass flex flex-col flex-1 min-h-0' : 'flex flex-col flex-1 min-h-0 bg-[#090d14]'}>
-      {wide && (
+    <section className={wide ? 'glass flex flex-col flex-1 min-h-0 overflow-hidden' : 'flex flex-col flex-1 min-h-0 bg-[#090d14]'}>
+      {wide && !full && (
         <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--color-line)] shrink-0">
           <MessageSquare size={17} className="text-slate-300" />
           <span className="font-semibold text-white text-[15px]">Conversation</span>
@@ -1305,43 +1479,96 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
           {msgs.length > 0 && <span className="text-[11px] text-slate-500">{msgs.length} messages</span>}
         </div>
       )}
-      <div className={`flex-1 min-h-0 overflow-y-auto scroll-thin ${wide ? 'p-3 sm:p-4 space-y-4' : 'px-4 py-3 space-y-5'}`}>
-        {msgs.length === 0 && (wide ? (
-          <div className="h-full grid place-items-center text-center text-sm text-slate-500 px-6">
-            <div><Logo size={40} className="mx-auto mb-3 opacity-80" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
-          </div>
-        ) : (
-          <div className="h-full flex flex-col items-center justify-center text-center px-6 pb-8">
-            <Announcement />
-            <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.25 }}
-              className="flex flex-col items-center gap-3.5">
-              <div className="w-14 h-14 rounded-2xl bg-[#111928] ring-1 ring-white/10 grid place-items-center shadow-[0_12px_36px_-12px_rgba(47,140,255,0.45)]">
-                <Logo size={34} />
-              </div>
-              <h1 className="text-[24px] font-semibold tracking-tight text-slate-100 leading-snug">
-                Hey there{user?.first ? `, ${user.first}` : ''}
-              </h1>
-            </motion.div>
-          </div>
-        ))}
-        <VideoNotice />
-        {rows}
-        {state === 'thinking' && !partial && (msgs[msgs.length - 1]?.type === 'user' || !wide) && (
-          <div className="flex items-center gap-2 text-[13px] text-slate-400">
-            <Loader2 size={14} className="animate-spin text-[#5b9dff]" />
-            <span>Thinking…</span>
-          </div>
-        )}
-        {partial && (
-          <div className="flex gap-2.5">
-            {wide && <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>}
-            <div dir="auto" className={`bn whitespace-pre-wrap break-words ${wide ? 'max-w-[82%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[15px] leading-relaxed bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white' : 'text-[15px] leading-[1.62] text-slate-100'}`}>
-              <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
+      {wide && full && msgs.length > 0 && (
+        <div className="flex items-center gap-2 px-5 h-12 border-b border-[var(--border-1)] shrink-0">
+          <MessageSquare size={16} className="text-[var(--text-3)]" />
+          <span className="font-semibold text-[var(--text-1)] text-[14.5px]">Conversation</span>
+          <span className="text-[12px] text-[var(--text-4)]">· {msgs.length} {msgs.length === 1 ? 'message' : 'messages'}</span>
+          <div className="flex-1" />
+          <button
+            type="button"
+            onClick={newChat}
+            title="New chat"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12.5px] font-medium text-[var(--text-2)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors"
+          >
+            <SquarePen size={14} strokeWidth={1.6} />
+            <span>New chat</span>
+          </button>
+        </div>
+      )}
+      <div className={`flex-1 min-h-0 overflow-y-auto scroll-thin ${wide && full ? 'flex flex-col px-4 sm:px-6 py-5' : wide ? 'p-3 sm:p-4 space-y-4' : 'px-4 py-3 space-y-5'}`}>
+        <div className={wide && full ? `w-full max-w-[820px] mx-auto ${msgs.length === 0 ? 'flex-1 flex flex-col' : 'space-y-6'}` : 'contents'}>
+          {msgs.length === 0 && (wide && full ? (
+            <div className="flex-1 flex flex-col">
+              <Announcement />
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.24 }}
+                className="flex-1 flex flex-col items-center justify-center text-center px-6 pb-8"
+              >
+                <div className="chat-focus-logo-ring w-16 h-16 rounded-2xl grid place-items-center mb-5">
+                  <Logo size={38} mood="calm" />
+                </div>
+                <h1 className="text-[28px] lg:text-[34px] font-semibold tracking-[-0.025em] text-[var(--text-1)] leading-tight">
+                  {greeting(now)}, {user?.first || 'there'}
+                </h1>
+                <p dir="auto" className="bn text-[15px] text-[var(--text-3)] mt-2 max-w-md">
+                  {phaseSubtitle(phase)}
+                </p>
+              </motion.div>
             </div>
-          </div>
-        )}
-        <div ref={end} />
+          ) : wide ? (
+            <div className="h-full grid place-items-center text-center text-sm text-slate-500 px-6">
+              <div><Logo size={40} className="mx-auto mb-3 opacity-80" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
+            </div>
+          ) : (
+            <div className="h-full flex flex-col items-center justify-center text-center px-6 pb-8">
+              <Announcement />
+              <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.25 }}
+                className="flex flex-col items-center gap-3.5">
+                <div className="w-14 h-14 rounded-2xl bg-[#111928] ring-1 ring-white/10 grid place-items-center shadow-[0_12px_36px_-12px_rgba(47,140,255,0.45)]">
+                  <Logo size={34} />
+                </div>
+                <h1 className="text-[24px] font-semibold tracking-tight text-slate-100 leading-snug">
+                  Hey there{user?.first ? `, ${user.first}` : ''}
+                </h1>
+              </motion.div>
+            </div>
+          ))}
+          <VideoNotice />
+          {rows}
+          {state === 'thinking' && !partial && (msgs[msgs.length - 1]?.type === 'user' || !wide) && (
+            <div className={`flex items-center gap-2 text-[13.5px] ${wide && full ? 'text-[var(--text-3)] pl-11' : 'text-slate-400'}`}>
+              <Loader2 size={14} className="animate-spin text-[#5b9dff]" />
+              <span>Thinking…</span>
+            </div>
+          )}
+          {partial && (
+            wide && full ? (
+              <div className="flex items-start gap-3.5 w-full">
+                <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>
+                <div dir="auto" className="bn min-w-0 flex-1 whitespace-pre-wrap break-words text-[15.5px] leading-[1.7] text-[var(--text-1)]">
+                  <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#2f8cff] animate-pulse" />
+                </div>
+              </div>
+            ) : (
+              <div className="flex gap-2.5">
+                {wide && <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>}
+                <div dir="auto" className={`bn whitespace-pre-wrap break-words ${wide ? 'max-w-[82%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[15px] leading-relaxed bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white' : 'text-[15px] leading-[1.62] text-slate-100'}`}>
+                  <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
+                </div>
+              </div>
+            )
+          )}
+          <div ref={end} />
+        </div>
       </div>
+      {wide && full && (
+        <div className="shrink-0 px-4 sm:px-6 pb-4 pt-2 flex flex-col items-center">
+          <div className="composer-shell w-full max-w-[780px]"><Composer big /></div>
+        </div>
+      )}
       {!wide && (
         <div className="shrink-0 px-3 pb-3 pt-1.5 bg-[#090d14]">
           <ActionStrip />

@@ -2921,3 +2921,105 @@ html[data-theme="light"] .pilot-orb-note.is-err {
   border-color: rgba(225, 29, 72, 0.35);
   color: #be123c;
 }
+
+/* ── Pro Mode Toggle, Right Tools Rail & Full-Screen Focus Chat ───────────── */
+.topbar-pro-btn {
+  background: var(--surface-2);
+  border: 1px solid var(--border-1);
+  color: var(--text-2);
+}
+.topbar-pro-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-2);
+  color: var(--text-1);
+}
+.topbar-pro-btn.is-on {
+  background: rgba(47, 124, 246, 0.14);
+  border-color: rgba(47, 124, 246, 0.45);
+  color: #93c5fd;
+}
+.pro-switch-track {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 9999px;
+  background: rgba(148, 163, 184, 0.3);
+  transition: background-color 160ms var(--ease);
+  flex-shrink: 0;
+}
+.pro-switch-track.is-on {
+  background: #2f7cf6;
+}
+.pro-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 160ms var(--ease);
+}
+.pro-switch-track.is-on .pro-switch-thumb {
+  transform: translateX(12px);
+}
+
+.right-tool-item:hover {
+  background: var(--surface-2);
+}
+.right-tool-item:active {
+  transform: scale(0.985);
+}
+
+.chat-focus-logo-ring {
+  background: #141923;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 14px 36px -14px rgba(47, 140, 255, 0.45);
+}
+.chat-focus-user {
+  background: #1b2434;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #eef0f5;
+}
+.chat-focus-ai-avatar {
+  background: #141b28;
+  border: 1px solid rgba(47, 140, 255, 0.35);
+}
+
+html[data-theme="light"] .topbar-pro-btn {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #334155;
+}
+html[data-theme="light"] .topbar-pro-btn:hover {
+  background: #e2e8f0;
+  border-color: rgba(15, 23, 42, 0.2);
+  color: #0f172a;
+}
+html[data-theme="light"] .topbar-pro-btn.is-on {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+html[data-theme="light"] .pro-switch-track {
+  background: #cbd5e1;
+}
+html[data-theme="light"] .pro-switch-track.is-on {
+  background: #2563eb;
+}
+html[data-theme="light"] .chat-focus-logo-ring {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 14px 34px -16px rgba(37, 99, 235, 0.28), 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+html[data-theme="light"] .chat-focus-user {
+  background: #f1f5f9;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+html[data-theme="light"] .chat-focus-ai-avatar {
+  background: #ffffff;
+  border: 1px solid rgba(37, 99, 235, 0.24);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
