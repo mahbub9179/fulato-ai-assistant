@@ -1216,6 +1216,10 @@ class ScreenPilotManager:
             self._emit(phase="listen_state", listening=False)
             return {"ok": True, "listening": False}
 
+        # Turning Pilot ON explicitly from Admin on this PC clears any stale Emergency Stop flag
+        if safety.halted():
+            safety.halt(False)
+
         with self._lock:
             self._wake_name = (wake_name or "").strip()[:32]
             self._listen_mode = mode if mode in VALID_MODES else "drive"
