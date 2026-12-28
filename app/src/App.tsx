@@ -92,7 +92,7 @@ export default function App() {
   const [apps, setApps] = useState(false)
   const [admin, setAdmin] = useState(false)
   const [menu, setMenu] = useState(false)
-  const [wizard, setWizard] = useState(() => !isSetupWizardDone())
+  const [wizard, setWizard] = useState(false)
   const wsOpen = useWs((s) => Boolean(s.open))
   const apOpen = useAutopilot((s) => s.open)
   const trOpen = useTranslate((s) => s.open)

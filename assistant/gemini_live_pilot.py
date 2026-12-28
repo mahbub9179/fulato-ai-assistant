@@ -201,14 +201,15 @@ class _StreamingSpeaker:
                         self._ffplay,
                         "-f", "s16le",
                         "-ar", "24000",
-                        "-ac", "1",
+                        "-ch_layout", "mono",
                         "-nodisp",
-                        "-loglevel", "quiet",
+                        "-autoexit",
+                        "-loglevel", "error",
                         "-i", "pipe:0",
                     ],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
                     creationflags=flags,
                 )
             self._active = True
@@ -233,7 +234,11 @@ class _StreamingSpeaker:
             except Exception:
                 pass
             try:
-                proc.wait(timeout=12)
+                rc = proc.wait(timeout=12)
+                if rc != 0 and proc.stderr:
+                    err = proc.stderr.read().decode(errors="ignore").strip()
+                    if err:
+                        log.warning("Pilot ffplay exited %s: %s", rc, err[-200:])
             except Exception:
                 try:
                     proc.kill()

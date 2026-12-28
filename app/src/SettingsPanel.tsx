@@ -147,9 +147,6 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
           <button type="button" onClick={onOpenTranslate} className="btn !h-8 !px-3 text-xs">
             <Languages size={13} />Open Translate
           </button>
-          <button type="button" onClick={() => window.dispatchEvent(new Event('fulato:open-setup'))} className="btn !h-8 !px-3 text-xs">
-            <Sparkles size={13} />Voice &amp; Permissions Setup
-          </button>
         </div>
       </div>
     </Section>
