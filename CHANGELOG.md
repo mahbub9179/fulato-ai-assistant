@@ -4,6 +4,19 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-28
+
+### Added
+- **FULATO Screen Pilot (Windows PC, Web & Android):** Skydive-style live voice and screen assistant powered by real-time Gemini Live WebSocket plus universal support across all 16 configured Free and Paid AI providers, with 33 autonomous desktop/office/media/research/coding tools (`coding_agent`, `web_research`, `read_document`, `create_spreadsheet`, `create_presentation`, `process_media`, `clipboard`, `list_windows`, `snap_window`, `pc_diagnostics`, `build_blueprint`, and more).
+- **Full Multi-Monitor Screen Pilot:** Automatically detects and captures all connected displays (including negative-coordinate left/secondary monitors) with per-monitor labeled screenshots and accurate Win32 absolute cursor positioning.
+- **Always-On-Top Floating Flower Overlays:** Native Windows WPF DirectX floating FULATO Flower orb and native Android `PilotOverlayService` that stay active over other apps when minimized, with subtle UI sound effects, wake-name configuration, proactive smart advisor suggestions, and an animated API-key setup modal when no key is configured yet.
+- **Built-in `build-your-own-x` Engineering Skill & Blueprints:** Bundled complete CC0 1.0 catalog (31 systems, 383 curated tutorials across 42 language labels) with structured architecture blueprints and search tools for both the AI Assistant and Screen Pilot / Coding Agent.
+- **Automatic Location & Live Weather Hero:** Automatically detects the user's city and live weather/temperature on PC, Web, and Android standalone, animating the Home Hero sky for rain, thunderstorms (lightning flash & bolt), snow, fog, clouds, clear sun/moon, cold frost shimmer, and warm solar radiance.
+- **Pro Mode, Multi-Line Composer & Instant Cancel:** Added desktop Pro Mode toggle (full-screen Chat view + collapsible right Workspace Tools rail when OFF), auto-growing multi-line composer with rotating placeholders, instant Cancel/Stop during generation, direct Video Studio launcher card, and a decluttered TitleBar.
+
+### Improved
+- **Ultra-Light API-First Resource Optimization:** Made Ollama, offline speech recognition, offline neural voices, and background-removal warm-up strictly lazy/on-demand in API mode, and automatically evicts idle Ollama VRAM on API-first boot or Online/Auto mode switches so FULATO runs smoothly on low-spec PCs with minimal RAM/CPU and 0 GPU VRAM.
+
 ## [1.7.0] - 2026-12-27
 
 ### Added
