@@ -347,6 +347,7 @@ export function connectLive(): () => void {
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data)
       if (m.type === 'state') st.set({ state: m.state, ...(m.active ? { listenUntil: Date.now() + 12000 } : m.state !== 'listening' ? { listenUntil: 0 } : {}) })
+      else if (m.type === 'pilot') window.dispatchEvent(new CustomEvent('fulato:pilot-event', { detail: m }))
       else if (m.type === 'status') st.set({ status: m.text })
       else if (m.type === 'settings') st.set({ name: m.name })
       else if (m.type === 'site') { localStorage.setItem('site', JSON.stringify(m.site)); st.set({ site: m.site }) }

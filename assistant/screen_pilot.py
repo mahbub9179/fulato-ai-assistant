@@ -1,0 +1,720 @@
+"""FULATO Screen Pilot: model-agnostic screen-and-voice computer-use engine.
+
+Architecture:
+- Change-gated screen capture (mss + PIL, <= 1280 px wide, perceptual hash)
+- Instant ~1 ms local commands (scroll, tab, zoom, press, type, open) with zero LLM call
+- Multi-provider vision planner reusing assistant/providers.py (all 16 APIs) + local Ollama
+- Line-by-line streaming command parser + Safety Gate (dry-run | guide | drive)
+- Esc-twice hardware kill switch on Windows + immediate stop API + WebSocket live events
+"""
+from __future__ import annotations
+
+import base64
+import ctypes
+import hashlib
+import io
+import json
+import logging
+import os
+import re
+import shlex
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import providers, safety
+
+log = logging.getLogger("assistant.screen_pilot")
+
+VALID_MODES = ("dry-run", "guide", "drive")
+
+# Safe Windows apps for instant 1 ms "open <app>" commands
+_SAFE_APPS: dict[str, list[str]] = {
+    "notepad": ["notepad.exe"],
+    "calculator": ["calc.exe"],
+    "calc": ["calc.exe"],
+    "paint": ["mspaint.exe"],
+    "explorer": ["explorer.exe"],
+    "file explorer": ["explorer.exe"],
+    "settings": ["cmd", "/c", "start", "ms-settings:"],
+    "chrome": ["cmd", "/c", "start", "chrome"],
+    "edge": ["cmd", "/c", "start", "msedge"],
+    "terminal": ["wt.exe"],
+}
+
+# Risky action patterns that require confirmation / are blocked in unattended drive
+_RISKY_WORDS = (
+    "delete", "remove", "erase", "format", "shutdown", "restart",
+    "password", "passcode", "pin", "credit card", "cvv", "pay", "purchase",
+    "checkout", "transfer", "send money", "wire", "rm -rf", "del /",
+)
+
+_RISKY_KEYS = {"alt+f4", "ctrl+alt+del", "win+l", "win+r"}
+
+_PILOT_SYSTEM_PROMPT = """You are FULATO Screen Pilot, a fast, precise desktop screen assistant.
+You receive a screenshot of the user's screen (dimensions WxH given in the user message) and a task.
+Reply ONLY with one command per line — no markdown fences, no commentary outside commands.
+
+Available commands (coordinates x, y are in the screenshot's WxH pixel space):
+  say "<short friendly status>"
+  move <x> <y>
+  click <x> <y>
+  double_click <x> <y>
+  right_click <x> <y>
+  type "<text to type>"
+  press <key or combo like enter, tab, ctrl+l, ctrl+t, alt+tab>
+  scroll <amount: negative scrolls down e.g. -400, positive scrolls up e.g. 400>
+  wait <milliseconds>
+  done "<concise summary of what was done or planned>"
+
+Rules:
+- Always start with a brief `say "..."` explaining your next step.
+- Keep each turn short (1 to 5 commands) and end with `done "..."` when the goal is complete.
+- Never guess passwords, payment details, or destructive deletions.
+"""
+
+
+@dataclass
+class ScreenFrame:
+    width: int
+    height: int
+    orig_width: int
+    orig_height: int
+    left: int
+    top: int
+    jpeg_b64: str
+    frame_hash: str
+    capture_ms: int
+    changed: bool = True
+
+    def to_screen_xy(self, x: float, y: float) -> tuple[int, int]:
+        sx = self.orig_width / max(1, self.width)
+        sy = self.orig_height / max(1, self.height)
+        px = int(round(self.left + max(0.0, min(float(self.width), x)) * sx))
+        py = int(round(self.top + max(0.0, min(float(self.height), y)) * sy))
+        return px, py
+
+    def to_norm_xy(self, x: float, y: float) -> tuple[float, float]:
+        nx = max(0.02, min(0.98, x / max(1, self.width)))
+        ny = max(0.02, min(0.98, y / max(1, self.height)))
+        return round(nx, 4), round(ny, 4)
+
+
+@dataclass
+class PilotCommand:
+    op: str
+    args: dict[str, Any] = field(default_factory=dict)
+    raw: str = ""
+
+
+# ── Instant 1 ms local command matcher ───────────────────────────────────────
+def try_instant_command(text: str) -> list[PilotCommand] | None:
+    """Match common desktop actions in ~1 ms with zero LLM call."""
+    raw = (text or "").strip()
+    if not raw or len(raw) > 160:
+        return None
+    low = raw.lower().strip(" .!?")
+
+    simple_map: dict[str, list[PilotCommand]] = {
+        "scroll down": [PilotCommand("scroll", {"dy": -420}, raw)],
+        "scroll up": [PilotCommand("scroll", {"dy": 420}, raw)],
+        "scroll a little more": [PilotCommand("scroll", {"dy": -260}, raw)],
+        "page down": [PilotCommand("press", {"keys": "pagedown"}, raw)],
+        "page up": [PilotCommand("press", {"keys": "pageup"}, raw)],
+        "next tab": [PilotCommand("press", {"keys": "ctrl+tab"}, raw)],
+        "previous tab": [PilotCommand("press", {"keys": "ctrl+shift+tab"}, raw)],
+        "prev tab": [PilotCommand("press", {"keys": "ctrl+shift+tab"}, raw)],
+        "new tab": [PilotCommand("press", {"keys": "ctrl+t"}, raw)],
+        "close tab": [PilotCommand("press", {"keys": "ctrl+w"}, raw)],
+        "zoom in": [PilotCommand("press", {"keys": "ctrl+equal"}, raw)],
+        "zoom out": [PilotCommand("press", {"keys": "ctrl+minus"}, raw)],
+        "reset zoom": [PilotCommand("press", {"keys": "ctrl+0"}, raw)],
+        "copy": [PilotCommand("press", {"keys": "ctrl+c"}, raw)],
+        "paste": [PilotCommand("press", {"keys": "ctrl+v"}, raw)],
+        "undo": [PilotCommand("press", {"keys": "ctrl+z"}, raw)],
+        "redo": [PilotCommand("press", {"keys": "ctrl+y"}, raw)],
+        "select all": [PilotCommand("press", {"keys": "ctrl+a"}, raw)],
+        "refresh": [PilotCommand("press", {"keys": "f5"}, raw)],
+        "reload": [PilotCommand("press", {"keys": "ctrl+r"}, raw)],
+        "go back": [PilotCommand("press", {"keys": "alt+left"}, raw)],
+        "go forward": [PilotCommand("press", {"keys": "alt+right"}, raw)],
+        "click": [PilotCommand("click_here", {}, raw)],
+    }
+    if low in simple_map:
+        return simple_map[low]
+
+    m_press = re.match(r"^press\s+([a-z0-9_+\- ]{1,32})$", low)
+    if m_press:
+        combo = "+".join(p.strip() for p in re.split(r"[+\s]+", m_press.group(1)) if p.strip())
+        if combo:
+            return [PilotCommand("press", {"keys": combo}, raw)]
+
+    m_type = re.match(r"^type\s+(.+)$", raw, flags=re.IGNORECASE)
+    if m_type:
+        val = m_type.group(1).strip()
+        if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+            val = val[1:-1]
+        if val:
+            return [PilotCommand("type", {"text": val}, raw)]
+
+    m_open = re.match(r"^open\s+([a-z0-9 ._-]{2,30})$", low)
+    if m_open:
+        app_name = m_open.group(1).strip()
+        if app_name in _SAFE_APPS:
+            return [PilotCommand("open_app", {"app": app_name}, raw)]
+
+    return None
+
+
+# ── Command line parser ──────────────────────────────────────────────────────
+def parse_commands(text: str) -> list[PilotCommand]:
+    """Parse one-command-per-line output from a vision planner model."""
+    out: list[PilotCommand] = []
+    if not text:
+        return out
+    cleaned = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text.strip(), flags=re.MULTILINE)
+    for line in cleaned.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or s.startswith("//"):
+            continue
+        # Strip optional numbering like "1. click 100 200"
+        s = re.sub(r"^\d+[\.\)]\s+", "", s)
+        try:
+            parts = shlex.split(s)
+        except ValueError:
+            parts = s.split()
+        if not parts:
+            continue
+        op = parts[0].lower()
+        rest = parts[1:]
+
+        if op in ("say", "done"):
+            msg = " ".join(rest).strip()
+            out.append(PilotCommand(op, {"text": msg}, s))
+        elif op in ("move", "click", "double_click", "right_click"):
+            nums = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", " ".join(rest))]
+            if len(nums) >= 2:
+                out.append(PilotCommand(op, {"x": nums[0], "y": nums[1]}, s))
+        elif op == "type":
+            val = " ".join(rest)
+            out.append(PilotCommand("type", {"text": val}, s))
+        elif op == "press":
+            keys = "+".join(rest).lower().replace(" ", "+")
+            if keys:
+                out.append(PilotCommand("press", {"keys": keys}, s))
+        elif op == "scroll":
+            nums = [int(float(x)) for x in re.findall(r"-?\d+(?:\.\d+)?", " ".join(rest))]
+            dy = nums[0] if nums else -400
+            out.append(PilotCommand("scroll", {"dy": dy}, s))
+        elif op == "wait":
+            nums = [int(float(x)) for x in re.findall(r"\d+(?:\.\d+)?", " ".join(rest))]
+            ms = max(50, min(5000, nums[0] if nums else 400))
+            out.append(PilotCommand("wait", {"ms": ms}, s))
+        elif op == "open_app" and rest:
+            out.append(PilotCommand("open_app", {"app": " ".join(rest).lower()}, s))
+    return out
+
+
+# ── Safety gate ──────────────────────────────────────────────────────────────
+def evaluate_safety(cmd: PilotCommand, mode: str) -> tuple[str, str]:
+    """Return (decision, reason) where decision is 'allow' | 'dry-run' | 'guide' | 'confirm' | 'block'."""
+    if cmd.op in ("say", "done", "wait"):
+        return "allow", "non-acting"
+
+    if mode == "dry-run":
+        return "dry-run", "dry-run mode (nothing injected)"
+    if mode == "guide":
+        return "guide", "guide mode (highlighting only)"
+
+    if safety.halted():
+        return "block", "Emergency Stop is active"
+
+    if cmd.op == "press":
+        k = str(cmd.args.get("keys") or "").lower()
+        if k in _RISKY_KEYS:
+            return "confirm", f"restricted shortcut ({k})"
+
+    if cmd.op == "type":
+        t = str(cmd.args.get("text") or "").lower()
+        if any(w in t for w in _RISKY_WORDS):
+            return "confirm", "potentially sensitive or destructive text"
+
+    return "allow", "verified safe"
+
+
+# ── Change-gated screen capture ──────────────────────────────────────────────
+def capture_screen(max_width: int = 1280, prev_hash: str = "") -> ScreenFrame:
+    """Capture primary display via mss, downscale to <= max_width, compute change hash."""
+    t0 = time.perf_counter()
+    import mss
+    from PIL import Image
+
+    with mss.mss() as sct:
+        mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        raw = sct.grab(mon)
+        img = Image.frombytes("RGB", raw.size, raw.rgb)
+
+    orig_w, orig_h = img.size
+    if orig_w > max_width:
+        ratio = max_width / float(orig_w)
+        img = img.resize((max_width, max(1, int(round(orig_h * ratio)))), Image.Resampling.LANCZOS)
+
+    # Fast change-gate hash on a tiny grayscale thumbnail
+    thumb = img.convert("L").resize((32, 18), Image.Resampling.BILINEAR)
+    fhash = hashlib.sha256(thumb.tobytes()).hexdigest()[:16]
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=76, optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    ms = int(round((time.perf_counter() - t0) * 1000))
+    return ScreenFrame(
+        width=img.size[0],
+        height=img.size[1],
+        orig_width=orig_w,
+        orig_height=orig_h,
+        left=int(mon.get("left", 0)),
+        top=int(mon.get("top", 0)),
+        jpeg_b64=b64,
+        frame_hash=fhash,
+        capture_ms=ms,
+        changed=(fhash != prev_hash),
+    )
+
+
+# ── Model selection (any configured API or local Ollama) ─────────────────────
+def pick_vision_model(requested: str = "") -> str:
+    """Pick a vision-capable model from requested choice, configured APIs, or Ollama."""
+    req = (requested or "").strip()
+    if req and req.lower() != "auto":
+        return req
+
+    # Search user's configured API models for a vision-capable model first
+    try:
+        models = providers.all_models()
+        vision_first = [m["id"] for m in models if m.get("vision")]
+        if vision_first:
+            return vision_first[0]
+        if models:
+            return models[0]["id"]
+    except Exception:
+        pass
+
+    # Fallback: check local Ollama vision models
+    try:
+        import requests
+        r = requests.get("http://127.0.0.1:11434/api/tags", timeout=1.5)
+        if r.ok:
+            names = [m.get("name", "") for m in (r.json().get("models") or [])]
+            for n in names:
+                low = n.lower()
+                if any(k in low for k in ("vl", "vision", "llava", "gemma3", "qwen2.5vl", "minicpm-v")):
+                    return n
+    except Exception:
+        pass
+
+    return "demo"
+
+
+def _call_vision_planner(model: str, task: str, frame: ScreenFrame, history: list[str]) -> tuple[str, int]:
+    """Call any configured FULATO API provider or Ollama with the screen frame."""
+    t0 = time.perf_counter()
+    if model == "demo":
+        # Safe scripted preview when no API key or local vision model is configured
+        cx, cy = frame.width // 2, frame.height // 2
+        demo_out = (
+            f'say "Previewing plan for: {task[:60]}"\n'
+            f"move {cx} {cy}\n"
+            f"click {cx} {cy}\n"
+            f'done "Demo preview ready. Add any vision API key (Gemini, OpenAI, Claude, OpenRouter) to plan real screen coordinates."'
+        )
+        return demo_out, int(round((time.perf_counter() - t0) * 1000))
+
+    hist_txt = "\n".join(f"- {h}" for h in history[-8:]) if history else "None yet."
+    user_prompt = (
+        f"Screen size: {frame.width}x{frame.height}\n"
+        f"User task: {task}\n"
+        f"Previous steps:\n{hist_txt}\n\n"
+        f"Write the next commands (one per line)."
+    )
+    msgs = [
+        {"role": "system", "content": _PILOT_SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt, "images": [frame.jpeg_b64]},
+    ]
+
+    if providers.is_api_model(model):
+        res = providers.chat(model, msgs, tools=[], temperature=0.2, timeout=45)
+        content = getattr(getattr(res, "message", None), "content", "") or ""
+    else:
+        import requests
+        r = requests.post(
+            "http://127.0.0.1:11434/api/chat",
+            json={
+                "model": model,
+                "stream": False,
+                "messages": [
+                    {"role": "system", "content": _PILOT_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt, "images": [frame.jpeg_b64]},
+                ],
+                "options": {"temperature": 0.2, "num_ctx": 8192},
+            },
+            timeout=60,
+        )
+        if not r.ok:
+            raise RuntimeError(f"Ollama error {r.status_code}: {r.text[:240]}")
+        content = (r.json().get("message") or {}).get("content") or ""
+
+    return content, int(round((time.perf_counter() - t0) * 1000))
+
+
+# ── OS Executor (Drive mode only) ────────────────────────────────────────────
+def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
+    """Dispatch a single verified OS action in Drive mode. Returns dispatch time in ms."""
+    t0 = time.perf_counter()
+    import pyautogui
+
+    pyautogui.FAILSAFE = True
+    pyautogui.PAUSE = 0.04
+
+    if cmd.op == "move" and frame:
+        px, py = frame.to_screen_xy(cmd.args["x"], cmd.args["y"])
+        pyautogui.moveTo(px, py, duration=0.18)
+    elif cmd.op == "click" and frame:
+        px, py = frame.to_screen_xy(cmd.args["x"], cmd.args["y"])
+        pyautogui.click(px, py)
+    elif cmd.op == "click_here":
+        pyautogui.click()
+    elif cmd.op == "double_click" and frame:
+        px, py = frame.to_screen_xy(cmd.args["x"], cmd.args["y"])
+        pyautogui.doubleClick(px, py)
+    elif cmd.op == "right_click" and frame:
+        px, py = frame.to_screen_xy(cmd.args["x"], cmd.args["y"])
+        pyautogui.rightClick(px, py)
+    elif cmd.op == "type":
+        pyautogui.write(str(cmd.args.get("text") or ""), interval=0.015)
+    elif cmd.op == "press":
+        keys = [k.strip() for k in str(cmd.args.get("keys") or "").split("+") if k.strip()]
+        if len(keys) == 1:
+            pyautogui.press(keys[0])
+        elif len(keys) > 1:
+            pyautogui.hotkey(*keys)
+    elif cmd.op == "scroll":
+        pyautogui.scroll(int(cmd.args.get("dy") or -400))
+    elif cmd.op == "wait":
+        time.sleep(max(0.05, min(5.0, float(cmd.args.get("ms") or 300) / 1000.0)))
+    elif cmd.op == "open_app":
+        argv = _SAFE_APPS.get(str(cmd.args.get("app") or "").lower())
+        if argv:
+            subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    return int(round((time.perf_counter() - t0) * 1000))
+
+
+def _describe_cmd(cmd: PilotCommand) -> str:
+    if cmd.op == "say":
+        return str(cmd.args.get("text") or "Thinking…")
+    if cmd.op == "done":
+        return str(cmd.args.get("text") or "Done")
+    if cmd.op == "move":
+        return f"Moving to ({int(cmd.args['x'])}, {int(cmd.args['y'])})"
+    if cmd.op == "click":
+        return f"Clicking ({int(cmd.args['x'])}, {int(cmd.args['y'])})"
+    if cmd.op == "click_here":
+        return "Clicking at current cursor"
+    if cmd.op == "double_click":
+        return f"Double-clicking ({int(cmd.args['x'])}, {int(cmd.args['y'])})"
+    if cmd.op == "right_click":
+        return f"Right-clicking ({int(cmd.args['x'])}, {int(cmd.args['y'])})"
+    if cmd.op == "type":
+        t = str(cmd.args.get("text") or "")
+        return f"Typing {len(t)} chars"
+    if cmd.op == "press":
+        return f"Pressing {cmd.args.get('keys', '')}"
+    if cmd.op == "scroll":
+        dy = int(cmd.args.get("dy") or 0)
+        return "Scrolling down" if dy < 0 else "Scrolling up"
+    if cmd.op == "open_app":
+        return f"Opening {cmd.args.get('app', 'app')}"
+    if cmd.op == "wait":
+        return f"Waiting {cmd.args.get('ms', 300)} ms"
+    return cmd.op
+
+
+# ── Esc-twice kill switch watcher (Windows) ──────────────────────────────────
+def _watch_esc_twice(stop_ev: threading.Event, on_trigger) -> None:
+    if os.name != "nt":
+        return
+    try:
+        user32 = ctypes.windll.user32
+        VK_ESCAPE = 0x1B
+        was_down = False
+        last_tap = 0.0
+        while not stop_ev.is_set():
+            down = bool(user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000)
+            if down and not was_down:
+                now = time.monotonic()
+                if now - last_tap <= 1.0:
+                    on_trigger("Esc pressed twice")
+                    return
+                last_tap = now
+            was_down = down
+            stop_ev.wait(0.03)
+    except Exception:
+        return
+
+
+# ── Pilot Manager (singleton session controller) ─────────────────────────────
+class ScreenPilotManager:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._hub = None
+        self._stop_ev = threading.Event()
+        self._running = False
+        self._state: dict[str, Any] = {
+            "running": False,
+            "run_id": "",
+            "mode": "dry-run",
+            "status": "idle",
+            "task": "",
+            "model": "",
+            "steps": [],
+            "summary": "",
+            "error": "",
+            "frame": "",
+        }
+
+    def attach(self, hub) -> None:
+        self._hub = hub
+
+    def _emit(self, **payload) -> None:
+        if self._hub:
+            try:
+                self._hub.emit("pilot", to="admin", **payload)
+            except Exception:
+                pass
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            snap = dict(self._state)
+            snap["steps"] = list(self._state.get("steps") or [])
+        snap["halted"] = safety.halted()
+        snap["recommended_model"] = pick_vision_model("")
+        return snap
+
+    def stop(self, reason: str = "Stopped by user") -> dict[str, Any]:
+        self._stop_ev.set()
+        with self._lock:
+            self._running = False
+            self._state["running"] = False
+            self._state["status"] = "stopped"
+            self._state["summary"] = reason
+            rid = self._state.get("run_id", "")
+        self._emit(phase="stopped", run_id=rid, summary=reason)
+        return {"ok": True, "stopped": True, "reason": reason}
+
+    def start(self, task: str, mode: str = "dry-run", model: str = "", max_turns: int = 3) -> dict[str, Any]:
+        task = (task or "").strip()
+        if not task:
+            return {"ok": False, "error": "Please enter a task for Screen Pilot."}
+        mode = mode if mode in VALID_MODES else "dry-run"
+        if mode == "drive" and safety.halted():
+            return {"ok": False, "error": "Emergency Stop is active. Turn it off before using Drive mode."}
+
+        with self._lock:
+            if self._running:
+                self._stop_ev.set()
+            run_id = uuid.uuid4().hex[:10]
+            self._stop_ev = threading.Event()
+            self._running = True
+            chosen_model = pick_vision_model(model)
+            self._state = {
+                "running": True,
+                "run_id": run_id,
+                "mode": mode,
+                "status": "thinking",
+                "task": task,
+                "model": chosen_model,
+                "steps": [],
+                "summary": "",
+                "error": "",
+                "frame": "",
+            }
+
+        t = threading.Thread(
+            target=self._run_loop,
+            args=(run_id, task, mode, chosen_model, max(1, min(6, int(max_turns))), self._stop_ev),
+            daemon=True,
+        )
+        t.start()
+        return {"ok": True, "run_id": run_id, "mode": mode, "model": chosen_model}
+
+    def _record_step(self, step: dict[str, Any]) -> None:
+        with self._lock:
+            self._state["steps"].append(step)
+            self._state["status"] = "acting"
+        self._emit(phase="step", run_id=self._state["run_id"], step=step)
+
+    def _run_loop(
+        self,
+        run_id: str,
+        task: str,
+        mode: str,
+        model: str,
+        max_turns: int,
+        stop_ev: threading.Event,
+    ) -> None:
+        esc_stop = threading.Event()
+        if mode == "drive":
+            threading.Thread(
+                target=_watch_esc_twice,
+                args=(esc_stop, lambda why: self.stop(why)),
+                daemon=True,
+            ).start()
+
+        try:
+            self._emit(phase="start", run_id=run_id, mode=mode, model=model, task=task)
+
+            # 1. Check ~1 ms instant command fast path
+            instant_cmds = try_instant_command(task)
+            if instant_cmds:
+                frame = capture_screen(max_width=1280)
+                frame_url = f"data:image/jpeg;base64,{frame.jpeg_b64}"
+                with self._lock:
+                    self._state["frame"] = frame_url
+                self._emit(phase="frame", run_id=run_id, frame=frame_url, width=frame.width, height=frame.height)
+                for idx, cmd in enumerate(instant_cmds, 1):
+                    if stop_ev.is_set():
+                        return
+                    gate, reason = evaluate_safety(cmd, mode)
+                    disp_ms = 0
+                    if gate == "allow" and mode == "drive":
+                        disp_ms = _execute_os_command(cmd, frame)
+                    self._record_step({
+                        "index": idx,
+                        "op": cmd.op,
+                        "label": _describe_cmd(cmd),
+                        "gate": gate,
+                        "reason": reason,
+                        "nx": 0.5,
+                        "ny": 0.5,
+                        "instant": True,
+                        "obs_ms": frame.capture_ms,
+                        "inf_ms": 0,
+                        "disp_ms": disp_ms,
+                    })
+                summary = f"Instant command ({mode}): {_describe_cmd(instant_cmds[0])}"
+                with self._lock:
+                    self._running = False
+                    self._state["running"] = False
+                    self._state["status"] = "done"
+                    self._state["summary"] = summary
+                self._emit(phase="done", run_id=run_id, summary=summary)
+                return
+
+            # 2. Vision planner loop
+            prev_hash = ""
+            history: list[str] = []
+            step_idx = 0
+            final_summary = ""
+
+            for turn in range(1, max_turns + 1):
+                if stop_ev.is_set():
+                    return
+
+                frame = capture_screen(max_width=1280, prev_hash=prev_hash)
+                prev_hash = frame.frame_hash
+                frame_url = f"data:image/jpeg;base64,{frame.jpeg_b64}"
+                with self._lock:
+                    self._state["frame"] = frame_url
+                    self._state["status"] = "thinking"
+                self._emit(
+                    phase="frame",
+                    run_id=run_id,
+                    turn=turn,
+                    frame=frame_url,
+                    width=frame.width,
+                    height=frame.height,
+                    changed=frame.changed,
+                    obs_ms=frame.capture_ms,
+                )
+
+                raw_reply, inf_ms = _call_vision_planner(model, task, frame, history)
+                if stop_ev.is_set():
+                    return
+
+                cmds = parse_commands(raw_reply)
+                if not cmds:
+                    final_summary = raw_reply.strip()[:280] or "No actionable steps returned."
+                    break
+
+                finished = False
+                for cmd in cmds:
+                    if stop_ev.is_set():
+                        return
+                    step_idx += 1
+                    gate, reason = evaluate_safety(cmd, mode)
+                    nx, ny = (0.5, 0.5)
+                    if "x" in cmd.args and "y" in cmd.args:
+                        nx, ny = frame.to_norm_xy(cmd.args["x"], cmd.args["y"])
+
+                    disp_ms = 0
+                    if gate == "allow" and mode == "drive" and cmd.op not in ("say", "done"):
+                        disp_ms = _execute_os_command(cmd, frame)
+                    elif mode in ("dry-run", "guide") and cmd.op in ("move", "click", "double_click", "right_click"):
+                        # Brief visual pause so the animated Flower glides cleanly to each target
+                        stop_ev.wait(0.45)
+
+                    label = _describe_cmd(cmd)
+                    history.append(f"{cmd.op}: {label} [{gate}]")
+                    self._record_step({
+                        "index": step_idx,
+                        "op": cmd.op,
+                        "label": label,
+                        "gate": gate,
+                        "reason": reason,
+                        "nx": nx,
+                        "ny": ny,
+                        "instant": False,
+                        "obs_ms": frame.capture_ms,
+                        "inf_ms": inf_ms,
+                        "disp_ms": disp_ms,
+                    })
+
+                    if cmd.op == "done":
+                        final_summary = str(cmd.args.get("text") or "Completed.")
+                        finished = True
+                        break
+                    if gate in ("block", "confirm"):
+                        final_summary = f"Paused by Safety Gate ({reason}): {label}"
+                        finished = True
+                        break
+
+                if finished or mode in ("dry-run", "guide"):
+                    break
+
+            if not final_summary:
+                final_summary = f"Completed {step_idx} step(s) in {mode} mode."
+
+            with self._lock:
+                self._running = False
+                self._state["running"] = False
+                self._state["status"] = "done"
+                self._state["summary"] = final_summary
+            self._emit(phase="done", run_id=run_id, summary=final_summary)
+
+        except Exception as exc:
+            log.exception("Screen Pilot error")
+            msg = str(exc)[:240]
+            with self._lock:
+                self._running = False
+                self._state["running"] = False
+                self._state["status"] = "error"
+                self._state["error"] = msg
+            self._emit(phase="error", run_id=run_id, error=msg)
+        finally:
+            esc_stop.set()
+
+
+pilot = ScreenPilotManager()

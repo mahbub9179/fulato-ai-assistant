@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from . import accounts, tools
 from .accounts import Problem
 from .config import DATA, ROOT
-from . import checks, devices, mcp_client, safety, secure, tls
+from . import checks, devices, mcp_client, safety, screen_pilot, secure, tls
 
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 UI_DIST = ROOT / "app" / "dist"
@@ -231,6 +231,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     accounts.seal_admin_note()  # no password in plain text on disk
     PUBLIC = {"/api/ping", "/api/site", "/api/site/photo", "/api/auth/signup", "/api/auth/login", "/api/devices/pair"}
     safety.attach(hub)
+    screen_pilot.pilot.attach(hub)
     secure.lock_down(DATA)  # only this Windows user may read data/ (accounts, keys, tokens)
     secure.migrate()  # API keys, bot token and OAuth secrets saved before sealing existed
 
@@ -245,7 +246,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     OWNER_WRITES = ("/api/skills", "/api/agents")  # /api/providers: every account manages its own keys
 
     def admin_only(path: str, method: str) -> bool:
-        if path.startswith(("/api/admin/", "/api/mcp")) or path.startswith("/api/tls/") or path == "/api/pair":
+        if path.startswith(("/api/admin/", "/api/mcp", "/api/pilot")) or path.startswith("/api/tls/") or path == "/api/pair":
             return True
         if any(path == p or path.startswith(p + "/") for p in studio_more.ADMIN_ONLY):
             return True
@@ -884,7 +885,26 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.post("/api/stop")
     def stop():
         asst.stop_speaking()
+        screen_pilot.pilot.stop("Stopped")
         return {"ok": True}
+
+    # ── Screen Pilot (Admin-only live screen & voice computer control) ──────
+    @app.get("/api/pilot/status")
+    def pilot_status():
+        return screen_pilot.pilot.status()
+
+    @app.post("/api/pilot/run")
+    async def pilot_run(request: Request):
+        body = await request.json()
+        task = str(body.get("text") or "").strip()
+        mode = str(body.get("mode") or "dry-run").strip().lower()
+        model = str(body.get("model") or "").strip()
+        max_turns = int(body.get("max_turns") or 3)
+        return screen_pilot.pilot.start(task=task, mode=mode, model=model, max_turns=max_turns)
+
+    @app.post("/api/pilot/stop")
+    def pilot_stop():
+        return screen_pilot.pilot.stop("Stopped by user")
 
     # ── component catalog (admin only: every /api/admin/ path is) ───────────
     def cat_call(fn, *a, **k):

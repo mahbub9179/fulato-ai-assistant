@@ -26,6 +26,7 @@ import { backgroundAsk } from './pictureAsk'
 import { ConfirmHost, askSignOut } from './ConfirmDialog'
 import { isSetupWizardDone } from './SetupWizard'
 import FloatingAssistant from './FloatingAssistant'
+import { AnimatedFlower, PilotModeBar, PilotStage, type PilotMode } from './FlowerPilot'
 
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
@@ -1365,6 +1366,11 @@ function Composer({ big = false }: { big?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [drag, setDrag] = useState(false)
   const [toolsOpen, setLocalToolsOpen] = useState(false)
+  const [pilotOn, setPilotOn] = useState(false)
+  const [pilotMode, setPilotMode] = useState<PilotMode>('dry-run')
+  const [pilotStageOpen, setPilotStageOpen] = useState(false)
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const canPilot = isAdmin && !standalone
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const plusRef = useRef<HTMLButtonElement>(null)
@@ -1404,9 +1410,30 @@ function Composer({ big = false }: { big?: boolean }) {
     return () => window.removeEventListener('fulato:member-voice', onVoice)
   }, [])
 
+  const runPilot = async (cmdText: string) => {
+    const t = cmdText.trim()
+    if (!t) return
+    setText('')
+    setPilotStageOpen(true)
+    setBusy(true)
+    try {
+      const model = chatModel()
+      const res = await post('/api/pilot/run', { text: t, mode: pilotMode, model })
+      if (!res?.ok) toast(res?.error || 'Could not start Screen Pilot', false)
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const send = async () => {
     const t = text.trim()
     if (!t && !pics.length) return
+    if (pilotOn && canPilot && t) {
+      await runPilot(t)
+      return
+    }
     const images = [...pics]
     if (!images.length && backgroundAsk(t)) {  // "remove the background" right after a picture means that picture
       const last = [...useStore.getState().msgs].reverse().find((m) => m.thumbs?.length)
@@ -1513,6 +1540,15 @@ function Composer({ big = false }: { big?: boolean }) {
     <div className={`rounded-2xl ${drag ? 'bg-[#2f8cff]/10' : ''}`}
       onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
+      {canPilot && <PilotStage visible={pilotStageOpen} onClose={() => setPilotStageOpen(false)} />}
+      {canPilot && pilotOn && (
+        <PilotModeBar
+          mode={pilotMode}
+          setMode={setPilotMode}
+          modelLabel={chatModel() === 'auto' ? 'Auto Vision' : chatModel().replace(/^api:/, '')}
+          onQuickRun={(q) => runPilot(q)}
+        />
+      )}
       {pics.length > 0 && (
         <div className="flex gap-2 px-3 pt-3 flex-wrap">
           {pics.map((p, i) => (
@@ -1546,8 +1582,24 @@ function Composer({ big = false }: { big?: boolean }) {
           />
         </div>
         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+        {canPilot && (
+          <button
+            type="button"
+            onClick={() => {
+              const next = !pilotOn
+              setPilotOn(next)
+              if (next) setTimeout(() => inputRef.current?.focus(), 30)
+            }}
+            title={pilotOn ? 'Disable Screen Pilot (return to normal chat)' : 'Screen Pilot — talk or type to control your screen with any AI API'}
+            aria-pressed={pilotOn}
+            className={`pilot-toggle ${pilotOn ? 'is-on' : ''}`}
+          >
+            <AnimatedFlower size={18} state={pilotOn ? 'thinking' : 'idle'} />
+            <span className="max-[480px]:hidden">Pilot</span>
+          </button>
+        )}
         <input ref={inputRef} className={`bn min-w-0 flex-1 bg-transparent outline-none text-[var(--text-1)] placeholder:text-[var(--text-4)] ${big ? 'text-[15.5px] px-1' : 'text-[14.5px] px-1'}`}
-          placeholder={pics.length ? 'Ask about this image' : 'Message FULATO'} value={text}
+          placeholder={pilotOn && canPilot ? 'Tell FULATO what to do on screen (e.g. Scroll down, Open Calculator)…' : pics.length ? 'Ask about this image' : 'Message FULATO'} value={text}
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files) } }} />
         <ModelPicker compact={!big} />
