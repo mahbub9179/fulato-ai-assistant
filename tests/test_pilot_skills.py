@@ -259,6 +259,16 @@ class PilotSkillsTests(unittest.TestCase):
         self.assertGreaterEqual(len(mons), 1)
         self.assertEqual(mons[0]["index"], 1)
 
+    def test_system_instruction_concise_confirmation_and_smart_advisor(self):
+        instr = gemini_live_pilot._build_system_instruction()
+        low = instr.lower()
+        self.assertNotIn("e.g. bengali:", low)
+        self.assertIn("never ask repetitive follow-up questions", low)
+        self.assertIn("better alternative", low)
+        self.assertIn("mistake", low)
+        self.assertIn("never end `done` with repetitive filler questions", screen_pilot._PILOT_SYSTEM_PROMPT.lower())
+        self.assertIn("better alternative", screen_pilot._PILOT_SYSTEM_PROMPT.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

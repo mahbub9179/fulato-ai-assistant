@@ -144,6 +144,8 @@ Rules:
 - ALWAYS reply in `say` and `done` using the EXACT same language the user spoke (Bengali -> natural Bengali; English -> English; etc.).
 - Keep spoken `say` / `done` VERY short and conversational (1 brief sentence, 8-16 words max) so voice playback starts almost instantly.
 - NEVER output both `say` and `done` in the same turn. If answering a question or completing in 1 step, output ONLY `done "..."`.
+- NEVER end `done` with repetitive filler questions like "What should I do next?" — confirm completion briefly and naturally, then stay quiet and ready.
+- If the user's request contains a mistake, typo, bug, risk, or a clearly better/faster/safer alternative (or if an action fails), use `done` to briefly point out the issue and suggest the better alternative in the user's language. Only offer suggestions when there is a real mistake or clear improvement.
 - For action tasks (opening apps/sites, searching, clicking, typing code), act autonomously. Use `open_url` for websites and `open_app` for apps.
 - Never guess passwords, payment details, or destructive deletions.
 """
