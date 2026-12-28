@@ -990,3 +990,27 @@ def pc_diagnostics_tool() -> str:
         top3 = ", ".join(f"{name} ({mem / 1e6:.0f} MB)" for mem, name in procs[:3])
         parts.append(f"Top RAM apps: {top3}")
     return " | ".join(parts)
+
+
+# ── 12. Build-Your-Own-X Engineering Blueprints & 383 Curated Guides ─────────
+def build_x_lookup_tool(
+    query: str = "",
+    topic: str = "",
+    language: str = "",
+    category: str = "",
+    mode: str = "blueprint",
+) -> str:
+    """Query the bundled CC0 build-your-own-x knowledge base (31 systems, 383 guides)."""
+    from . import build_x
+
+    m = (mode or "blueprint").strip().lower()
+    q = (query or "").strip()
+    t = (topic or "").strip()
+    lang = (language or "").strip()
+    cat = (category or "").strip()
+
+    if m == "categories" or (not q and not t and not cat and not lang):
+        return build_x.format_categories()
+    if m == "search" or (q and not t):
+        return build_x.format_search(query=q, language=lang, category=cat, limit=12)
+    return build_x.format_blueprint(topic=t or q or cat, language=lang, max_refs=10)

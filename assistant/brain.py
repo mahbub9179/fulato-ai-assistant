@@ -24,7 +24,8 @@ OLLAMA = "http://127.0.0.1:11434"
 CHAT_CTX = 8192
 KEEP = "3h"  # the model stays on the graphics card this long after an answer, so the next one starts at once
 # Looking the same thing up twice in a row only costs time: the answer is already there.
-_LOOKUPS = {"web_answer", "use_skill", "find_skill", "get_weather", "search_my_documents"}
+_LOOKUPS = {"web_answer", "use_skill", "find_skill", "get_weather", "search_my_documents",
+            "search_build_guides", "get_build_blueprint"}
 _SEARCHY = re.compile(r"(?i)news|headline|search|look up|google|latest|breaking|খবর|সংবাদ|শিরোনাম|খোঁজ|সার্চ")
 
 

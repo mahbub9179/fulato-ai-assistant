@@ -924,11 +924,39 @@ def call_api(api: str, path: str = "", method: str = "GET", query: str = "", bod
     return providers.call_api(api, path, method, query, body)
 
 
+def search_build_guides(query: str = "", language: str = "", category: str = "") -> str:
+    """Search the bundled build-your-own-x engineering catalog (31 systems, 383 curated tutorials across 42 languages).
+    Call with empty query and category to list all 31 categories.
+
+    Args:
+        query: Keywords like "llm", "database", "compiler", "dns", "git", "ray tracer".
+        language: Optional programming language filter like "Python", "Rust", "Go", "C", "JavaScript".
+        category: Optional category name or slug like "database", "operating-system", "web-server".
+    """
+    from . import build_x
+    if not (query or "").strip() and not (category or "").strip() and not (language or "").strip():
+        return build_x.format_categories()
+    return build_x.format_search(query=query, language=language, category=category, limit=12)
+
+
+def get_build_blueprint(topic: str, language: str = "") -> str:
+    """Get a complete from-scratch engineering blueprint (core components, milestones, verification checks,
+    and matching curated guides) for any of the 31 build-your-own-x systems or subtopics.
+
+    Args:
+        topic: System or concept like "database", "llm", "compiler", "git", "docker", "browser", "dns".
+        language: Optional preferred programming language like "Python", "Rust", "TypeScript", "Go", "C".
+    """
+    from . import build_x
+    return build_x.format_blueprint(topic=topic, language=language, max_refs=10)
+
+
 TOOLS = [open_app, switch_to_window, window_action, press_keys, close_window, open_folder, find_files, open_file, type_text, open_website, web_search,
          web_answer, play_youtube, play_local_music, media_control, set_volume, change_volume, mute,
          get_datetime, system_status, take_screenshot, look_at_screen, lock_pc, power, remember, forget,
          use_skill, read_skill_file, run_command, read_text_file, write_text_file, learn_skill,
-         add_skill_from_github, ask_agent, call_api, read_aloud, get_weather, find_skill]
+         add_skill_from_github, ask_agent, call_api, read_aloud, get_weather, find_skill,
+         search_build_guides, get_build_blueprint]
 REGISTRY = {f.__name__: f for f in TOOLS}
 REGISTRY["toggle_mute"] = toggle_mute
 ONLINE_ONLY = {web_search, web_answer, play_youtube, get_weather}
@@ -939,7 +967,7 @@ QUICK_ACTIONS = {"toggle_mute", "take_screenshot", "lock_pc", "change_volume", "
 
 # Allowed even when "Computer access" is off in Settings: they only read or talk.
 SAFE = {get_datetime, system_status, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
-        learn_skill, ask_agent, call_api, find_skill}
+        learn_skill, ask_agent, call_api, find_skill, search_build_guides, get_build_blueprint}
 # Run programs or change files: only with "Let skills run programs" on in Settings.
 POWER = {run_command, write_text_file}
 ONLINE_ONLY = ONLINE_ONLY | {add_skill_from_github, call_api}
@@ -1021,7 +1049,7 @@ def video_on() -> bool:
 # What a customer account may use. Nothing here touches the owner's PC (no apps, keys, mouse, files, screen,
 # commands, power, PC speakers), the owner's credentials (call_api, Telegram) or the shared skill library.
 CUSTOMER = {get_datetime, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
-            find_skill, ask_agent, set_reminder, list_schedule, cancel_schedule, add_note, list_notes, delete_note,
+            find_skill, search_build_guides, get_build_blueprint, ask_agent, set_reminder, list_schedule, cancel_schedule, add_note, list_notes, delete_note,
             video_jobs_status, create_document, search_my_documents}
 
 
