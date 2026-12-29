@@ -87,8 +87,15 @@ class Speaker:
             threading.Thread(target=self._preload_kokoro, daemon=True, name="load-kokoro-voice").start()
 
     def _ensure_bn_loaded(self) -> None:
-        with self._bn_start_lock:
-            if not self._bn_started and not self.bn_ready.is_set():
+        if self.bn_ready.is_set() or getattr(self, "_bn_started", False):
+            return
+        lock = getattr(self, "_bn_start_lock", None)
+        if lock is None:
+            self._bn_started = True
+            self._load_bn()
+            return
+        with lock:
+            if not getattr(self, "_bn_started", False) and not self.bn_ready.is_set():
                 self._bn_started = True
                 self._load_bn()
 

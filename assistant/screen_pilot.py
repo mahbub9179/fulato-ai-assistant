@@ -377,7 +377,18 @@ def evaluate_safety(cmd: PilotCommand, mode: str) -> tuple[str, str]:
 # ── Change-gated multi-monitor screen capture ────────────────────────────────
 def list_monitors() -> list[dict[str, Any]]:
     """Return all connected physical monitors (1-indexed) with virtual desktop coordinates."""
-    import mss
+    try:
+        import mss
+    except ImportError:
+        w, h = 1920, 1080
+        if os.name == "nt":
+            try:
+                user32 = ctypes.windll.user32
+                w = int(user32.GetSystemMetrics(0)) or 1920
+                h = int(user32.GetSystemMetrics(1)) or 1080
+            except Exception:
+                pass
+        return [{"index": 1, "left": 0, "top": 0, "width": w, "height": h, "is_primary": True, "position": "primary"}]
     out: list[dict[str, Any]] = []
     with mss.mss() as sct:
         mons = sct.monitors
@@ -651,12 +662,23 @@ def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
                 "telegram desktop": [os.path.join(appdata, "Telegram Desktop", "Telegram.exe")],
                 "discord": [os.path.join(localapp, "Discord", "Update.exe")],
             }
+            _no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             for exe in direct_exes.get(low_app, []):
                 if os.path.isfile(exe):
                     if low_app == "discord":
-                        subprocess.Popen([exe, "--processStart", "Discord.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        subprocess.Popen(
+                            [exe, "--processStart", "Discord.exe"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            creationflags=_no_win,
+                        )
                     else:
-                        subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        subprocess.Popen(
+                            [exe],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            creationflags=_no_win,
+                        )
                     launched = True
                     break
 
@@ -664,7 +686,12 @@ def _execute_os_command(cmd: PilotCommand, frame: ScreenFrame | None) -> int:
         if not launched:
             argv = _SAFE_APPS.get(low_app)
             if argv:
-                subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(
+                    argv,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
                 launched = True
 
         # 3. Ranked Windows Start Menu .lnk lookup (exact match -> shortest clean match; never picks "Uninstall" / unrelated tools)
@@ -1930,7 +1957,12 @@ def _open_windows_settings_tool(section: str) -> str:
     sec = (section or "home").strip().lower()
     uri = _WIN_SETTINGS_MAP.get(sec, "ms-settings:")
     if os.name == "nt":
-        subprocess.Popen(["cmd", "/c", "start", "", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(
+            ["cmd", "/c", "start", "", uri],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         return f"Opened Windows Settings ({sec})."
     return "Windows Settings is only available on Windows."
 

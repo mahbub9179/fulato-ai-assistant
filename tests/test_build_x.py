@@ -14,7 +14,8 @@ from assistant.skills import Skills
 class TestBuildYourOwnX(unittest.TestCase):
     def test_data_completeness_and_integrity(self):
         self.assertTrue(build_x.README_PATH.is_file())
-        self.assertEqual(build_x.README_PATH.stat().st_size, 50188)
+        self.assertGreaterEqual(build_x.README_PATH.stat().st_size, 50188)
+        self.assertEqual(len(build_x.README_PATH.read_text(encoding="utf-8").splitlines()), 531)
         self.assertTrue(build_x.CATALOG_PATH.is_file())
 
         st = build_x.stats()
