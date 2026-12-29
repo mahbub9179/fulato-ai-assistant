@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { registerPlugin } from '@capacitor/core'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 import { motion, AnimatePresence } from 'framer-motion'
 import { KeyRound, Sparkles, ShieldCheck, Square, X, ArrowRight } from 'lucide-react'
 import { api, isStandaloneConn, post, toast, useStore } from './api'
@@ -151,6 +151,7 @@ export function PilotIsland({
   const [micReady, setMicReady] = useState(false)
   const [nativeOverlay, setNativeOverlay] = useState(false)
   const [needsApiKey, setNeedsApiKey] = useState(false)
+  const [androidFallbackClient, setAndroidFallbackClient] = useState(false)
   const [hearing, setHearing] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
   const [speaking, setSpeaking] = useState(false)
@@ -180,19 +181,24 @@ export function PilotIsland({
   })
   runningRef.current = st.running
 
+  const effectiveEngine: PilotEngine =
+    engine === 'android' && androidFallbackClient ? 'client' : engine
+
   const effectiveModel = pilotModel && pilotModel !== 'auto' ? pilotModel : (modelId || 'auto')
   const effectiveModelRef = useRef(effectiveModel)
   effectiveModelRef.current = effectiveModel
 
-  // Play crisp chime on open / close transitions
+  // Play crisp chime on open / close transitions.
+  // On native Android overlay, PilotOverlayService plays the single native start/stop chime.
   useEffect(() => {
+    const usesNativeAndroidChime = engine === 'android' && Capacitor.isPluginAvailable('PilotOverlay') && !androidFallbackClient && !needsApiKey
     if (open && !wasOpenRef.current) {
-      playPilotOpen()
+      if (!usesNativeAndroidChime) playPilotOpen()
     } else if (!open && wasOpenRef.current) {
-      playPilotClose()
+      if (!usesNativeAndroidChime) playPilotClose()
     }
     wasOpenRef.current = open
-  }, [open])
+  }, [open, engine, androidFallbackClient, needsApiKey])
 
   // Sync wake name & Pilot AI model changes from Settings → General live
   useEffect(() => {
@@ -226,7 +232,7 @@ export function PilotIsland({
     const wasOpen = prevOpenEngineRef.current
     prevOpenEngineRef.current = open
 
-    if (engine === 'pc') {
+    if (effectiveEngine === 'pc') {
       if (open) {
         const w = getPilotWakeName()
         const pm = getPilotModel()
@@ -270,8 +276,13 @@ export function PilotIsland({
       return
     }
 
-    if (engine === 'android') {
+    if (effectiveEngine === 'android') {
       if (open) {
+        if (!Capacitor.isPluginAvailable('PilotOverlay')) {
+          setAndroidFallbackClient(true)
+          toast('Install the latest FULATO APK for floating cross-app Pilot — using in-app Pilot for now.')
+          return
+        }
         const w = getPilotWakeName()
         const pm = getPilotModel()
         const activeM = pm && pm !== 'auto' ? pm : (effectiveModelRef.current || 'auto')
@@ -303,7 +314,13 @@ export function PilotIsland({
             }
           })
           .catch((err: any) => {
-            toast(String(err?.message || 'Could not start Android Pilot overlay'), false)
+            const msg = String(err?.message || '')
+            if (/not implemented/i.test(msg)) {
+              setAndroidFallbackClient(true)
+              toast('Install the latest FULATO APK for floating cross-app Pilot — using in-app Pilot for now.')
+              return
+            }
+            toast(msg || 'Could not start Android Pilot overlay', false)
             onCloseRef.current()
           })
       } else if (wasOpen) {
@@ -446,7 +463,7 @@ export function PilotIsland({
       stopClientRec()
       try { window.speechSynthesis?.cancel() } catch {}
     }
-  }, [engine, open, mode])
+  }, [effectiveEngine, open, mode])
 
   // Esc closes API key prompt or stops running action
   useEffect(() => {
@@ -459,8 +476,8 @@ export function PilotIsland({
         return
       }
       if (runningRef.current) {
-        if (engine === 'pc') post('/api/pilot/stop', {}).catch(() => {})
-        else if (engine === 'client') {
+        if (effectiveEngine === 'pc') post('/api/pilot/stop', {}).catch(() => {})
+        else if (effectiveEngine === 'client') {
           try { window.speechSynthesis?.cancel() } catch {}
           post('/api/cancel', {}).catch(() => {})
         }
@@ -468,7 +485,7 @@ export function PilotIsland({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, engine])
+  }, [open, effectiveEngine])
 
   // Live WebSocket state updates (PC engine)
   useEffect(() => {
@@ -569,9 +586,9 @@ export function PilotIsland({
                 : 'Listening'
 
   const stopNow = () => {
-    if (engine === 'pc') {
+    if (effectiveEngine === 'pc') {
       post('/api/pilot/stop', {}).catch(() => {})
-    } else if (engine === 'android') {
+    } else if (effectiveEngine === 'android') {
       PilotOverlay.stop().catch(() => {})
       onClose()
     } else {
@@ -740,7 +757,7 @@ export function PilotIsland({
             onClick={() => {
               if (st.running || speaking) {
                 stopNow()
-              } else if (engine === 'pc') {
+              } else if (effectiveEngine === 'pc') {
                 post('/api/pilot/wake', {}).catch(() => {})
               }
             }}
