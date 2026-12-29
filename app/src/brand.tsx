@@ -4,32 +4,68 @@
 export const BRAND = 'FULATO'
 export const OWNER = { name: 'Mahbub', role: 'Admin', photo: './owner.webp' }
 
-let uid = 0
-/** The FULATO mark: five overlapping luminous petals around a white core. */
-export function Logo({ size = 32, className = '' }: { size?: number; className?: string }) {
-  const id = `fl${++uid}`
+export type FlowerMood = 'calm' | 'think' | 'dance' | 'glad'
+
+const PETALS = ['#7eecd8', '#2ccdb2', '#38b6f6', '#4184f6', '#6c6ef5']
+
+/** The living FULATO flower mark: five luminous petals with blinking eyes, a gentle smile, and mood-based motion. */
+export function Logo({
+  size = 32,
+  mood = 'calm',
+  className = '',
+}: {
+  size?: number
+  mood?: FlowerMood
+  className?: string
+}) {
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" className={`shrink-0 ${className}`} aria-label={BRAND}>
-      <defs>
-        <radialGradient id={`${id}g`} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#3880f5" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#3880f5" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <circle cx="32" cy="32" r="30" fill={`url(#${id}g)`} />
-      <g>
-        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#58e0c8" fillOpacity="0.9" />
-        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#2ccdb2" fillOpacity="0.9" transform="rotate(72 32 32)" />
-        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#38b6f6" fillOpacity="0.9" transform="rotate(144 32 32)" />
-        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#4184f6" fillOpacity="0.9" transform="rotate(216 32 32)" />
-        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#6c6ef5" fillOpacity="0.9" transform="rotate(288 32 32)" />
-      </g>
-      <circle cx="32" cy="32" r="4.6" fill="#ffffff" />
-    </svg>
+    <span
+      className={`fl-mark shrink-0 ${className}`}
+      data-mood={mood}
+      style={{ width: size, height: size }}
+      role="img"
+      aria-label={BRAND}
+    >
+      <span className="fl-mark-body">
+        <svg viewBox="-92 -92 184 184" width={size} height={size}>
+          {PETALS.map((c, i) => (
+            <g key={c} transform={`rotate(${i * 72})`}>
+              <ellipse className={`fl-mark-p${i}`} cy="-45" rx="28" ry="44" fill={c} />
+            </g>
+          ))}
+          <circle r="31" fill="#ffffff" />
+          <g fill="#14152b">
+            <ellipse className="fl-mark-eye" cx="-11" cy="-3" rx="5" ry="7.6" />
+            <ellipse className="fl-mark-eye" cx="11" cy="-3" rx="5" ry="7.6" />
+          </g>
+          <path d="M-6 10Q0 16 6 10" fill="none" stroke="#14152b" strokeWidth="3.2" strokeLinecap="round" />
+        </svg>
+      </span>
+    </span>
   )
 }
 
-export function greeting(d = new Date()) {
+export function greeting(d = new Date(), forcedPhase?: string) {
+  if (forcedPhase === 'morning') return 'Good morning'
+  if (forcedPhase === 'noon') return 'Good noon'
+  if (forcedPhase === 'afternoon') return 'Good afternoon'
+  if (forcedPhase === 'evening') return 'Good evening'
+  if (forcedPhase === 'night') return 'Good night'
   const h = d.getHours()
-  return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : h < 21 ? 'Good evening' : 'Good night'
+  if (h >= 5 && h < 12) return 'Good morning'
+  if (h >= 12 && h < 15) return 'Good noon'
+  if (h >= 15 && h < 17) return 'Good afternoon'
+  if (h >= 17 && h < 20) return 'Good evening'
+  return 'Good night'
+}
+
+export function phaseSubtitle(phase: string): string {
+  switch (phase) {
+    case 'morning': return 'Fresh morning — ready to create something great?'
+    case 'noon': return 'Hope your midday is going great. What’s next?'
+    case 'afternoon': return 'How can I help you this afternoon?'
+    case 'evening': return 'Winding down or building something new this evening?'
+    case 'night': return 'Working late? I’m right here whenever you need me.'
+    default: return 'How can I help you today?'
+  }
 }

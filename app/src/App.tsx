@@ -1,16 +1,16 @@
 import { link } from './edition'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Languages, Menu, Eye, EyeOff, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
-  Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
-  Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, Wifi, WifiOff, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
+  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
+  Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
+  Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
-import Scenery, { phaseOf } from './Scenery'
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import Scenery, { phaseOf, weatherConditionOf, type WeatherCondition } from './Scenery'
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { nextAlerts, api, connectLive, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
-import { Logo, greeting } from './brand'
+import { Logo, greeting, phaseSubtitle } from './brand'
 import { useMedia } from './hooks'
 import ToolsMenu from './ToolsMenu'
 import { pickActiveLocalModel } from './localModels'
@@ -26,6 +26,8 @@ import { backgroundAsk } from './pictureAsk'
 import { ConfirmHost, askSignOut } from './ConfirmDialog'
 import { isSetupWizardDone } from './SetupWizard'
 import FloatingAssistant from './FloatingAssistant'
+import { PilotIsland, type PilotEngine, type PilotMode } from './FlowerPilot'
+import { playCancelSound, playSendSound, playToggleSound } from './sounds'
 
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
@@ -79,6 +81,9 @@ const STATE_LABEL: Record<string, string> = {
   listening: 'Listening', idle: 'Ready', thinking: 'Thinking', speaking: 'Speaking', starting: 'Starting', error: 'Error', offline: 'Offline',
 }
 
+const PRO_MODE_KEY = 'fulato.pro_mode'
+const RIGHT_RAIL_KEY = 'fulato.right_rail.collapsed'
+
 export default function App() {
   const { conn, needPair, connected, needSignin, user, studio, about, set } = useStore(useShallow((s) => ({
     conn: s.conn, needPair: s.needPair, connected: s.connected, needSignin: s.needSignin,
@@ -91,7 +96,18 @@ export default function App() {
   const [apps, setApps] = useState(false)
   const [admin, setAdmin] = useState(false)
   const [menu, setMenu] = useState(false)
-  const [wizard, setWizard] = useState(() => !isSetupWizardDone())
+  const [wizard, setWizard] = useState(false)
+  const [proMode, setProMode] = useState<boolean>(() => {
+    try { return localStorage.getItem(PRO_MODE_KEY) === '1' } catch { return false }
+  })
+  const toggleProMode = () => {
+    setProMode((prev) => {
+      const next = !prev
+      try { localStorage.setItem(PRO_MODE_KEY, next ? '1' : '0') } catch {}
+      playToggleSound(next)
+      return next
+    })
+  }
   const wsOpen = useWs((s) => Boolean(s.open))
   const apOpen = useAutopilot((s) => s.open)
   const trOpen = useTranslate((s) => s.open)
@@ -101,8 +117,16 @@ export default function App() {
 
   useEffect(() => {
     const openWiz = () => setWizard(true)
+    const openSettings = (ev: Event) => {
+      const tab = String((ev as CustomEvent).detail || 'apis')
+      setPanel(tab)
+    }
     window.addEventListener('fulato:open-setup', openWiz)
-    return () => window.removeEventListener('fulato:open-setup', openWiz)
+    window.addEventListener('fulato:open-settings', openSettings)
+    return () => {
+      window.removeEventListener('fulato:open-setup', openWiz)
+      window.removeEventListener('fulato:open-settings', openSettings)
+    }
   }, [])
 
   // Native Android hardware/gesture Back button: close active modal/settings/drawer/workspace
@@ -242,13 +266,24 @@ export default function App() {
 
   return (
     <div className="h-full flex flex-col pt-safe pb-safe">
-      <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} />
+      <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} proMode={proMode} onTogglePro={toggleProMode} />
       <div className="flex-1 min-h-0 flex gap-3 p-0 md:p-3 lg:gap-4 lg:p-4">
         <Sidebar onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_minmax(265px,36%)] md:gap-3 lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
-          {wide && <Home onApps={() => setApps(true)} onOpen={setPanel} paused={overlayOpen} />}
-          <Chat wide={wide} onApps={() => setApps(true)} />
-        </main>
+        {wide && proMode ? (
+          <main className="flex-1 min-w-0 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_minmax(265px,36%)] md:gap-3 lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
+            <Home onApps={() => setApps(true)} onOpen={setPanel} paused={overlayOpen} />
+            <Chat wide={wide} onApps={() => setApps(true)} />
+          </main>
+        ) : wide ? (
+          <main className="flex-1 min-w-0 min-h-0 flex gap-3 lg:gap-4">
+            <Chat wide={wide} full onApps={() => setApps(true)} />
+            <RightToolsRail />
+          </main>
+        ) : (
+          <main className="flex-1 min-w-0 min-h-0 flex flex-col">
+            <Chat wide={false} onApps={() => setApps(true)} />
+          </main>
+        )}
       </div>
       <Toast />
       <ApprovalPrompt />
@@ -281,192 +316,6 @@ export default function App() {
   )
 }
 
-// ── screen helper on/off (it looks at the PC screen now and then and warns about mistakes) ──
-function ScreenSwitch() {
-  const [on, setOn] = useState<boolean | null>(null)
-  useEffect(() => { api('/api/settings').then((s) => setOn(!!s.screen_helper)).catch(() => {}) }, [])
-  if (on === null) return null
-  const flip = async () => {
-    const v = !on
-    setOn(v)
-    try { await post('/api/settings', { screen_helper: v }); toast(v ? 'Screen helper on: it looks at your screen now and then' : 'Screen helper off: it does not look at your screen', v) }
-    catch (e: any) { setOn(!v); toast(String(e.message || e), false) }
-  }
-  const tip = on ? 'Screen helper on: it looks at your screen now and then to warn about mistakes. Click to turn off.' : 'Screen helper off. Click to let it look at your screen and help.'
-  return (
-    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`topbar-screen-btn hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        on ? 'is-on border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
-      {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
-    </motion.button>
-  )
-}
-
-// ── microphone on/off (wake name listening) ──────────────────────────────────
-function MicSwitch() {
-  const { micOn, mic, set, state, listenUntil } = useStore(useShallow((s) => ({
-    micOn: s.micOn, mic: s.mic, set: s.set, state: s.state, listenUntil: s.listenUntil,
-  })))
-  const name = useStore((s) => s.name)
-  const [, tick] = useState(0)
-  const activeListening = !!(mic && micOn && state === 'listening' && listenUntil > Date.now())
-  useEffect(() => {
-    if (!activeListening) return
-    const t = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(t)
-  }, [activeListening, listenUntil])
-  if (!mic) return null  // engine started without a microphone
-  // One clear word for what the microphone is doing right now.
-  const hearing = micOn && state === 'listening' && Date.now() < listenUntil
-  const label = !micOn ? 'Muted' : hearing ? 'Listening…' : state === 'thinking' ? 'Thinking…' : state === 'speaking' ? 'Speaking' : 'Mic on'
-  const tip = !micOn ? 'Microphone muted: it hears nothing. Click to turn on.'
-    : hearing ? 'Listening to you now. Speak your command.'
-    : `Microphone on: say "${name}" to talk. Click to mute.`
-  const flip = async () => {
-    const on = !micOn
-    set({ micOn: on })
-    try {
-      const r = await post('/api/mic', { on })
-      set({ micOn: r.on })
-      toast(r.on ? 'Microphone on: listening for its name' : 'Microphone off: it hears nothing now', r.on)
-    } catch (e: any) { set({ micOn: !on }); toast(String(e.message || e), false) }
-  }
-  return (
-    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip}
-      className={`topbar-mic-btn shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        !micOn ? 'is-muted border-rose-400/60 bg-rose-500/15 text-rose-200'
-          : hearing ? 'is-hearing border-emerald-400/70 bg-emerald-400/15 text-emerald-100 shadow-[0_0_14px_-2px_#34d399]'
-          : 'is-on border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
-      {micOn ? <Mic size={15} className={hearing ? 'animate-pulse' : ''} /> : <MicOff size={15} />}
-      <span className="hidden sm:inline min-w-[64px] text-left">{label}</span>
-    </motion.button>
-  )
-}
-
-// ── Member's OWN device screen share (browser getDisplayMedia, isolated from Admin PC) ──
-let _memberScreenStream: MediaStream | null = null
-const _memberScreenListeners = new Set<(on: boolean) => void>()
-function setMemberScreenStream(s: MediaStream | null) {
-  if (_memberScreenStream && _memberScreenStream !== s) {
-    _memberScreenStream.getTracks().forEach((t) => { try { t.stop() } catch {} })
-  }
-  _memberScreenStream = s
-  const active = !!s && s.getVideoTracks().some((t) => t.readyState === 'live')
-  _memberScreenListeners.forEach((fn) => fn(active))
-}
-async function captureMemberScreenFrame(): Promise<string | null> {
-  if (!_memberScreenStream) return null
-  const track = _memberScreenStream.getVideoTracks().find((t) => t.readyState === 'live')
-  if (!track) { setMemberScreenStream(null); return null }
-  try {
-    const vid = document.createElement('video')
-    vid.muted = true
-    vid.playsInline = true
-    vid.srcObject = _memberScreenStream
-    await vid.play()
-    const vw = vid.videoWidth || 1280
-    const vh = vid.videoHeight || 720
-    const scale = Math.min(1, 1280 / vw)
-    const c = document.createElement('canvas')
-    c.width = Math.round(vw * scale)
-    c.height = Math.round(vh * scale)
-    const ctx = c.getContext('2d')
-    if (!ctx) return null
-    ctx.drawImage(vid, 0, 0, c.width, c.height)
-    vid.pause()
-    vid.srcObject = null
-    return c.toDataURL('image/jpeg', 0.84)
-  } catch {
-    return null
-  }
-}
-
-const canShareScreen = !!navigator.mediaDevices?.getDisplayMedia
-const canHearHere = !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
-function MemberScreenSwitch() {
-  const [on, setOn] = useState(!!_memberScreenStream)
-  useEffect(() => {
-    _memberScreenListeners.add(setOn)
-    return () => { _memberScreenListeners.delete(setOn) }
-  }, [])
-  const flip = async () => {
-    if (on) {
-      setMemberScreenStream(null)
-      toast('Your screen share is off', false)
-      return
-    }
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      toast('Screen sharing is not supported in this browser.', false)
-      return
-    }
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
-      const track = stream.getVideoTracks()[0]
-      if (track) track.addEventListener('ended', () => setMemberScreenStream(null))
-      setMemberScreenStream(stream)
-      toast('Sharing your own screen: ask anything and FULATO sees a frame from your screen.', true)
-    } catch (e: any) {
-      if (e?.name !== 'NotAllowedError') toast(String(e?.message || 'Could not start screen share'), false)
-    }
-  }
-  const tip = on ? 'Sharing your own screen (private to your session). Click to stop.' : 'Share your own screen with FULATO (never accesses the host PC).'
-  return (
-    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`topbar-screen-btn hidden min-[420px]:flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        on ? 'is-on border-violet-400/60 bg-violet-400/10 text-violet-200' : 'border-[var(--color-line)] text-slate-400'}`}>
-      {on ? <Eye size={15} /> : <EyeOff size={15} />}<span className="hidden xl:inline">{on ? 'Screen on' : 'Screen off'}</span>
-    </motion.button>
-  )
-}
-
-function MemberMicSwitch() {
-  const [on, setOn] = useState(false)
-  const recRef = useRef<any>(null)
-  useEffect(() => () => { try { recRef.current?.stop() } catch {} }, [])
-  const flip = () => {
-    if (on) {
-      try { recRef.current?.stop() } catch {}
-      recRef.current = null
-      setOn(false)
-      toast('Your browser microphone is off', false)
-      return
-    }
-    const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-    if (!SR) {
-      toast('Voice input is not supported in this browser.', false)
-      return
-    }
-    try {
-      const sr = new SR()
-      sr.continuous = true
-      sr.interimResults = false
-      sr.lang = navigator.language || 'en-US'
-      sr.onresult = (ev: any) => {
-        const res = ev.results?.[ev.results.length - 1]
-        const said = String(res?.[0]?.transcript || '').trim()
-        if (said) window.dispatchEvent(new CustomEvent('fulato:member-voice', { detail: said }))
-      }
-      sr.onerror = () => { setOn(false); recRef.current = null }
-      sr.onend = () => { setOn(false); recRef.current = null }
-      sr.start()
-      recRef.current = sr
-      setOn(true)
-      toast('Listening on your device microphone… speak now', true)
-    } catch {
-      toast('Allow microphone permission in your browser to use voice.', false)
-    }
-  }
-  const tip = on ? 'Your device microphone is listening. Click to turn off.' : 'Turn on your own device microphone for voice input.'
-  return (
-    <motion.button whileTap={{ scale: 0.92 }} onClick={flip} title={tip} aria-label={tip} aria-pressed={on}
-      className={`topbar-mic-btn shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[13px] font-medium px-2.5 py-1.5 rounded-full border transition ${
-        on ? 'is-hearing border-emerald-400/70 bg-emerald-400/15 text-emerald-100' : 'is-on border-[#2f8cff]/50 bg-[#2f8cff]/10 text-sky-200'}`}>
-      {on ? <Mic size={15} className="animate-pulse" /> : <MicOff size={15} />}
-      <span className="hidden sm:inline">{on ? 'Mic on' : 'Mic off'}</span>
-    </motion.button>
-  )
-}
-
 /** The signed-in member's own Auto / Online / Offline choice ('' for an admin, whose choice is the PC's). */
 const memberModeKey = (uid?: string) => `fulato.member_mode.${uid || 'member'}`
 function memberMode(): string {
@@ -486,10 +335,10 @@ function MemberModeSwitch() {
     toast(`Your chat mode: ${m[0].toUpperCase() + m.slice(1)}`, true)
   }
   return (
-    <div className="topbar-mode-seg hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]" title="Your personal chat mode">
+    <div className="topbar-mode-seg no-drag hidden md:inline-flex items-center gap-0.5 p-0.5 h-8 rounded-full text-[12.5px]" title="Your personal chat mode">
       {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
-        <button key={m} onClick={() => pick(m)}
-          className={`topbar-mode-btn px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mMode === m ? 'is-active bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
+        <button key={m} type="button" onClick={() => pick(m)} aria-pressed={mMode === m}
+          className={`topbar-mode-btn h-7 px-3 rounded-full inline-flex items-center gap-1.5 transition-all ${mMode === m ? 'is-active' : ''}`}>
           {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
         </button>
       ))}
@@ -574,7 +423,7 @@ function VideoNotice() {
 }
 
 // ── title bar ────────────────────────────────────────────────────────────────
-function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () => void }) {
+function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: () => void; onMenu: () => void; proMode: boolean; onTogglePro: () => void }) {
   const { connected, online, mode, pcAccess, pcLocked, hasMsgs, set } = useStore(useShallow((s) => ({
     connected: s.connected, online: s.online, mode: s.mode, pcAccess: s.pcAccess,
     pcLocked: s.pcLocked, hasMsgs: s.msgs.length > 0, set: s.set,
@@ -596,45 +445,82 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
     set({ mode: m })
     try { await post('/api/settings', { mode: m }); const s = await api('/api/status'); set({ online: s.online }) } catch {}
   }
+  const statusLabel = !connected ? 'Connecting…' : online ? 'Connected' : 'Local only'
+  const statusDot = !connected ? 'bg-amber-400' : online ? 'bg-emerald-400' : 'bg-slate-400'
+  const statusTip = !connected
+    ? 'Connecting to the FULATO engine…'
+    : online
+      ? 'Connected with internet features active'
+      : 'Connected offline (using local models only)'
   return (
-    <header className="win-pad flex items-center gap-2 sm:gap-3 px-3 sm:px-5 h-14 shrink-0 border-b border-[var(--border-1)] bg-[var(--surface-solid)]">
-      <button className="lg:hidden -ml-1 w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={18} strokeWidth={1.5} /></button>
+    <header className="topbar-bar win-pad flex items-center gap-2 px-3 sm:px-4 h-14 shrink-0 border-b border-[var(--border-1)] bg-[var(--surface-solid)]">
+      <button className="no-drag lg:hidden -ml-1 w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={18} strokeWidth={1.5} /></button>
       <div className="flex items-center gap-2 lg:hidden min-w-0">
         <Logo size={24} />
         <span className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
       </div>
-      <div className="flex-1" />
+      <motion.button
+        type="button"
+        role="switch"
+        aria-checked={proMode}
+        whileTap={{ scale: 0.96 }}
+        onClick={onTogglePro}
+        title={proMode ? 'Pro Mode ON: Dashboard + split conversation. Click to switch to full-screen Chat.' : 'Pro Mode OFF: Full-screen Chat + right tools rail. Click to turn on Pro Dashboard.'}
+        className={`topbar-pro-btn no-drag hidden md:inline-flex items-center gap-2 h-8 pl-2.5 pr-2 rounded-full text-[12.5px] font-medium transition-colors shrink-0 ${proMode ? 'is-on' : ''}`}
+      >
+        <LayoutDashboard size={14} strokeWidth={1.75} />
+        <span>Pro Mode</span>
+        <span className={`pro-switch-track ${proMode ? 'is-on' : ''}`} aria-hidden="true">
+          <span className="pro-switch-thumb" />
+        </span>
+      </motion.button>
       {hasMsgs && (
-        <button className="md:hidden w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors" onClick={newChat} title="New chat" aria-label="New chat">
-          <SquarePen size={18} strokeWidth={1.5} />
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.95 }}
+          onClick={newChat}
+          title="Start a new chat"
+          aria-label="New chat"
+          className="topbar-newchat-btn no-drag hidden md:inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-medium transition-colors shrink-0"
+        >
+          <SquarePen size={13.5} strokeWidth={1.8} />
+          <span>New chat</span>
+        </motion.button>
+      )}
+      <div className="drag flex-1 h-full min-w-[16px]" />
+      {hasMsgs && (
+        <button className="no-drag md:hidden w-8 h-8 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors" onClick={newChat} title="New chat" aria-label="New chat">
+          <SquarePen size={16} strokeWidth={1.7} />
         </button>
       )}
-      <span title={connected ? 'Connected to this PC' : 'Connecting…'}
-        className="hidden xl:flex items-center gap-2 h-8 px-3 rounded-lg text-[12.5px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)]">
-        <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />{connected ? 'Connected' : 'Connecting…'}</span>
-      <span title={connected ? 'Connected' : 'Connecting…'} className={`hidden lg:inline-block xl:hidden w-1.5 h-1.5 rounded-full shrink-0 ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'}`} />
-      {isAdmin && <><div className="topbar-mode-seg hidden lg:flex items-center gap-1 p-1 rounded-full border border-[var(--color-line)] bg-black/20 text-[13px]">
-        {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
-          <button key={m} onClick={() => setMode(m)}
-            className={`topbar-mode-btn px-3.5 py-1 rounded-full flex items-center gap-1.5 transition ${mode === m ? 'is-active bg-[#2f8cff]/15 text-white ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white'}`}>
-            {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
-          </button>
-        ))}
-      </div>
-      <motion.button whileTap={{ scale: 0.92 }} onClick={togglePc} title="PC Mode: let the assistant control this PC"
-        className={`topbar-pc-btn shrink-0 whitespace-nowrap hidden md:flex items-center gap-1.5 text-[13px] font-medium px-2.5 sm:px-3 py-1.5 rounded-full border transition ${
-          pcAccess ? 'is-on border-emerald-400/50 bg-emerald-400/10 text-emerald-200' : 'border-[var(--color-line)] text-slate-400'}`}>
-        <MonitorCog size={15} /><span className="hidden min-[400px]:inline">{pcAccess ? 'PC Mode' : 'Grant PC access'}</span>
-        {pcLocked ? <Lock size={11} className="topbar-pc-lock text-emerald-300/80" /> : <span className={`w-1.5 h-1.5 rounded-full ${pcAccess ? 'bg-emerald-400' : 'bg-slate-500'}`} />}
-      </motion.button>
-      <ScreenSwitch />
-      <MicSwitch />
-      <EmergencyStop /></>}
-      {!isAdmin && <><MemberModeSwitch />{canShareScreen && <MemberScreenSwitch />}{canHearHere && <MemberMicSwitch />}</>}
-      {connected && <span title={online ? 'Internet features on' : 'No internet: answers come from the offline model'} className="hidden lg:inline">
-        {online ? <Wifi size={18} className="text-[#4aa8ff]" /> : <WifiOff size={18} className="text-slate-500" />}
-      </span>}
-      <button className="topbar-icon-btn hidden lg:inline-flex w-9 h-9 items-center justify-center rounded-xl hover:bg-white/5 text-slate-300 hover:text-white transition" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={18} /></button>
+      <span title={statusTip}
+        className="topbar-status-pill hidden sm:inline-flex items-center gap-2 h-8 px-3 rounded-full text-[12.5px] font-medium shrink-0">
+        <span className={`w-1.5 h-1.5 rounded-full ${statusDot} ${!connected ? 'animate-pulse' : ''}`} />
+        <span className="hidden lg:inline">{statusLabel}</span>
+      </span>
+      {isAdmin ? (
+        <>
+          <div className="topbar-mode-seg no-drag hidden md:inline-flex items-center gap-0.5 p-0.5 h-8 rounded-full text-[12.5px]" title="Assistant routing mode">
+            {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
+              <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
+                className={`topbar-mode-btn h-7 px-3 rounded-full inline-flex items-center gap-1.5 transition-all ${mode === m ? 'is-active' : ''}`}>
+                {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
+              </button>
+            ))}
+          </div>
+          {!pcAccess && (
+            <motion.button whileTap={{ scale: 0.94 }} onClick={togglePc} title="Grant full PC access to the assistant"
+              className="topbar-pc-btn no-drag shrink-0 whitespace-nowrap hidden md:inline-flex items-center gap-1.5 h-8 text-[12.5px] font-medium px-3 rounded-full border transition">
+              <MonitorCog size={14} /><span>Grant PC access</span>
+            </motion.button>
+          )}
+          <div className="no-drag flex items-center"><EmergencyStop /></div>
+        </>
+      ) : (
+        <MemberModeSwitch />
+      )}
+      <span className="hidden lg:block w-px h-4 bg-[var(--border-1)] mx-0.5 shrink-0" aria-hidden="true" />
+      <button className="topbar-icon-btn no-drag hidden lg:inline-flex w-8 h-8 items-center justify-center rounded-lg transition-colors shrink-0" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={17} strokeWidth={1.7} /></button>
     </header>
   )
 }
@@ -938,58 +824,159 @@ function HeroChip({ icon: Icon, children, onClick, title }: { icon: any; childre
   )
 }
 
-/** Weather for the city the user picked (kept on this device). */
-function WeatherChip() {
+type LiveWeather = {
+  place: string
+  city?: string
+  temp: number
+  feels_like?: number
+  humidity?: number
+  wind?: number
+  sky: string
+  code: number
+  condition?: WeatherCondition
+  is_day: boolean
+  auto?: boolean
+}
+
+const WX_CACHE_KEY = 'fulato.wx_cache_v1'
+
+/** Automatically detects user location & live weather (IP + optional GPS upgrade) with 10-min cache. */
+function useLiveWeather(online: boolean) {
   const [city, setCity] = useState(() => localStorage.getItem('fulato.city') || '')
-  const [wx, setWx] = useState<{ place: string; temp: number; sky: string; code: number; is_day: boolean } | null>(null)
-  const online = useStore((s) => s.online)
+  const [wx, setWx] = useState<LiveWeather | null>(() => {
+    try {
+      const raw = localStorage.getItem(WX_CACHE_KEY)
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  })
+
   useEffect(() => {
-    if (!city || !online) return setWx(null)
-    const load = () => api('/api/weather?city=' + encodeURIComponent(city)).then(setWx).catch(() => setWx(null))
+    if (!online) return
+    let alive = true
+    const save = (data: LiveWeather) => {
+      if (!alive || !data || typeof data.temp !== 'number') return
+      setWx(data)
+      try { localStorage.setItem(WX_CACHE_KEY, JSON.stringify(data)) } catch {}
+    }
+    const load = () => {
+      const url = city ? '/api/weather?city=' + encodeURIComponent(city) : '/api/weather'
+      api(url).then(save).catch(() => {})
+      if (!city && 'geolocation' in navigator) {
+        const tryGps = () => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              if (!alive) return
+              api(`/api/weather?lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`).then(save).catch(() => {})
+            },
+            () => {},
+            { enableHighAccuracy: false, timeout: 6000, maximumAge: 600_000 },
+          )
+        }
+        if (isNative) {
+          tryGps()
+        } else if (navigator.permissions?.query) {
+          navigator.permissions.query({ name: 'geolocation' as PermissionName })
+            .then((st) => { if (st.state === 'granted') tryGps() })
+            .catch(() => {})
+        }
+      }
+    }
     load()
-    const t = setInterval(load, 15 * 60_000)
-    return () => clearInterval(t)
+    const t = setInterval(load, 10 * 60_000)
+    return () => { alive = false; clearInterval(t) }
   }, [city, online])
+
   const pick = () => {
-    const c = prompt('Your city for the weather (for example London or Dhaka):', city)
+    const c = prompt('City for weather (leave blank to auto-detect your location):', city)
     if (c == null) return
-    localStorage.setItem('fulato.city', c.trim()); setCity(c.trim())
+    const clean = c.trim()
+    try {
+      if (clean) localStorage.setItem('fulato.city', clean)
+      else localStorage.removeItem('fulato.city')
+      localStorage.removeItem(WX_CACHE_KEY)
+    } catch {}
+    setCity(clean)
   }
-  if (!city) return <HeroChip icon={MapPin} onClick={pick} title="Show the weather for your city">Add your city</HeroChip>
-  if (!wx) return <HeroChip icon={Cloud} onClick={pick} title="Change city">{online ? city : 'Weather offline'}</HeroChip>
+
+  return { wx, city, pick }
+}
+
+/** Live location & weather chip for the hero banner. */
+function WeatherChip({
+  wx,
+  city,
+  online,
+  onPick,
+}: {
+  wx: LiveWeather | null
+  city: string
+  online: boolean
+  onPick: () => void
+}) {
+  if (!wx) {
+    return (
+      <HeroChip icon={city ? Cloud : MapPin} onClick={onPick} title="Click to set your city manually">
+        {online ? (city || 'Locating…') : 'Weather offline'}
+      </HeroChip>
+    )
+  }
+  const details = [
+    wx.feels_like != null ? `Feels ${wx.feels_like}°C` : '',
+    wx.humidity != null ? `Humidity ${wx.humidity}%` : '',
+    wx.wind != null ? `Wind ${wx.wind} km/h` : '',
+  ].filter(Boolean).join(' · ')
+  const tip = details
+    ? `${details} — Click to change city or leave blank for auto-location`
+    : 'Click to change city or leave blank for auto-location'
   return (
-    <HeroChip icon={WX_ICON(wx.code, wx.is_day)} onClick={pick} title="Change city">
-      <span className="font-medium">{wx.place}</span><span className="text-white/90 font-semibold">{wx.temp}°C</span>
-      <span className="hidden 2xl:inline text-white/75">{wx.sky}</span>
+    <HeroChip icon={WX_ICON(wx.code, wx.is_day)} onClick={onPick} title={tip}>
+      <span className="font-medium">{wx.place}</span>
+      <span className="text-white/95 font-semibold tabular-nums">{wx.temp}°C</span>
+      <span className="hidden sm:inline text-white/75">{wx.sky}</span>
     </HeroChip>
   )
 }
 
-/** The greeting over a sky that follows the time of day. */
+/** The greeting over a live sky that follows both local time and local weather/temperature. */
 function Hero({ paused = false }: { paused?: boolean }) {
   const now = useClock()
   const user = useStore((s) => s.user)
   const site = useStore((s) => s.site)
-  const forced = new URLSearchParams(location.search).get('sky') as any  // ?sky=morning to preview a scene
+  const online = useStore((s) => s.online)
+  const { wx, city, pick } = useLiveWeather(online)
+  const params = new URLSearchParams(location.search)
+  const forced = params.get('sky') as any  // ?sky=morning to preview a time phase
+  const forcedWx = params.get('wx') as WeatherCondition | null // ?wx=rain|storm|snow|fog|cloudy|clear
+  const forcedTempRaw = params.get('temp')
+  const forcedTemp = forcedTempRaw != null && forcedTempRaw !== '' && !Number.isNaN(Number(forcedTempRaw)) ? Number(forcedTempRaw) : null
   const phase = ['morning', 'noon', 'afternoon', 'evening', 'night'].includes(forced) ? forced : phaseOf(now.getHours() + now.getMinutes() / 60)
+  const validWx: WeatherCondition[] = ['clear', 'partly-cloudy', 'cloudy', 'fog', 'rain', 'snow', 'storm']
+  const activeCondition: WeatherCondition = (forcedWx && validWx.includes(forcedWx))
+    ? forcedWx
+    : (wx?.condition || weatherConditionOf(wx?.code))
+  const activeTemp = forcedTemp != null ? forcedTemp : (wx?.temp ?? null)
   return (
-    <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[196px] lg:min-h-[240px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
+    <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[240px] lg:min-h-[280px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
       <AnimatePresence initial={false}>
-        <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 1 }}>
-          <Scenery phase={phase} paused={paused} className="saturate-[.8]" />
+        <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.9 }}>
+          <Scenery phase={phase} weather={activeCondition} temp={activeTemp} paused={paused} />
         </motion.div>
       </AnimatePresence>
-      <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(8,11,17,.78)_0%,rgba(8,11,17,.5)_45%,rgba(8,11,17,.18)_75%)]" />
-      <div className="relative h-full flex flex-col justify-between gap-5 p-5 lg:p-7">
+      <div className="absolute inset-0 bg-[linear-gradient(95deg,rgba(6,10,20,.46)_0%,rgba(6,10,20,.20)_52%,rgba(6,10,20,.04)_100%)]" />
+      <div className="relative h-full flex flex-col justify-between gap-6 p-6 lg:p-8">
         <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
           <div className="mb-3"><StatusPill /></div>
-          <h1 className="hero-title text-[32px] lg:text-[42px] 2xl:text-[48px] font-medium tracking-[-0.02em] leading-[1.06]">
-            {greeting(now)}, {user?.first || 'there'}
+          <h1 className="hero-title text-[36px] lg:text-[48px] 2xl:text-[58px] font-semibold tracking-[-0.025em] leading-[1.06]">
+            {greeting(now, forced || undefined)}, {user?.first || 'there'}
           </h1>
-          <p dir="auto" className="hero-sub bn mt-2 text-[15px] lg:text-[17px]">{site.headline || 'What would you like to work on today?'}</p>
+          <p dir="auto" className="hero-sub bn mt-2.5 text-[16px] lg:text-[18px]">
+            {site.headline && !/^how can i help you today\??$/i.test(site.headline.trim()) ? site.headline : phaseSubtitle(phase)}
+          </p>
         </motion.div>
         <div className="flex flex-wrap gap-2">
-          <WeatherChip />
+          <WeatherChip wx={wx} city={city} online={online} onPick={pick} />
           <HeroChip icon={CalendarDays}>{now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</HeroChip>
           <HeroChip icon={Clock}>{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</HeroChip>
         </div>
@@ -1016,19 +1003,19 @@ function TodayTasks({ onOpen }: { onOpen: (t: string) => void }) {
     return days === 0 ? time : days === 1 ? `Tomorrow, ${time}` : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
   }
   return (
-    <div className="card !rounded-2xl p-4 min-w-0 flex flex-col">
+    <div className="card !rounded-2xl p-3.5 min-w-0 flex flex-col">
       <div className="flex items-center gap-2">
-        <h3 className="text-[15px] font-semibold text-white flex-1">Upcoming</h3>
-        <button onClick={() => onOpen('tasks')} className="py-1 text-[13px] text-[#6cb6ff] hover:text-white inline-flex items-center gap-0.5 transition">View all<ChevronRight size={14} /></button>
+        <h3 className="text-[14px] font-semibold text-[var(--text-1)] flex-1">Upcoming</h3>
+        <button onClick={() => onOpen('tasks')} className="py-0.5 text-[12.5px] font-medium text-[#2563eb] dark:text-[#6cb6ff] hover:underline inline-flex items-center gap-0.5 transition">View all<ChevronRight size={13} /></button>
       </div>
-      <div className="mt-3 flex-1 flex flex-col gap-1">
-        {items === null ? <div className="h-16 rounded-lg bg-white/[0.03] animate-pulse" />
-          : !items.length ? <p className="text-[13px] text-slate-400 leading-relaxed">Nothing scheduled. Try “Remind me at 6 PM to call Sam.”</p>
+      <div className="mt-2.5 flex-1 flex flex-col gap-1">
+        {items === null ? <div className="h-12 rounded-lg bg-[var(--surface-2)] animate-pulse" />
+          : !items.length ? <p className="text-[12.5px] text-[var(--text-3)] leading-relaxed">Nothing scheduled. Try “Remind me at 6 PM to call Sam.”</p>
           : items.map((i) => (
-            <div key={i.id} className="flex items-center gap-3 h-9 px-2 -mx-2 rounded-lg hover:bg-white/[0.03]">
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${i.kind === 'alarm' ? 'bg-amber-300' : i.kind === 'task' ? 'bg-violet-400' : 'bg-[#4aa8ff]'}`} />
-              <span dir="auto" className="bn text-[13.5px] text-slate-100 truncate flex-1 leading-normal">{i.text || 'Alarm'}</span>
-              <span className="text-[12px] text-slate-400 shrink-0 tabular-nums">{label(i.at)}</span>
+            <div key={i.id} className="flex items-center gap-2.5 h-8 px-2 -mx-2 rounded-lg hover:bg-[var(--surface-2)]">
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${i.kind === 'alarm' ? 'bg-amber-400' : i.kind === 'task' ? 'bg-violet-400' : 'bg-[#3b82f6]'}`} />
+              <span dir="auto" className="bn text-[13px] text-[var(--text-1)] truncate flex-1 leading-normal">{i.text || 'Alarm'}</span>
+              <span className="text-[11.5px] text-[var(--text-3)] shrink-0 tabular-nums">{label(i.at)}</span>
             </div>
           ))}
       </div>
@@ -1042,15 +1029,15 @@ function Home({ onApps, onOpen, paused = false }: { onApps: () => void; onOpen: 
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3.5 lg:p-5 flex flex-col gap-3.5 lg:gap-4">
         <Hero paused={paused} />
         <Announcement />
-        <TaskCards onApps={onApps} className="grid grid-cols-2 xl:grid-cols-3 gap-2.5 lg:gap-3 shrink-0" />
+        <TaskCards onApps={onApps} className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 shrink-0" />
         <div className="grid xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-3 shrink-0">
           <SystemStatus />
           <TodayTasks onOpen={onOpen} />
         </div>
       </div>
-      <div className="shrink-0 border-t border-[var(--color-line)] bg-[#0c1119]/90 p-3 lg:px-5 lg:py-3.5 flex flex-col gap-2.5">
-        <ActionStrip />
-        <div className="rounded-xl bg-[#0a0e15] ring-1 ring-white/10 focus-within:ring-[#5b9dff]/60 transition-shadow duration-150"><Composer big /></div>
+      <div className="home-footer shrink-0 border-t border-[var(--border-1)] px-3.5 py-2.5 lg:px-5 lg:py-3 flex flex-col items-center gap-2">
+        <div className="w-full max-w-[760px]"><ActionStrip /></div>
+        <div className="composer-shell w-full max-w-[760px]"><Composer big /></div>
       </div>
     </section>
   )
@@ -1132,16 +1119,15 @@ const DEFAULT_TASKS = [
   { label: 'Edit Video', short: 'Edit Video', prompt: 'Edit my video: ' },
   { label: 'Code & Develop', short: 'Code', prompt: 'Help me build ' },
   { label: 'Research & Search', short: 'Research', prompt: 'Search the web for ' },
-  { label: 'Apps & Connect', short: 'Apps', prompt: '' },
 ]
 
 function describe(t: string, apps: boolean) {
   return apps ? 'Open and control your PC apps'
-    : /pdf|doc/i.test(t) ? 'Read, summarize and fix files'
-    : /code|develop|build/i.test(t) ? 'Generate, fix and explain code'
-    : /research|search/i.test(t) ? 'Up-to-date answers with sources'
-    : /video/i.test(t) ? 'Cut, caption and polish videos'
-    : /write|creat|draft/i.test(t) ? 'Draft, rewrite or improve text'
+    : /pdf|doc/i.test(t) ? 'Read, summarize & edit'
+    : /code|develop|build/i.test(t) ? 'Build, debug & explain'
+    : /research|search/i.test(t) ? 'Live web answers'
+    : /video/i.test(t) ? 'Cut, caption & polish'
+    : /write|creat|draft/i.test(t) ? 'Draft, rewrite & polish'
     : 'Ask in your own words'
 }
 
@@ -1169,34 +1155,183 @@ function taskLook(text: string, apps: boolean, image: boolean): [any, string] {
   return [Sparkles, '#eab308']
 }
 
-function TaskCards({ onApps, className = '' }: { onApps: () => void; className?: string }) {
-  const draft = (t: string) => useStore.getState().set({ draft: { text: t, n: Date.now() } })
+type QuickTool = {
+  label: string
+  short: string
+  desc: string
+  icon: any
+  color: string
+  run: () => void
+}
+
+function useQuickTools(): QuickTool[] {
   const list = useStore((s) => s.site.tasks)
   const canVideo = useStore((s) => videoOn(s.site, s.user))
-  const isAdmin = useStore((s) => s.user?.role === 'admin')  // the Apps card opens the owner's PC apps
-  const base = (list.length ? list : DEFAULT_TASKS).filter((t) => (canVideo || !/video/i.test(t.label + t.prompt)) && (isAdmin || !!t.prompt.trim()))
-  const tasks = [...base.map((t) => {
-    const apps = !t.prompt.trim()
-    const [icon, color] = taskLook(`${t.label} ${t.prompt}`, apps, false)
-    return { ...t, icon, color, apps, image: false, translate: false, desc: describe(t.label + ' ' + t.prompt, apps) }
-  }), ...(base.some((t) => /image|picture|photo/i.test(t.label)) ? [] : [
-    { label: 'Analyze an image', short: 'Image', prompt: '', icon: ImageIcon, color: '#f472b6', apps: false, image: true, translate: false, desc: 'Upload a picture and ask about it' }]),
-    { label: 'Translate', short: 'Translate', prompt: '', icon: Languages, color: '#2f8cff', apps: false, image: false, translate: true, desc: '100+ languages — text, voice & camera' }]
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  return useMemo(() => {
+    const draft = (t: string) => useStore.getState().set({ draft: { text: t, n: Date.now() } })
+    const base = (list.length ? list : DEFAULT_TASKS).filter(
+      (t) =>
+        !/video/i.test(t.label + t.prompt) &&
+        !!t.prompt.trim() &&
+        !/open my apps|apps & connect/i.test(t.label),
+    )
+    const mapped = base.map((t) => {
+      const [icon, color] = taskLook(`${t.label} ${t.prompt}`, false, false)
+      return {
+        label: t.label,
+        short: t.short,
+        desc: describe(t.label + ' ' + t.prompt, false),
+        icon,
+        color,
+        run: () => {
+          const w = envFor({ ...t, apps: false, image: false }, isAdmin)
+          return w ? openWorkspace(w) : draft(t.prompt)
+        },
+      }
+    })
+    if (canVideo) {
+      const studioCard: QuickTool = {
+        label: 'Video Studio',
+        short: 'Studio',
+        desc: 'Timeline, AI cuts & export',
+        icon: Clapperboard,
+        color: '#a78bfa',
+        run: () => useStore.getState().set({ studio: true }),
+      }
+      mapped.splice(Math.min(2, mapped.length), 0, studioCard)
+    }
+    if (!base.some((t) => /image|picture|photo/i.test(t.label))) {
+      mapped.push({
+        label: 'Analyze an image',
+        short: 'Image',
+        desc: 'Ask about any photo',
+        icon: ImageIcon,
+        color: '#ec4899',
+        run: () => {
+          const w = envFor({ label: 'Analyze an image', prompt: '', apps: false, image: true }, isAdmin)
+          return w ? openWorkspace(w) : draft('Analyze this image')
+        },
+      })
+    }
+    mapped.push(
+      {
+        label: 'Translate',
+        short: 'Translate',
+        desc: '100+ languages live',
+        icon: Languages,
+        color: '#2f8cff',
+        run: () => openTranslate(),
+      },
+      {
+        label: 'Autopilot',
+        short: 'Autopilot',
+        desc: 'Multi-step auto tasks',
+        icon: Rocket,
+        color: '#6366f1',
+        run: () => openAutopilot(),
+      },
+    )
+    return mapped
+  }, [list, canVideo, isAdmin])
+}
+
+function TaskCards({ className = '' }: { onApps?: () => void; className?: string }) {
+  const tools = useQuickTools()
   return (
     <div className={className}>
-      {tasks.map((t) => (
-        <button key={t.label} className="task-card group flex items-center gap-3 p-3 text-left min-w-0"
-          onClick={() => { if (t.translate) return openTranslate(); if (/video/i.test(t.label + t.prompt) && isStandaloneConn(useStore.getState().conn)) return useStore.getState().set({ studio: true }); const w = envFor(t, isAdmin); return w ? openWorkspace(w) : draft(t.prompt) }}>
-          <span className="w-9 h-9 rounded-lg grid place-items-center shrink-0 border border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-2)] group-hover:text-[var(--text-1)] transition-colors">
-            <t.icon size={16} strokeWidth={1.5} />
+      {tools.map((t) => (
+        <button
+          key={t.label}
+          className="task-card group flex items-center gap-2.5 p-3.5 rounded-xl text-left min-w-0"
+          onClick={t.run}
+        >
+          <span
+            className="w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-transform duration-150 group-hover:scale-105"
+            style={{ background: `${t.color}18`, color: t.color }}
+          >
+            <t.icon size={16} strokeWidth={1.75} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[14px] font-medium text-[var(--text-1)] leading-snug">{t.label}</span>
-            <span className="block text-[12px] text-[var(--text-3)] truncate mt-0.5">{t.desc}</span>
+            <span className="block text-[13.5px] font-semibold text-[var(--text-1)] leading-tight truncate">{t.label}</span>
+            <span className="block text-[11.5px] text-[var(--text-3)] truncate mt-0.5">{t.desc}</span>
           </span>
         </button>
       ))}
     </div>
+  )
+}
+
+function RightToolsRail() {
+  const tools = useQuickTools()
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(RIGHT_RAIL_KEY)
+      if (saved === '0') return false
+      if (saved === '1') return true
+    } catch {}
+    return true
+  })
+  const toggle = () => {
+    const next = !collapsed
+    setCollapsed(next)
+    try { localStorage.setItem(RIGHT_RAIL_KEY, next ? '1' : '0') } catch {}
+  }
+  return (
+    <aside
+      aria-label="Workspace tools"
+      className={`hidden md:flex flex-col shrink-0 surface-glass rounded-2xl p-3 overflow-hidden transition-[width] duration-200 ease-out ${collapsed ? 'w-[72px]' : 'w-[244px]'}`}
+    >
+      <div className={`flex items-center gap-2 pb-3 mb-2 border-b border-[var(--border-1)] ${collapsed ? 'justify-center' : 'justify-between'}`}>
+        {!collapsed && (
+          <div className="min-w-0 leading-tight pl-1">
+            <div className="font-semibold text-[14px] text-[var(--text-1)] truncate">Tools</div>
+            <div className="text-[11.5px] text-[var(--text-3)] truncate">Quick workspaces</div>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label={collapsed ? 'Expand tools sidebar' : 'Collapse tools sidebar'}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Expand tools' : 'Collapse tools'}
+          className="w-8 h-8 shrink-0 grid place-items-center rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]"
+        >
+          {collapsed ? <PanelRightOpen size={16} strokeWidth={1.5} /> : <PanelRightClose size={16} strokeWidth={1.5} />}
+        </button>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-thin flex flex-col py-1">
+        {!collapsed && <div className="nav-section-label px-2.5 mb-2">Workspaces</div>}
+        <div className={`flex flex-col ${collapsed ? 'gap-1.5 items-center' : 'gap-1'}`}>
+          {tools.map((t) => (
+            <button
+              key={t.label}
+              type="button"
+              onClick={t.run}
+              title={collapsed ? `${t.label} — ${t.desc}` : t.label}
+              aria-label={t.label}
+              className={`right-tool-item group w-full flex items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${
+                collapsed ? 'justify-center h-11 px-0' : 'gap-2.5 px-2 py-2 text-left'
+              }`}
+            >
+              <span
+                className="w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-transform duration-150 group-hover:scale-105"
+                style={{ background: `${t.color}18`, color: t.color }}
+              >
+                <t.icon size={16} strokeWidth={1.75} />
+              </span>
+              {!collapsed && (
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13.5px] font-medium text-[var(--text-1)] leading-tight truncate">{t.label}</span>
+                  <span className="block text-[11.5px] text-[var(--text-3)] truncate mt-0.5">{t.desc}</span>
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
+    </aside>
   )
 }
 
@@ -1217,13 +1352,19 @@ function when(t: number) {
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
-function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
+function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; onApps: () => void }) {
   const { msgs, partial, state } = useStore(useShallow((s) => ({ msgs: s.msgs, partial: s.partial, state: s.state })))
   const site = useStore((s) => s.site)
   const user = useStore((s) => s.user)
+  const now = useClock(60_000)
+  const phase = phaseOf(now.getHours() + now.getMinutes() / 60)
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs.length, partial.length > 0, state === 'thinking'])
   void onApps
+  const newChat = async () => {
+    try { await post('/api/clear', {}) } catch {}
+    useStore.getState().set({ msgs: [] })
+  }
   // built once per message list: a reply being written does not redraw the whole conversation
   const rows = useMemo(() => msgs.map((m, i) => {
           const me = m.type === 'user'
@@ -1254,6 +1395,39 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
               </motion.div>
             )
           }
+          if (full) {
+            return (
+              <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
+                {me ? (
+                  <>
+                    <div dir="auto" className="chat-focus-user bn max-w-[78%] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words select-text">
+                      {!!m.thumbs?.length && <ChatPictures list={m.thumbs} />}
+                      {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-500 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
+                      <Linked text={m.text} />
+                    </div>
+                    <span className="text-[11px] text-[var(--text-4)] mt-1 px-1">{when(m.t)}</span>
+                  </>
+                ) : (
+                  <div className="flex items-start gap-3.5 w-full">
+                    <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>
+                    <div className="min-w-0 flex-1">
+                      {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made />}
+                      <div dir="auto" className="bn text-[15.5px] leading-[1.7] text-[var(--text-1)] whitespace-pre-wrap break-words select-text">
+                        <Linked text={m.text} />
+                      </div>
+                      <div className="flex items-center gap-2 mt-2 text-[var(--text-4)]">
+                        <button type="button" onClick={() => { navigator.clipboard?.writeText(m.text); toast('Copied') }}
+                          className="p-1 -ml-1 rounded-md hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors" title="Copy">
+                          <Copy size={14} />
+                        </button>
+                        <span className="text-[11.5px] truncate">{when(m.t)}{m.model ? ` · ${m.model.replace(/^api:[^/]+\//, '')}` : ''}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            )
+          }
           return (
             <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex gap-2.5 ${me ? 'flex-row-reverse' : ''}`}>
               {me ? <Avatar className="w-8 h-8 text-[11px] shrink-0 mt-0.5" />
@@ -1269,10 +1443,10 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
               </div>
             </motion.div>
           )
-        }), [msgs, wide])
+        }), [msgs, wide, full])
   return (
-    <section className={wide ? 'glass flex flex-col flex-1 min-h-0' : 'flex flex-col flex-1 min-h-0 bg-[#090d14]'}>
-      {wide && (
+    <section className={wide ? 'glass flex flex-col flex-1 min-h-0 overflow-hidden' : 'flex flex-col flex-1 min-h-0 bg-[#090d14]'}>
+      {wide && !full && (
         <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--color-line)] shrink-0">
           <MessageSquare size={17} className="text-slate-300" />
           <span className="font-semibold text-white text-[15px]">Conversation</span>
@@ -1280,43 +1454,105 @@ function Chat({ wide, onApps }: { wide: boolean; onApps: () => void }) {
           {msgs.length > 0 && <span className="text-[11px] text-slate-500">{msgs.length} messages</span>}
         </div>
       )}
-      <div className={`flex-1 min-h-0 overflow-y-auto scroll-thin ${wide ? 'p-3 sm:p-4 space-y-4' : 'px-4 py-3 space-y-5'}`}>
-        {msgs.length === 0 && (wide ? (
-          <div className="h-full grid place-items-center text-center text-sm text-slate-500 px-6">
-            <div><Logo size={40} className="mx-auto mb-3 opacity-80" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
-          </div>
-        ) : (
-          <div className="h-full flex flex-col items-center justify-center text-center px-6 pb-8">
-            <Announcement />
-            <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.25 }}
-              className="flex flex-col items-center gap-3.5">
-              <div className="w-14 h-14 rounded-2xl bg-[#111928] ring-1 ring-white/10 grid place-items-center shadow-[0_12px_36px_-12px_rgba(47,140,255,0.45)]">
-                <Logo size={34} />
-              </div>
-              <h1 className="text-[24px] font-semibold tracking-tight text-slate-100 leading-snug">
-                Hey there{user?.first ? `, ${user.first}` : ''}
-              </h1>
-            </motion.div>
-          </div>
-        ))}
-        <VideoNotice />
-        {rows}
-        {state === 'thinking' && !partial && (msgs[msgs.length - 1]?.type === 'user' || !wide) && (
-          <div className="flex items-center gap-2 text-[13px] text-slate-400">
-            <Loader2 size={14} className="animate-spin text-[#5b9dff]" />
-            <span>Thinking…</span>
-          </div>
-        )}
-        {partial && (
-          <div className="flex gap-2.5">
-            {wide && <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>}
-            <div dir="auto" className={`bn whitespace-pre-wrap break-words ${wide ? 'max-w-[82%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[15px] leading-relaxed bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white' : 'text-[15px] leading-[1.62] text-slate-100'}`}>
-              <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
+      {wide && full && msgs.length > 0 && (
+        <div className="flex items-center gap-2 px-5 h-12 border-b border-[var(--border-1)] shrink-0">
+          <MessageSquare size={16} className="text-[var(--text-3)]" />
+          <span className="font-semibold text-[var(--text-1)] text-[14.5px]">Conversation</span>
+          <span className="text-[12px] text-[var(--text-4)]">· {msgs.length} {msgs.length === 1 ? 'message' : 'messages'}</span>
+          <div className="flex-1" />
+          <button
+            type="button"
+            onClick={newChat}
+            title="New chat"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12.5px] font-medium text-[var(--text-2)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors"
+          >
+            <SquarePen size={14} strokeWidth={1.6} />
+            <span>New chat</span>
+          </button>
+        </div>
+      )}
+      <div className={`flex-1 min-h-0 overflow-y-auto scroll-thin ${wide && full ? 'flex flex-col px-4 sm:px-6 py-5' : wide ? 'p-3 sm:p-4 space-y-4' : 'px-4 py-3 space-y-5'}`}>
+        <div className={wide && full ? `w-full max-w-[820px] mx-auto ${msgs.length === 0 ? 'flex-1 flex flex-col' : 'space-y-6'}` : 'contents'}>
+          {msgs.length === 0 && (wide && full ? (
+            <div className="flex-1 flex flex-col">
+              <Announcement />
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.24 }}
+                className="flex-1 flex flex-col items-center justify-center text-center px-6 pb-8"
+              >
+                <div className="chat-focus-logo-ring w-16 h-16 rounded-2xl grid place-items-center mb-5">
+                  <Logo size={38} mood="calm" />
+                </div>
+                <h1 className="text-[28px] lg:text-[34px] font-semibold tracking-[-0.025em] text-[var(--text-1)] leading-tight">
+                  {greeting(now)}, {user?.first || 'there'}
+                </h1>
+                <p dir="auto" className="bn text-[15px] text-[var(--text-3)] mt-2 max-w-md">
+                  {phaseSubtitle(phase)}
+                </p>
+              </motion.div>
             </div>
-          </div>
-        )}
-        <div ref={end} />
+          ) : wide ? (
+            <div className="h-full grid place-items-center text-center text-sm text-slate-500 px-6">
+              <div><Logo size={40} className="mx-auto mb-3 opacity-80" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
+            </div>
+          ) : (
+            <div className="h-full flex flex-col items-center justify-center text-center px-6 pb-8">
+              <Announcement />
+              <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.25 }}
+                className="flex flex-col items-center gap-3.5">
+                <div className="w-14 h-14 rounded-2xl bg-[#111928] ring-1 ring-white/10 grid place-items-center shadow-[0_12px_36px_-12px_rgba(47,140,255,0.45)]">
+                  <Logo size={34} />
+                </div>
+                <h1 className="text-[24px] font-semibold tracking-tight text-slate-100 leading-snug">
+                  Hey there{user?.first ? `, ${user.first}` : ''}
+                </h1>
+              </motion.div>
+            </div>
+          ))}
+          <VideoNotice />
+          {rows}
+          {state === 'thinking' && !partial && (msgs[msgs.length - 1]?.type === 'user' || !wide) && (
+            <div className={`flex items-center gap-2.5 text-[13.5px] ${wide && full ? 'text-[var(--text-3)] pl-11' : 'text-slate-400'}`}>
+              <Loader2 size={14} className="animate-spin text-[#5b9dff]" />
+              <span>Thinking…</span>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event('fulato:cancel'))}
+                className="thinking-cancel-btn inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11.5px] font-medium transition-colors"
+                title="Cancel response (Esc)"
+              >
+                <Square size={9} fill="currentColor" strokeWidth={0} />
+                <span>Cancel</span>
+              </button>
+            </div>
+          )}
+          {partial && (
+            wide && full ? (
+              <div className="flex items-start gap-3.5 w-full">
+                <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>
+                <div dir="auto" className="bn min-w-0 flex-1 whitespace-pre-wrap break-words text-[15.5px] leading-[1.7] text-[var(--text-1)]">
+                  <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#2f8cff] animate-pulse" />
+                </div>
+              </div>
+            ) : (
+              <div className="flex gap-2.5">
+                {wide && <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>}
+                <div dir="auto" className={`bn whitespace-pre-wrap break-words ${wide ? 'max-w-[82%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[15px] leading-relaxed bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white' : 'text-[15px] leading-[1.62] text-slate-100'}`}>
+                  <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
+                </div>
+              </div>
+            )
+          )}
+          <div ref={end} />
+        </div>
       </div>
+      {wide && full && (
+        <div className="shrink-0 px-4 sm:px-6 pb-4 pt-2 flex flex-col items-center">
+          <div className="composer-shell w-full max-w-[780px]"><Composer big /></div>
+        </div>
+      )}
       {!wide && (
         <div className="shrink-0 px-3 pb-3 pt-1.5 bg-[#090d14]">
           <ActionStrip />
@@ -1352,9 +1588,20 @@ function shrink(file: File): Promise<string> {
   })
 }
 
+const COMPOSER_PLACEHOLDERS = [
+  'Ask FULATO anything…',
+  'Message FULATO…',
+  'What would you like to create today?',
+  'How can FULATO help right now?',
+  'Ask a question, write code, or explore an idea…',
+  'What are we working on today?',
+  'Brainstorm, write, code, or research…',
+  'Tell FULATO what you need…',
+]
+
 function Composer({ big = false }: { big?: boolean }) {
-  const { conn, local, state, set, listenUntil, mic: micOn, draft, toolsOpen: storeToolsOpen } = useStore(useShallow((s) => ({
-    conn: s.conn, local: s.local, state: s.state, set: s.set, listenUntil: s.listenUntil,
+  const { conn, local, state, partial, set, listenUntil, mic: micOn, draft, toolsOpen: storeToolsOpen } = useStore(useShallow((s) => ({
+    conn: s.conn, local: s.local, state: s.state, partial: s.partial, set: s.set, listenUntil: s.listenUntil,
     mic: s.mic, draft: s.draft, toolsOpen: s.toolsOpen,
   })))
   const standalone = isStandaloneConn(conn)
@@ -1365,15 +1612,45 @@ function Composer({ big = false }: { big?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [drag, setDrag] = useState(false)
   const [toolsOpen, setLocalToolsOpen] = useState(false)
+  const [pilotOpen, setPilotOpen] = useState(false)
+  const [pilotMode, setPilotMode] = useState<PilotMode>('drive')
+  const [hintIdx, setHintIdx] = useState(() => Math.floor(Math.random() * COMPOSER_PLACEHOLDERS.length))
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const isLocalHost = typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\]|tauri\.localhost)$/i.test(window.location.hostname)
+  const isLocalConn = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(conn?.base || '')
+  const pilotEngine: PilotEngine = isNative ? 'android' : (!standalone && (local || isLocalHost || isLocalConn || isAdmin)) ? 'pc' : 'client'
+  const canPilot = true
   const fileRef = useRef<HTMLInputElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const plusRef = useRef<HTMLButtonElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
   const listening = local && listenUntil > Date.now()
   const setToolsOpen = (v: boolean) => { setLocalToolsOpen(v); set({ toolsOpen: v }) }
+
+  const generating = busy || state === 'thinking' || Boolean(partial)
+  const canCancel = generating || state === 'speaking'
+
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    const maxH = big ? 180 : 120
+    el.style.height = 'auto'
+    const next = Math.min(el.scrollHeight, maxH)
+    el.style.height = next + 'px'
+    el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden'
+  }, [text, big])
 
   useEffect(() => {
     if (!storeToolsOpen && toolsOpen) setLocalToolsOpen(false)
   }, [storeToolsOpen, toolsOpen])
+
+  useEffect(() => {
+    if (text || pics.length) return
+    const id = window.setInterval(() => {
+      setHintIdx((i) => (i + 1) % COMPOSER_PLACEHOLDERS.length)
+    }, 8000)
+    return () => window.clearInterval(id)
+  }, [text, pics.length])
 
   useEffect(() => { if (draft.n) { setText(draft.text); setTimeout(() => inputRef.current?.focus(), 30) } }, [draft.n])
   useEffect(() => {
@@ -1395,13 +1672,22 @@ function Composer({ big = false }: { big?: boolean }) {
     catch (e: any) { toast(String(e.message || e), false) }
   }
 
+  const cancel = () => {
+    try { abortRef.current?.abort() } catch {}
+    abortRef.current = null
+    setBusy(false)
+    playCancelSound()
+    const cur = useStore.getState()
+    set({ partial: '', state: cur.mic && cur.micOn ? 'listening' : 'idle' })
+    post('/api/cancel', {}).catch(() => {})
+    toast('Cancelled')
+  }
+  const cancelRef = useRef(cancel)
+  cancelRef.current = cancel
   useEffect(() => {
-    const onVoice = (ev: Event) => {
-      const said = String((ev as CustomEvent).detail || '').trim()
-      if (said) setText((prev) => (prev ? `${prev} ${said}` : said))
-    }
-    window.addEventListener('fulato:member-voice', onVoice)
-    return () => window.removeEventListener('fulato:member-voice', onVoice)
+    const onCancel = () => cancelRef.current()
+    window.addEventListener('fulato:cancel', onCancel)
+    return () => window.removeEventListener('fulato:cancel', onCancel)
   }, [])
 
   const send = async () => {
@@ -1412,17 +1698,25 @@ function Composer({ big = false }: { big?: boolean }) {
       const last = [...useStore.getState().msgs].reverse().find((m) => m.thumbs?.length)
       if (last) images.push(...last.thumbs!)
     }
-    if (!images.length && _memberScreenStream) {
-      const frame = await captureMemberScreenFrame()
-      if (frame) images.push(frame)
-    }
+    const ac = new AbortController()
+    abortRef.current = ac
+    playSendSound()
     setText(''); setPics([])
+    setHintIdx((i) => (i + 1) % COMPOSER_PLACEHOLDERS.length)
     setBusy(true)
     if (images.length) set({ thumbs: images })
     const model = chatModel()
-    try { const r = await post('/api/command', { text: t, speak: true, images, model, mode: memberMode() }); play(r.audio) }
-    catch (e: any) { toast(String(e.message || e) + (model !== 'auto' ? ' Pick Auto in the model menu to use the best available model.' : ''), false); if (t) setText(t) }
-    finally { setBusy(false) }
+    try {
+      const r = await post('/api/command', { text: t, speak: true, images, model, mode: memberMode() }, ac.signal)
+      if (!ac.signal.aborted && !r?.cancelled) play(r.audio)
+    } catch (e: any) {
+      if (ac.signal.aborted || e?.name === 'AbortError') return
+      toast(String(e.message || e) + (model !== 'auto' ? ' Pick Auto in the model menu to use the best available model.' : ''), false)
+      if (t) setText(t)
+    } finally {
+      if (abortRef.current === ac) abortRef.current = null
+      setBusy(false)
+    }
   }
 
   // Mic button = dictation: what you say is typed into the box; nothing is sent until you press Enter / Send.
@@ -1506,69 +1800,122 @@ function Composer({ big = false }: { big?: boolean }) {
     toast('Listening… tap the mic again when you finish')
   }
 
-  const speaking = state === 'speaking'
   const active = rec || speechRec || listening
-  const h = big ? 'h-11 w-11' : 'h-9 w-9'
+  const h = 'h-8 w-8'
   return (
-    <div className={`rounded-2xl ${drag ? 'bg-[#2f8cff]/10' : ''}`}
+    <div className={`rounded-[18px] ${drag ? 'bg-[#2f8cff]/10' : ''}`}
       onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
+      {canPilot && (
+        <PilotIsland
+          open={pilotOpen}
+          mode={pilotMode}
+          engine={pilotEngine}
+          setMode={setPilotMode}
+          modelId={chatModel()}
+          onClose={() => setPilotOpen(false)}
+        />
+      )}
       {pics.length > 0 && (
-        <div className="flex gap-2 px-3 pt-3 flex-wrap">
+        <div className="flex gap-2 px-3 pt-2.5 flex-wrap">
           {pics.map((p, i) => (
             <div key={i} className="relative shrink-0">
-              <img src={p} className="h-14 w-14 object-cover rounded-lg border border-[#2f8cff]/40" />
+              <img src={p} className="h-12 w-12 object-cover rounded-lg border border-[#2f8cff]/40" />
               <button className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black/80 border border-white/20 grid place-items-center"
                 onClick={() => setPics((x) => x.filter((_, j) => j !== i))} title="Remove"><X size={12} /></button>
             </div>
           ))}
         </div>
       )}
-      <div className={`flex items-center ${big ? 'gap-1.5 p-2.5 pl-3' : 'gap-1.5 max-[359px]:gap-1 p-1.5 pl-2 max-[359px]:pl-1.5'}`}>
-        <div className="relative shrink-0">
-          <button
-            ref={plusRef}
-            type="button"
-            onClick={() => setToolsOpen(!toolsOpen)}
-            title="Tools & attach"
-            aria-label="Tools and attach"
-            aria-expanded={toolsOpen}
-            aria-haspopup="menu"
-            className={`${h} rounded-full grid place-items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${toolsOpen ? 'bg-[var(--accent-soft)] text-[var(--accent-hi)]' : 'bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)]'}`}
-          >
-            <Plus size={18} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
-          </button>
-          <ToolsMenu
-            open={toolsOpen}
-            onClose={() => setToolsOpen(false)}
-            onAttach={() => fileRef.current?.click()}
-            anchorRef={plusRef}
-          />
+      <div className={`flex flex-col ${big ? 'px-3 pt-2.5 pb-2 gap-1.5' : 'px-2.5 pt-2 pb-1.5 gap-1'}`}>
+        <textarea
+          ref={inputRef}
+          rows={1}
+          dir="auto"
+          className="composer-textarea bn w-full resize-none bg-transparent outline-none text-[14.5px] leading-[1.55] text-[var(--text-1)] placeholder:text-[var(--text-4)] scroll-thin"
+          placeholder={pics.length ? 'Ask about this image…' : COMPOSER_PLACEHOLDERS[hintIdx]}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && canCancel && !toolsOpen) {
+              e.preventDefault()
+              cancel()
+              return
+            }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              if (!canCancel) send()
+            }
+          }}
+          onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files) } }}
+        />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="relative shrink-0">
+              <button
+                ref={plusRef}
+                type="button"
+                onClick={() => setToolsOpen(!toolsOpen)}
+                title="Tools & attach"
+                aria-label="Tools and attach"
+                aria-expanded={toolsOpen}
+                aria-haspopup="menu"
+                className={`${h} rounded-full grid place-items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${toolsOpen ? 'bg-[var(--accent-soft)] text-[var(--accent-hi)]' : 'bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)]'}`}
+              >
+                <Plus size={16} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
+              </button>
+              <ToolsMenu
+                open={toolsOpen}
+                onClose={() => setToolsOpen(false)}
+                onAttach={() => fileRef.current?.click()}
+                anchorRef={plusRef}
+              />
+            </div>
+            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+            {canPilot && (
+              <button
+                type="button"
+                onClick={() => setPilotOpen((v) => !v)}
+                title={pilotOpen ? 'Close FULATO Screen Pilot' : 'Open FULATO Screen Pilot at top-center'}
+                aria-pressed={pilotOpen}
+                className={`pilot-toggle ${pilotOpen ? 'is-on' : ''}`}
+              >
+                <Logo size={18} mood={pilotOpen ? 'dance' : 'calm'} />
+                <span className="max-[480px]:hidden">Pilot</span>
+              </button>
+            )}
+            <ModelPicker compact={false} />
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec && !speechRec}
+              title={rec || speechRec ? 'Stop listening' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec || speechRec ? 'Stop recording' : 'Speak to type'}
+              className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
+                rec || speechRec ? 'bg-rose-500/25 text-rose-500' : listening ? 'bg-emerald-400/20 text-emerald-500' : 'text-[var(--text-3)] hover:bg-[var(--surface-2)] hover:text-[var(--text-1)]'}`}>
+              {active && [0, 0.6].map((d) => (
+                <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec || speechRec ? 'border-rose-400' : 'border-emerald-300'}`}
+                  animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
+              ))}
+              {rec || speechRec ? <MicOff size={15} /> : <Mic size={15} />}
+            </motion.button>
+            {canCancel ? (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.88 }}
+                className={`composer-stop-btn ${h} shrink-0 rounded-full grid place-items-center transition-colors`}
+                onClick={cancel}
+                title="Cancel response (Esc)"
+                aria-label="Cancel response"
+              >
+                <Square size={12} fill="currentColor" strokeWidth={0} />
+              </motion.button>
+            ) : (
+              <motion.button whileTap={{ scale: 0.88 }} className={`${h} shrink-0 rounded-full grid place-items-center btn-primary disabled:opacity-40`}
+                onClick={send} disabled={busy || (!text.trim() && !pics.length)} title="Send (Enter)" aria-label="Send message">
+                <Send size={14} className="-ml-0.5" />
+              </motion.button>
+            )}
+          </div>
         </div>
-        <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
-        <input ref={inputRef} className={`bn min-w-0 flex-1 bg-transparent outline-none text-[var(--text-1)] placeholder:text-[var(--text-4)] ${big ? 'text-[15.5px] px-1' : 'text-[14.5px] px-1'}`}
-          placeholder={pics.length ? 'Ask about this image' : 'Message FULATO'} value={text}
-          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()}
-          onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files) } }} />
-        <ModelPicker compact={!big} />
-        <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec && !speechRec}
-          title={rec || speechRec ? 'Stop listening' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec || speechRec ? 'Stop recording' : 'Speak to type'}
-          className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
-            rec || speechRec ? 'bg-rose-500/25 text-rose-100' : listening ? 'bg-emerald-400/20 text-emerald-200' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
-          {active && [0, 0.6].map((d) => (
-            <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec || speechRec ? 'border-rose-400' : 'border-emerald-300'}`}
-              animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
-          ))}
-          {rec || speechRec ? <MicOff size={17} /> : <Mic size={17} />}
-        </motion.button>
-        {speaking ? (
-          <button className={`${h} shrink-0 rounded-full grid place-items-center btn-primary`} onClick={() => post('/api/stop', {})} title="Stop speaking"><Square size={15} /></button>
-        ) : (
-          <motion.button whileTap={{ scale: 0.88 }} className={`${h} shrink-0 rounded-full grid place-items-center btn-primary disabled:opacity-40`}
-            onClick={send} disabled={busy || (!text.trim() && !pics.length)} title="Send">
-            {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} className="-ml-0.5" />}
-          </motion.button>
-        )}
       </div>
     </div>
   )
@@ -1599,22 +1946,22 @@ function SystemStatus() {
   ]
   const peak = Math.max(...items.map(([k, v]) => (k === 'VRAM' ? 0 : v ?? 0)))  // a loaded AI model fills VRAM: that is ready, not load
   const gb = (k: string) => { const u = stats[k.toLowerCase() + '_used_gb'], t = stats[k.toLowerCase() + '_total_gb']; return u != null && t ? `${k}: ${u} of ${t} GB in use` : undefined }
-  const [tag, tone] = stats.cpu == null ? ['Checking', 'text-slate-300 bg-white/5 ring-white/10']
-    : peak >= 92 ? ['Under load', 'text-rose-200 bg-rose-500/10 ring-rose-400/30']
-    : peak >= 80 ? ['Busy', 'text-amber-200 bg-amber-400/10 ring-amber-300/30'] : ['Healthy', 'text-emerald-200 bg-emerald-400/10 ring-emerald-400/30']
+  const [tag, tone] = stats.cpu == null ? ['Checking', 'text-[var(--text-3)] bg-[var(--surface-2)] ring-[var(--border-1)]']
+    : peak >= 92 ? ['Under load', 'text-rose-500 bg-rose-500/10 ring-rose-500/25']
+    : peak >= 80 ? ['Busy', 'text-amber-500 bg-amber-400/10 ring-amber-400/25'] : ['Healthy', 'text-emerald-600 bg-emerald-500/10 ring-emerald-500/25']
   return (
-    <div className="card !rounded-2xl p-4 min-w-0">
-      <div className="flex items-center gap-2.5">
-        <Activity size={16} className="text-slate-400" />
-        <h3 className="text-[15px] font-semibold text-white">System status</h3>
-        <span className={`text-[11.5px] font-medium px-2 py-0.5 rounded-full ring-1 ${tone}`}>{tag}</span>
+    <div className="card !rounded-2xl p-3.5 min-w-0">
+      <div className="flex items-center gap-2">
+        <Activity size={15} className="text-[var(--text-3)]" />
+        <h3 className="text-[14px] font-semibold text-[var(--text-1)]">System status</h3>
+        <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ring-1 ${tone}`}>{tag}</span>
       </div>
-      <div className="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
+      <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2.5">
         {items.map(([k, v, c, Icon]) => (
           <div key={k} className="min-w-0" title={gb(k)}>
-            <div className="flex items-center gap-1.5 text-[12px]"><Icon size={13} className="text-slate-500 shrink-0 sm:max-[1700px]:hidden" /><span className="text-slate-400 flex-1">{k}</span>
-              <span className="text-white font-semibold tabular-nums">{v == null ? '—' : Math.round(v) + '%'}</span></div>
-            <div className="h-1.5 mt-2 rounded-full bg-white/[0.07] overflow-hidden"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, v ?? 0)}%`, background: c }} /></div>
+            <div className="flex items-center gap-1.5 text-[11.5px]"><Icon size={12} className="text-[var(--text-3)] shrink-0 sm:max-[1700px]:hidden" /><span className="text-[var(--text-3)] flex-1">{k}</span>
+              <span className="text-[var(--text-1)] font-semibold tabular-nums">{v == null ? '—' : Math.round(v) + '%'}</span></div>
+            <div className="h-1.5 mt-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, v ?? 0)}%`, background: c }} /></div>
           </div>
         ))}
       </div>
@@ -1646,12 +1993,12 @@ function MiniStats() {
 // ── quick controls ───────────────────────────────────────────────────────────
 type ActionDef = { id: string; icon: any; label: string; name: string; args: Record<string, unknown> }
 const ACTIONS: ActionDef[] = [
-  { id: 'play', icon: <Play size={18} />, label: 'Play', name: 'media_control', args: { action: 'play_pause' } },
-  { id: 'next', icon: <SkipForward size={18} />, label: 'Next', name: 'media_control', args: { action: 'next' } },
-  { id: 'vdown', icon: <Volume1 size={18} />, label: 'Vol −', name: 'change_volume', args: { step: -10 } },
-  { id: 'vup', icon: <Volume2 size={18} />, label: 'Vol +', name: 'change_volume', args: { step: 10 } },
-  { id: 'mute', icon: <VolumeX size={18} />, label: 'Mute', name: 'toggle_mute', args: {} },
-  { id: 'lock', icon: <Lock size={18} />, label: 'Lock', name: 'lock_pc', args: {} },
+  { id: 'play', icon: <Play size={13} />, label: 'Play', name: 'media_control', args: { action: 'play_pause' } },
+  { id: 'next', icon: <SkipForward size={13} />, label: 'Next', name: 'media_control', args: { action: 'next' } },
+  { id: 'vdown', icon: <Volume1 size={13} />, label: 'Vol −', name: 'change_volume', args: { step: -10 } },
+  { id: 'vup', icon: <Volume2 size={13} />, label: 'Vol +', name: 'change_volume', args: { step: 10 } },
+  { id: 'mute', icon: <VolumeX size={13} />, label: 'Mute', name: 'toggle_mute', args: {} },
+  { id: 'lock', icon: <Lock size={13} />, label: 'Lock', name: 'lock_pc', args: {} },
 ]
 
 function ActionButton({ a }: { a: ActionDef }) {
@@ -1672,12 +2019,12 @@ function ActionButton({ a }: { a: ActionDef }) {
   }
   const muted = a.id === 'mute' && audio?.muted
   const label = a.id === 'mute' ? (muted ? 'Unmute' : 'Mute') : a.id === 'vup' && audio && !audio.muted ? `${audio.volume}%` : a.label
-  const icon = a.id === 'mute' ? (muted ? <VolumeX size={18} /> : <Volume2 size={18} />) : a.icon
+  const icon = a.id === 'mute' ? (muted ? <VolumeX size={13} /> : <Volume2 size={13} />) : a.icon
   return (
-    <motion.button whileTap={{ scale: 0.92 }} onClick={run} disabled={phase === 'busy'} title={a.id === 'vup' ? 'Volume up' : label}
-      className={`hud-btn hud-tile w-full ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
-      {phase === 'busy' ? <Loader2 size={18} className="animate-spin" /> : icon}
-      <span className="truncate max-w-full">{label}</span>
+    <motion.button whileTap={{ scale: 0.94 }} onClick={run} disabled={phase === 'busy'} title={a.id === 'vup' ? 'Volume up' : label}
+      className={`action-chip h-7 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition-colors ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
+      {phase === 'busy' ? <Loader2 size={12} className="animate-spin" /> : icon}
+      <span>{label}</span>
     </motion.button>
   )
 }
@@ -1702,7 +2049,7 @@ function ActionStrip() {
   const owner = useStore((s) => s.user?.role === 'admin')
   if (!owner) return null  // these buttons control the owner's PC
   return (
-    <div className="grid grid-cols-6 gap-1.5 lg:gap-2.5">
+    <div className="flex items-center justify-center flex-wrap gap-1.5">
       {ACTIONS.map((a) => <ActionButton key={a.id} a={a} />)}
     </div>
   )

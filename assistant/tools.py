@@ -697,36 +697,155 @@ def get_weather(city: str) -> str:
 
 
 _WX_CACHE: dict = {}
+_LOC_CACHE: dict = {"t": 0.0, "data": None}
 
 
-def weather_now(city: str) -> dict:
-    """Small weather card for the home screen: {"place", "temp", "sky", "code", "is_day"}; cached for 10 minutes."""
+def _weather_condition(code: int | None) -> str:
+    """Map WMO weather code to a UI animation condition key."""
+    if code is None or code in (0, 1):
+        return "clear"
+    if code == 2:
+        return "partly-cloudy"
+    if code == 3:
+        return "cloudy"
+    if code in (45, 48):
+        return "fog"
+    if code in (71, 73, 75, 77, 85, 86):
+        return "snow"
+    if code in (95, 96, 99):
+        return "storm"
+    if code in (51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82):
+        return "rain"
+    return "cloudy"
+
+
+def _http_get_json(url: str, timeout: float = 4.0) -> dict:
     import urllib.request
-    key = city.strip().lower()
+    req = urllib.request.Request(url, headers={"User-Agent": "FULATO/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def detect_location() -> dict:
+    """Auto-detect approximate user city & coordinates via free HTTPS IP geolocation (cached 30 min)."""
+    hit = _LOC_CACHE.get("data")
+    if hit and time.time() - float(_LOC_CACHE.get("t") or 0) < 1800:
+        return dict(hit)
+
+    providers_list = (
+        ("https://ipwho.is/", lambda d: d.get("success", True) and (d.get("latitude"), d.get("longitude"), d.get("city"), d.get("country_code"))),
+        ("https://get.geojs.io/v1/ip/geo.json", lambda d: (d.get("latitude"), d.get("longitude"), d.get("city"), d.get("country_code"))),
+        ("https://ipapi.co/json/", lambda d: (d.get("latitude"), d.get("longitude"), d.get("city"), d.get("country_code"))),
+    )
+    for url, parse in providers_list:
+        try:
+            d = _http_get_json(url, timeout=4.0)
+            res = parse(d)
+            if not res:
+                continue
+            lat_r, lon_r, city_r, cc_r = res
+            if lat_r is None or lon_r is None:
+                continue
+            out = {
+                "city": str(city_r or "").strip(),
+                "country_code": str(cc_r or "").strip().upper(),
+                "lat": float(lat_r),
+                "lon": float(lon_r),
+            }
+            _LOC_CACHE["t"] = time.time()
+            _LOC_CACHE["data"] = out
+            return dict(out)
+        except Exception as e:
+            log.debug("IP geolocation %s failed: %s", url, e)
+            continue
+    raise ValueError("Could not detect your location.")
+
+
+def _reverse_geocode(lat: float, lon: float) -> tuple[str, str]:
+    """Resolve (lat, lon) to (city, country_code), falling back cleanly on error."""
+    try:
+        url = (
+            "https://api.bigdatacloud.net/data/reverse-geocode-client"
+            f"?latitude={lat}&longitude={lon}&localityLanguage=en"
+        )
+        d = _http_get_json(url, timeout=4.0)
+        city = str(d.get("city") or d.get("locality") or d.get("principalSubdivision") or "").strip()
+        cc = str(d.get("countryCode") or "").strip().upper()
+        return city, cc
+    except Exception:
+        return "", ""
+
+
+def weather_now(city: str = "", lat: float | None = None, lon: float | None = None) -> dict:
+    """Live weather card for the home screen (auto-detects location when city/coords are omitted); cached 10 min."""
+    city_s = (city or "").strip()
+    auto = False
+    if lat is not None and lon is not None:
+        key = f"ll:{round(float(lat), 2)}:{round(float(lon), 2)}:{city_s.lower()}"
+    elif city_s:
+        key = f"city:{city_s.lower()}"
+    else:
+        key = "auto"
+        auto = True
+
     hit = _WX_CACHE.get(key)
     if hit and time.time() - hit[0] < 600:
         return hit[1]
-    def get(url):
-        with urllib.request.urlopen(url, timeout=8) as r:
-            return json.loads(r.read())
-    g = get("https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=" + urllib.parse.quote(city.strip()))
-    if not g.get("results"):
-        raise ValueError(f"No place called {city} was found.")
-    p = g["results"][0]
-    w = get(f"https://api.open-meteo.com/v1/forecast?latitude={p['latitude']}&longitude={p['longitude']}"
-            "&current=temperature_2m,weather_code,is_day&timezone=auto")
+
+    if lat is not None and lon is not None:
+        lat_f, lon_f = float(lat), float(lon)
+        name, cc = _reverse_geocode(lat_f, lon_f)
+        if not name:
+            name = city_s or "Your location"
+    elif city_s:
+        g = _http_get_json(
+            "https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=" + urllib.parse.quote(city_s),
+            timeout=8.0,
+        )
+        if not g.get("results"):
+            raise ValueError(f"No place called {city_s} was found.")
+        p = g["results"][0]
+        lat_f, lon_f = float(p["latitude"]), float(p["longitude"])
+        name = str(p["name"])
+        cc = str(p.get("country_code") or "").upper()
+    else:
+        loc = detect_location()
+        lat_f, lon_f = loc["lat"], loc["lon"]
+        name = loc["city"] or "Your location"
+        cc = loc["country_code"]
+
+    w = _http_get_json(
+        f"https://api.open-meteo.com/v1/forecast?latitude={lat_f}&longitude={lon_f}"
+        "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day"
+        "&timezone=auto",
+        timeout=8.0,
+    )
     c = w["current"]
-    out = {"place": p["name"] + (", " + p["country_code"] if p.get("country_code") else ""),
-           "temp": round(c["temperature_2m"]), "sky": _WMO.get(c.get("weather_code"), "").capitalize(),
-           "code": c.get("weather_code"), "is_day": bool(c.get("is_day", 1))}
+    code = c.get("weather_code")
+    place = f"{name}, {cc}" if cc else name
+    out = {
+        "place": place,
+        "city": name,
+        "temp": round(float(c["temperature_2m"])),
+        "feels_like": round(float(c.get("apparent_temperature", c["temperature_2m"]))),
+        "humidity": round(float(c.get("relative_humidity_2m", 0))),
+        "wind": round(float(c.get("wind_speed_10m", 0))),
+        "sky": _WMO.get(code, "cloudy").capitalize(),
+        "code": code,
+        "condition": _weather_condition(code),
+        "is_day": bool(c.get("is_day", 1)),
+        "auto": auto,
+    }
     _WX_CACHE[key] = (time.time(), out)
     return out
 
 
 _WMO = {0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "fog", 51: "light drizzle",
-        53: "drizzle", 55: "heavy drizzle", 61: "light rain", 63: "rain", 65: "heavy rain", 71: "light snow", 73: "snow",
-        75: "heavy snow", 80: "rain showers", 81: "rain showers", 82: "violent rain showers", 95: "thunderstorm",
-        96: "thunderstorm with hail", 99: "thunderstorm with hail"}
+        53: "drizzle", 55: "heavy drizzle", 56: "freezing drizzle", 57: "heavy freezing drizzle", 61: "light rain",
+        63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "heavy freezing rain", 71: "light snow", 73: "snow",
+        75: "heavy snow", 77: "snow grains", 80: "rain showers", 81: "rain showers", 82: "violent rain showers",
+        85: "snow showers", 86: "heavy snow showers", 95: "thunderstorm", 96: "thunderstorm with hail",
+        99: "thunderstorm with hail"}
 
 
 # ── skills, agents and programs ─────────────────────────────────────────────
@@ -924,11 +1043,39 @@ def call_api(api: str, path: str = "", method: str = "GET", query: str = "", bod
     return providers.call_api(api, path, method, query, body)
 
 
+def search_build_guides(query: str = "", language: str = "", category: str = "") -> str:
+    """Search the bundled build-your-own-x engineering catalog (31 systems, 383 curated tutorials across 42 languages).
+    Call with empty query and category to list all 31 categories.
+
+    Args:
+        query: Keywords like "llm", "database", "compiler", "dns", "git", "ray tracer".
+        language: Optional programming language filter like "Python", "Rust", "Go", "C", "JavaScript".
+        category: Optional category name or slug like "database", "operating-system", "web-server".
+    """
+    from . import build_x
+    if not (query or "").strip() and not (category or "").strip() and not (language or "").strip():
+        return build_x.format_categories()
+    return build_x.format_search(query=query, language=language, category=category, limit=12)
+
+
+def get_build_blueprint(topic: str, language: str = "") -> str:
+    """Get a complete from-scratch engineering blueprint (core components, milestones, verification checks,
+    and matching curated guides) for any of the 31 build-your-own-x systems or subtopics.
+
+    Args:
+        topic: System or concept like "database", "llm", "compiler", "git", "docker", "browser", "dns".
+        language: Optional preferred programming language like "Python", "Rust", "TypeScript", "Go", "C".
+    """
+    from . import build_x
+    return build_x.format_blueprint(topic=topic, language=language, max_refs=10)
+
+
 TOOLS = [open_app, switch_to_window, window_action, press_keys, close_window, open_folder, find_files, open_file, type_text, open_website, web_search,
          web_answer, play_youtube, play_local_music, media_control, set_volume, change_volume, mute,
          get_datetime, system_status, take_screenshot, look_at_screen, lock_pc, power, remember, forget,
          use_skill, read_skill_file, run_command, read_text_file, write_text_file, learn_skill,
-         add_skill_from_github, ask_agent, call_api, read_aloud, get_weather, find_skill]
+         add_skill_from_github, ask_agent, call_api, read_aloud, get_weather, find_skill,
+         search_build_guides, get_build_blueprint]
 REGISTRY = {f.__name__: f for f in TOOLS}
 REGISTRY["toggle_mute"] = toggle_mute
 ONLINE_ONLY = {web_search, web_answer, play_youtube, get_weather}
@@ -939,7 +1086,7 @@ QUICK_ACTIONS = {"toggle_mute", "take_screenshot", "lock_pc", "change_volume", "
 
 # Allowed even when "Computer access" is off in Settings: they only read or talk.
 SAFE = {get_datetime, system_status, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
-        learn_skill, ask_agent, call_api, find_skill}
+        learn_skill, ask_agent, call_api, find_skill, search_build_guides, get_build_blueprint}
 # Run programs or change files: only with "Let skills run programs" on in Settings.
 POWER = {run_command, write_text_file}
 ONLINE_ONLY = ONLINE_ONLY | {add_skill_from_github, call_api}
@@ -1021,7 +1168,7 @@ def video_on() -> bool:
 # What a customer account may use. Nothing here touches the owner's PC (no apps, keys, mouse, files, screen,
 # commands, power, PC speakers), the owner's credentials (call_api, Telegram) or the shared skill library.
 CUSTOMER = {get_datetime, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
-            find_skill, ask_agent, set_reminder, list_schedule, cancel_schedule, add_note, list_notes, delete_note,
+            find_skill, search_build_guides, get_build_blueprint, ask_agent, set_reminder, list_schedule, cancel_schedule, add_note, list_notes, delete_note,
             video_jobs_status, create_document, search_my_documents}
 
 

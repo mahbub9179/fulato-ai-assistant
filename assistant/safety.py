@@ -35,6 +35,11 @@ def halt(on: bool) -> None:
         FLAG.write_text(str(time.time()), encoding="utf-8")
         from .skills import kill_running
         kill_running()
+        try:
+            from .screen_pilot import pilot
+            pilot.stop("Emergency Stop activated")
+        except Exception:
+            pass
         try:  # the assistant's browser window stops too
             from .browser import shutdown
             threading.Thread(target=shutdown, daemon=True).start()

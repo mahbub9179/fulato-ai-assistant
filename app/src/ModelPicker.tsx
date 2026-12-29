@@ -26,6 +26,54 @@ const load = (fresh = false) => {
 export const modelList = () => load()
 export const setChatModel = (v: string) => { localStorage.setItem(KEY(), v); window.dispatchEvent(new Event('fulato:model-chosen')) }
 
+/** Short, human-friendly model name for the compact composer pill (e.g. "Gemini 3", "Claude 4", "GPT-4o"). */
+export function shortModelName(rawLabel: string, value: string): string {
+  if (!value || value === 'auto') return 'Auto'
+  const cleaned = (rawLabel || value)
+    .replace(/^api:[^/]+\//i, '')
+    .replace(/^models\//i, '')
+    .replace(/^local:/i, '')
+    .replace(/:(cloud|latest)$/i, '')
+    .trim()
+  const low = cleaned.toLowerCase()
+
+  const g = low.match(/gemini-(\d+(?:\.\d+)?)(?:-(pro|flash|ultra))?/)
+  if (g) return `Gemini ${g[1]}${g[2] === 'pro' ? ' Pro' : g[2] === 'ultra' ? ' Ultra' : ''}`
+
+  const c1 = low.match(/claude-(?:(\d+(?:\.\d+)?)-)?(opus|sonnet|haiku)/)
+  if (c1) return `Claude ${c1[1] || ''}`.trim()
+  const c2 = low.match(/claude-(opus|sonnet|haiku)-(\d+(?:\.\d+)?)/)
+  if (c2) return `Claude ${c2[2]}`
+  if (low.includes('claude')) return 'Claude'
+
+  const gpt = low.match(/(?:^|[/\s])gpt-(\d+(?:\.\d+)?[a-z]?)/)
+  if (gpt) return `GPT-${gpt[1]}`
+  const o = low.match(/(?:^|[/\s])(o\d+(?:-mini)?)/)
+  if (o) return o[1]
+
+  const ds = low.match(/deepseek-?([rv]\d+)?/)
+  if (ds) return ds[1] ? `DeepSeek ${ds[1].toUpperCase()}` : 'DeepSeek'
+
+  const ll = low.match(/llama-?(\d+(?:\.\d+)?)/)
+  if (ll) return `Llama ${ll[1]}`
+
+  const qw = low.match(/qwen-?(\d+(?:\.\d+)?)/)
+  if (qw) return `Qwen ${qw[1]}`
+
+  const gm = low.match(/gemma-?(\d+(?:\.\d+)?)/)
+  if (gm) return `Gemma ${gm[1]}`
+
+  const gk = low.match(/grok-?(\d+(?:\.\d+)?)/)
+  if (gk) return gk[1] ? `Grok ${gk[1]}` : 'Grok'
+
+  if (low.includes('codestral')) return 'Codestral'
+  if (low.includes('pixtral')) return 'Pixtral'
+  if (low.includes('mistral')) return 'Mistral'
+  if (low.includes('sonar')) return 'Sonar'
+
+  return cleaned.length > 16 ? cleaned.slice(0, 15).trim() + '…' : cleaned
+}
+
 /** The model chooser beside the chat box. Auto is the default; a working free model is preferred. */
 export function ModelPicker({ compact = false, placement = 'up' }: { compact?: boolean; placement?: 'up' | 'down' }) {
   const [st, setSt] = useState<State | null>(null)
@@ -84,7 +132,7 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
   }
 
   const cur = st?.models.find((m) => m.value === value)
-  const short = value === 'auto' ? 'Auto' : (cur?.label || value).replace(/^api:[^/]+\//, '').replace(/:(cloud|latest)$/, '')
+  const short = shortModelName(cur?.label || '', value)
   const needle = q.trim().toLowerCase()
   const visibleModels = st
     ? st.models.filter((m) => m.status !== 'failed' && (!needle || m.label.toLowerCase().includes(needle) || (m.provider || '').toLowerCase().includes(needle) || m.group.toLowerCase().includes(needle)))
@@ -96,10 +144,10 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
     <div ref={box} className="relative shrink-0">
       <button type="button" onClick={() => { setOpen(!open); if (!st) refresh(true) }} aria-haspopup="listbox" aria-expanded={open}
         title={value === 'auto' ? `Model: Auto${st ? ` (${st.models[0]?.note || st.main})` : ''}` : `Model: ${cur?.label || value}`}
-        className={`model-pill h-8 sm:h-9 rounded-full flex items-center gap-1.5 px-2.5 text-[12px] sm:text-[12.5px] font-medium transition-colors ${value !== 'auto' ? 'is-active' : ''}`}>
-        {value === 'auto' ? <Sparkles size={14} strokeWidth={1.5} /> : cur?.online ? <Cloud size={14} strokeWidth={1.5} /> : <Cpu size={14} strokeWidth={1.5} />}
-        <span className={`${compact ? 'hidden sm:inline' : ''} max-w-[116px] truncate`}>{short}</span>
-        <ChevronDown size={12} strokeWidth={1.5} className="opacity-65 shrink-0" />
+        className={`model-pill h-7 sm:h-8 rounded-full flex items-center gap-1 px-2.5 text-[12px] font-medium transition-colors ${value !== 'auto' ? 'is-active' : ''}`}>
+        {value === 'auto' ? <Sparkles size={13} strokeWidth={1.6} /> : cur?.online ? <Cloud size={13} strokeWidth={1.6} /> : <Cpu size={13} strokeWidth={1.6} />}
+        <span className={`${compact ? 'hidden sm:inline' : ''} max-w-[104px] truncate`}>{short}</span>
+        <ChevronDown size={11} strokeWidth={1.6} className="opacity-65 shrink-0" />
       </button>
       {open && (
         <>

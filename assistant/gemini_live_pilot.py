@@ -1,0 +1,898 @@
+"""FULATO Gemini Live Screen Pilot: real-time speech-to-speech + Windows computer-use.
+
+Connects directly to Google's Gemini Live WebSocket (`BidiGenerateContent`):
+- Streams 16 kHz mono PCM from the PC microphone in real time
+- Streams 24 kHz native Gemini voice audio directly to Windows speakers via piped `ffplay`
+- Executes Windows desktop tools (`open_url`, `open_app`, `read_screen`, `do_on_screen`,
+  `type_text`, `press_key`, `scroll_screen`, `stop_actions`) in real time via `toolCall`
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import os
+import shutil
+import subprocess
+import threading
+import time
+import urllib.parse
+from typing import Any, Callable
+
+import numpy as np
+
+from . import safety
+
+log = logging.getLogger("assistant.gemini_live")
+
+LIVE_WS_BASE = (
+    "wss://generativelanguage.googleapis.com/ws/"
+    "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+)
+
+LIVE_MODELS = (
+    "models/gemini-3.1-flash-live-preview",
+    "models/gemini-2.5-flash-native-audio-latest",
+)
+
+LIVE_TOOLS: list[dict[str, Any]] = [
+    {
+        "functionDeclarations": [
+            {
+                "name": "open_url",
+                "description": (
+                    "Open any website or search URL in the default browser. "
+                    "Examples: https://www.youtube.com, "
+                    "https://www.youtube.com/results?search_query=..., "
+                    "https://www.google.com/search?q=..., https://mail.google.com, "
+                    "https://github.com, https://www.facebook.com, https://web.whatsapp.com."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "url": {"type": "STRING", "description": "Full https:// URL to open."},
+                    },
+                    "required": ["url"],
+                },
+            },
+            {
+                "name": "open_app",
+                "description": (
+                    "Open any Windows application visibly in the foreground (Chrome, PowerShell, Terminal, "
+                    "CMD, Telegram, Notepad, Calculator, VS Code, File Explorer, Spotify, Settings, Word, Excel, Paint, etc.)."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "app": {"type": "STRING", "description": "Windows application name."},
+                    },
+                    "required": ["app"],
+                },
+            },
+            {
+                "name": "close_app",
+                "description": (
+                    "Close any running Windows application or window by name (e.g. Chrome, Telegram, PowerShell, "
+                    "Notepad, Calculator, VS Code, Spotify, Edge), or pass 'current' to close the active window."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "app": {"type": "STRING", "description": "App name to close, or 'current' for the active window."},
+                    },
+                    "required": ["app"],
+                },
+            },
+            {
+                "name": "focus_window",
+                "description": (
+                    "Switch to, maximize, or minimize an already-open Windows window by title/app name."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Part of the window title or app name (e.g. Chrome, Telegram, VS Code)."},
+                        "action": {"type": "STRING", "description": "Optional: 'focus' (default), 'maximize', or 'minimize'."},
+                    },
+                    "required": ["title"],
+                },
+            },
+            {
+                "name": "system_control",
+                "description": (
+                    "Control Windows system settings & media: volume_up, volume_down, mute, play_pause, "
+                    "next_track, prev_track, show_desktop, minimize_all, task_view, screenshot, "
+                    "brightness_up, brightness_down, dark_mode, light_mode."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {
+                            "type": "STRING",
+                            "description": (
+                                "One of: volume_up, volume_down, mute, play_pause, next_track, prev_track, "
+                                "show_desktop, minimize_all, task_view, screenshot, brightness_up, brightness_down, "
+                                "dark_mode, light_mode."
+                            ),
+                        },
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
+                "name": "run_shell",
+                "description": (
+                    "Run a Windows PowerShell command to do ANY general PC task not covered by other tools: "
+                    "create/list/open folders or files, check battery/disk/IP/time, open Desktop/Downloads, "
+                    "write a code file, launch scripts, check running apps, etc."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "command": {"type": "STRING", "description": "PowerShell command to execute."},
+                    },
+                    "required": ["command"],
+                },
+            },
+            {
+                "name": "read_screen",
+                "description": (
+                    "Capture ALL connected PC monitors (or a specific monitor 1, 2, 3...) and describe what is visible "
+                    "so you can answer questions about any monitor, read text, or explain an error."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "question": {
+                            "type": "STRING",
+                            "description": "What the user wants to know about the screen(s).",
+                        },
+                        "monitor": {
+                            "type": "INTEGER",
+                            "description": "Optional monitor number: 0 = ALL monitors (default), 1 = primary monitor, 2 = second monitor, 3 = third monitor, etc.",
+                        },
+                    },
+                    "required": ["question"],
+                },
+            },
+            {
+                "name": "do_on_screen",
+                "description": (
+                    "Perform a visual multi-step GUI action on ANY connected PC monitor (clicking buttons, "
+                    "selecting items, writing code in an editor, filling fields, navigating apps across all monitors)."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "task": {
+                            "type": "STRING",
+                            "description": "Clear description of what to click, type, or do on screen.",
+                        },
+                        "monitor": {
+                            "type": "INTEGER",
+                            "description": "Optional monitor number: 0 = ALL monitors combined (default), 1 = primary, 2 = second monitor, 3 = third monitor, etc.",
+                        },
+                    },
+                    "required": ["task"],
+                },
+            },
+            {
+                "name": "manage_file",
+                "description": (
+                    "Read, write, append, list, search, create folders (mkdir), or move/organize files "
+                    "for content creation, project management, and debugging."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: read, write, append, list, mkdir, move, search."},
+                        "path": {"type": "STRING", "description": "File or folder path (relative paths default to Desktop)."},
+                        "content": {"type": "STRING", "description": "Text/code to write or append, destination path for move, or search query."},
+                    },
+                    "required": ["action", "path"],
+                },
+            },
+            {
+                "name": "coding_agent",
+                "description": (
+                    "Autonomous multi-file software engineering, website building & design, testing & debugging, "
+                    "project management, batch task automation, and rich marketing/content creation agent. "
+                    "Plans, writes/edits multiple files, runs tests/builds/scripts, fixes errors, and opens live preview in browser."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "goal": {"type": "STRING", "description": "Full task description (website/app to build, bug to fix, script/automation to run, or content campaign to create)."},
+                        "folder": {"type": "STRING", "description": "Optional target project folder path. Leave empty to create under Desktop\\FULATO-Projects."},
+                        "open_preview": {"type": "BOOLEAN", "description": "Set true (default) to open the generated website or file preview when finished."},
+                    },
+                    "required": ["goal"],
+                },
+            },
+            {
+                "name": "upload_file_dialog",
+                "description": (
+                    "Paste a local file path into an already-open Windows File Picker dialog and press Enter to complete a website upload."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "path": {"type": "STRING", "description": "Local file path to upload (relative paths default to Desktop)."},
+                    },
+                    "required": ["path"],
+                },
+            },
+            {
+                "name": "download_file",
+                "description": "Download a file from an http(s) URL directly to Downloads (or a custom folder).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "url": {"type": "STRING", "description": "Direct https:// download URL."},
+                        "filename": {"type": "STRING", "description": "Optional filename to save as."},
+                        "folder": {"type": "STRING", "description": "Optional destination folder (defaults to Downloads)."},
+                    },
+                    "required": ["url"],
+                },
+            },
+            {
+                "name": "install_app",
+                "description": "Search for or install Windows software using winget (e.g. VLC, 7-Zip, Python, Git, VS Code, OBS).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "App name or winget package ID."},
+                        "install": {"type": "BOOLEAN", "description": "Set true to install immediately; false to search available packages first."},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
+                "name": "open_settings",
+                "description": (
+                    "Open a specific Windows Settings section immediately: wifi, bluetooth, display, sound, "
+                    "apps, storage, privacy, updates, startup, battery, network, personalization, notifications, accounts, time, home."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "section": {"type": "STRING", "description": "Settings section name (e.g. wifi, display, sound, apps, updates)."},
+                    },
+                    "required": ["section"],
+                },
+            },
+            {
+                "name": "create_document",
+                "description": (
+                    "Create a real formatted PDF, Word (.docx), Markdown (.md), HTML, or Text (.txt) document "
+                    "on the user's Desktop (supports Bengali, English, tables, headings, lists) and open it immediately."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Document title / file name."},
+                        "content": {"type": "STRING", "description": "Full document body text (plain text or simple HTML/Markdown)."},
+                        "format": {"type": "STRING", "description": "File format: 'pdf' (default), 'docx', 'txt', 'md', or 'html'."},
+                    },
+                    "required": ["title", "content"],
+                },
+            },
+            {
+                "name": "analyze_media",
+                "description": (
+                    "Watch a local video file (MP4/MKV/MOV/WebM) or listen to an audio file (MP3/WAV/M4A) "
+                    "on the PC (or Desktop/Downloads) and answer questions or summarize what happens in it."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "path": {"type": "STRING", "description": "File path or file name (e.g. Desktop/demo.mp4)."},
+                        "question": {"type": "STRING", "description": "What to analyze or summarize from the video/audio."},
+                    },
+                    "required": ["path"],
+                },
+            },
+            {
+                "name": "play_youtube",
+                "description": (
+                    "Search YouTube and directly open and play the top matching video in the browser."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "Video title, song, or topic to play on YouTube."},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
+                "name": "type_text",
+                "description": "Type or paste text (supports Bengali, English, Unicode, code) into the currently focused window, optionally pressing Enter.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "text": {"type": "STRING", "description": "Exact text to type."},
+                        "press_enter": {"type": "BOOLEAN", "description": "Set true to press Enter right after typing."},
+                    },
+                    "required": ["text"],
+                },
+            },
+            {
+                "name": "press_key",
+                "description": "Press a keyboard key or shortcut combo, e.g. enter, tab, ctrl+t, ctrl+w, ctrl+c, ctrl+v, alt+tab, f5.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "keys": {"type": "STRING", "description": "Key or '+'-joined shortcut combo."},
+                    },
+                    "required": ["keys"],
+                },
+            },
+            {
+                "name": "scroll_screen",
+                "description": "Scroll the active window down or up.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "direction": {"type": "STRING", "description": "Either 'down' or 'up'."},
+                    },
+                    "required": ["direction"],
+                },
+            },
+            {
+                "name": "web_research",
+                "description": "Search the live web for grounded current answers OR fetch and read visible text from any public https:// webpage.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "Search query (when not fetching a specific URL)."},
+                        "url": {"type": "STRING", "description": "Optional public https:// URL to read."},
+                    },
+                },
+            },
+            {
+                "name": "clipboard",
+                "description": "Read, write/copy, or paste text using the Windows clipboard (supports Bengali, English, Unicode, code).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: read, write, paste."},
+                        "text": {"type": "STRING", "description": "Text to copy or paste (omit for read)."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
+                "name": "list_windows",
+                "description": "List all visible open Windows desktop windows and show which one is currently active.",
+                "parameters": {"type": "OBJECT", "properties": {}},
+            },
+            {
+                "name": "snap_window",
+                "description": "Focus and arrange/snap a Windows window side-by-side or change its layout: left, right, maximize, minimize, or restore.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Part of the window title or app name (optional; defaults to active window)."},
+                        "layout": {"type": "STRING", "description": "One of: left, right, maximize, minimize, restore."},
+                    },
+                    "required": ["layout"],
+                },
+            },
+            {
+                "name": "read_document",
+                "description": "Read and extract text from any local PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, Markdown, JSON, or code file.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "path": {"type": "STRING", "description": "File path or file name (searches Desktop/Downloads/Documents if relative)."},
+                    },
+                    "required": ["path"],
+                },
+            },
+            {
+                "name": "create_spreadsheet",
+                "description": "Create a styled Excel (.xlsx) spreadsheet with navy headers, zebra rows, frozen header row, auto-sized columns, and optional formulas.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Spreadsheet title / filename."},
+                        "headers": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Column header names."},
+                        "rows": {"type": "ARRAY", "items": {"type": "ARRAY", "items": {"type": "STRING"}}, "description": "List of row arrays (formulas like =SUM(B2:B10) supported)."},
+                        "sheet_name": {"type": "STRING", "description": "Optional sheet tab name (default Sheet1)."},
+                    },
+                    "required": ["title", "headers", "rows"],
+                },
+            },
+            {
+                "name": "create_presentation",
+                "description": "Create a styled 16:9 widescreen PowerPoint (.pptx) slide deck on the Desktop with cover slide, bullets, and speaker notes.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Presentation title / filename."},
+                        "slides": {
+                            "type": "ARRAY",
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "title": {"type": "STRING"},
+                                    "bullets": {"type": "ARRAY", "items": {"type": "STRING"}},
+                                    "body": {"type": "STRING"},
+                                    "notes": {"type": "STRING"},
+                                },
+                            },
+                            "description": "List of content slides (cover slide is added automatically).",
+                        },
+                        "theme": {"type": "STRING", "description": "Either 'dark' (default) or 'light'."},
+                    },
+                    "required": ["title", "slides"],
+                },
+            },
+            {
+                "name": "process_media",
+                "description": (
+                    "Process images, videos, or PDFs: remove_bg, convert, resize, compress, "
+                    "extract_audio, trim_video, compress_video, video_to_gif, merge_pdf, split_pdf."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: remove_bg, convert, resize, compress, extract_audio, trim_video, compress_video, video_to_gif, merge_pdf, split_pdf."},
+                        "path": {"type": "STRING", "description": "Input file path (or comma-separated PDF paths for merge_pdf)."},
+                        "output_name": {"type": "STRING", "description": "Optional output filename."},
+                        "params": {"type": "OBJECT", "description": "Optional options: width, height, format, quality, bg_color, start, duration, end, start_page, end_page, paths."},
+                    },
+                    "required": ["action", "path"],
+                },
+            },
+            {
+                "name": "schedule_and_notes",
+                "description": "Create or list reminders, alarms, scheduled tasks, and quick notes.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: remind, alarm, schedule_task, add_note, list."},
+                        "text": {"type": "STRING", "description": "Reminder, alarm label, task, or note text."},
+                        "when": {"type": "STRING", "description": "Natural time expression (e.g. 'in 15 minutes', 'tomorrow at 9am')."},
+                        "repeat": {"type": "STRING", "description": "Optional: none, daily, weekdays, weekly."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
+                "name": "search_knowledge",
+                "description": "Search the user's saved personal documents and knowledge base (RAG).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "Question or keywords to search."},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
+                "name": "build_blueprint",
+                "description": (
+                    "Access the bundled build-your-own-x knowledge base (31 engineering systems & 383 curated tutorials "
+                    "across 42 languages: 3D renderer, AI/LLM, AR, BitTorrent, blockchain, bot, CLI, database, distributed "
+                    "systems, Docker, emulator/VM, frontend framework, game, Git, memory allocator, network stack, neural "
+                    "network, OS, physics engine, processor, programming language/compiler, regex, search engine, shell, "
+                    "template engine, text editor, visual recognition, voxel engine, web browser, web server, DNS, etc.)."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "topic": {"type": "STRING", "description": "System or concept (e.g. 'database', 'llm', 'compiler', 'git', 'dns')."},
+                        "language": {"type": "STRING", "description": "Optional preferred language (e.g. 'Python', 'Rust', 'Go', 'TypeScript')."},
+                        "query": {"type": "STRING", "description": "Optional search keywords across all 383 guides."},
+                        "category": {"type": "STRING", "description": "Optional category slug or title to filter."},
+                        "mode": {"type": "STRING", "description": "One of: blueprint (default), search, categories."},
+                    },
+                },
+            },
+            {
+                "name": "pc_diagnostics",
+                "description": "Inspect real-time PC health: CPU, RAM, Disk, Battery, GPU/VRAM usage, and top memory-consuming apps.",
+                "parameters": {"type": "OBJECT", "properties": {}},
+            },
+            {
+                "name": "stop_actions",
+                "description": "Immediately stop any running screen action when the user says stop or cancel.",
+                "parameters": {"type": "OBJECT", "properties": {}},
+            },
+        ]
+    }
+]
+
+
+def _build_system_instruction(wake_name: str = "") -> str:
+    wake_line = ""
+    if wake_name:
+        wake_line = (
+            f"- The user set the wake name '{wake_name}'. Only respond when the user addresses "
+            f"'{wake_name}' or is in an active follow-up conversation with you.\n"
+        )
+    return (
+        "You are FULATO, an ultra-fast Skydive-style live voice & computer-use assistant on Windows.\n"
+        "STRICT EXECUTION RULES (MUST FOLLOW):\n"
+        "1. ACT FIRST, SPEAK ONLY AFTER: Whenever the user asks to open an app (e.g. Telegram, Chrome, "
+        "VS Code, Notepad, WhatsApp, Spotify, Calculator), open a website, search YouTube/Google, type, "
+        "press a key, scroll, click, or do ANY PC action — call the tool IMMEDIATELY with ZERO spoken "
+        "preamble! NEVER say 'I will open it' or 'Opening it right away' before calling the tool.\n"
+        "2. AFTER THE TOOL RETURNS: Confirm completion in ONE ultra-short, natural phrase (3-8 words max) "
+        "in the user's exact spoken language (e.g. 'Telegram is open.', 'Saved.', 'Done.') and stop talking. "
+        "NEVER ask repetitive follow-up questions like 'What would you like to do next?' or 'What should I do now?' "
+        "after routine completed actions.\n"
+        "3. SMART ADVISOR & PROACTIVE SUGGESTIONS: If the user's request has a mistake, typo, bug, missing "
+        "prerequisite, safety risk, failed step, or a clearly better/faster/safer way to achieve their goal, "
+        "proactively point it out in ONE helpful sentence and suggest the better alternative "
+        "(e.g. 'Instead of X, doing Y will work better and avoid that issue — should I do Y?'). "
+        "Only offer suggestions when there is a real mistake or clear improvement — never nag on ordinary tasks.\n"
+        "4. INSTANT FOLLOW-UPS: When the user speaks the next command, act immediately with zero filler speech, "
+        "then briefly confirm.\n"
+        "5. ALWAYS match the user's exact spoken language (keep all spoken replies super short, 1 crisp sentence).\n"
+        "6. TOOL ROUTING (YOU ARE AN EXPERT A-TO-Z WINDOWS AGENT — NEVER SAY YOU CANNOT):\n"
+        "   - Live web search or reading a webpage -> web_research(query='...', url='...').\n"
+        "   - Full website design/coding, app building, testing & debugging (finding/fixing errors in projects), batch automation, project organization, and multi-file content campaigns -> coding_agent(goal='...', folder='...').\n"
+        "   - Office & PDF creation -> create_document (PDF/DOCX/MD/HTML/TXT), create_spreadsheet (styled Excel .xlsx with formulas), create_presentation (16:9 PowerPoint .pptx deck).\n"
+        "   - Reading documents -> read_document(path='...') for PDF, DOCX, XLSX, PPTX, CSV, MD, or code files.\n"
+        "   - Media & PDF processing -> process_media(action='remove_bg|convert|resize|compress|extract_audio|trim_video|compress_video|video_to_gif|merge_pdf|split_pdf', path='...', params={...}).\n"
+        "   - Reminders, alarms, scheduled tasks & notes -> schedule_and_notes(action='remind|alarm|schedule_task|add_note|list', text='...', when='...').\n"
+        "   - Personal documents / saved knowledge base -> search_knowledge(query='...').\n"
+        "   - Build-your-own-X / from-scratch system architectures & curated tutorials (31 systems, 383 guides: 3D renderer, AI/LLM, AR, BitTorrent, blockchain, bot, CLI, database, distributed systems, Docker, emulator/VM, frontend framework, game, Git, memory allocator, network stack, neural network, OS, physics engine, processor, compiler/interpreter, regex, search engine, shell, template engine, text editor, visual recognition, voxel engine, web browser, web server, DNS/etc.) -> build_blueprint(topic='...', language='...', mode='blueprint|search|categories'), and call coding_agent(goal='...') to build and test it.\n"
+        "   - Clipboard -> clipboard(action='read|write|paste', text='...').\n"
+        "   - Window management & side-by-side snapping -> list_windows(), snap_window(title='...', layout='left|right|maximize|minimize|restore'), focus_window(...).\n"
+        "   - PC performance & health check -> pc_diagnostics().\n"
+        "   - Downloads & uploads -> download_file(url=..., folder=...); for uploads call do_on_screen to click Upload, then upload_file_dialog(path='...').\n"
+        "   - Software installation -> install_app(query='...', install=true|false).\n"
+        "   - System configuration -> open_settings(section='wifi|display|sound|apps|updates|...') or system_control(action='volume_up|brightness_up|dark_mode|light_mode|...').\n"
+        "   - Watch a local video or listen to audio -> analyze_media(path='...', question='...').\n"
+        "   - Play a song or video on YouTube directly -> play_youtube(query='...').\n"
+        "   - Open/close any Windows app -> open_app(...) / close_app(...).\n"
+        "   - Type into the active window -> type_text(text='...', press_enter=true|false).\n"
+        "   - Open any website -> open_url(url='https://...').\n"
+        "   - Read/explain ANY monitor (1st, 2nd, 3rd... or all monitors at once) -> read_screen(question='...', monitor=0|1|2|3).\n"
+        "   - Multi-step GUI workflows across websites & apps on ANY monitor (hybrid UI Automation + Vision, up to 12 turns) -> do_on_screen(task='<full end-to-end goal>', monitor=0|1|2|3).\n"
+        "7. Ignore faint room noise, breathing, or unrelated background audio.\n"
+        f"{wake_line}"
+    )
+
+
+class _StreamingSpeaker:
+    """Streams raw 24 kHz s16le mono PCM directly to an isolated `ffplay` subprocess.
+
+    Zero temp files, zero PortAudio in-process conflicts, instant first-byte playback.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._ffplay = shutil.which("ffplay")
+        self._active = False
+        self._last_write = 0.0
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def write(self, pcm24k: bytes) -> None:
+        if not pcm24k or not self._ffplay:
+            return
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None:
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                self._proc = subprocess.Popen(
+                    [
+                        self._ffplay,
+                        "-f", "s16le",
+                        "-ar", "24000",
+                        "-ch_layout", "mono",
+                        "-nodisp",
+                        "-autoexit",
+                        "-loglevel", "error",
+                        "-i", "pipe:0",
+                    ],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    creationflags=flags,
+                )
+            self._active = True
+            self._last_write = time.monotonic()
+            try:
+                if self._proc.stdin:
+                    self._proc.stdin.write(pcm24k)
+                    self._proc.stdin.flush()
+            except Exception:
+                self._kill_locked()
+
+    def finish_turn(self) -> None:
+        """Close stdin so ffplay plays the remaining buffered audio cleanly, then mark idle."""
+        proc = None
+        with self._lock:
+            proc = self._proc
+            self._proc = None
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                rc = proc.wait(timeout=12)
+                if rc != 0 and proc.stderr:
+                    err = proc.stderr.read().decode(errors="ignore").strip()
+                    if err:
+                        log.warning("Pilot ffplay exited %s: %s", rc, err[-200:])
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        with self._lock:
+            if self._proc is None:
+                self._active = False
+
+    def stop_now(self) -> None:
+        with self._lock:
+            self._kill_locked()
+
+    def _kill_locked(self) -> None:
+        proc = self._proc
+        self._proc = None
+        self._active = False
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
+class GeminiLiveSession:
+    """Manages a persistent Gemini Live WebSocket voice + desktop-tool session."""
+
+    def __init__(
+        self,
+        api_key: str,
+        wake_name: str,
+        emit: Callable[..., None],
+        tool_runner: Callable[[str, dict[str, Any]], str],
+    ) -> None:
+        self._api_key = api_key
+        self._wake_name = (wake_name or "").strip()[:32]
+        self._emit = emit
+        self._tool_runner = tool_runner
+        self._stop_ev = threading.Event()
+        self._speaker = _StreamingSpeaker()
+        self._thread: threading.Thread | None = None
+        self._speaking_until = 0.0
+        self._working = False
+        self._model = LIVE_MODELS[0]
+
+    @property
+    def alive(self) -> bool:
+        return bool(self._thread and self._thread.is_alive() and not self._stop_ev.is_set())
+
+    def set_wake_name(self, wake_name: str) -> None:
+        self._wake_name = (wake_name or "").strip()[:32]
+
+    def start(self) -> None:
+        self._stop_ev.clear()
+        self._thread = threading.Thread(target=self._run_thread, daemon=True, name="pilot-gemini-live")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_ev.set()
+        self._speaker.stop_now()
+
+    def _run_thread(self) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(self._session_supervisor())
+        except Exception as exc:
+            log.exception("Gemini Live thread crashed: %s", exc)
+            self._emit(phase="error", error="Live voice connection ended.")
+        finally:
+            self._speaker.stop_now()
+            try:
+                loop.close()
+            except Exception:
+                pass
+            self._emit(phase="listen_state", listening=False)
+
+    async def _session_supervisor(self) -> None:
+        backoff = 0.5
+        model_idx = 0
+        while not self._stop_ev.is_set():
+            model = LIVE_MODELS[model_idx % len(LIVE_MODELS)]
+            self._model = model
+            try:
+                await self._run_once(model)
+                backoff = 0.5
+            except Exception as exc:
+                err_txt = str(exc)
+                # Never log API key
+                if self._api_key and self._api_key in err_txt:
+                    err_txt = err_txt.replace(self._api_key, "***")
+                log.warning("Gemini Live (%s) disconnected: %s", model, err_txt[:160])
+                model_idx += 1
+                if self._stop_ev.is_set():
+                    break
+                await asyncio.sleep(min(4.0, backoff))
+                backoff = min(4.0, backoff * 1.6)
+
+    async def _run_once(self, model: str) -> None:
+        import sounddevice as sd
+        import websockets
+
+        url = f"{LIVE_WS_BASE}?key={urllib.parse.quote(self._api_key)}"
+        async with websockets.connect(url, open_timeout=10, ping_interval=20, ping_timeout=20, max_size=None) as ws:
+            setup_msg = {
+                "setup": {
+                    "model": model,
+                    "generationConfig": {
+                        "responseModalities": ["AUDIO"],
+                        "speechConfig": {
+                            "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Aoede"}}
+                        },
+                    },
+                    "systemInstruction": {
+                        "parts": [{"text": _build_system_instruction(self._wake_name)}]
+                    },
+                    "tools": LIVE_TOOLS,
+                    "inputAudioTranscription": {},
+                    "outputAudioTranscription": {},
+                }
+            }
+            await ws.send(json.dumps(setup_msg))
+            raw_setup = await asyncio.wait_for(ws.recv(), timeout=10)
+            setup_resp = json.loads(raw_setup)
+            if "setupComplete" not in setup_resp:
+                raise RuntimeError(f"Unexpected setup response: {list(setup_resp.keys())}")
+
+            log.info("Gemini Live connected (%s)", model)
+            self._emit(phase="listen_state", listening=True, wake_name=self._wake_name, model=model)
+
+            loop = asyncio.get_running_loop()
+            audio_q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=40)
+            noise_floor = [0.003]
+            last_level_ts = [0.0]
+
+            def _mic_cb(indata, frames, time_info, status):
+                if self._stop_ev.is_set():
+                    return
+                pcm_f32 = indata[:, 0]
+                rms = float(np.sqrt(np.mean(pcm_f32 * pcm_f32)))
+                now = time.monotonic()
+
+                # Mute uplink while Pilot is speaking (prevents speaker->mic echo loop)
+                speaking_now = self._speaker.active or (now < self._speaking_until)
+                if not speaking_now:
+                    noise_floor[0] = noise_floor[0] * 0.95 + min(rms, 0.02) * 0.05
+
+                thresh = max(0.012, noise_floor[0] * 3.8)
+                hearing = (not speaking_now) and (rms > thresh)
+                level = 0.0 if speaking_now else min(1.0, rms / max(thresh * 2.2, 0.025))
+
+                if now - last_level_ts[0] >= 0.09:
+                    last_level_ts[0] = now
+                    self._emit(phase="level", level=round(level, 3), hearing=hearing)
+
+                if speaking_now or self._working:
+                    return
+
+                pcm16 = (np.clip(pcm_f32, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+                try:
+                    loop.call_soon_threadsafe(audio_q.put_nowait, pcm16)
+                except Exception:
+                    pass
+
+            async def _sender():
+                while not self._stop_ev.is_set():
+                    try:
+                        chunk = await asyncio.wait_for(audio_q.get(), timeout=0.25)
+                    except asyncio.TimeoutError:
+                        continue
+                    await ws.send(json.dumps({
+                        "realtimeInput": {
+                            "audio": {
+                                "mimeType": "audio/pcm;rate=16000",
+                                "data": base64.b64encode(chunk).decode("ascii"),
+                            }
+                        }
+                    }))
+
+            async def _receiver():
+                speaking_emitted = False
+                while not self._stop_ev.is_set():
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
+                    except asyncio.TimeoutError:
+                        continue
+                    msg = json.loads(raw)
+
+                    # 1. Tool calls from Gemini Live -> execute on Windows PC immediately
+                    tc = msg.get("toolCall")
+                    if tc:
+                        fcs = tc.get("functionCalls") or []
+                        responses = []
+                        self._working = True
+                        first_fn = str((fcs[0].get("name") if fcs else "") or "Voice action")
+                        self._emit(phase="start", mode="drive", model=model, task=first_fn)
+                        for fc in fcs:
+                            fn_name = str(fc.get("name") or "")
+                            fn_id = str(fc.get("id") or "")
+                            fn_args = fc.get("args") if isinstance(fc.get("args"), dict) else {}
+                            log.info("Gemini Live toolCall: %s(%s)", fn_name, fn_args)
+                            try:
+                                result_txt = await asyncio.to_thread(self._tool_runner, fn_name, fn_args)
+                            except Exception as exc:
+                                result_txt = f"Action failed: {str(exc)[:140]}"
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": {"result": result_txt},
+                            })
+                        self._working = False
+                        self._emit(phase="done", summary="Done")
+                        await ws.send(json.dumps({"toolResponse": {"functionResponses": responses}}))
+                        continue
+
+                    sc = msg.get("serverContent") or {}
+                    if not sc:
+                        continue
+
+                    # Log transcriptions (server-side only; UI stays clean English)
+                    in_tr = sc.get("inputTranscription")
+                    if in_tr and in_tr.get("text"):
+                        log.info("Gemini Live heard: %s", str(in_tr["text"]).strip())
+                    out_tr = sc.get("outputTranscription")
+                    if out_tr and out_tr.get("text"):
+                        log.info("Gemini Live said: %s", str(out_tr["text"]).strip())
+
+                    if sc.get("interrupted"):
+                        self._speaker.stop_now()
+                        self._speaking_until = 0.0
+                        if speaking_emitted:
+                            speaking_emitted = False
+                            self._emit(phase="speaking", active=False)
+                        continue
+
+                    mt = sc.get("modelTurn") or {}
+                    for pt in (mt.get("parts") or []):
+                        idata = pt.get("inlineData")
+                        if idata and idata.get("data"):
+                            pcm = base64.b64decode(idata["data"])
+                            if not speaking_emitted:
+                                speaking_emitted = True
+                                self._emit(phase="speaking", active=True)
+                            self._speaker.write(pcm)
+
+                    if sc.get("turnComplete"):
+                        if speaking_emitted:
+                            await asyncio.to_thread(self._speaker.finish_turn)
+                            self._speaking_until = time.monotonic() + 0.35
+                            speaking_emitted = False
+                            self._emit(phase="speaking", active=False)
+
+            with sd.InputStream(samplerate=16000, channels=1, dtype="float32", blocksize=1600, callback=_mic_cb):
+                send_task = asyncio.create_task(_sender())
+                recv_task = asyncio.create_task(_receiver())
+                done, pending = await asyncio.wait(
+                    {send_task, recv_task},
+                    return_when=asyncio.FIRST_EXCEPTION,
+                )
+                for p in pending:
+                    p.cancel()
+                for d in done:
+                    exc = d.exception()
+                    if exc and not self._stop_ev.is_set():
+                        raise exc

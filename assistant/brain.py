@@ -1,11 +1,13 @@
 """Brain: a local model in Ollama that talks and calls the PC tools."""
 from __future__ import annotations
 
+import contextvars
 import datetime as dt
 import logging
 import re
 import shutil
 import subprocess
+import threading
 import time
 
 import requests
@@ -13,12 +15,17 @@ import requests
 from . import providers, sandbox, tools
 from . import audit, safety
 
+
+class CancelledError(Exception):
+    """Raised when the user cancels an active response generation."""
+
 log = logging.getLogger("assistant.brain")
 OLLAMA = "http://127.0.0.1:11434"
 CHAT_CTX = 8192
 KEEP = "3h"  # the model stays on the graphics card this long after an answer, so the next one starts at once
 # Looking the same thing up twice in a row only costs time: the answer is already there.
-_LOOKUPS = {"web_answer", "use_skill", "find_skill", "get_weather", "search_my_documents"}
+_LOOKUPS = {"web_answer", "use_skill", "find_skill", "get_weather", "search_my_documents",
+            "search_build_guides", "get_build_blueprint"}
 _SEARCHY = re.compile(r"(?i)news|headline|search|look up|google|latest|breaking|খবর|সংবাদ|শিরোনাম|খোঁজ|সার্চ")
 
 
@@ -117,17 +124,54 @@ def ensure_ollama() -> None:
 
 class Brain:
     def __init__(self, cfg: dict, skills=None):
-        import ollama
-        ensure_ollama()
         self.cfg = cfg
         self.model = cfg["llm"]["main"]
         self.acted: list[str] = []  # tools of the current answer that change something: such an answer is never repeated
-        self.client = ollama.Client(host=OLLAMA, timeout=600)  # a hung model must not block everything for ever
+        self.client = None  # created lazily only when a local Ollama model is actually needed
         self.history: list[dict] = []
         self._members: dict[str, list] = {}  # each customer account keeps its own short conversation
         self.skills = skills
-        tools.setup(self.client, self.model)
+        tools.setup(None, self.model)
         tools._ctx.update(skills=skills, brain=self)
+
+    def _ensure_ollama_client(self):
+        if self.client is None:
+            import ollama
+            ensure_ollama()
+            self.client = ollama.Client(host=OLLAMA, timeout=600)
+            tools.setup(self.client, self.model)
+        return self.client
+
+    def is_api_first(self, online: bool = True) -> bool:
+        """True when cloud API keys are available and Offline mode is NOT selected."""
+        if not online or self.cfg.get("mode", "auto") == "offline":
+            return False
+        try:
+            return bool(providers.all_models())
+        except Exception:
+            return False
+
+    def unload_local_models(self) -> int:
+        """Immediately release any loaded Ollama model from GPU VRAM without starting Ollama."""
+        try:
+            r = requests.get(OLLAMA + "/api/ps", timeout=1.5)
+            if not r.ok:
+                return 0
+            models = (r.json() or {}).get("models") or []
+        except Exception:
+            return 0
+        unloaded = 0
+        for m in models:
+            name = m.get("name") or m.get("model")
+            if not name:
+                continue
+            try:
+                requests.post(OLLAMA + "/api/generate", json={"model": name, "keep_alive": 0}, timeout=3)
+                log.info("API-first mode: unloaded local model %s from VRAM", name)
+                unloaded += 1
+            except Exception as exc:
+                log.debug("Could not unload %s: %s", name, exc)
+        return unloaded
 
     def _skill_text(self) -> str:
         if not self.skills:
@@ -184,14 +228,37 @@ class Brain:
             if not api:
                 fit_context(msgs, weight)
             if api:
-                m = providers.chat(model, msgs, mine, timeout=limit).message
+                if stop:
+                    res: list = []
+                    err: list = []
+                    done = threading.Event()
+                    def _run_api():
+                        try:
+                            res.append(providers.chat(model, msgs, mine, timeout=limit))
+                        except BaseException as exc:
+                            err.append(exc)
+                        finally:
+                            done.set()
+                    ctx = contextvars.copy_context()
+                    threading.Thread(target=ctx.run, args=(_run_api,), daemon=True, name="api-chat").start()
+                    while not done.wait(0.1):
+                        stop()
+                    stop()
+                    if err:
+                        raise err[0]
+                    m = res[0].message
+                else:
+                    m = providers.chat(model, msgs, mine, timeout=limit).message
                 msgs.append(m.raw)
             elif on_text:
                 import ollama
+                client = self._ensure_ollama_client()
                 content, calls = "", []
-                for part in self.client.chat(model=model, messages=msgs, tools=mine, think=False,
-                                             keep_alive=KEEP, stream=True,
-                                             options={"temperature": 0.4, "num_ctx": CHAT_CTX}):
+                for part in client.chat(model=model, messages=msgs, tools=mine, think=False,
+                                        keep_alive=KEEP, stream=True,
+                                        options={"temperature": 0.4, "num_ctx": CHAT_CTX}):
+                    if stop:
+                        stop()
                     pm = part.message
                     if pm.tool_calls:
                         calls.extend(pm.tool_calls)
@@ -202,8 +269,9 @@ class Brain:
                 m = ollama.Message(role="assistant", content=content, tool_calls=calls or None)
                 msgs.append(m)
             else:
-                r = self.client.chat(model=model, messages=msgs, tools=mine, think=False,
-                                     keep_alive=KEEP, options={"temperature": 0.4, "num_ctx": CHAT_CTX})
+                client = self._ensure_ollama_client()
+                r = client.chat(model=model, messages=msgs, tools=mine, think=False,
+                                keep_alive=KEEP, options={"temperature": 0.4, "num_ctx": CHAT_CTX})
                 m = r.message
                 msgs.append(m)
             if not m.tool_calls:
@@ -222,6 +290,8 @@ class Brain:
                 return m.content or ""
             used = True
             for tc in m.tool_calls:
+                if stop:
+                    stop()
                 name, args = tc.function.name, dict(tc.function.arguments or {})
                 fn = tools.REGISTRY.get(name)
                 if fn and fn in tools._VIDEO and not tools.video_on():
@@ -264,14 +334,19 @@ class Brain:
         return self._loop(msgs, self._agent_model(a), online=True, rounds=12)
 
     def warm_up(self, online: bool = False) -> None:
+        if self.is_api_first(online):
+            log.info("API-first mode: skipping local Ollama warm-up (0 VRAM)")
+            self.unload_local_models()
+            return
+        client = self._ensure_ollama_client()
         from . import router
         fit = router.fitted(self.model)
         if fit != self.model:
             self.model = fit
-            tools.setup(self.client, fit)
+            tools.setup(client, fit)
         msgs = [{"role": "system", "content": self.system_prompt(online)}, {"role": "user", "content": "hi"}]
-        self.client.chat(model=self.model, messages=msgs, tools=self._tools(online), think=False,
-                         keep_alive=KEEP, options={"num_ctx": CHAT_CTX, "num_predict": 1})
+        client.chat(model=self.model, messages=msgs, tools=self._tools(online), think=False,
+                    keep_alive=KEEP, options={"num_ctx": CHAT_CTX, "num_predict": 1})
 
     def system_prompt(self, online: bool = False) -> str:
         member = tools.is_member()  # a customer: same powers, but never the owner's name or memories
@@ -363,8 +438,9 @@ class Brain:
                  f"{self._user_lang_hint()} Keep it natural and short for speaking aloud (story: max 4 sentences)."},
                 {"role": "user", "content": "(say it now)"}]
         try:
-            r = self.client.chat(model=self.model, messages=msgs, think=False, keep_alive=KEEP,
-                                 options={"temperature": 0.9, "num_ctx": CHAT_CTX, "num_predict": 220})
+            client = self._ensure_ollama_client()
+            r = client.chat(model=self.model, messages=msgs, think=False, keep_alive=KEEP,
+                            options={"temperature": 0.9, "num_ctx": CHAT_CTX, "num_predict": 220})
         except Exception:
             log.exception("spontaneous line failed")
             return ""
@@ -382,9 +458,10 @@ class Brain:
                   "spoken sentence: what to fix and why. Otherwise reply exactly: NOTHING. "
                   + self._user_lang_hint())
         try:
-            r = self.client.chat(model=self.model, think=False, keep_alive=KEEP,
-                                 options={"num_ctx": CHAT_CTX, "num_predict": 120},
-                                 messages=[{"role": "user", "content": prompt, "images": [jpeg]}])
+            client = self._ensure_ollama_client()
+            r = client.chat(model=self.model, think=False, keep_alive=KEEP,
+                            options={"num_ctx": CHAT_CTX, "num_predict": 120},
+                            messages=[{"role": "user", "content": prompt, "images": [jpeg]}])
         except Exception:
             log.exception("screen tip failed")
             return ""
@@ -408,16 +485,17 @@ class Brain:
         return None if out.startswith("Could not") else out
 
     def ask(self, text: str, online: bool = False, images: list[str] | None = None, lang: str = "",
-            on_text=None, model: str = "", limit: float = 180) -> str:
+            on_text=None, model: str = "", limit: float = 180, stop=None) -> str:
         """images: base64 pictures sent from the app; the local model looks at them (it has vision).
         A member (customer) account gets its own conversation, never the owner's history or memories."""
         uid = tools.who()["uid"]
+        kw = {"stop": stop} if stop is not None else {}
         if not uid or (not tools.is_member() and uid == self._owner_uid()):
-            return self._ask(text, online, images, lang, on_text, model, limit)  # the PC owner (voice and own account)
+            return self._ask(text, online, images, lang, on_text, model, limit, **kw)  # the PC owner (voice and own account)
         owner = self.history  # every other account, admins included, has its own conversation
         self.history = self._members.setdefault(uid, [])
         try:
-            return self._ask(text, online, images, lang, on_text, model, limit)
+            return self._ask(text, online, images, lang, on_text, model, limit, **kw)
         finally:
             self._members[uid] = self.history[-24:]
             self.history = owner
@@ -436,7 +514,7 @@ class Brain:
         return next((u["id"] for u in accounts.users() if u.get("role") == "admin"), "")
 
     def _ask(self, text: str, online: bool, images: list[str] | None, lang: str, on_text, pick: str = "",
-             limit: float = 180) -> str:
+             limit: float = 180, stop=None) -> str:
         """pick: a model the user chose by hand. It is used exactly (never swapped for another); "" = Auto."""
         self._query = text  # lets the prompt list only the skills that fit this request
         self.last_model = "instant answer"
@@ -467,7 +545,7 @@ class Brain:
         if pick:
             model = pick
         self.last_model = model
-        reply = self._loop(msgs, model, online, on_text=on_text, limit=limit)
+        reply = self._loop(msgs, model, online, on_text=on_text, stop=stop, limit=limit)
         reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.S)
         reply = plain(reply) or "..."
         said = f"[sent {len(images)} picture(s)] {text}" if images else text

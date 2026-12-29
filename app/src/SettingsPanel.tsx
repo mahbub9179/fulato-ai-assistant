@@ -13,6 +13,7 @@ import { applyTheme, getGlass, getTheme, setGlass, ThemeMode } from './theme'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, NEEDS_APK, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
 import { ProviderLogo } from './ProviderLogos'
+import { getPilotWakeName, setPilotWakeName, getPilotModel, setPilotModel } from './FlowerPilot'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -47,6 +48,23 @@ const REPLY_LANGUAGES: [string, string][] = [
 
 function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: string; onChange: (v: string) => void; say: (t: string) => void; onOpenTranslate: () => void }) {
   const [busy, setBusy] = useState(false)
+  const [wake, setWake] = useState(() => getPilotWakeName())
+  const [savedWake, setSavedWake] = useState(() => getPilotWakeName())
+  const [pilotModel, setPilotModelState] = useState(() => getPilotModel())
+  const [apiModels, setApiModels] = useState<ApiModel[]>([])
+
+  useEffect(() => {
+    let alive = true
+    api<S>('/api/settings')
+      .then((res) => {
+        if (!alive) return
+        const list = (res?.choices?.api_models || []).filter((m) => String(m?.value || '').startsWith('api:'))
+        setApiModels(list)
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+
   const pick = async (lang: string) => {
     onChange(lang)
     setBusy(true)
@@ -59,6 +77,12 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
       setBusy(false)
     }
   }
+  const groupedApiModels = apiModels.reduce<Record<string, ApiModel[]>>((acc, m) => {
+    const g = m.group || 'Connected APIs'
+    if (!acc[g]) acc[g] = []
+    acc[g].push(m)
+    return acc
+  }, {})
   return (
     <Section title="Reply language & Voice setup">
       <div className="stg-card p-3.5 space-y-2.5">
@@ -67,12 +91,61 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
             {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
           </select>
         </Row>
+        <Row label="Screen Pilot AI" hint="Use any connected Free or Paid API key from Settings → API Keys. Auto uses real-time Gemini Live when connected.">
+          <select
+            className="field"
+            value={pilotModel}
+            onChange={(e) => {
+              const next = setPilotModel(e.target.value)
+              setPilotModelState(next)
+              say(next === 'auto' ? 'Screen Pilot AI: Auto (Fastest connected API)' : 'Screen Pilot AI model updated')
+            }}
+          >
+            <option value="auto">Auto (Fastest connected API)</option>
+            {Object.entries(groupedApiModels).map(([group, items]) => (
+              <optgroup key={group} label={group}>
+                {items.map((m) => (
+                  <option key={m.value} value={m.value}>{m.label}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </Row>
+        <Row label="Screen Pilot wake name" hint="Say this name before a command in Screen Pilot (leave blank to listen without a wake name).">
+          <div className="flex items-center gap-2">
+            <input
+              className="field flex-1 min-w-0"
+              maxLength={32}
+              placeholder="e.g. FULATO, Nova, Jarvis"
+              value={wake}
+              onChange={(e) => setWake(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const clean = setPilotWakeName(wake)
+                  setWake(clean)
+                  setSavedWake(clean)
+                  say(clean ? `Pilot wake name saved: "${clean}"` : 'Pilot wake name cleared (listens to all speech)')
+                }
+              }}
+            />
+            <button
+              type="button"
+              disabled={wake.trim() === savedWake}
+              onClick={() => {
+                const clean = setPilotWakeName(wake)
+                setWake(clean)
+                setSavedWake(clean)
+                say(clean ? `Pilot wake name saved: "${clean}"` : 'Pilot wake name cleared (listens to all speech)')
+              }}
+              className="btn !h-8 !px-3 text-xs shrink-0"
+            >
+              Save
+            </button>
+          </div>
+        </Row>
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           <button type="button" onClick={onOpenTranslate} className="btn !h-8 !px-3 text-xs">
             <Languages size={13} />Open Translate
-          </button>
-          <button type="button" onClick={() => window.dispatchEvent(new Event('fulato:open-setup'))} className="btn !h-8 !px-3 text-xs">
-            <Sparkles size={13} />Voice &amp; Permissions Setup
           </button>
         </div>
       </div>

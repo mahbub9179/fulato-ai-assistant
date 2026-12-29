@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from . import accounts, tools
 from .accounts import Problem
 from .config import DATA, ROOT
-from . import checks, devices, mcp_client, safety, secure, tls
+from . import checks, devices, mcp_client, safety, screen_pilot, secure, tls
 
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 UI_DIST = ROOT / "app" / "dist"
@@ -231,6 +231,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     accounts.seal_admin_note()  # no password in plain text on disk
     PUBLIC = {"/api/ping", "/api/site", "/api/site/photo", "/api/auth/signup", "/api/auth/login", "/api/devices/pair"}
     safety.attach(hub)
+    screen_pilot.pilot.attach(hub)
     secure.lock_down(DATA)  # only this Windows user may read data/ (accounts, keys, tokens)
     secure.migrate()  # API keys, bot token and OAuth secrets saved before sealing existed
 
@@ -299,6 +300,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 if admin_only(path, request.method) and user.get("role") != "admin":
                     return JSONResponse({"error": "Only an admin can change this. Ask the admin, or sign in "
                                                   "with an admin account."}, status_code=403)
+                if path.startswith("/api/pilot") and not local and user.get("role") != "admin":
+                    return JSONResponse({"error": "Only an admin can use Screen Pilot remotely."}, status_code=403)
                 if (path.startswith("/api/video/") and user.get("role") != "admin"
                         and not await asyncio.to_thread(accounts.feature, "video_studio")):
                     return JSONResponse({"error": "Video Studio is not available yet."}, status_code=403)
@@ -655,11 +658,9 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 "recent": hub.recent_for(request.state.user)}
 
     @app.get("/api/weather")
-    async def weather(city: str = ""):
-        if not city.strip():
-            return fail(Problem("Add your city."))
+    async def weather(city: str = "", lat: float | None = None, lon: float | None = None):
         try:
-            return await asyncio.to_thread(tools.weather_now, city[:80])
+            return await asyncio.to_thread(tools.weather_now, city[:80], lat, lon)
         except Exception as e:
             return fail(Problem(str(e) if isinstance(e, ValueError) else "Weather is not available right now."), 502)
 
@@ -881,10 +882,58 @@ def create_app(hub: Hub, asst) -> FastAPI:
         asst.listen_now()
         return {"ok": True}
 
+    @app.post("/api/cancel")
+    def cancel_cmd(request: Request):
+        u = request.state.user
+        asst.cancel_generation(uid=u["id"], is_admin=(u.get("role") == "admin"))
+        return {"ok": True, "cancelled": True}
+
     @app.post("/api/stop")
-    def stop():
+    def stop(request: Request):
         asst.stop_speaking()
+        asst.cancel_generation(uid=request.state.user["id"], is_admin=True)
+        screen_pilot.pilot.stop("Stopped")
         return {"ok": True}
+
+    # ── Screen Pilot (local PC users + remote Admin live screen & voice control) ──
+    @app.get("/api/pilot/status")
+    def pilot_status():
+        return screen_pilot.pilot.status()
+
+    @app.post("/api/pilot/run")
+    async def pilot_run(request: Request):
+        body = await request.json()
+        task = str(body.get("text") or "").strip()
+        mode = str(body.get("mode") or "dry-run").strip().lower()
+        model = str(body.get("model") or "").strip()
+        max_turns = int(body.get("max_turns") or 3)
+        user = getattr(request.state, "user", None)
+        return screen_pilot.pilot.start(task=task, mode=mode, model=model, max_turns=max_turns, user=user)
+
+    @app.post("/api/pilot/stop")
+    def pilot_stop():
+        return screen_pilot.pilot.stop("Stopped by user")
+
+    @app.post("/api/pilot/listen")
+    async def pilot_listen(request: Request):
+        body = await request.json()
+        on = bool(body.get("on", False))
+        wake_name = str(body.get("wake_name") or "").strip()
+        mode = str(body.get("mode") or "drive").strip().lower()
+        model = str(body.get("model") or "auto").strip()
+        user = getattr(request.state, "user", None)
+        if on:
+            asst.set_mic(False)
+            if asst.speaker:
+                screen_pilot.pilot.set_speaker(asst.speaker)
+        return screen_pilot.pilot.set_listening(on=on, wake_name=wake_name, mode=mode, model=model, user=user)
+
+    @app.post("/api/pilot/wake")
+    def pilot_wake(request: Request):
+        if asst.speaker:
+            screen_pilot.pilot.set_speaker(asst.speaker)
+        user = getattr(request.state, "user", None)
+        return screen_pilot.pilot.wake_now(user=user)
 
     # ── component catalog (admin only: every /api/admin/ path is) ───────────
     def cat_call(fn, *a, **k):

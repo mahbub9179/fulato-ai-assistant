@@ -6,6 +6,7 @@
 import { backgroundAsk, backgroundDone } from './pictureAsk'
 import { registerPlugin } from '@capacitor/core'
 import { DEFAULT_SITE, isNative, Msg, useStore } from './api'
+import { playReceiveSound } from './sounds'
 
 interface SecureVaultBridge {
   encrypt(opts: { plaintext: string }): Promise<{ iv: string; ct: string }>
@@ -976,6 +977,18 @@ function providersPayload() {
   }
 }
 
+let _activeCmdAbort: AbortController | null = null
+const _standaloneWxCache = new Map<string, { t: number; data: any }>()
+const _STANDALONE_WMO: Record<number, string> = {
+  0: 'clear sky', 1: 'mainly clear', 2: 'partly cloudy', 3: 'overcast', 45: 'fog', 48: 'fog',
+  51: 'light drizzle', 53: 'drizzle', 55: 'heavy drizzle', 56: 'freezing drizzle', 57: 'heavy freezing drizzle',
+  61: 'light rain', 63: 'rain', 65: 'heavy rain', 66: 'freezing rain', 67: 'heavy freezing rain',
+  71: 'light snow', 73: 'snow', 75: 'heavy snow', 77: 'snow grains',
+  80: 'rain showers', 81: 'rain showers', 82: 'violent rain showers',
+  85: 'snow showers', 86: 'heavy snow showers',
+  95: 'thunderstorm', 96: 'thunderstorm with hail', 99: 'thunderstorm with hail',
+}
+
 export async function standaloneApi<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   await initStandaloneVault()
   const reqUrl = new URL(path, 'http://local')
@@ -986,6 +999,97 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
 
   if (pathname.startsWith('/api/video/')) return (await import('./phoneStudioApi')).studioApi(reqUrl, method, body) as Promise<T>
   if (path === '/api/ping') return { ok: true } as T
+  if (pathname === '/api/weather' && method === 'GET') {
+    const cityParam = (reqUrl.searchParams.get('city') || '').trim()
+    const latParam = reqUrl.searchParams.get('lat')
+    const lonParam = reqUrl.searchParams.get('lon')
+    const cacheKey = latParam && lonParam
+      ? `ll:${Number(latParam).toFixed(2)}:${Number(lonParam).toFixed(2)}:${cityParam.toLowerCase()}`
+      : cityParam ? `city:${cityParam.toLowerCase()}` : 'auto'
+    const cached = _standaloneWxCache.get(cacheKey)
+    if (cached && Date.now() - cached.t < 600_000) return cached.data as T
+    const fetchJson = async (url: string) => {
+      const r = await fetch(url)
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      return r.json()
+    }
+    let lat = 0
+    let lon = 0
+    let name = ''
+    let cc = ''
+    let auto = false
+    if (latParam && lonParam) {
+      lat = Number(latParam)
+      lon = Number(lonParam)
+      try {
+        const rg = await fetchJson(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`)
+        name = String(rg.city || rg.locality || rg.principalSubdivision || '').trim()
+        cc = String(rg.countryCode || '').trim().toUpperCase()
+      } catch {}
+      if (!name) name = cityParam || 'Your location'
+    } else if (cityParam) {
+      const g = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=${encodeURIComponent(cityParam)}`)
+      const p = g?.results?.[0]
+      if (!p) throw new Error(`No place called ${cityParam} was found.`)
+      lat = Number(p.latitude)
+      lon = Number(p.longitude)
+      name = String(p.name || cityParam)
+      cc = String(p.country_code || '').toUpperCase()
+    } else {
+      auto = true
+      let loc: any = null
+      try {
+        const d = await fetchJson('https://ipwho.is/')
+        if (d?.success !== false && d?.latitude != null && d?.longitude != null) loc = d
+      } catch {}
+      if (!loc) {
+        try {
+          const d = await fetchJson('https://get.geojs.io/v1/ip/geo.json')
+          if (d?.latitude != null && d?.longitude != null) loc = d
+        } catch {}
+      }
+      if (!loc) throw new Error('Could not detect your location.')
+      lat = Number(loc.latitude)
+      lon = Number(loc.longitude)
+      name = String(loc.city || 'Your location').trim()
+      cc = String(loc.country_code || '').trim().toUpperCase()
+    }
+    const w = await fetchJson(
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&timezone=auto`,
+    )
+    const c = w.current || {}
+    const code = Number(c.weather_code ?? 0)
+    const cond = code === 0 || code === 1 ? 'clear'
+      : code === 2 ? 'partly-cloudy'
+      : code === 3 ? 'cloudy'
+      : code === 45 || code === 48 ? 'fog'
+      : (code >= 71 && code <= 77) || code === 85 || code === 86 ? 'snow'
+      : code >= 95 ? 'storm'
+      : (code >= 51 && code <= 67) || (code >= 80 && code <= 82) ? 'rain'
+      : 'cloudy'
+    const skyLabel = _STANDALONE_WMO[code] || cond
+    const data = {
+      place: cc ? `${name}, ${cc}` : name,
+      city: name,
+      temp: Math.round(Number(c.temperature_2m ?? 0)),
+      feels_like: Math.round(Number(c.apparent_temperature ?? c.temperature_2m ?? 0)),
+      humidity: Math.round(Number(c.relative_humidity_2m ?? 0)),
+      wind: Math.round(Number(c.wind_speed_10m ?? 0)),
+      sky: skyLabel.charAt(0).toUpperCase() + skyLabel.slice(1),
+      code,
+      condition: cond,
+      is_day: Boolean(c.is_day ?? 1),
+      auto,
+    }
+    _standaloneWxCache.set(cacheKey, { t: Date.now(), data })
+    return data as T
+  }
+  if ((path === '/api/cancel' || path === '/api/stop') && method === 'POST') {
+    try { _activeCmdAbort?.abort() } catch {}
+    _activeCmdAbort = null
+    st.set({ partial: '', state: 'idle', status: 'Ready (API Mode)' })
+    return { ok: true, cancelled: true } as T
+  }
   if (path === '/api/site') return { ...DEFAULT_SITE, signup_open: true } as T
   if (path === '/api/auth/me') {
     _vault ??= emptyVault()
@@ -1398,6 +1502,12 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       st.set({ state: 'idle', status: 'Ready' })
       return { ok: true, reply: replyText } as T
     }
+    const ac = new AbortController()
+    _activeCmdAbort = ac
+    if (opts.signal) {
+      if (opts.signal.aborted) ac.abort()
+      else opts.signal.addEventListener('abort', () => ac.abort(), { once: true })
+    }
     try {
       const hasCloud = loadStandaloneProviders().some((p) => p.enabled && p.models.length)
       const requestedLocalId = typeof body.model === 'string' && body.model.startsWith('local:') ? body.model.slice(6) : ''
@@ -1457,8 +1567,10 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       let usedModel = candidates[0]?.model || ''
       let lastErr: any = null
       for (const c of candidates) {
+        if (ac.signal.aborted) break
         try {
-          const raw = await callProviderChat(c.provider, c.model, hist, text, images)
+          const raw = await callProviderChat(c.provider, c.model, hist, text, images, undefined, ac.signal)
+          if (ac.signal.aborted) break
           if (isDegenerateReply(raw)) {
             lastErr = new Error(`${c.provider.name} (${c.model}) returned an unreadable response`)
             continue
@@ -1468,6 +1580,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
           lastErr = null
           break
         } catch (err: any) {
+          if (ac.signal.aborted || err?.name === 'AbortError') break
           lastErr = err
           const msg = String(err?.message || '')
           if (/400|403|404|not enabled|not supported|not found|not available|billing|credit/i.test(msg)) {
@@ -1477,17 +1590,30 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
           if (!/400|404|429|503|not enabled|not supported|not found/i.test(msg)) break
         }
       }
+      if (ac.signal.aborted) {
+        if (_activeCmdAbort === ac) _activeCmdAbort = null
+        st.set({ partial: '', state: 'idle', status: 'Ready (API Mode)' })
+        return { ok: true, cancelled: true } as T
+      }
       if (lastErr) throw lastErr
       const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: usedModel }
       st.add(replyMsg)
+      playReceiveSound()
       await saveStandaloneHistory([...afterUser, replyMsg])
       st.set({ state: 'idle', status: 'Ready (API Mode)' })
       return { ok: true, reply: replyText } as T
     } catch (e: any) {
+      if (ac.signal.aborted || e?.name === 'AbortError') {
+        if (_activeCmdAbort === ac) _activeCmdAbort = null
+        st.set({ partial: '', state: 'idle', status: 'Ready (API Mode)' })
+        return { ok: true, cancelled: true } as T
+      }
       st.set({ state: 'idle', status: 'Ready (API Mode)' })
       const errMsg: Msg = { type: 'reply', text: `Error: ${e?.message || e}`, t: Date.now() / 1000 }
       st.add(errMsg)
       throw e
+    } finally {
+      if (_activeCmdAbort === ac) _activeCmdAbort = null
     }
   }
   if (path === '/api/clear' && method === 'POST') {
@@ -1666,4 +1792,26 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     return { ok: true, items: [], notes: [], skills: [], agents: [], tasks: [], telegram: { ready: false, chats: [], default: '' } } as T
   }
   return { ok: true } as T
+}
+
+export function getActiveStandalonePilotConfig(requestedModel?: string): {
+  providerKind: string
+  apiKey: string
+  baseUrl: string
+  model: string
+} | null {
+  try {
+    const { provider, candidates } = resolveModel(requestedModel)
+    const first = candidates[0]
+    const p = first?.provider || provider
+    if (!p?.api_key) return null
+    return {
+      providerKind: p.kind || 'openai',
+      apiKey: p.api_key,
+      baseUrl: p.base_url || '',
+      model: first?.model || p.models[0] || '',
+    }
+  } catch {
+    return null
+  }
 }
