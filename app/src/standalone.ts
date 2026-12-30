@@ -371,18 +371,91 @@ async function saveStandaloneProviders(list: StandaloneProvider[]): Promise<void
   await persistVault()
 }
 
+type StandaloneThread = {
+  id: string
+  title: string
+  pinned: boolean
+  created_at: number
+  updated_at: number
+  messages: Msg[]
+}
+type StandaloneChatStore = { active_id: string; threads: StandaloneThread[] }
+
+function standaloneChatKey(): string {
+  const uid = _vault?.activeUserId || 'default'
+  return `fulato.standalone.chats.v1.${uid}`
+}
+
+function loadStandaloneChatStore(): StandaloneChatStore {
+  try {
+    const raw = JSON.parse(localStorage.getItem(standaloneChatKey()) || '{}')
+    const threads: StandaloneThread[] = Array.isArray(raw?.threads) ? raw.threads.filter((t: any) => t && t.id) : []
+    return { active_id: String(raw?.active_id || ''), threads }
+  } catch {
+    return { active_id: '', threads: [] }
+  }
+}
+
+function saveStandaloneChatStore(store: StandaloneChatStore): void {
+  try {
+    let threads = store.threads
+    if (threads.length > 80) {
+      const pinned = threads.filter((t) => t.pinned)
+      const unpinned = threads.filter((t) => !t.pinned).sort((a, b) => b.updated_at - a.updated_at)
+      threads = [...pinned, ...unpinned.slice(0, Math.max(0, 80 - pinned.length))]
+    }
+    localStorage.setItem(standaloneChatKey(), JSON.stringify({ active_id: store.active_id, threads }))
+  } catch {}
+}
+
+function autoThreadTitle(text: string): string {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim()
+  if (!clean) return 'New chat'
+  if (clean.length <= 48) return clean
+  const cut = clean.slice(0, 48)
+  const sp = cut.lastIndexOf(' ')
+  return (sp >= 18 ? cut.slice(0, sp) : cut).replace(/[\s,.;:-]+$/, '') + '…'
+}
+
+function syncStandaloneThread(msgs: Msg[]): void {
+  if (!msgs.length) return
+  const store = loadStandaloneChatStore()
+  const now = Date.now() / 1000
+  const firstUser = msgs.find((m) => m.type === 'user')?.text || ''
+  let found = store.threads.find((t) => t.id === store.active_id)
+  if (!found) {
+    found = {
+      id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4),
+      title: autoThreadTitle(firstUser),
+      pinned: false,
+      created_at: now,
+      updated_at: now,
+      messages: [],
+    }
+    store.threads.push(found)
+    store.active_id = found.id
+  } else if ((!found.messages.length || found.title === 'New chat') && firstUser) {
+    found.title = autoThreadTitle(firstUser)
+  }
+  found.messages = msgs.slice(-80)
+  found.updated_at = now
+  saveStandaloneChatStore(store)
+}
+
 export function loadStandaloneHistory(): Msg[] {
   return _vault ? [..._vault.history] : []
 }
 
 async function saveStandaloneHistory(msgs: Msg[]): Promise<void> {
   _vault ??= emptyVault()
-  _vault.history = msgs.slice(-80).map((m) => ({
-    type: m.type === 'user' ? 'user' : 'reply',
+  const clean = msgs.slice(-80).map((m) => ({
+    type: (m.type === 'user' ? 'user' : 'reply') as 'user' | 'reply',
     text: String(m.text || ''),
     t: Number(m.t || 0),
     ...(m.model ? { model: String(m.model) } : {}),
   }))
+  _vault.history = clean
+  if (clean.length) syncStandaloneThread(clean)
   await persistVault()
 }
 
@@ -1796,9 +1869,87 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
   }
   if (path === '/api/clear' && method === 'POST') {
+    const store = loadStandaloneChatStore()
+    store.active_id = ''
+    saveStandaloneChatStore(store)
     await saveStandaloneHistory([])
     st.set({ msgs: [] })
     return { ok: true } as T
+  }
+  if (pathname === '/api/chats' && method === 'GET') {
+    const q = (reqUrl.searchParams.get('q') || '').trim().toLowerCase()
+    const store = loadStandaloneChatStore()
+    const threads = store.threads
+      .filter((t) => !q || t.title.toLowerCase().includes(q) || t.messages.slice(-12).some((m) => m.text.toLowerCase().includes(q)))
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        pinned: Boolean(t.pinned),
+        updated_at: t.updated_at,
+        count: t.messages.length,
+        preview: (t.messages[t.messages.length - 1]?.text || '').replace(/\s+/g, ' ').slice(0, 90),
+      }))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at)
+    return { active_id: store.active_id, threads } as T
+  }
+  if (pathname === '/api/chats/new' && method === 'POST') {
+    const store = loadStandaloneChatStore()
+    const now = Date.now() / 1000
+    const thread: StandaloneThread = {
+      id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4),
+      title: 'New chat',
+      pinned: false,
+      created_at: now,
+      updated_at: now,
+      messages: [],
+    }
+    store.threads.push(thread)
+    store.active_id = thread.id
+    saveStandaloneChatStore(store)
+    await saveStandaloneHistory([])
+    st.set({ msgs: [] })
+    return { thread, messages: [] } as T
+  }
+  if (pathname.startsWith('/api/chats/')) {
+    const parts = pathname.split('/').filter(Boolean) // ['api', 'chats', tid, action?]
+    const tid = parts[2] || ''
+    const action = parts[3] || ''
+    const store = loadStandaloneChatStore()
+    const idx = store.threads.findIndex((t) => t.id === tid)
+    if (idx === -1) throw new Error('Conversation not found.')
+    const found = store.threads[idx]
+    if (method === 'GET' && !action) return { thread: found, messages: found.messages } as T
+    if (method === 'POST' && action === 'activate') {
+      store.active_id = tid
+      saveStandaloneChatStore(store)
+      _vault ??= emptyVault()
+      _vault.history = [...found.messages]
+      await persistVault()
+      st.set({ msgs: [...found.messages] })
+      return { thread: found, messages: found.messages } as T
+    }
+    if (method === 'POST' && action === 'rename') {
+      found.title = String(body.title || '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'New chat'
+      found.updated_at = Date.now() / 1000
+      saveStandaloneChatStore(store)
+      return { id: found.id, title: found.title, pinned: found.pinned, updated_at: found.updated_at, count: found.messages.length } as T
+    }
+    if (method === 'POST' && action === 'pin') {
+      found.pinned = Boolean(body.pinned)
+      saveStandaloneChatStore(store)
+      return { id: found.id, title: found.title, pinned: found.pinned, updated_at: found.updated_at, count: found.messages.length } as T
+    }
+    if (method === 'DELETE' && !action) {
+      const wasActive = store.active_id === tid
+      store.threads.splice(idx, 1)
+      if (wasActive) {
+        store.active_id = ''
+        await saveStandaloneHistory([])
+        st.set({ msgs: [] })
+      }
+      saveStandaloneChatStore(store)
+      return { ok: true, deleted: tid, was_active: wasActive, active_id: store.active_id } as T
+    }
   }
   if (pathname === '/api/translate/prefs') {
     const uid = _vault?.activeUserId || 'default'

@@ -655,12 +655,108 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.get("/api/status")
     def status(request: Request):
         admin = request.state.user.get("role") == "admin"  # what the PC is doing right now is not a member's business
+        recent = hub.recent_for(request.state.user)
+        if not recent:
+            try:
+                from . import chats
+                recent = chats.get_active_messages(uid_of(request))
+            except Exception:
+                pass
         return {"name": hub.name, "state": hub.state if admin or hub.state in ("starting", "error") else "idle",
                 "status": hub.status if admin else ("Ready" if asst.ready.is_set() else hub.status),
                 "ready": asst.ready.is_set(),
                 "error": asst.error, "mode": asst.cfg.get("mode", "auto"), "online": asst.online(),
                 "mic": asst.use_mic, "mic_on": asst.mic_live() if asst.ready.is_set() else asst.cfg.get("mic_on", True), "pc_access": asst.cfg.get("pc_access", False), "pc_locked": asst.cfg.get("pc_access_locked", False), "local": is_local(request.client.host if request.client else None, request.headers),
-                "recent": hub.recent_for(request.state.user)}
+                "recent": recent}
+
+    # Persistent per-account multi-thread conversations
+    @app.post("/api/clear")
+    def clear_chat(request: Request):
+        from . import chats
+        uid = uid_of(request)
+        chats.clear_active(uid)
+        if asst.brain:
+            asst.brain.clear_account_history(uid)
+        hub.recent = collections.deque(
+            [e for e in hub.recent if not (e.get("type") in ("user", "reply") and e.get("to") == uid)],
+            maxlen=hub.recent.maxlen,
+        )
+        return {"ok": True}
+
+    @app.get("/api/chats")
+    def chats_list(request: Request, q: str = ""):
+        from . import chats
+        return chats.list_threads(uid_of(request), q[:100])
+
+    @app.post("/api/chats/new")
+    def chats_new(request: Request):
+        from . import chats
+        uid = uid_of(request)
+        t = chats.create_thread(uid)
+        if asst.brain:
+            asst.brain.clear_account_history(uid)
+        hub.recent = collections.deque(
+            [e for e in hub.recent if not (e.get("type") in ("user", "reply") and e.get("to") == uid)],
+            maxlen=hub.recent.maxlen,
+        )
+        return {"thread": t, "messages": []}
+
+    @app.get("/api/chats/{tid}")
+    def chats_get(tid: str, request: Request):
+        from . import chats
+        t = chats.get_thread(uid_of(request), tid)
+        if not t:
+            return JSONResponse({"error": "Conversation not found."}, status_code=404)
+        return {"thread": t, "messages": t["messages"]}
+
+    @app.post("/api/chats/{tid}/activate")
+    def chats_activate(tid: str, request: Request):
+        from . import chats
+        uid = uid_of(request)
+        try:
+            t = chats.activate_thread(uid, tid)
+        except KeyError:
+            return JSONResponse({"error": "Conversation not found."}, status_code=404)
+        if asst.brain:
+            asst.brain.load_account_history(uid, chats.to_brain_history(t["messages"]))
+        hub.recent = collections.deque(
+            [e for e in hub.recent if not (e.get("type") in ("user", "reply") and e.get("to") == uid)],
+            maxlen=hub.recent.maxlen,
+        )
+        return {"thread": t, "messages": t["messages"]}
+
+    @app.post("/api/chats/{tid}/rename")
+    def chats_rename(tid: str, body: dict, request: Request):
+        from . import chats
+        try:
+            return chats.rename_thread(uid_of(request), tid, str(body.get("title") or ""))
+        except KeyError:
+            return JSONResponse({"error": "Conversation not found."}, status_code=404)
+
+    @app.post("/api/chats/{tid}/pin")
+    def chats_pin(tid: str, body: dict, request: Request):
+        from . import chats
+        try:
+            return chats.pin_thread(uid_of(request), tid, bool(body.get("pinned", True)))
+        except KeyError:
+            return JSONResponse({"error": "Conversation not found."}, status_code=404)
+
+    @app.delete("/api/chats/{tid}")
+    def chats_delete(tid: str, request: Request):
+        from . import chats
+        uid = uid_of(request)
+        try:
+            res = chats.delete_thread(uid, tid)
+        except KeyError:
+            return JSONResponse({"error": "Conversation not found."}, status_code=404)
+        if res.get("was_active"):
+            if asst.brain:
+                asst.brain.clear_account_history(uid)
+            hub.recent = collections.deque(
+                [e for e in hub.recent if not (e.get("type") in ("user", "reply") and e.get("to") == uid)],
+                maxlen=hub.recent.maxlen,
+            )
+        return res
 
     @app.get("/api/weather")
     async def weather(city: str = "", lat: float | None = None, lon: float | None = None):

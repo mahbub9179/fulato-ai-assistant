@@ -2,9 +2,9 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { link } from './edition'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, Rocket, Bot, Clapperboard, Copy, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, MemoryStick, MessageSquare, Mic, MicOff,
-  Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Play, Plug, Plus, Search, Send, Settings, SkipForward,
-  Sparkles, Square, SquarePen, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
+  AlarmClock, Rocket, Bot, Brain, Check, Clapperboard, Copy, Download, GitCompare, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MemoryStick, MessageSquare, Mic, MicOff,
+  Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Pin, Play, Plug, Plus, RefreshCw, Search, Send, Settings, SkipForward,
+  Sparkles, Square, SquarePen, Trash2, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
 import Scenery, { phaseOf, weatherConditionOf, type WeatherCondition } from './Scenery'
@@ -19,7 +19,7 @@ import { langOfText, micProblem } from './deviceVoice'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
 import { ModelPicker, chatModel } from './ModelPicker'
-import { openAutopilot, openMeetings, openTranslate, openWorkspace, useAutopilot, useCompare, useMeetings, useTranslate, useWs, type WsId } from './overlays'
+import { openAutopilot, openCompare, openMeetings, openTranslate, openWorkspace, useAutopilot, useCompare, useMeetings, useTranslate, useWs, type WsId } from './overlays'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
 import ChatPictures from './ChatPictures'
@@ -473,6 +473,7 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
   const newChat = async () => {
     try { await post('/api/clear', {}) } catch {}
     set({ msgs: [] })
+    window.dispatchEvent(new Event('fulato:chats-changed'))
   }
   const togglePc = async () => {
     if (pcLocked) return toast('PC access is on permanently. It stays on until the app is uninstalled.')
@@ -602,6 +603,175 @@ function useNav({ onOpen, onApps, onAdmin }: NavProps): NavEntry[] {
 
 const SIDEBAR_KEY = 'fulato.sidebar.collapsed'
 
+type ChatThreadSummary = {
+  id: string
+  title: string
+  pinned: boolean
+  updated_at: number
+  count: number
+  preview?: string
+}
+
+function RecentChats({ onPick }: { onPick?: () => void }) {
+  const uid = useStore((s) => s.user?.id || '')
+  const msgCount = useStore((s) => s.msgs.length)
+  const [threads, setThreads] = useState<ChatThreadSummary[]>([])
+  const [activeId, setActiveId] = useState('')
+  const [q, setQ] = useState('')
+  const [showSearch, setShowSearch] = useState(false)
+
+  const load = (needle = q) => {
+    if (!uid) return
+    const qs = needle.trim() ? `?q=${encodeURIComponent(needle.trim())}` : ''
+    api(`/api/chats${qs}`)
+      .then((r: any) => {
+        setActiveId(String(r?.active_id || ''))
+        setThreads(Array.isArray(r?.threads) ? r.threads : [])
+      })
+      .catch(() => {})
+  }
+
+  useEffect(() => {
+    if (!uid) {
+      setThreads([])
+      setActiveId('')
+      return
+    }
+    load('')
+  }, [uid])
+
+  useEffect(() => {
+    const h = () => load(q)
+    window.addEventListener('fulato:chats-changed', h)
+    return () => window.removeEventListener('fulato:chats-changed', h)
+  }, [uid, q])
+
+  useEffect(() => {
+    if (msgCount === 0) return
+    const t = window.setTimeout(() => load(q), 450)
+    return () => window.clearTimeout(t)
+  }, [msgCount])
+
+  useEffect(() => {
+    const t = window.setTimeout(() => load(q), 180)
+    return () => window.clearTimeout(t)
+  }, [q])
+
+  const startNew = async () => {
+    try { await post('/api/clear', {}) } catch {}
+    useStore.getState().set({ msgs: [] })
+    setActiveId('')
+    load(q)
+    onPick?.()
+  }
+
+  const openThread = async (tid: string) => {
+    try {
+      const r = await post(`/api/chats/${tid}/activate`, {})
+      useStore.getState().set({ msgs: Array.isArray(r?.messages) ? r.messages : [] })
+      setActiveId(tid)
+      onPick?.()
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    }
+  }
+
+  const togglePin = async (e: React.MouseEvent, t: ChatThreadSummary) => {
+    e.stopPropagation()
+    try {
+      await post(`/api/chats/${t.id}/pin`, { pinned: !t.pinned })
+      load(q)
+    } catch (err: any) {
+      toast(String(err?.message || err), false)
+    }
+  }
+
+  const removeThread = async (e: React.MouseEvent, t: ChatThreadSummary) => {
+    e.stopPropagation()
+    try {
+      const r = await api(`/api/chats/${t.id}`, { method: 'DELETE' })
+      if (r?.was_active) useStore.getState().set({ msgs: [] })
+      load(q)
+    } catch (err: any) {
+      toast(String(err?.message || err), false)
+    }
+  }
+
+  return (
+    <div className="mt-4 pt-3 border-t border-[var(--border-1)] flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-1.5 px-1">
+        <span className="nav-section-label !px-1">Recent chats</span>
+        <div className="flex items-center gap-1">
+          {threads.length > 4 && (
+            <button
+              type="button"
+              onClick={() => setShowSearch((v) => !v)}
+              title="Search chats"
+              aria-label="Search chats"
+              className="chat-thread-act"
+            >
+              <Search size={12.5} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={startNew}
+            title="New chat"
+            className="chat-new-pill inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] font-semibold transition-colors"
+          >
+            <Plus size={11.5} />New
+          </button>
+        </div>
+      </div>
+
+      {showSearch && (
+        <input
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search conversations…"
+          className="field !min-h-8 !h-8 !px-2.5 !text-[12px] mx-1"
+        />
+      )}
+
+      {threads.length === 0 ? (
+        <p className="px-2 py-1 text-[11.5px] text-[var(--text-4)]">
+          {q ? 'No matching chats.' : 'Your conversations save here automatically.'}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-0.5 max-h-[210px] overflow-y-auto scroll-thin pr-0.5">
+          {threads.slice(0, 20).map((t) => (
+            <div
+              key={t.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => openThread(t.id)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openThread(t.id) } }}
+              title={t.preview || t.title}
+              className={`chat-thread-row group ${activeId === t.id ? 'is-active' : ''}`}
+            >
+              {t.pinned ? (
+                <Pin size={11.5} className="shrink-0 text-[#2f7cf6]" />
+              ) : (
+                <MessageSquare size={12} className="shrink-0 opacity-65" />
+              )}
+              <span className="flex-1 min-w-0 truncate" dir="auto">{t.title}</span>
+              <span className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                <button type="button" onClick={(e) => togglePin(e, t)} title={t.pinned ? 'Unpin' : 'Pin'} aria-label={t.pinned ? 'Unpin chat' : 'Pin chat'} className="chat-thread-act">
+                  <Pin size={11} />
+                </button>
+                <button type="button" onClick={(e) => removeThread(e, t)} title="Delete chat" aria-label="Delete chat" className="chat-thread-act is-danger">
+                  <Trash2 size={11} />
+                </button>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Sidebar(p: NavProps) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const brand = useStore((s) => s.site.brand)
@@ -687,6 +857,7 @@ function Sidebar(p: NavProps) {
             </div>
           )
         })}
+        {!collapsed && <RecentChats />}
       </nav>
 
       <div className="pt-3 mt-2 border-t border-[var(--border-1)] flex flex-col gap-1 shrink-0">
@@ -752,6 +923,7 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
               </div>
             )
           })}
+          <RecentChats onPick={onClose} />
         </div>
         <div className="p-3 border-t border-[var(--border-1)] grid gap-2 shrink-0">
           {isAdmin ? <OwnerCard wide /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide />}
@@ -1021,6 +1193,7 @@ function Hero({ paused = false }: { paused?: boolean }) {
           <WeatherChip wx={wx} city={city} online={online} onPick={pick} />
           <HeroChip icon={CalendarDays}>{now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</HeroChip>
           <HeroChip icon={Clock}>{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</HeroChip>
+          <HeroChip icon={Sparkles} onClick={openAutopilot} title="Open your live Daily Briefing & routines">Daily Briefing</HeroChip>
         </div>
       </div>
     </div>
@@ -1394,6 +1567,119 @@ function when(t: number) {
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
+function ReplyActions({ text, model, t, prevUserText }: { text: string; model?: string; t: number; prevUserText?: string }) {
+  const [copied, setCopied] = useState(false)
+  const [speaking, setSpeaking] = useState(false)
+
+  useEffect(() => {
+    return () => {
+      try { if (speaking && 'speechSynthesis' in window) window.speechSynthesis.cancel() } catch {}
+    }
+  }, [speaking])
+
+  const copy = () => {
+    navigator.clipboard?.writeText(text)
+    setCopied(true)
+    toast('Copied')
+    window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  const toggleSpeak = () => {
+    if (!('speechSynthesis' in window)) return toast('Read-aloud is not supported in this browser.', false)
+    if (speaking) {
+      window.speechSynthesis.cancel()
+      setSpeaking(false)
+      return
+    }
+    try {
+      window.speechSynthesis.cancel()
+      const utt = new SpeechSynthesisUtterance(text.replace(/```[\s\S]*?```/g, ' code block ').slice(0, 2400))
+      utt.lang = langOfText(text) || navigator.language || 'en-US'
+      utt.onend = () => setSpeaking(false)
+      utt.onerror = () => setSpeaking(false)
+      setSpeaking(true)
+      window.speechSynthesis.speak(utt)
+    } catch {
+      setSpeaking(false)
+    }
+  }
+
+  const remember = async () => {
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 240)
+    if (!clean) return
+    try {
+      await post('/api/memory/add', { text: clean })
+      window.dispatchEvent(new CustomEvent('fulato:memory-changed'))
+      toast('Saved to memory')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    }
+  }
+
+  const exportMd = () => {
+    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `fulato-reply-${new Date().toISOString().slice(0, 10)}.md`
+    a.click()
+    URL.revokeObjectURL(url)
+    toast('Exported as Markdown')
+  }
+
+  const regenerate = () => {
+    if (!prevUserText) return
+    window.dispatchEvent(new CustomEvent('fulato:send-prompt', { detail: prevUserText }))
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-1 mt-2">
+      <button type="button" onClick={copy} className={`reply-action-btn ${copied ? 'is-on' : ''}`} title="Copy reply">
+        {copied ? <Check size={13} /> : <Copy size={13} />}
+        <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
+      </button>
+      {prevUserText && (
+        <button type="button" onClick={regenerate} className="reply-action-btn" title="Regenerate answer">
+          <RefreshCw size={12.5} />
+          <span className="hidden sm:inline">Retry</span>
+        </button>
+      )}
+      <button type="button" onClick={toggleSpeak} className={`reply-action-btn ${speaking ? 'is-on' : ''}`} title={speaking ? 'Stop reading' : 'Read aloud'}>
+        {speaking ? <Square size={11} fill="currentColor" /> : <Volume2 size={13} />}
+        <span className="hidden sm:inline">{speaking ? 'Stop' : 'Speak'}</span>
+      </button>
+      <button type="button" onClick={remember} className="reply-action-btn" title="Save to Personal Memory">
+        <Brain size={12.5} />
+        <span className="hidden sm:inline">Save</span>
+      </button>
+      <button type="button" onClick={exportMd} className="reply-action-btn" title="Download as Markdown (.md)">
+        <Download size={12.5} />
+        <span className="hidden sm:inline">.md</span>
+      </button>
+      <span className="text-[11px] text-[var(--text-4)] ml-1 truncate">{when(t)}{model ? ` · ${model.replace(/^api:[^/]+\//, '')}` : ''}</span>
+    </div>
+  )
+}
+
+function QuickStarterRow() {
+  const starters = [
+    { icon: Sparkles, label: 'Daily Briefing', run: openAutopilot },
+    { icon: PenLine, label: 'Write & Polish', run: () => useStore.getState().set({ draft: { text: 'Help me write a clear, persuasive message about ', n: Date.now() } }) },
+    { icon: Code2, label: 'Debug Code', run: () => useStore.getState().set({ draft: { text: 'Debug this issue and give me the cleanest fix:\n', n: Date.now() } }) },
+    { icon: GitCompare, label: 'Compare Models', run: openCompare },
+  ]
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-2 mt-5 max-w-xl">
+      {starters.map((st) => (
+        <button key={st.label} type="button" onClick={st.run} className="quick-starter-pill">
+          <st.icon size={13.5} className="text-[#2f7cf6]" />
+          <span>{st.label}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; onApps: () => void }) {
   const { msgs, partial, state } = useStore(useShallow((s) => ({ msgs: s.msgs, partial: s.partial, state: s.state })))
   const site = useStore((s) => s.site)
@@ -1406,10 +1692,17 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
   const newChat = async () => {
     try { await post('/api/clear', {}) } catch {}
     useStore.getState().set({ msgs: [] })
+    window.dispatchEvent(new Event('fulato:chats-changed'))
   }
   // built once per message list: a reply being written does not redraw the whole conversation
   const rows = useMemo(() => msgs.map((m, i) => {
           const me = m.type === 'user'
+          let prevUserText = ''
+          if (!me) {
+            for (let j = i - 1; j >= 0; j--) {
+              if (msgs[j].type === 'user' && msgs[j].text?.trim()) { prevUserText = msgs[j].text; break }
+            }
+          }
           if (!wide) {
             return (
               <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
@@ -1425,13 +1718,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
                     <div dir="auto" className="bn text-[15px] leading-[1.62] text-slate-100 whitespace-pre-wrap break-words select-text">
                       <Linked text={m.text} />
                     </div>
-                    <div className="flex items-center gap-2.5 mt-2 text-slate-500">
-                      <button type="button" onClick={() => { navigator.clipboard?.writeText(m.text); toast('Copied') }}
-                        className="p-1 -ml-1 rounded-md hover:text-slate-200 hover:bg-white/5" title="Copy">
-                        <Copy size={14} />
-                      </button>
-                      <span className="text-[11px] truncate">{when(m.t)}{m.model ? ` · ${m.model.replace(/^api:[^/]+\//, '')}` : ''}</span>
-                    </div>
+                    <ReplyActions text={m.text} model={m.model} t={m.t} prevUserText={prevUserText} />
                   </div>
                 )}
               </motion.div>
@@ -1457,13 +1744,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
                       <div dir="auto" className="bn text-[15.5px] leading-[1.7] text-[var(--text-1)] whitespace-pre-wrap break-words select-text">
                         <Linked text={m.text} />
                       </div>
-                      <div className="flex items-center gap-2 mt-2 text-[var(--text-4)]">
-                        <button type="button" onClick={() => { navigator.clipboard?.writeText(m.text); toast('Copied') }}
-                          className="p-1 -ml-1 rounded-md hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors" title="Copy">
-                          <Copy size={14} />
-                        </button>
-                        <span className="text-[11.5px] truncate">{when(m.t)}{m.model ? ` · ${m.model.replace(/^api:[^/]+\//, '')}` : ''}</span>
-                      </div>
+                      <ReplyActions text={m.text} model={m.model} t={m.t} prevUserText={prevUserText} />
                     </div>
                   </div>
                 )}
@@ -1481,7 +1762,8 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
                   {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-200/80 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
                   <Linked text={m.text} />
                 </div>
-                <span className="text-[10px] text-slate-500 mt-1 px-1">{when(m.t)}{!me && m.model ? ` · ${m.model.replace(/^api:[^/]+\//, '')}` : ''}</span>
+                {me ? <span className="text-[10px] text-slate-500 mt-1 px-1">{when(m.t)}</span>
+                  : <ReplyActions text={m.text} model={m.model} t={m.t} prevUserText={prevUserText} />}
               </div>
             </motion.div>
           )
@@ -1533,6 +1815,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
                 <p dir="auto" className="bn text-[15px] text-[var(--text-3)] mt-2 max-w-md">
                   {phaseSubtitle(phase)}
                 </p>
+                <QuickStarterRow />
               </motion.div>
             </div>
           ) : wide ? (
@@ -1550,6 +1833,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
                 <h1 className="text-[24px] font-semibold tracking-tight text-slate-100 leading-snug">
                   Hey there{user?.first ? `, ${user.first}` : ''}
                 </h1>
+                <QuickStarterRow />
               </motion.div>
             </div>
           ))}
@@ -1657,12 +1941,51 @@ function Composer({ big = false }: { big?: boolean }) {
   const [toolsOpen, setLocalToolsOpen] = useState(false)
   const [pilotOpen, setPilotOpen] = useState(false)
   const [pilotMode, setPilotMode] = useState<PilotMode>('drive')
+  const [slashIdx, setSlashIdx] = useState(0)
+  const [slashHidden, setSlashHidden] = useState(false)
   const [hintIdx, setHintIdx] = useState(() => Math.floor(Math.random() * COMPOSER_PLACEHOLDERS.length))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const canVideo = useStore((s) => videoOn(s.site, s.user))
   const isLocalHost = typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\]|tauri\.localhost)$/i.test(window.location.hostname)
   const isLocalConn = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(conn?.base || '')
   const pilotEngine: PilotEngine = isNative ? 'android' : (!standalone && (local || isLocalHost || isLocalConn || isAdmin)) ? 'pc' : 'client'
   const canPilot = true
+
+  const slashCommands = useMemo(() => [
+    { cmd: '/briefing', label: 'Daily Briefing', desc: 'Open live morning digest & routines', icon: Sparkles, action: () => openAutopilot() },
+    { cmd: '/compare', label: 'Compare Models', desc: 'Run multiple AI models side-by-side', icon: GitCompare, action: () => openCompare() },
+    { cmd: '/meeting', label: 'Meetings Studio', desc: 'Live notes, transcript & action items', icon: FileText, action: () => openMeetings() },
+    { cmd: '/translate', label: 'Translate', desc: 'Live translation across 100+ languages', icon: Languages, action: () => openTranslate() },
+    { cmd: '/autopilot', label: 'Autopilot', desc: 'Multi-step automated workflows', icon: Rocket, action: () => openAutopilot() },
+    { cmd: '/plugins', label: 'Plugins Hub', desc: 'Connect Gmail, Calendar, Drive, GitHub', icon: Plug, action: () => window.dispatchEvent(new CustomEvent('fulato:open-settings', { detail: 'plugins' })) },
+    ...(canVideo ? [{ cmd: '/studio', label: 'Video Studio', desc: 'Timeline editor, AI cuts & export', icon: Clapperboard, action: () => set({ studio: true }) }] : []),
+    { cmd: '/code', label: 'Write & Debug Code', desc: 'Insert a structured coding prompt', icon: Code2, template: 'Help me build or debug this cleanly:\n' },
+    { cmd: '/email', label: 'Draft Email', desc: 'Insert a concise email drafting prompt', icon: Mail, template: 'Draft a clear, natural email about ' },
+    { cmd: '/research', label: 'Deep Research', desc: 'Research a topic with key takeaways', icon: Search, template: 'Research and summarize the key facts, pros/cons, and recommendations for: ' },
+    { cmd: '/remember', label: 'Save Memory', desc: 'Teach FULATO a personal fact or preference', icon: Brain, template: 'Remember this: ' },
+    { cmd: '/plan', label: 'Step-by-Step Plan', desc: 'Break any goal into actionable steps', icon: LayoutDashboard, template: 'Create a practical step-by-step action plan for: ' },
+  ], [canVideo, set])
+
+  const slashQuery = !slashHidden && text.startsWith('/') && !text.includes('\n') && !text.includes(' ')
+    ? text.slice(1).toLowerCase()
+    : null
+  const slashMatches = useMemo(() => {
+    if (slashQuery === null) return []
+    return slashCommands.filter((c) => c.cmd.slice(1).includes(slashQuery) || c.label.toLowerCase().includes(slashQuery))
+  }, [slashQuery, slashCommands])
+
+  useEffect(() => { setSlashIdx(0) }, [slashQuery])
+
+  const runSlash = (item: (typeof slashCommands)[number]) => {
+    setSlashHidden(false)
+    if (item.action) {
+      setText('')
+      item.action()
+      return
+    }
+    setText(item.template || '')
+    window.setTimeout(() => inputRef.current?.focus(), 20)
+  }
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const plusRef = useRef<HTMLButtonElement>(null)
@@ -1758,10 +2081,10 @@ function Composer({ big = false }: { big?: boolean }) {
     return () => window.removeEventListener('fulato:cancel', onCancel)
   }, [])
 
-  const send = async () => {
-    const t = text.trim()
+  const send = async (overrideText?: string) => {
+    const t = (overrideText !== undefined ? overrideText : text).trim()
     if (!t && !pics.length) return
-    const images = [...pics]
+    const images = overrideText !== undefined ? [] : [...pics]
     if (!images.length && backgroundAsk(t)) {  // "remove the background" right after a picture means that picture
       const last = [...useStore.getState().msgs].reverse().find((m) => m.thumbs?.length)
       if (last) images.push(...last.thumbs!)
@@ -1769,23 +2092,37 @@ function Composer({ big = false }: { big?: boolean }) {
     const ac = new AbortController()
     abortRef.current = ac
     playSendSound()
-    setText(''); setPics([])
+    if (overrideText === undefined) { setText(''); setPics([]) }
+    setSlashHidden(false)
     setHintIdx((i) => (i + 1) % COMPOSER_PLACEHOLDERS.length)
     setBusy(true)
     if (images.length) set({ thumbs: images })
     const model = chatModel()
     try {
       const r = await post('/api/command', { text: t, speak: true, images, model, mode: memberMode() }, ac.signal)
-      if (!ac.signal.aborted && !r?.cancelled) play(r.audio)
+      if (!ac.signal.aborted && !r?.cancelled) {
+        play(r.audio)
+        window.dispatchEvent(new Event('fulato:chats-changed'))
+      }
     } catch (e: any) {
       if (ac.signal.aborted || e?.name === 'AbortError') return
       toast(String(e.message || e) + (model !== 'auto' ? ' Pick Auto in the model menu to use the best available model.' : ''), false)
-      if (t) setText(t)
+      if (t && overrideText === undefined) setText(t)
     } finally {
       if (abortRef.current === ac) abortRef.current = null
       setBusy(false)
     }
   }
+  const sendRef = useRef(send)
+  sendRef.current = send
+  useEffect(() => {
+    const onPrompt = (ev: Event) => {
+      const prompt = String((ev as CustomEvent).detail || '').trim()
+      if (prompt) sendRef.current(prompt)
+    }
+    window.addEventListener('fulato:send-prompt', onPrompt)
+    return () => window.removeEventListener('fulato:send-prompt', onPrompt)
+  }, [])
 
   // Mic button = dictation: what you say is typed into the box; nothing is sent until you press Enter / Send.
   const listenOnPc = async () => {
@@ -1930,16 +2267,52 @@ function Composer({ big = false }: { big?: boolean }) {
           ))}
         </div>
       )}
-      <div className={`flex flex-col ${big ? 'px-3 pt-2.5 pb-2 gap-1.5' : 'px-2.5 pt-2 pb-1.5 gap-1'}`}>
+      <div className={`relative flex flex-col ${big ? 'px-3 pt-2.5 pb-2 gap-1.5' : 'px-2.5 pt-2 pb-1.5 gap-1'}`}>
+        {slashMatches.length > 0 && (
+          <div className="slash-palette scroll-thin" role="listbox" aria-label="Slash commands">
+            {slashMatches.map((item, idx) => (
+              <button
+                key={item.cmd}
+                type="button"
+                role="option"
+                aria-selected={idx === slashIdx}
+                onMouseEnter={() => setSlashIdx(idx)}
+                onClick={() => runSlash(item)}
+                className={`slash-item ${idx === slashIdx ? 'is-selected' : ''}`}
+              >
+                <span className="w-7 h-7 rounded-lg grid place-items-center bg-[#2f7cf6]/12 text-[#2f7cf6] shrink-0">
+                  <item.icon size={14} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="font-mono text-[12px] font-semibold text-[#2f7cf6]">{item.cmd}</span>
+                    <span className="text-[12.5px] font-medium text-[var(--text-1)] truncate">{item.label}</span>
+                  </span>
+                  <span className="block text-[11px] text-[var(--text-3)] truncate">{item.desc}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         <textarea
           ref={inputRef}
           rows={1}
           dir="auto"
           className="composer-textarea bn w-full resize-none bg-transparent outline-none text-[14.5px] leading-[1.55] text-[var(--text-1)] placeholder:text-[var(--text-4)] scroll-thin"
-          placeholder={pics.length ? 'Ask about this image…' : COMPOSER_PLACEHOLDERS[hintIdx]}
+          placeholder={pics.length ? 'Ask about this image…' : `${COMPOSER_PLACEHOLDERS[hintIdx]} (type / for commands)`}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { setText(e.target.value); setSlashHidden(false) }}
           onKeyDown={(e) => {
+            if (slashMatches.length > 0) {
+              if (e.key === 'ArrowDown') { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashMatches.length); return }
+              if (e.key === 'ArrowUp') { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length); return }
+              if (e.key === 'Escape') { e.preventDefault(); setSlashHidden(true); return }
+              if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                e.preventDefault()
+                runSlash(slashMatches[slashIdx] || slashMatches[0])
+                return
+              }
+            }
             if (e.key === 'Escape' && canCancel && !toolsOpen) {
               e.preventDefault()
               cancel()
@@ -2013,7 +2386,7 @@ function Composer({ big = false }: { big?: boolean }) {
               </motion.button>
             ) : (
               <motion.button whileTap={{ scale: 0.88 }} className={`${h} shrink-0 rounded-full grid place-items-center btn-primary disabled:opacity-40`}
-                onClick={send} disabled={busy || (!text.trim() && !pics.length)} title="Send (Enter)" aria-label="Send message">
+                onClick={() => send()} disabled={busy || (!text.trim() && !pics.length)} title="Send (Enter)" aria-label="Send message">
                 <Send size={14} className="-ml-0.5" />
               </motion.button>
             )}

@@ -502,6 +502,21 @@ class Brain:
             self._members[uid] = self.history[-24:]
             self.history = owner
 
+    def load_account_history(self, uid: str, hist: list[dict]) -> None:
+        """Load saved thread messages into the isolated history slot for one account."""
+        clean = list(hist or [])[-24:]
+        if not uid or uid == self._owner_uid():
+            self.history = clean
+        else:
+            self._members[uid] = clean
+
+    def clear_account_history(self, uid: str) -> None:
+        """Clear active conversational context for one account without touching others."""
+        if not uid or uid == self._owner_uid():
+            self.history = []
+        else:
+            self._members[uid] = []
+
     def _agent_model(self, a: dict) -> str:
         """Pick the agent's model cleanly: respect API-first mode when no model is pinned,
         and never run a member account on the owner's keys."""
