@@ -14,6 +14,7 @@ import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersio
 import LocalModelsPanel from './LocalModelsPanel'
 import { ProviderLogo } from './ProviderLogos'
 import { getPilotWakeName, setPilotWakeName, getPilotModel, setPilotModel } from './FlowerPilot'
+import { exportSyncEnvelope, importSyncEnvelope } from './sync'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -369,6 +370,182 @@ function MemoryList() {
           )}
         </>
       )}
+    </Section>
+  )
+}
+
+function FolderBrainCard() {
+  const [folders, setFolders] = useState<string[]>([])
+  const [stats, setStats] = useState<{ files: number; pieces: number } | null>(null)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const apply = (r: any) => {
+    setFolders(Array.isArray(r?.folders) ? r.folders : [])
+    if (r?.stats) setStats({ files: Number(r.stats.files || 0), pieces: Number(r.stats.pieces || 0) })
+  }
+
+  useEffect(() => {
+    api('/api/knowledge/folders').then(apply).catch(() => {})
+  }, [])
+
+  const add = async () => {
+    const p = draft.trim()
+    if (!p || busy) return
+    setBusy(true)
+    try {
+      apply(await post('/api/knowledge/folders/add', { path: p }))
+      setDraft('')
+      toast('Folder indexed')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async (p: string) => {
+    setBusy(true)
+    try {
+      apply(await post('/api/knowledge/folders/remove', { path: p }))
+      toast('Folder removed from index')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reindex = async () => {
+    setBusy(true)
+    try {
+      await post('/api/ws/index', {})
+      apply(await api('/api/knowledge/folders'))
+      toast('Document index updated')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Section
+      title="Local Folder Brain"
+      right={stats ? <span className="text-[11px] text-[var(--text-3)]">{stats.files} files</span> : undefined}
+    >
+      <p className="text-[12px] text-[var(--text-3)]">
+        Index a local folder so chat and Pilot can answer questions directly from your files with citations. Secret files (<code>.env</code>, keys) are skipped automatically.
+      </p>
+      <div className="flex gap-2">
+        <input
+          className="field flex-1 min-w-0"
+          placeholder="Folder path (e.g. C:\Users\You\Documents\Notes)"
+          value={draft}
+          disabled={busy}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
+        />
+        <button type="button" className="btn shrink-0" disabled={busy || !draft.trim()} onClick={add}>
+          <Plus size={14} />Add
+        </button>
+        <button type="button" className="btn shrink-0" disabled={busy} onClick={reindex} title="Re-index now" aria-label="Re-index">
+          <RefreshCw size={14} className={busy ? 'animate-spin' : ''} />
+        </button>
+      </div>
+      {folders.length > 0 && (
+        <ul className="stg-card divide-y divide-[var(--border-1)]">
+          {folders.map((f) => (
+            <li key={f} className="stg-card-row flex items-center gap-2 px-3 py-2 text-[12.5px] text-[var(--text-1)]">
+              <span className="flex-1 min-w-0 truncate" title={f}>{f}</span>
+              <button type="button" className="p-1 text-[var(--text-3)] hover:text-rose-400" title="Remove folder" aria-label={`Remove ${f}`} disabled={busy} onClick={() => remove(f)}><Trash2 size={13} /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  )
+}
+
+function SyncCard() {
+  const [pass, setPass] = useState('')
+  const [busy, setBusy] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const doExport = async () => {
+    if (pass.length < 8) {
+      toast('Enter a sync passphrase (at least 8 characters).', false)
+      return
+    }
+    setBusy(true)
+    try {
+      const env = await exportSyncEnvelope(pass)
+      const blob = new Blob([JSON.stringify(env, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'fulato-sync.json'
+      a.click()
+      URL.revokeObjectURL(url)
+      toast('Encrypted sync file downloaded (AES-256-GCM)')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doImport = async (file: File) => {
+    if (pass.length < 8) {
+      toast('Enter your sync passphrase first (at least 8 characters).', false)
+      return
+    }
+    setBusy(true)
+    try {
+      const env = JSON.parse(await file.text())
+      const res = await importSyncEnvelope(env, pass)
+      toast(`Synced: +${res.memories_added} new memories (${res.total_memories} total)`)
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  return (
+    <Section title="Encrypted PC & Phone Sync">
+      <div className="stg-card p-3.5 space-y-2.5">
+        <p className="text-[12px] text-[var(--text-3)]">
+          Move your personal memory and preferences between PC and Android using zero-knowledge AES-256-GCM encryption. Your passphrase is never saved.
+        </p>
+        <input
+          type="password"
+          className="field w-full"
+          placeholder="Sync passphrase (min 8 characters)"
+          value={pass}
+          autoComplete="new-password"
+          onChange={(e) => setPass(e.target.value)}
+        />
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn flex-1 min-w-[140px]" disabled={busy || pass.length < 8} onClick={doExport}>
+            <Download size={14} />Export Encrypted Sync
+          </button>
+          <button type="button" className="btn flex-1 min-w-[140px]" disabled={busy || pass.length < 8} onClick={() => fileRef.current?.click()}>
+            <RefreshCw size={14} />Import &amp; Merge
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) doImport(f)
+            }}
+          />
+        </div>
+      </div>
     </Section>
   )
 }
@@ -1022,6 +1199,8 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
         <MicToggle />
       </Section>}
       <MemoryList />
+      <SyncCard />
+      {isAdmin && !isStandaloneConn(useStore.getState().conn) && <FolderBrainCard />}
       {isAdmin && <><Section title="Computer access">
         <div className="stg-card p-3.5 space-y-3 text-sm text-[var(--text-2)]">
           {s.pc_access_locked ? (

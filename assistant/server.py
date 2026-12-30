@@ -246,7 +246,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     OWNER_WRITES = ("/api/skills", "/api/agents")  # /api/providers: every account manages its own keys
 
     def admin_only(path: str, method: str) -> bool:
-        if path.startswith(("/api/admin/", "/api/mcp")) or path.startswith("/api/tls/") or path == "/api/pair":
+        if path.startswith(("/api/admin/", "/api/mcp", "/api/knowledge/folders")) or path.startswith("/api/tls/") or path == "/api/pair":
             return True
         if any(path == p or path.startswith(p + "/") for p in studio_more.ADMIN_ONLY):
             return True
@@ -1533,6 +1533,69 @@ def create_app(hub: Hub, asst) -> FastAPI:
         try:
             paused = tools.set_memory_paused(bool(body.get("paused")))
             return {"items": tools.memories(), "paused": paused}
+        finally:
+            tools._WHO.reset(tok)
+
+    # Local folder brain (admin-only: indexes host PC folders into the owner's private RAG index)
+    @app.get("/api/knowledge/folders")
+    def knowledge_folders_list(request: Request):
+        uid = uid_of(request)
+        return {"folders": knowledge.list_folders(uid), "stats": knowledge.stats(uid)}
+
+    @app.post("/api/knowledge/folders/add")
+    def knowledge_folders_add(body: dict, request: Request):
+        uid = uid_of(request)
+        try:
+            folders = knowledge.add_folder(uid, str(body.get("path") or ""))
+            sync_res = knowledge.sync(uid)
+            return {"folders": folders, "stats": knowledge.stats(uid), "sync": sync_res}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/knowledge/folders/remove")
+    def knowledge_folders_remove(body: dict, request: Request):
+        uid = uid_of(request)
+        try:
+            folders = knowledge.remove_folder(uid, str(body.get("path") or ""))
+            sync_res = knowledge.sync(uid)
+            return {"folders": folders, "stats": knowledge.stats(uid), "sync": sync_res}
+        except ValueError as e:
+            return wsfail(e)
+
+    # Zero-knowledge AES-256-GCM sync envelope (strictly per signed-in account)
+    @app.get("/api/sync/status")
+    def sync_status(request: Request):
+        from . import sync as sync_mod
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return sync_mod.get_sync_status(uid_of(request))
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/sync/export")
+    def sync_export(body: dict, request: Request):
+        from . import sync as sync_mod
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            uid = uid_of(request)
+            payload = sync_mod.build_account_payload(uid, include_memory=True)
+            envelope = sync_mod.encrypt_envelope(payload, str(body.get("passphrase") or ""))
+            return {"envelope": envelope}
+        except ValueError as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/sync/import")
+    def sync_import(body: dict, request: Request):
+        from . import sync as sync_mod
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            uid = uid_of(request)
+            payload = sync_mod.decrypt_envelope(body.get("envelope") or {}, str(body.get("passphrase") or ""))
+            return sync_mod.merge_account_payload(uid, payload)
+        except ValueError as e:
+            return wsfail(e)
         finally:
             tools._WHO.reset(tok)
 
