@@ -29,6 +29,7 @@ import { isSetupWizardDone } from './SetupWizard'
 import FloatingAssistant from './FloatingAssistant'
 import { PilotIsland, type PilotEngine, type PilotMode } from './FlowerPilot'
 import { playCancelSound, playSendSound, playToggleSound } from './sounds'
+import { applyTheme } from './theme'
 
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
@@ -463,7 +464,55 @@ function VideoNotice() {
 }
 
 // ── title bar ────────────────────────────────────────────────────────────────
+function ThemeQuickSwitch() {
+  const [dark, setDark] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? document.documentElement.getAttribute('data-theme') !== 'light' : true,
+  )
+
+  useEffect(() => {
+    const read = () => setDark(document.documentElement.getAttribute('data-theme') !== 'light')
+    read()
+    const obs = new MutationObserver(read)
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => obs.disconnect()
+  }, [])
+
+  const pick = (mode: 'light' | 'dark') => {
+    applyTheme(mode)
+    setDark(mode === 'dark')
+    playToggleSound(mode === 'dark')
+  }
+
+  return (
+    <div className="topbar-theme-seg no-drag inline-flex items-center p-0.5 h-8 rounded-full shrink-0" role="radiogroup" aria-label="Theme">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={!dark}
+        aria-label="Light mode"
+        title="Light mode"
+        onClick={() => pick('light')}
+        className={`topbar-theme-btn w-7 h-7 rounded-full grid place-items-center transition-all ${!dark ? 'is-active' : ''}`}
+      >
+        <Sun size={13.5} strokeWidth={1.9} />
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={dark}
+        aria-label="Dark mode"
+        title="Dark mode"
+        onClick={() => pick('dark')}
+        className={`topbar-theme-btn w-7 h-7 rounded-full grid place-items-center transition-all ${dark ? 'is-active' : ''}`}
+      >
+        <Moon size={13.5} strokeWidth={1.9} />
+      </button>
+    </div>
+  )
+}
+
 function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: () => void; onMenu: () => void; proMode: boolean; onTogglePro: () => void }) {
+  void onSettings
   const { connected, online, mode, pcAccess, pcLocked, hasMsgs, set } = useStore(useShallow((s) => ({
     connected: s.connected, online: s.online, mode: s.mode, pcAccess: s.pcAccess,
     pcLocked: s.pcLocked, hasMsgs: s.msgs.length > 0, set: s.set,
@@ -500,21 +549,30 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
         <Logo size={24} />
         <span className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
       </div>
-      <motion.button
-        type="button"
-        role="switch"
-        aria-checked={proMode}
-        whileTap={{ scale: 0.96 }}
-        onClick={onTogglePro}
-        title={proMode ? 'Pro Mode ON: Dashboard + split conversation. Click to switch to full-screen Chat.' : 'Pro Mode OFF: Full-screen Chat + right tools rail. Click to turn on Pro Dashboard.'}
-        className={`topbar-pro-btn no-drag hidden md:inline-flex items-center gap-2 h-8 pl-2.5 pr-2 rounded-full text-[12.5px] font-medium transition-colors shrink-0 ${proMode ? 'is-on' : ''}`}
-      >
-        <LayoutDashboard size={14} strokeWidth={1.75} />
-        <span>Pro Mode</span>
-        <span className={`pro-switch-track ${proMode ? 'is-on' : ''}`} aria-hidden="true">
-          <span className="pro-switch-thumb" />
-        </span>
-      </motion.button>
+      <div className="topbar-view-seg no-drag hidden md:inline-flex items-center p-0.5 h-8 rounded-full shrink-0" role="radiogroup" aria-label="Workspace layout">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!proMode}
+          onClick={() => { if (proMode) onTogglePro() }}
+          title="Chat mode: full-screen conversation with quick tools rail"
+          className={`topbar-view-btn h-7 px-3 rounded-full inline-flex items-center gap-1.5 text-[12.5px] transition-all ${!proMode ? 'is-active' : ''}`}
+        >
+          <MessageSquare size={13} strokeWidth={1.85} />
+          <span>Chat</span>
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={proMode}
+          onClick={() => { if (!proMode) onTogglePro() }}
+          title="Pro mode: full dashboard with live sky, system status & split chat"
+          className={`topbar-view-btn h-7 px-3 rounded-full inline-flex items-center gap-1.5 text-[12.5px] transition-all ${proMode ? 'is-active' : ''}`}
+        >
+          <LayoutDashboard size={13} strokeWidth={1.85} />
+          <span>Pro</span>
+        </button>
+      </div>
       {hasMsgs && (
         <motion.button
           type="button"
@@ -560,8 +618,7 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
       ) : (
         <MemberModeSwitch />
       )}
-      <span className="hidden lg:block w-px h-4 bg-[var(--border-1)] mx-0.5 shrink-0" aria-hidden="true" />
-      <button className="topbar-icon-btn no-drag hidden lg:inline-flex w-8 h-8 items-center justify-center rounded-lg transition-colors shrink-0" onClick={onSettings} title="Settings" aria-label="Settings"><Settings size={17} strokeWidth={1.7} /></button>
+      <ThemeQuickSwitch />
     </header>
   )
 }

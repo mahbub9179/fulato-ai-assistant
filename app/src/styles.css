@@ -1872,10 +1872,10 @@ html body .nle .nle-lib-name { white-space: normal; display: -webkit-box; -webki
   .glass, .surface, .surface-solid { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
-/* ── Desktop top-bar: unified 32px pill controls (Dark & Light) ──────────── */
+/* ── Desktop top-bar: unified calm 32px segmented controls (Dark & Light) ──── */
 .topbar-status-pill {
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   color: #cbd5e1;
 }
 .topbar-newchat-btn {
@@ -1888,18 +1888,31 @@ html body .nle .nle-lib-name { white-space: normal; display: -webkit-box; -webki
   border-color: rgba(255, 255, 255, 0.16);
   color: #ffffff;
 }
-.topbar-mode-seg {
-  background: rgba(255, 255, 255, 0.045);
+.topbar-view-seg,
+.topbar-mode-seg,
+.topbar-theme-seg {
+  background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.09);
 }
-.topbar-mode-btn {
+.topbar-view-btn,
+.topbar-mode-btn,
+.topbar-theme-btn {
   color: #94a3b8;
   font-weight: 500;
   cursor: pointer;
 }
-.topbar-mode-btn:hover:not(.is-active) {
+.topbar-view-btn:hover:not(.is-active),
+.topbar-mode-btn:hover:not(.is-active),
+.topbar-theme-btn:hover:not(.is-active) {
   color: #f1f5f9;
   background: rgba(255, 255, 255, 0.06);
+}
+.topbar-view-btn.is-active,
+.topbar-theme-btn.is-active {
+  background: #1e293b;
+  color: #f8fafc;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 .topbar-mode-btn.is-active {
   background: linear-gradient(135deg, #2563eb, #3b82f6);
@@ -1931,8 +1944,8 @@ html body .nle .nle-lib-name { white-space: normal; display: -webkit-box; -webki
 }
 
 html[data-theme="light"] .topbar-status-pill {
-  background: #f8fafc;
-  border-color: rgba(15, 23, 42, 0.1);
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.08);
   color: #334155;
 }
 html[data-theme="light"] .topbar-newchat-btn {
@@ -1945,16 +1958,29 @@ html[data-theme="light"] .topbar-newchat-btn:hover {
   border-color: rgba(15, 23, 42, 0.18);
   color: #0f172a;
 }
-html[data-theme="light"] .topbar-mode-seg {
+html[data-theme="light"] .topbar-view-seg,
+html[data-theme="light"] .topbar-mode-seg,
+html[data-theme="light"] .topbar-theme-seg {
   background: #f1f5f9;
-  border-color: rgba(15, 23, 42, 0.1);
+  border-color: rgba(15, 23, 42, 0.09);
 }
-html[data-theme="light"] .topbar-mode-btn {
-  color: #475569;
+html[data-theme="light"] .topbar-view-btn,
+html[data-theme="light"] .topbar-mode-btn,
+html[data-theme="light"] .topbar-theme-btn {
+  color: #64748b;
 }
-html[data-theme="light"] .topbar-mode-btn:hover:not(.is-active) {
+html[data-theme="light"] .topbar-view-btn:hover:not(.is-active),
+html[data-theme="light"] .topbar-mode-btn:hover:not(.is-active),
+html[data-theme="light"] .topbar-theme-btn:hover:not(.is-active) {
   color: #0f172a;
-  background: rgba(15, 23, 42, 0.05);
+  background: rgba(15, 23, 42, 0.045);
+}
+html[data-theme="light"] .topbar-view-btn.is-active,
+html[data-theme="light"] .topbar-theme-btn.is-active {
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.05);
 }
 html[data-theme="light"] .topbar-mode-btn.is-active {
   background: #2563eb;
