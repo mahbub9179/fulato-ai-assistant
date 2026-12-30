@@ -51,11 +51,17 @@ class BriefingTests(unittest.TestCase):
             briefing.toggle_routine("user-a", "missing_id", True)
 
     def test_build_daily_briefing(self):
+        from assistant import tools
         with patch.object(planner, "mine", return_value=[{"status": "waiting", "text": "Call client", "at": 100}]), \
-             patch.object(planner, "notes", return_value=[{"text": "Buy coffee"}]):
-            b = briefing.build_daily_briefing("user-a", include_weather=False)
+             patch.object(planner, "notes", return_value=[{"text": "Buy coffee"}]), \
+             patch.object(tools, "weather_now", return_value={"place": "Dhaka, BD", "city": "Dhaka", "temp": 24, "sky": "Clear sky"}):
+            b = briefing.build_daily_briefing("user-a", include_weather=True)
         self.assertEqual(b["reminders_count"], 1)
         self.assertEqual(b["notes_count"], 1)
+        self.assertIsNotNone(b["weather"])
+        self.assertEqual(b["weather"]["temp_c"], 24)
+        self.assertEqual(b["weather"]["city"], "Dhaka, BD")
+        self.assertIn("Weather in Dhaka, BD: 24°C, Clear sky.", b["summary_text"])
         self.assertIn("1 upcoming reminder", b["summary_text"])
 
 

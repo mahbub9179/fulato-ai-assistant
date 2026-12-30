@@ -7,10 +7,13 @@ Gmail defaults strictly to draft-only policy (`send_email` is blocked).
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
 from . import config, secure
+
+_TG_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,80}$")
 
 CATALOG: dict[str, dict] = {
     "google_calendar": {
@@ -137,6 +140,8 @@ def test_connector(uid: str, cid: str) -> dict:
         return {"ok": False, "detail": "Not connected."}
     try:
         if key == "telegram_bot":
+            if not _TG_TOKEN_RE.fullmatch(tok):
+                return {"ok": False, "detail": "Invalid Telegram bot token format."}
             url = f"https://api.telegram.org/bot{tok}/getMe"
             req = urllib.request.Request(url, method="GET")
             with urllib.request.urlopen(req, timeout=8) as resp:

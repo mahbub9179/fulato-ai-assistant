@@ -72,6 +72,18 @@ class EncryptedSyncTests(unittest.TestCase):
         finally:
             tools._WHO.reset(tok_b)
 
+    def test_owner_merge_applies_reply_language_safely(self):
+        saved_cfg = {}
+        with patch.object(config, "load", return_value={"reply_language": "auto"}), \
+             patch.object(config, "save", side_effect=lambda c: saved_cfg.update(c)):
+            tok_owner = tools.set_who({"id": "owner", "role": "admin", "name": "Owner"})
+            try:
+                res = sync.merge_account_payload("owner", {"memories": [], "reply_language": "English"})
+                self.assertEqual(res["reply_language"], "English")
+                self.assertEqual(saved_cfg.get("reply_language"), "English")
+            finally:
+                tools._WHO.reset(tok_owner)
+
 
 if __name__ == "__main__":
     unittest.main()

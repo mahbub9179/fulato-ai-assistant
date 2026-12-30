@@ -67,6 +67,13 @@ class ConnectorsTests(unittest.TestCase):
         self.assertIn("@fulato_bot", res["detail"])
         self.assertNotIn(tok, str(res))
 
+        # Malformed Telegram token is rejected BEFORE making any HTTP request (SSRF/path-injection guard)
+        connectors.connect("user-bad", "telegram_bot", "123456:../../evil#frag", "badbot")
+        with patch.object(urllib.request, "urlopen", side_effect=AssertionError("urlopen should not be called")):
+            bad_res = connectors.test_connector("user-bad", "telegram_bot")
+        self.assertFalse(bad_res["ok"])
+        self.assertIn("Invalid Telegram bot token format", bad_res["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

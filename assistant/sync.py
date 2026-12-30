@@ -139,10 +139,24 @@ def merge_account_payload(uid: str, payload: dict) -> dict:
             added = len(to_add)
     if isinstance(payload.get("memory_paused"), bool):
         tools.set_memory_paused(payload["memory_paused"])
+    rl = payload.get("reply_language")
+    reply_lang_applied = None
+    if isinstance(rl, str) and rl.strip() and not tools.is_member():
+        clean_rl = " ".join(rl.split()).strip()[:40]
+        if clean_rl:
+            try:
+                cfg = config.load()
+                if cfg.get("reply_language") != clean_rl:
+                    cfg["reply_language"] = clean_rl
+                    config.save(cfg)
+                reply_lang_applied = clean_rl
+            except Exception:
+                pass
     updated_at = _record_sync(uid)
     return {
         "memories_added": added,
         "total_memories": len(tools.memories()),
         "memory_paused": tools.memory_paused(),
+        "reply_language": reply_lang_applied,
         "updated_at": updated_at,
     }

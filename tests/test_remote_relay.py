@@ -55,12 +55,18 @@ class RemoteRelayTests(unittest.TestCase):
         self.assertTrue(dec_vol["result"]["ok"])
         mock_ctrl.assert_called_once_with("volume_up")
 
-        # file_preview allows safe text files and blocks .env / traversal
+        # file_preview allows safe text files and blocks .env / traversal; list_files hides .env
         desk = self.data_dir / "Desktop"
         desk.mkdir(exist_ok=True)
         (desk / "notes.txt").write_text("hello remote preview", encoding="utf-8")
         (desk / ".env").write_text("SECRET=1", encoding="utf-8")
         with patch.object(remote_relay, "_allowed_folder", return_value=desk.resolve()):
+            env_ls = remote_relay.encrypt_command(did, secret, "list_files", {"folder": "desktop"})
+            dec_ls = remote_relay.decrypt_response(secret, remote_relay.dispatch_encrypted(env_ls))
+            names = [e["name"] for e in dec_ls["result"]["entries"]]
+            self.assertIn("notes.txt", names)
+            self.assertNotIn(".env", names)
+
             env_ok = remote_relay.encrypt_command(did, secret, "file_preview", {"folder": "desktop", "subpath": "notes.txt"})
             dec_ok = remote_relay.decrypt_response(secret, remote_relay.dispatch_encrypted(env_ok))
             self.assertTrue(dec_ok["result"]["ok"])

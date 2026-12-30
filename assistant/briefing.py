@@ -196,12 +196,14 @@ def build_daily_briefing(uid: str, include_weather: bool = True) -> dict:
         try:
             from . import tools
             w = tools.weather_now()
-            if isinstance(w, dict) and w.get("temp_c") is not None:
-                weather = {
-                    "city": str(w.get("city") or ""),
-                    "temp_c": w.get("temp_c"),
-                    "label": str(w.get("label") or w.get("condition") or ""),
-                }
+            if isinstance(w, dict):
+                temp_val = w.get("temp") if w.get("temp") is not None else w.get("temp_c")
+                if temp_val is not None:
+                    weather = {
+                        "city": str(w.get("place") or w.get("city") or ""),
+                        "temp_c": temp_val,
+                        "label": str(w.get("sky") or w.get("label") or w.get("condition") or ""),
+                    }
         except Exception:
             weather = None
 

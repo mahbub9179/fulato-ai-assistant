@@ -192,6 +192,7 @@ def _execute_allowlisted(cmd: str, args: dict) -> dict:
         st = screen_pilot.pilot.status()
         return {"ok": True, "running": bool(st.get("running"))}
     if cmd == "list_files":
+        from . import knowledge
         base = _allowed_folder(str(args.get("folder") or "desktop"))
         sub = str(args.get("subpath") or "").strip().lstrip("\\/")
         target = (base / sub).resolve() if sub else base
@@ -200,7 +201,13 @@ def _execute_allowlisted(cmd: str, args: dict) -> dict:
         if not target.exists() or not target.is_dir():
             return {"ok": True, "folder": str(args.get("folder") or "desktop"), "entries": []}
         entries = []
-        for item in sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:100]:
+        for item in sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+            if len(entries) >= 100:
+                break
+            if item.is_dir() and item.name.lower() in knowledge._EXCLUDED_DIRS:
+                continue
+            if not item.is_dir() and knowledge._SECRET_NAME_RE.search(item.name):
+                continue
             try:
                 st = item.stat()
                 entries.append({"name": item.name, "dir": item.is_dir(), "size": 0 if item.is_dir() else st.st_size})
@@ -220,13 +227,25 @@ def _execute_allowlisted(cmd: str, args: dict) -> dict:
             raise ValueError("That file type or sensitive file cannot be previewed remotely.")
         if not target.is_file():
             raise ValueError("File not found.")
-        raw = target.read_bytes()[:16384]
+        fsize = target.stat().st_size
+        if fsize > knowledge.MAX_FILE_BYTES:
+            raise ValueError("File is too large to preview remotely.")
+        ext = target.suffix.lower()
+        if ext in (".pdf", ".docx"):
+            pages = knowledge._read_local_pages(target)
+            full_text = "\n\n".join(p.strip() for p in pages if p and p.strip())
+            truncated = len(full_text) > 16384
+            text_out = full_text[:16384]
+        else:
+            raw = target.read_bytes()[:16384]
+            truncated = fsize > 16384
+            text_out = raw.decode("utf-8", errors="replace")
         return {
             "ok": True,
             "folder": str(args.get("folder") or "desktop"),
             "name": target.name,
-            "truncated": target.stat().st_size > 16384,
-            "text": raw.decode("utf-8", errors="replace"),
+            "truncated": truncated,
+            "text": text_out,
         }
     if cmd == "safe_action":
         action = str(args.get("action") or "").strip().lower()

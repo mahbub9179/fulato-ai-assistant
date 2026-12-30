@@ -15,6 +15,7 @@ import LocalModelsPanel from './LocalModelsPanel'
 import { ProviderLogo } from './ProviderLogos'
 import { getPilotWakeName, setPilotWakeName, getPilotModel, setPilotModel } from './FlowerPilot'
 import { exportSyncEnvelope, importSyncEnvelope } from './sync'
+import { sendRemoteCommand } from './remoteClient'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -473,15 +474,15 @@ function FolderBrainCard() {
         Index a local folder so chat and Pilot can answer questions directly from your files with citations. Secret files (<code>.env</code>, keys) are skipped automatically.
       </p>
       <div className="flex flex-wrap gap-1.5">
-        {(['documents', 'desktop', 'downloads'] as const).map((preset) => (
+        {([['documents', 'Documents'], ['desktop', 'Desktop'], ['downloads', 'Downloads']] as const).map(([preset, label]) => (
           <button
             key={preset}
             type="button"
             disabled={busy}
             onClick={() => addPreset(preset)}
-            className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] hover:border-[#2f8cff]/50 text-[var(--text-2)] hover:text-[var(--text-1)] capitalize"
+            className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] hover:border-[#2f8cff]/50 text-[var(--text-2)] hover:text-[var(--text-1)]"
           >
-            + {preset}
+            + {label}
           </button>
         ))}
       </div>
@@ -858,6 +859,121 @@ function RemoteDevicesCard() {
               </li>
             ))}
           </ul>
+        )}
+      </div>
+    </Section>
+  )
+}
+
+function RemotePcClientCard() {
+  const [pcUrl, setPcUrl] = useState(() => {
+    try { return localStorage.getItem('fulato.remote_pc_url') || '' } catch { return '' }
+  })
+  const [deviceId, setDeviceId] = useState(() => {
+    try { return localStorage.getItem('fulato.remote_device_id') || '' } catch { return '' }
+  })
+  const [secretB64, setSecretB64] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [output, setOutput] = useState('')
+  const [entries, setEntries] = useState<{ name: string; dir: boolean; size: number }[]>([])
+  const [folder, setFolder] = useState<'desktop' | 'documents' | 'downloads'>('desktop')
+
+  const saveMeta = (url: string, id: string) => {
+    try {
+      localStorage.setItem('fulato.remote_pc_url', url.trim())
+      localStorage.setItem('fulato.remote_device_id', id.trim())
+    } catch {}
+  }
+
+  const pasteJson = async () => {
+    try {
+      const raw = JSON.parse(await navigator.clipboard.readText())
+      if (raw?.device_id && raw?.secret_b64) {
+        setDeviceId(String(raw.device_id))
+        setSecretB64(String(raw.secret_b64))
+        saveMeta(pcUrl, String(raw.device_id))
+        toast('Pairing key loaded in memory')
+      } else {
+        toast('Clipboard does not contain pairing JSON.', false)
+      }
+    } catch {
+      toast('Could not read pairing JSON from clipboard.', false)
+    }
+  }
+
+  const runCmd = async (cmd: string, args: Record<string, unknown> = {}) => {
+    if (!pcUrl.trim() || !deviceId.trim() || !secretB64.trim()) {
+      toast('Enter PC URL, device ID, and pairing key first.', false)
+      return
+    }
+    saveMeta(pcUrl, deviceId)
+    setBusy(true)
+    try {
+      const res = await sendRemoteCommand(pcUrl, deviceId, secretB64, cmd, args)
+      if (!res?.ok) {
+        toast(String(res?.error || 'Remote command rejected'), false)
+        return
+      }
+      if (cmd === 'pc_status') {
+        const st = res.stats || {}
+        setEntries([])
+        setOutput(`CPU ${st.cpu ?? '—'}% · RAM ${st.ram ?? '—'}% · GPU ${st.gpu ?? '—'}%`)
+      } else if (cmd === 'list_files') {
+        setEntries(Array.isArray(res.entries) ? res.entries : [])
+        setOutput(`${String(res.folder || folder)}: ${(res.entries || []).length} items`)
+      } else if (cmd === 'file_preview') {
+        setOutput(`${res.name || 'File'}:\n\n${String(res.text || '').slice(0, 1800)}`)
+      } else if (cmd === 'safe_action') {
+        toast(String(res.message || `Ran ${cmd}`))
+      } else {
+        setOutput(JSON.stringify(res, null, 2))
+      }
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const ready = Boolean(pcUrl.trim() && deviceId.trim() && secretB64.trim())
+  return (
+    <Section title="Remote PC Control (E2EE)">
+      <div className="stg-card p-3.5 space-y-2.5">
+        <p className="text-[12px] text-[var(--text-3)]">
+          Connect to your paired FULATO PC using AES-256-GCM encryption. Keys stay in memory only and are never saved in plaintext.
+        </p>
+        <input className="field w-full" placeholder="PC address (e.g. https://192.168.1.10:8766)" value={pcUrl} onChange={(e) => setPcUrl(e.target.value)} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <input className="field" placeholder="Device ID" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} />
+          <input type="password" className="field" placeholder="Pairing secret key" value={secretB64} autoComplete="off" onChange={(e) => setSecretB64(e.target.value)} />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className="btn text-[11.5px]" onClick={pasteJson}>Paste Pairing JSON</button>
+          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('pc_status')}>PC Status</button>
+          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => { setFolder('desktop'); runCmd('list_files', { folder: 'desktop' }) }}>Desktop</button>
+          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => { setFolder('documents'); runCmd('list_files', { folder: 'documents' }) }}>Documents</button>
+          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('safe_action', { action: 'volume_up' })}>Vol +</button>
+          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('safe_action', { action: 'volume_down' })}>Vol −</button>
+          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('safe_action', { action: 'mute' })}>Mute</button>
+        </div>
+        {entries.length > 0 && (
+          <div className="max-h-36 overflow-y-auto scroll-thin rounded-lg border border-[var(--border-1)] divide-y divide-[var(--border-1)]">
+            {entries.slice(0, 30).map((it) => (
+              <div key={it.name} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11.5px]">
+                <span className="truncate text-[var(--text-1)]">{it.dir ? '📁 ' : ''}{it.name}</span>
+                {!it.dir && (
+                  <button type="button" className="text-[11px] text-[#2f8cff] hover:underline shrink-0" disabled={busy} onClick={() => runCmd('file_preview', { folder, subpath: it.name })}>
+                    Preview
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {output && (
+          <pre className="text-[11.5px] whitespace-pre-wrap break-words rounded-lg bg-[var(--surface-2)] p-2.5 max-h-44 overflow-y-auto scroll-thin text-[var(--text-2)] select-text">
+            {output}
+          </pre>
         )}
       </div>
     </Section>
@@ -1435,9 +1551,13 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
       <MyPhoto />
       <MyName />
       <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
+      <MemoryList />
+      <SyncCard />
+      {!standalone && <><ConnectorsCard /><PlanCreditsCard /></>}
+      {standalone && <RemotePcClientCard />}
       <SoftwareUpdateCard say={say} />
       <p className="stg-card text-[12px] text-[var(--text-3)] leading-snug p-3">
-        {isStandaloneConn(useStore.getState().conn)
+        {standalone
           ? 'Standalone API Mode active. Manage your Free & Paid API keys in API Keys.'
           : "The assistant's AI brain, voice and computer settings are managed by the owner."}
       </p>
@@ -1591,19 +1711,21 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
         <span className="flex-1 text-sm font-medium text-[var(--text-1)]">About {useStore.getState().site.brand}</span>
         <span className="text-xs text-[var(--text-3)]">fulato.com</span>
       </button>
-      {<div className="sticky bottom-0 z-20 stg-card px-3.5 py-2.5 backdrop-blur">
-        {dirty || busy || (result && !result.ok) ? (
-          <div className="flex items-center gap-2" role="status" aria-live="polite">
-            <span className={`w-2 h-2 rounded-full shrink-0 ${busy ? 'bg-[#5b9dff] motion-safe:animate-pulse' : result && !result.ok ? 'bg-rose-400' : 'bg-amber-300'}`} />
-            <span className={`text-sm flex-1 min-w-0 truncate ${result && !result.ok && !busy ? 'text-rose-300' : 'text-[var(--text-1)]'}`} title={result?.text}>
-              {busy ? 'Saving…' : result && !result.ok ? `Couldn't save: ${result.text}` : 'Unsaved changes'}</span>
-            <button className="btn !h-9 !px-3 text-[13px]" onClick={() => { discard(); setResult(null) }} disabled={busy}><RotateCcw size={14} />Discard</button>
-            <button className="btn btn-primary !h-9 !px-4 text-[13px]" onClick={save} disabled={busy} title="Save (Ctrl+S)">
-              {busy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}{result && !result.ok ? 'Retry' : 'Save'}</button>
-          </div>
-        ) : result?.ok ? <div role="status" className="text-[12.5px] text-emerald-300 text-center flex items-center justify-center gap-1.5"><Check size={14} />Saved</div>
-          : <div className="text-[12px] text-[var(--text-3)] text-center">No unsaved changes</div>}
-      </div>}
+      <div className="sticky -bottom-6 z-20 -mx-4 lg:-mx-6 px-4 lg:px-6 pt-3 pb-4 stg-content border-t border-[var(--border-1)]">
+        <div className="stg-card px-3.5 py-2.5">
+          {dirty || busy || (result && !result.ok) ? (
+            <div className="flex items-center gap-2" role="status" aria-live="polite">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${busy ? 'bg-[#5b9dff] motion-safe:animate-pulse' : result && !result.ok ? 'bg-rose-400' : 'bg-amber-300'}`} />
+              <span className={`text-sm flex-1 min-w-0 truncate ${result && !result.ok && !busy ? 'text-rose-300' : 'text-[var(--text-1)]'}`} title={result?.text}>
+                {busy ? 'Saving…' : result && !result.ok ? `Couldn't save: ${result.text}` : 'Unsaved changes'}</span>
+              <button className="btn !h-9 !px-3 text-[13px]" onClick={() => { discard(); setResult(null) }} disabled={busy}><RotateCcw size={14} />Discard</button>
+              <button className="btn btn-primary !h-9 !px-4 text-[13px]" onClick={save} disabled={busy} title="Save (Ctrl+S)">
+                {busy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}{result && !result.ok ? 'Retry' : 'Save'}</button>
+            </div>
+          ) : result?.ok ? <div role="status" className="text-[12.5px] text-emerald-500 dark:text-emerald-300 text-center flex items-center justify-center gap-1.5"><Check size={14} />Saved</div>
+            : <div className="text-[12px] text-[var(--text-3)] text-center">No unsaved changes</div>}
+        </div>
+      </div>
     </div>
   )
 }

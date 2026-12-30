@@ -1,7 +1,7 @@
 import { HomeButton } from './HomeButton'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Ban, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleDashed, Compass, Loader2, Play, RotateCcw, ShieldCheck, Wrench, XCircle } from 'lucide-react'
-import { api, post } from './api'
+import { api, post, toast } from './api'
 import { ModelPicker, chatModel } from './ModelPicker'
 import { useAutopilot, openAutopilot } from './overlays'
 import { MicButton, SpeakButton } from './voice'
@@ -153,7 +153,7 @@ export function Autopilot() {
                         post('/api/routines/prefs', next).catch(() => {})
                       }}
                     />
-                    Voice on open (quiet {prefs.quiet_start}:00–{prefs.quiet_end}:00)
+                    Voice on open (quiet {String(prefs.quiet_start).padStart(2, '0')}:00–{String(prefs.quiet_end).padStart(2, '0')}:00)
                   </label>
                   <SpeakButton text={briefing.summary_text} />
                 </div>
@@ -179,7 +179,12 @@ export function Autopilot() {
                     className="text-[10.5px] text-[#3b82f6] hover:underline shrink-0"
                     onClick={() => {
                       if (rt.id === 'morning_digest') {
-                        post('/api/routines/run', { id: rt.id }).then((r: any) => { if (r?.briefing) setBriefing(r.briefing) }).catch(() => {})
+                        post('/api/routines/run', { id: rt.id })
+                          .then((r: any) => {
+                            if (r?.briefing) setBriefing(r.briefing)
+                            toast('Daily briefing updated')
+                          })
+                          .catch((e: any) => toast(String(e?.message || e), false))
                       } else {
                         setGoal(rt.id === 'daily_focus' ? 'Create a concise prioritized Daily Focus Plan from my reminders and notes.' : rt.id === 'weekly_summary' ? 'Summarize my recent notes, meetings, and upcoming priorities for this week.' : 'Find the latest top 5 updates on AI assistants and summarize them briefly.')
                       }

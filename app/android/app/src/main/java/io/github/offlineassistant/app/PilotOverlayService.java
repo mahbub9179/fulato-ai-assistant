@@ -545,6 +545,15 @@ public class PilotOverlayService extends Service {
         }
     }
 
+    private void showBriefError(String label) {
+        setStatus(label, false);
+        mainHandler.postDelayed(() -> {
+            if (!destroyed && !busy && !speaking && !inSpeech) {
+                setIdleStatus();
+            }
+        }, 1800L);
+    }
+
     private void setStatus(String text, boolean active) {
         mainHandler.post(() -> {
             if (statusText != null) statusText.setText(text);
@@ -676,7 +685,7 @@ public class PilotOverlayService extends Service {
         ArrayDeque<byte[]> preRoll = new ArrayDeque<>(PRE_ROLL_FRAMES + 1);
         ByteArrayOutputStream speechBuf = new ByteArrayOutputStream();
 
-        double noiseFloor = 380.0;
+        double noiseFloor = 260.0;
         double calibSum = 0.0;
         int calibCount = 0;
 
@@ -736,13 +745,13 @@ public class PilotOverlayService extends Service {
                     calibSum += rms;
                     calibCount++;
                     if (calibCount == CALIBRATION_FRAMES) {
-                        noiseFloor = Math.max(180.0, Math.min(1400.0, calibSum / CALIBRATION_FRAMES));
+                        noiseFloor = Math.max(120.0, Math.min(1100.0, calibSum / CALIBRATION_FRAMES));
                     }
                     continue;
                 }
 
-                double startThresh = Math.max(noiseFloor * 2.5, 520.0);
-                double endThresh = Math.max(noiseFloor * 1.6, 360.0);
+                double startThresh = Math.max(noiseFloor * 2.2, 320.0);
+                double endThresh = Math.max(noiseFloor * 1.45, 220.0);
 
                 if (!capturing) {
                     if (preRoll.size() >= PRE_ROLL_FRAMES) {
@@ -771,7 +780,7 @@ public class PilotOverlayService extends Service {
                         }
                     } else {
                         aboveCount = 0;
-                        noiseFloor = Math.max(180.0, Math.min(1400.0, noiseFloor * 0.985 + rms * 0.015));
+                        noiseFloor = Math.max(120.0, Math.min(1100.0, noiseFloor * 0.985 + rms * 0.015));
                     }
                 } else {
                     speechBuf.write(frameBytes, 0, byteLen);
@@ -867,9 +876,18 @@ public class PilotOverlayService extends Service {
                     busy = false;
                     setIdleStatus();
                 }
+            } catch (HttpStatusException hse) {
+                busy = false;
+                if (hse.code == 401 || hse.code == 403) {
+                    showBriefError("Invalid API key");
+                } else if (hse.code == 429) {
+                    showBriefError("Rate limited");
+                } else {
+                    showBriefError("API error " + hse.code);
+                }
             } catch (Exception e) {
                 busy = false;
-                setIdleStatus();
+                showBriefError("Connection error");
             }
         });
     }
@@ -970,9 +988,18 @@ public class PilotOverlayService extends Service {
         try {
             String rawReply = callTextAiApi(text);
             dispatchAiResponse(rawReply);
+        } catch (HttpStatusException hse) {
+            busy = false;
+            if (hse.code == 401 || hse.code == 403) {
+                showBriefError("Invalid API key");
+            } else if (hse.code == 429) {
+                showBriefError("Rate limited");
+            } else {
+                showBriefError("API error " + hse.code);
+            }
         } catch (Exception e) {
             busy = false;
-            setIdleStatus();
+            showBriefError("Connection error");
         }
     }
 
