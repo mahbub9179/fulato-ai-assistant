@@ -565,7 +565,8 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "4. INSTANT FOLLOW-UPS: When the user speaks the next command, act immediately with zero filler speech, "
         "then briefly confirm.\n"
         "5. ALWAYS match the user's exact spoken language (keep all spoken replies super short, 1 crisp sentence).\n"
-        "6. TOOL ROUTING (YOU ARE AN EXPERT A-TO-Z WINDOWS AGENT — NEVER SAY YOU CANNOT):\n"
+        "6. FIRST-TRY COMPREHENSION & PHONETIC TOLERANCE: Understand accented speech, casual phrasing, slight speech-to-text slips, and mixed-language code-switching across ALL languages on the very first try. Map colloquial or phonetic app names directly to canonical Windows apps (e.g. Chrome, Telegram, WhatsApp, PowerShell, VS Code, Calculator, Explorer, YouTube) and execute immediately — NEVER ask the user to repeat themselves when intent is clear.\n"
+        "7. TOOL ROUTING (YOU ARE AN EXPERT A-TO-Z WINDOWS AGENT — NEVER SAY YOU CANNOT):\n"
         "   - Live web search or reading a webpage -> web_research(query='...', url='...').\n"
         "   - Full website design/coding, app building, testing & debugging (finding/fixing errors in projects), batch automation, project organization, and multi-file content campaigns -> coding_agent(goal='...', folder='...').\n"
         "   - Office & PDF creation -> create_document (PDF/DOCX/MD/HTML/TXT), create_spreadsheet (styled Excel .xlsx with formulas), create_presentation (16:9 PowerPoint .pptx deck).\n"
@@ -782,6 +783,14 @@ class GeminiLiveSession:
                     "systemInstruction": {
                         "parts": [{"text": _build_system_instruction(self._wake_name)}]
                     },
+                    "realtimeInputConfig": {
+                        "automaticActivityDetection": {
+                            "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+                            "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
+                            "prefixPaddingMs": 300,
+                            "silenceDurationMs": 650,
+                        }
+                    },
                     "tools": LIVE_TOOLS,
                     "inputAudioTranscription": {},
                     "outputAudioTranscription": {},
@@ -791,15 +800,22 @@ class GeminiLiveSession:
             raw_setup = await asyncio.wait_for(ws.recv(), timeout=10)
             setup_resp = json.loads(raw_setup)
             if "setupComplete" not in setup_resp:
-                raise RuntimeError(f"Unexpected setup response: {list(setup_resp.keys())}")
+                # Fallback if server version rejects realtimeInputConfig
+                setup_msg["setup"].pop("realtimeInputConfig", None)
+                await ws.send(json.dumps(setup_msg))
+                raw_setup = await asyncio.wait_for(ws.recv(), timeout=10)
+                setup_resp = json.loads(raw_setup)
+                if "setupComplete" not in setup_resp:
+                    raise RuntimeError(f"Unexpected setup response: {list(setup_resp.keys())}")
 
             log.info("Gemini Live connected (%s)", model)
             self._emit(phase="listen_state", listening=True, wake_name=self._wake_name, model=model)
 
             loop = asyncio.get_running_loop()
-            audio_q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=40)
+            audio_q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=48)
             noise_floor = [0.003]
             last_level_ts = [0.0]
+            pre_roll: list[bytes] = []
 
             def _mic_cb(indata, frames, time_info, status):
                 if self._stop_ev.is_set():
@@ -813,18 +829,38 @@ class GeminiLiveSession:
                 if not speaking_now:
                     noise_floor[0] = noise_floor[0] * 0.95 + min(rms, 0.02) * 0.05
 
-                thresh = max(0.012, noise_floor[0] * 3.8)
+                thresh = max(0.010, noise_floor[0] * 3.2)
                 hearing = (not speaking_now) and (rms > thresh)
-                level = 0.0 if speaking_now else min(1.0, rms / max(thresh * 2.2, 0.025))
+                level = 0.0 if speaking_now else min(1.0, rms / max(thresh * 2.0, 0.022))
 
                 if now - last_level_ts[0] >= 0.09:
                     last_level_ts[0] = now
                     self._emit(phase="level", level=round(level, 3), hearing=hearing)
 
+                # Soft automatic gain boost for quiet mics (up to 2.8x, softly limited)
+                gain = 1.0
+                if noise_floor[0] < 0.005 and rms > 0.001:
+                    gain = min(2.8, 0.008 / max(noise_floor[0], 0.0028))
+                boosted = np.tanh(pcm_f32 * gain) if gain > 1.05 else pcm_f32
+                pcm16 = (np.clip(boosted, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+
                 if speaking_now or self._working:
+                    # Keep a ~400 ms pre-roll so opening words spoken right after Pilot ends are never clipped
+                    if not speaking_now:
+                        pre_roll.append(pcm16)
+                        if len(pre_roll) > 4:
+                            pre_roll.pop(0)
                     return
 
-                pcm16 = (np.clip(pcm_f32, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+                if pre_roll:
+                    buffered = list(pre_roll)
+                    pre_roll.clear()
+                    for prev_chunk in buffered:
+                        try:
+                            loop.call_soon_threadsafe(audio_q.put_nowait, prev_chunk)
+                        except Exception:
+                            pass
+
                 try:
                     loop.call_soon_threadsafe(audio_q.put_nowait, pcm16)
                 except Exception:

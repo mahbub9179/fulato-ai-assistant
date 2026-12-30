@@ -228,27 +228,41 @@ class Brain:
             if not api:
                 fit_context(msgs, weight)
             if api:
-                if stop:
-                    res: list = []
-                    err: list = []
-                    done = threading.Event()
-                    def _run_api():
-                        try:
-                            res.append(providers.chat(model, msgs, mine, timeout=limit))
-                        except BaseException as exc:
-                            err.append(exc)
-                        finally:
-                            done.set()
-                    ctx = contextvars.copy_context()
-                    threading.Thread(target=ctx.run, args=(_run_api,), daemon=True, name="api-chat").start()
-                    while not done.wait(0.1):
+                def _call_api_once():
+                    if stop:
+                        res: list = []
+                        err: list = []
+                        done = threading.Event()
+                        def _run_api():
+                            try:
+                                res.append(providers.chat(model, msgs, mine, timeout=limit))
+                            except BaseException as exc:
+                                err.append(exc)
+                            finally:
+                                done.set()
+                        ctx = contextvars.copy_context()
+                        threading.Thread(target=ctx.run, args=(_run_api,), daemon=True, name="api-chat").start()
+                        while not done.wait(0.1):
+                            stop()
                         stop()
-                    stop()
-                    if err:
-                        raise err[0]
-                    m = res[0].message
-                else:
-                    m = providers.chat(model, msgs, mine, timeout=limit).message
+                        if err:
+                            raise err[0]
+                        return res[0].message
+                    return providers.chat(model, msgs, mine, timeout=limit).message
+
+                try:
+                    m = _call_api_once()
+                except Exception as exc:
+                    err_low = str(exc).lower()
+                    transient = any(tok in err_low for tok in ("429", "500", "502", "503", "504", "timeout", "timed out", "connection reset", "temporarily unavailable"))
+                    if not transient:
+                        raise
+                    if stop:
+                        stop()
+                    time.sleep(0.6)
+                    if stop:
+                        stop()
+                    m = _call_api_once()
                 msgs.append(m.raw)
             elif on_text:
                 import ollama
@@ -404,6 +418,7 @@ class Brain:
                if self.cfg.get("pc_access", True) else
                "- Computer access is OFF in Settings: you cannot open or control anything on the PC. If asked, say "
                "the user can turn on Computer access in Settings.\n")
+            + "- FIRST-TRY COMPREHENSION: Understand casual phrasing, typos, phonetic transcriptions, voice recognition slips, and mixed-language sentences (code-switching in any language) on the very first try. When intent is reasonably clear, infer the best action and execute immediately instead of asking the user to repeat or clarify. If a tool fails or finds nothing, retry once with a normalized name or alternative tool before reporting failure.\n"
             + "- Never say you are doing or checking something without calling the tool in the same turn; "
             "call it, then report the actual result.\n"
             "- Never call power with confirmed=true unless the user clearly said yes to it.\n"
@@ -565,7 +580,7 @@ class Brain:
                 and (not images or providers.is_api_model(chosen))):
             model = chosen  # an Ollama cloud model or an API model (api:<id>/<model>) chosen in Settings
         now = f"Now: {dt.datetime.now():%A %d %B %Y, %I:%M %p}."
-        msgs = [{"role": "system", "content": self.system_prompt(online)}, *self.history[-12:],
+        msgs = [{"role": "system", "content": self.system_prompt(online)}, *self.history[-20:],
                 {"role": "system", "content": f"{now} " + (f"The user is speaking {LANG_NAMES.get(lang, lang)}. Reply ONLY in "
                  f"{LANG_NAMES.get(lang, lang)}, in its own script." if lang and lang != "en" or (lang == "en" and text.isascii())
                  else "Reply in exactly the same language as the user's next message, in its own script "

@@ -177,11 +177,32 @@ public class PilotOverlayService extends Service {
     private volatile String baseUrl = "";
     private volatile String modelName = "";
     private volatile String wakeName = "";
+    private final ArrayDeque<String> recentTurns = new ArrayDeque<>(8);
+
+    private synchronized void rememberTurn(String userText, String assistantReply) {
+        String u = userText == null ? "" : userText.trim();
+        String a = assistantReply == null ? "" : assistantReply.trim();
+        if (u.isEmpty() && a.isEmpty()) return;
+        if (!u.isEmpty()) recentTurns.addLast("User: " + (u.length() > 120 ? u.substring(0, 120) : u));
+        if (!a.isEmpty()) recentTurns.addLast("Assistant: " + (a.length() > 140 ? a.substring(0, 140) : a));
+        while (recentTurns.size() > 8) recentTurns.pollFirst();
+    }
+
+    private synchronized String systemPromptWithContext() {
+        if (recentTurns.isEmpty()) return SYSTEM_PROMPT;
+        StringBuilder sb = new StringBuilder(SYSTEM_PROMPT);
+        sb.append("\nRecent conversation context (use this to resolve follow-ups like 'send it', 'open that', 'try again'):\n");
+        for (String line : recentTurns) {
+            sb.append("- ").append(line).append('\n');
+        }
+        return sb.toString();
+    }
 
     private static final String SYSTEM_PROMPT =
             "You are FULATO Mobile Pilot running on an Android phone. " +
             "Reply ONLY with a single compact JSON object (no markdown fences): " +
             "{\"action\":\"...\",\"reply\":\"<1 concise natural spoken sentence in the user's exact language>\", ...}. " +
+            "FIRST-TRY COMPREHENSION: Understand accented speech, casual phrasing, phonetic spellings, and mixed-language code-switching across ALL languages on the very first try. Infer clear intent and act immediately instead of asking the user to repeat. " +
             "Supported actions: " +
             "open_app (app), " +
             "open_url (url), " +
@@ -750,8 +771,8 @@ public class PilotOverlayService extends Service {
                     continue;
                 }
 
-                double startThresh = Math.max(noiseFloor * 2.2, 320.0);
-                double endThresh = Math.max(noiseFloor * 1.45, 220.0);
+                double startThresh = Math.max(noiseFloor * 1.85, 220.0);
+                double endThresh = Math.max(noiseFloor * 1.30, 150.0);
 
                 if (!capturing) {
                     if (preRoll.size() >= PRE_ROLL_FRAMES) {
@@ -827,12 +848,34 @@ public class PilotOverlayService extends Service {
     }
 
     private static byte[] pcmToWav(byte[] pcm, int sampleRate) {
+        // Gentle peak normalization so soft/quiet phone speech is heard clearly on the first try
+        byte[] norm = pcm;
+        int maxAbs = 0;
+        for (int i = 0; i + 1 < pcm.length; i += 2) {
+            int s = (short) ((pcm[i] & 0xFF) | (pcm[i + 1] << 8));
+            int a = s < 0 ? -s : s;
+            if (a > maxAbs) maxAbs = a;
+        }
+        if (maxAbs > 180 && maxAbs < 18000) {
+            double gain = Math.min(3.0, 21000.0 / maxAbs);
+            if (gain > 1.15) {
+                norm = new byte[pcm.length];
+                for (int i = 0; i + 1 < pcm.length; i += 2) {
+                    int s = (short) ((pcm[i] & 0xFF) | (pcm[i + 1] << 8));
+                    int v = (int) Math.round(s * gain);
+                    if (v > Short.MAX_VALUE) v = Short.MAX_VALUE;
+                    else if (v < Short.MIN_VALUE) v = Short.MIN_VALUE;
+                    norm[i] = (byte) (v & 0xFF);
+                    norm[i + 1] = (byte) ((v >> 8) & 0xFF);
+                }
+            }
+        }
         int channels = 1;
         int bitsPerSample = 16;
         int byteRate = sampleRate * channels * bitsPerSample / 8;
         int blockAlign = channels * bitsPerSample / 8;
-        int totalDataLen = pcm.length + 36;
-        ByteBuffer buf = ByteBuffer.allocate(44 + pcm.length).order(ByteOrder.LITTLE_ENDIAN);
+        int totalDataLen = norm.length + 36;
+        ByteBuffer buf = ByteBuffer.allocate(44 + norm.length).order(ByteOrder.LITTLE_ENDIAN);
         buf.put("RIFF".getBytes(StandardCharsets.US_ASCII));
         buf.putInt(totalDataLen);
         buf.put("WAVE".getBytes(StandardCharsets.US_ASCII));
@@ -845,8 +888,8 @@ public class PilotOverlayService extends Service {
         buf.putShort((short) blockAlign);
         buf.putShort((short) bitsPerSample);
         buf.put("data".getBytes(StandardCharsets.US_ASCII));
-        buf.putInt(pcm.length);
-        buf.put(pcm);
+        buf.putInt(norm.length);
+        buf.put(norm);
         return buf.array();
     }
 
@@ -859,35 +902,52 @@ public class PilotOverlayService extends Service {
         busy = true;
         setStatus("Thinking…", true);
         executor.execute(() -> {
-            try {
-                if (isGeminiProvider()) {
-                    String rawReply = callGeminiAudio(wav);
-                    dispatchAiResponse(rawReply);
-                } else if (isGroqProvider() || isOpenAiProvider()) {
-                    String transcript = transcribeWhisper(wav);
-                    String clean = transcript == null ? "" : transcript.trim();
-                    if (clean.length() < 2) {
+            int maxAttempts = 2;
+            for (int attempt = 0; attempt < maxAttempts; attempt++) {
+                try {
+                    if (isGeminiProvider()) {
+                        String rawReply = callGeminiAudio(wav);
+                        dispatchAiResponse(rawReply);
+                        return;
+                    } else if (isGroqProvider() || isOpenAiProvider()) {
+                        String transcript = transcribeWhisper(wav);
+                        String clean = transcript == null ? "" : transcript.trim();
+                        if (clean.length() < 2) {
+                            busy = false;
+                            setIdleStatus();
+                            return;
+                        }
+                        processSpokenText(clean);
+                        return;
+                    } else {
                         busy = false;
                         setIdleStatus();
                         return;
                     }
-                    processSpokenText(clean);
-                } else {
+                } catch (HttpStatusException hse) {
+                    boolean transientCode = (hse.code == 429 || hse.code == 500 || hse.code == 502 || hse.code == 503 || hse.code == 504);
+                    if (transientCode && attempt == 0 && !destroyed) {
+                        try { Thread.sleep(550L); } catch (InterruptedException ignored) {}
+                        continue;
+                    }
                     busy = false;
-                    setIdleStatus();
+                    if (hse.code == 401 || hse.code == 403) {
+                        showBriefError("Invalid API key");
+                    } else if (hse.code == 429) {
+                        showBriefError("Rate limited");
+                    } else {
+                        showBriefError("API error " + hse.code);
+                    }
+                    return;
+                } catch (Exception e) {
+                    if (attempt == 0 && !destroyed) {
+                        try { Thread.sleep(550L); } catch (InterruptedException ignored) {}
+                        continue;
+                    }
+                    busy = false;
+                    showBriefError("Connection error");
+                    return;
                 }
-            } catch (HttpStatusException hse) {
-                busy = false;
-                if (hse.code == 401 || hse.code == 403) {
-                    showBriefError("Invalid API key");
-                } else if (hse.code == 429) {
-                    showBriefError("Rate limited");
-                } else {
-                    showBriefError("API error " + hse.code);
-                }
-            } catch (Exception e) {
-                busy = false;
-                showBriefError("Connection error");
             }
         });
     }
@@ -987,6 +1047,7 @@ public class PilotOverlayService extends Service {
 
         try {
             String rawReply = callTextAiApi(text);
+            rememberTurn(text, "");
             dispatchAiResponse(rawReply);
         } catch (HttpStatusException hse) {
             busy = false;
@@ -1016,7 +1077,7 @@ public class PilotOverlayService extends Service {
 
         JSONObject body = new JSONObject();
         JSONObject sys = new JSONObject();
-        sys.put("parts", new JSONArray().put(new JSONObject().put("text", SYSTEM_PROMPT)));
+        sys.put("parts", new JSONArray().put(new JSONObject().put("text", systemPromptWithContext())));
         body.put("systemInstruction", sys);
 
         JSONArray userParts = new JSONArray();
@@ -1119,7 +1180,7 @@ public class PilotOverlayService extends Service {
         if (isGeminiProvider()) {
             JSONObject body = new JSONObject();
             JSONObject sys = new JSONObject();
-            sys.put("parts", new JSONArray().put(new JSONObject().put("text", SYSTEM_PROMPT)));
+            sys.put("parts", new JSONArray().put(new JSONObject().put("text", systemPromptWithContext())));
             body.put("systemInstruction", sys);
             JSONObject userMsg = new JSONObject();
             userMsg.put("role", "user");
@@ -1152,7 +1213,7 @@ public class PilotOverlayService extends Service {
             JSONObject body = new JSONObject();
             body.put("model", modelName.isEmpty() || "auto".equalsIgnoreCase(modelName) ? "claude-3-5-haiku-latest" : modelName);
             body.put("max_tokens", 300);
-            body.put("system", SYSTEM_PROMPT);
+            body.put("system", systemPromptWithContext());
             body.put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", userText)));
             String resp = httpPostJson(urlStr, body.toString(), "x-api-key", apiKey, "anthropic-version", "2023-06-01");
             JSONObject j = new JSONObject(resp);
@@ -1170,7 +1231,7 @@ public class PilotOverlayService extends Service {
         body.put("temperature", 0.2);
         body.put("max_tokens", 300);
         JSONArray msgs = new JSONArray();
-        msgs.put(new JSONObject().put("role", "system").put("content", SYSTEM_PROMPT));
+        msgs.put(new JSONObject().put("role", "system").put("content", systemPromptWithContext()));
         msgs.put(new JSONObject().put("role", "user").put("content", userText));
         body.put("messages", msgs);
         String resp = httpPostJson(urlStr, body.toString(), "Authorization", "Bearer " + apiKey);
@@ -1484,6 +1545,7 @@ public class PilotOverlayService extends Service {
             } catch (Exception ignored) {}
         }
         busy = false;
+        rememberTurn("", reply);
         speak(reply);
     }
 
