@@ -1554,6 +1554,13 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       return { ok: true } as T
     }
   }
+  if (path === '/api/ws/compare' && method === 'POST') {
+    const t0 = Date.now()
+    const q = String(body.question || '').trim()
+    const { provider, model } = resolveModel(body.model)
+    const text = await callProviderChat(provider, model, [], q, [], 'You are FULATO, a helpful, concise private AI assistant.')
+    return { text, model: `${provider.name} / ${model}`, ms: Date.now() - t0 } as T
+  }
   if (path === '/api/ws/research' && method === 'POST') {
     const q = String(body.question || '').trim()
     const depth = String(body.depth || 'standard')

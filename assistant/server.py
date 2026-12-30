@@ -1742,6 +1742,66 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except Exception as e:
             return wsfail(e)
 
+    # Proactive Daily Briefing & Scheduled Routines (Task T8 — strictly per account)
+    @app.get("/api/briefing")
+    def briefing_today(request: Request):
+        from . import briefing
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return briefing.build_daily_briefing(uid_of(request))
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.get("/api/routines")
+    def routines_list(request: Request):
+        from . import briefing
+        return briefing.get_state(uid_of(request))
+
+    @app.post("/api/routines/toggle")
+    def routines_toggle(body: dict, request: Request):
+        from . import briefing
+        try:
+            return briefing.toggle_routine(
+                uid_of(request),
+                str(body.get("id") or ""),
+                bool(body.get("enabled")),
+                str(body.get("time") or ""),
+                str(body.get("topic") or ""),
+            )
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/routines/prefs")
+    def routines_prefs(body: dict, request: Request):
+        from . import briefing
+        try:
+            return briefing.update_prefs(
+                uid_of(request),
+                int(body.get("quiet_start", 22)),
+                int(body.get("quiet_end", 7)),
+                bool(body.get("voice_briefing", False)),
+            )
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/routines/run")
+    def routines_run(body: dict, request: Request):
+        from . import briefing
+        rid = str(body.get("id") or "").strip()
+        uid = uid_of(request)
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            if rid == "morning_digest":
+                b = briefing.build_daily_briefing(uid)
+                st = briefing.record_run(uid, rid, "done", b["summary_text"])
+                return {"briefing": b, "state": st}
+            st = briefing.record_run(uid, rid, "done", "Routine started")
+            return {"state": st}
+        except ValueError as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
     @app.post("/api/ws/research")
     def ws_research(body: dict, request: Request):
         if (r := limited(request)):

@@ -44,11 +44,17 @@ export function Autopilot() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [openStep, setOpenStep] = useState<number | null>(null)
+  const [briefing, setBriefing] = useState<{ summary_text?: string; date?: string } | null>(null)
+  const [routines, setRoutines] = useState<{ id: string; name: string; cadence: string; time: string; enabled: boolean }[]>([])
   const curId = useRef('')
 
   const loadList = () => api<{ tasks: Row[] }>('/api/tasks').then((r) => setRows(r.tasks)).catch(() => {})
+  const loadBriefing = () => {
+    api('/api/briefing').then((b: any) => setBriefing(b)).catch(() => {})
+    api('/api/routines').then((r: any) => setRoutines(Array.isArray(r?.routines) ? r.routines : [])).catch(() => {})
+  }
   const show = (id: string) => { curId.current = id; setOpenStep(null); api<Task>(`/api/tasks/${id}`).then(setCur).catch((e) => setErr(String(e.message || e))) }
-  useEffect(() => { if (open) loadList() }, [open])
+  useEffect(() => { if (open) { loadList(); loadBriefing() } }, [open])
   useEffect(() => {  // follow the open task while it works
     if (!open || !cur || !OPEN.includes(cur.status)) return
     const t = setInterval(() => api<Task>(`/api/tasks/${cur.id}`).then((x) => { if (curId.current === x.id) setCur(x); if (!OPEN.includes(x.status)) loadList() }).catch(() => {}), 2000)
@@ -123,6 +129,46 @@ export function Autopilot() {
               </button>
             </div>
             {err && <p className="text-[12.5px] text-rose-300">{err}</p>}
+          </div>
+
+          <div className="px-3.5 pt-3 pb-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--text-3)]">
+            Daily Briefing &amp; Routines
+          </div>
+          <div className="px-3 pb-2 space-y-2 border-b border-[var(--border-1)]">
+            {briefing?.summary_text && (
+              <p className="ap-card px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-2)]">{briefing.summary_text}</p>
+            )}
+            <div className="space-y-1">
+              {routines.map((rt) => (
+                <div key={rt.id} className="flex items-center gap-1.5 text-[11.5px] px-1">
+                  <input
+                    type="checkbox"
+                    checked={rt.enabled}
+                    onChange={(e) => {
+                      post('/api/routines/toggle', { id: rt.id, enabled: e.target.checked })
+                        .then((r: any) => setRoutines(Array.isArray(r?.routines) ? r.routines : []))
+                        .catch(() => {})
+                    }}
+                    aria-label={`Enable ${rt.name}`}
+                  />
+                  <span className="flex-1 min-w-0 truncate text-[var(--text-1)]">{rt.name}</span>
+                  <span className="text-[10px] text-[var(--text-3)]">{rt.time}</span>
+                  <button
+                    type="button"
+                    className="text-[10.5px] text-[#3b82f6] hover:underline shrink-0"
+                    onClick={() => {
+                      if (rt.id === 'morning_digest') {
+                        post('/api/routines/run', { id: rt.id }).then((r: any) => { if (r?.briefing) setBriefing(r.briefing) }).catch(() => {})
+                      } else {
+                        setGoal(rt.id === 'daily_focus' ? 'Create a concise prioritized Daily Focus Plan from my reminders and notes.' : rt.id === 'weekly_summary' ? 'Summarize my recent notes, meetings, and upcoming priorities for this week.' : 'Find the latest top 5 updates on AI assistants and summarize them briefly.')
+                      }
+                    }}
+                  >
+                    Run
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="px-3.5 pt-3 pb-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--text-3)]">
