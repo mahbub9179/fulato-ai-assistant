@@ -1,6 +1,6 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ShieldCheck, AlarmClock, Bot, Check, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { ShieldCheck, AlarmClock, Bot, Check, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Pencil, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Search, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -190,23 +190,185 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   )
 }
 
-/** What the assistant remembers about this account (its own memory only); each item can be removed. */
+/** What the assistant remembers about this account (its own memory only); add, edit, search, pause or remove. */
 function MemoryList() {
   const [items, setItems] = useState<string[] | null>(null)
-  useEffect(() => { api<{ items: string[] }>('/api/memory').then((r) => setItems(r.items)).catch(() => setItems([])) }, [])
+  const [paused, setPaused] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState<{ index: number; orig: string; value: string } | null>(null)
+
+  const apply = (r: { items?: string[]; paused?: boolean }) => {
+    setItems(Array.isArray(r.items) ? r.items : [])
+    if (typeof r.paused === 'boolean') setPaused(r.paused)
+  }
+
+  useEffect(() => {
+    api<{ items: string[]; paused?: boolean }>('/api/memory')
+      .then(apply)
+      .catch(() => setItems([]))
+  }, [])
+
+  const add = async () => {
+    const clean = draft.trim()
+    if (!clean || busy) return
+    setBusy(true)
+    try {
+      apply(await post('/api/memory/add', { text: clean }))
+      setDraft('')
+      toast('Saved to memory')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveEdit = async () => {
+    if (!editing || busy) return
+    const clean = editing.value.trim()
+    if (!clean) return
+    setBusy(true)
+    try {
+      apply(await post('/api/memory/edit', { index: editing.index, old_text: editing.orig, text: clean }))
+      setEditing(null)
+      toast('Memory updated')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const drop = async (i: number) => {
     if (!items || !confirm(`Forget this?\n\n${items[i]}`)) return
-    try { setItems((await post('/api/memory/forget', { index: i, text: items[i] })).items); toast('Forgotten') } catch (e: any) { toast(String(e.message || e), false) }
+    setBusy(true)
+    try {
+      apply(await post('/api/memory/forget', { index: i, text: items[i] }))
+      if (editing?.index === i) setEditing(null)
+      toast('Forgotten')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
   }
+
+  const clearAll = async () => {
+    if (!items?.length || !confirm(`Clear all ${items.length} saved memories for this account?`)) return
+    setBusy(true)
+    try {
+      apply(await post('/api/memory/clear', {}))
+      setEditing(null)
+      toast('Memory cleared')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const togglePaused = async (nextActive: boolean) => {
+    const nextPaused = !nextActive
+    setBusy(true)
+    try {
+      apply(await post('/api/memory/toggle', { paused: nextPaused }))
+      toast(nextPaused ? 'Memory paused' : 'Memory active')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const needle = query.trim().toLowerCase()
+  const shown = (items || [])
+    .map((text, index) => ({ text, index }))
+    .filter((m) => !needle || m.text.toLowerCase().includes(needle))
+
   return (
-    <Section title={`Memory${items ? ` (${items.length})` : ''}`}>
-      <p className="text-[12px] text-[var(--text-3)]">Things you asked it to remember. They are used in every chat with this account and are never shown to other accounts. Say “remember …” or “forget …” to change them.</p>
-      {items === null ? <Loader2 size={15} className="animate-spin text-[var(--text-3)]" /> : !items.length ? <p className="text-[12.5px] text-[var(--text-3)]">Nothing remembered yet.</p> : (
-        <ul className="stg-card divide-y divide-[var(--border-1)]">{items.map((m, i) => (
-          <li key={i} className="stg-card-row flex items-start gap-2 px-3 py-2 text-[13px] text-[var(--text-1)]">
-            <span className="flex-1 min-w-0 break-words" dir="auto">{m}</span>
-            <button className="p-1 text-[var(--text-3)] hover:text-rose-400" title="Forget" aria-label={`Forget ${m}`} onClick={() => drop(i)}><Trash2 size={14} /></button>
-          </li>))}</ul>)}
+    <Section
+      title={`Memory${items ? ` (${items.length})` : ''}`}
+      right={
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-[var(--text-3)]">{paused ? 'Paused' : 'Active'}</span>
+          <Toggle on={!paused} set={togglePaused} label="Use saved memory in replies" />
+        </div>
+      }
+    >
+      <p className="text-[12px] text-[var(--text-3)]">
+        Personal facts remembered only for this account. Passwords, API keys, and tokens are blocked automatically.
+      </p>
+      <div className="flex gap-2">
+        <input
+          className="field flex-1 min-w-0"
+          placeholder="Add a fact (e.g. Prefer short answers)"
+          value={draft}
+          maxLength={500}
+          disabled={busy}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
+        />
+        <button type="button" className="btn shrink-0" disabled={busy || !draft.trim()} onClick={add}>
+          <Plus size={14} />Add
+        </button>
+      </div>
+      {items && items.length > 4 && (
+        <div className="relative">
+          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-3)] pointer-events-none" />
+          <input
+            className="field w-full pl-8"
+            placeholder="Search memories…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+      )}
+      {items === null ? (
+        <Loader2 size={15} className="animate-spin text-[var(--text-3)]" />
+      ) : !items.length ? (
+        <p className="text-[12.5px] text-[var(--text-3)]">Nothing remembered yet. Add one above or say “remember …” in chat.</p>
+      ) : !shown.length ? (
+        <p className="text-[12.5px] text-[var(--text-3)]">No memories match “{query}”.</p>
+      ) : (
+        <>
+          <ul className="stg-card divide-y divide-[var(--border-1)]">
+            {shown.map(({ text, index }) => (
+              <li key={`${index}-${text.slice(0, 16)}`} className="stg-card-row flex items-start gap-2 px-3 py-2 text-[13px] text-[var(--text-1)]">
+                {editing?.index === index ? (
+                  <div className="flex-1 min-w-0 flex gap-1.5 items-center">
+                    <input
+                      className="field flex-1 min-w-0"
+                      value={editing.value}
+                      maxLength={500}
+                      autoFocus
+                      onChange={(e) => setEditing({ ...editing, value: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); saveEdit() }
+                        else if (e.key === 'Escape') setEditing(null)
+                      }}
+                    />
+                    <button type="button" className="p-1.5 text-emerald-500 hover:bg-emerald-500/10 rounded" title="Save" aria-label="Save memory" disabled={busy} onClick={saveEdit}><Check size={14} /></button>
+                    <button type="button" className="p-1.5 text-[var(--text-3)] hover:bg-[var(--surface-2)] rounded" title="Cancel" aria-label="Cancel edit" onClick={() => setEditing(null)}><X size={14} /></button>
+                  </div>
+                ) : (
+                  <>
+                    <span className={`flex-1 min-w-0 break-words ${paused ? 'opacity-60' : ''}`} dir="auto">{text}</span>
+                    <button type="button" className="p-1 text-[var(--text-3)] hover:text-[var(--text-1)]" title="Edit" aria-label={`Edit ${text}`} disabled={busy} onClick={() => setEditing({ index, orig: text, value: text })}><Pencil size={13} /></button>
+                    <button type="button" className="p-1 text-[var(--text-3)] hover:text-rose-400" title="Forget" aria-label={`Forget ${text}`} disabled={busy} onClick={() => drop(index)}><Trash2 size={14} /></button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          {items.length > 1 && (
+            <div className="flex justify-end">
+              <button type="button" className="text-[11.5px] text-[var(--text-3)] hover:text-rose-400" disabled={busy} onClick={clearAll}>Clear all</button>
+            </div>
+          )}
+        </>
+      )}
     </Section>
   )
 }

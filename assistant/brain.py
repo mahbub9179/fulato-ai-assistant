@@ -351,7 +351,7 @@ class Brain:
     def system_prompt(self, online: bool = False) -> str:
         member = tools.is_member()  # a customer: same powers, but never the owner's name or memories
         name, title = self.cfg["name"], "" if member else self.cfg.get("user_title") or ""
-        facts = tools.memories()  # each account's own memory file; a customer never sees the owner's
+        facts = tools.active_memories()  # each account's own memory file; empty when paused
         mem = "\n".join(f"- {f}" for f in facts[-40:]) or "- (nothing yet)"
         return (
             f"You are {name}" + (f" (written in Bangla as {self.cfg['name_bn']}; in any other language write your name "

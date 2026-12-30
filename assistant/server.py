@@ -1477,7 +1477,30 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def memory_list(request: Request):
         tok = tools.set_who(request.state.user, not request.state.local)
         try:
-            return {"items": tools.memories()}
+            return {"items": tools.memories(), "paused": tools.memory_paused()}
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/memory/add")
+    def memory_add(body: dict, request: Request):
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            items = tools.add_memory(str(body.get("text") or ""))
+            return {"items": items, "paused": tools.memory_paused()}
+        except ValueError as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/memory/edit")
+    def memory_edit(body: dict, request: Request):
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            i = int(body.get("index", -1))
+            items = tools.edit_memory(i, str(body.get("old_text") or ""), str(body.get("text") or ""))
+            return {"items": items, "paused": tools.memory_paused()}
+        except ValueError as e:
+            return wsfail(e)
         finally:
             tools._WHO.reset(tok)
 
@@ -1492,7 +1515,24 @@ def create_app(hub: Hub, asst) -> FastAPI:
             items.pop(i)
             f = tools._memory_file()
             f.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
-            return {"items": items}
+            return {"items": items, "paused": tools.memory_paused()}
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/memory/clear")
+    def memory_clear(request: Request):
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return {"items": tools.clear_memories(), "paused": tools.memory_paused()}
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/memory/toggle")
+    def memory_toggle(body: dict, request: Request):
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            paused = tools.set_memory_paused(bool(body.get("paused")))
+            return {"items": tools.memories(), "paused": paused}
         finally:
             tools._WHO.reset(tok)
 

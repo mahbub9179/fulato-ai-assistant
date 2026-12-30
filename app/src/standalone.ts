@@ -182,6 +182,8 @@ type VaultData = {
   history: Msg[]
   defaultModel: string
   replyLanguage?: string
+  memories?: string[]
+  memoryPaused?: boolean
   accounts: StandaloneAccount[]
   activeSession: string
   activeUserId: string
@@ -202,7 +204,7 @@ async function hashPassword(password: string, saltB64: string): Promise<string> 
 }
 
 function emptyVault(): VaultData {
-  return { providers: [], history: [], defaultModel: '', replyLanguage: 'auto', accounts: [], activeSession: '', activeUserId: '', cloudSession: null }
+  return { providers: [], history: [], defaultModel: '', replyLanguage: 'auto', memories: [], memoryPaused: false, accounts: [], activeSession: '', activeUserId: '', cloudSession: null }
 }
 
 function secureId(): string {
@@ -499,6 +501,119 @@ function languageInstruction(): string {
     return 'Always reply in the exact same language and script as the user message. Never switch to a different language unexpectedly.'
   }
   return `IMPORTANT: You MUST reply strictly in ${lang}, regardless of what language the user writes or speaks in.`
+}
+
+const SECRET_FACT_RE = /(?:BEGIN\s+[A-Z0-9 ]*PRIVATE\s+KEY)|(?:\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,})|(?:\bAIza[0-9A-Za-z_-]{25,})|(?:\bgsk_[A-Za-z0-9]{20,})|(?:\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,})|(?:\bxox[baprs]-[A-Za-z0-9-]{16,})|(?:\bAKIA[0-9A-Z]{16})|(?:\bhf_[A-Za-z0-9]{20,})|(?:\br8_[A-Za-z0-9]{20,})|(?:\bBearer\s+[A-Za-z0-9._-]{20,})|(?:\b(?:password|passwd|passcode|otp|cvv|pin)\s*(?:is|=|:)\s*\S{3,})|(?:\bmy\s+(?:password|passcode|pin|otp|cvv)\s+(?:is\s+)?\S{3,})|(?<!\d)(?:\d[ -]?){13,19}(?!\d)/i
+
+function isSecretFact(text: string): boolean {
+  return SECRET_FACT_RE.test(text || '')
+}
+
+function getStandaloneMemories(): string[] {
+  const raw = _vault?.memories
+  return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string' && x.trim()) : []
+}
+
+function isStandaloneMemoryPaused(): boolean {
+  return Boolean(_vault?.memoryPaused)
+}
+
+function cleanMemoryFact(raw: string): string {
+  const clean = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 500)
+  if (!clean) throw new Error('Please write something to remember.')
+  if (isSecretFact(clean)) {
+    throw new Error('For your safety, passwords, API keys, tokens, OTPs, and card numbers cannot be saved in memory.')
+  }
+  return clean
+}
+
+async function addStandaloneMemory(raw: string): Promise<string[]> {
+  _vault ??= emptyVault()
+  const clean = cleanMemoryFact(raw)
+  const items = getStandaloneMemories()
+  if (items.some((m) => m.trim().toLowerCase() === clean.toLowerCase())) return items
+  _vault.memories = [...items, clean].slice(-200)
+  await persistVault()
+  return _vault.memories
+}
+
+async function editStandaloneMemory(index: number, oldText: string, newText: string): Promise<string[]> {
+  _vault ??= emptyVault()
+  const items = [...getStandaloneMemories()]
+  if (index < 0 || index >= items.length || items[index] !== oldText) {
+    throw new Error('That memory changed; reload and try again.')
+  }
+  const clean = cleanMemoryFact(newText)
+  if (items.some((m, i) => i !== index && m.trim().toLowerCase() === clean.toLowerCase())) {
+    items.splice(index, 1)
+  } else {
+    items[index] = clean
+  }
+  _vault.memories = items.slice(-200)
+  await persistVault()
+  return _vault.memories
+}
+
+async function forgetStandaloneMemory(index: number, text: string): Promise<string[]> {
+  _vault ??= emptyVault()
+  const items = [...getStandaloneMemories()]
+  if (index < 0 || index >= items.length || items[index] !== text) {
+    throw new Error('That memory changed; reload and try again.')
+  }
+  items.splice(index, 1)
+  _vault.memories = items
+  await persistVault()
+  return _vault.memories
+}
+
+async function clearStandaloneMemories(): Promise<string[]> {
+  _vault ??= emptyVault()
+  _vault.memories = []
+  await persistVault()
+  return []
+}
+
+async function setStandaloneMemoryPaused(paused: boolean): Promise<boolean> {
+  _vault ??= emptyVault()
+  _vault.memoryPaused = Boolean(paused)
+  await persistVault()
+  return _vault.memoryPaused
+}
+
+function memoryInstruction(): string {
+  if (isStandaloneMemoryPaused()) return ''
+  const items = getStandaloneMemories().slice(-30)
+  if (!items.length) return ''
+  return `\nRemembered facts about this user (personal context only):\n${items.map((m) => `- ${m}`).join('\n')}`
+}
+
+async function tryStandaloneMemoryCommand(text: string): Promise<string | null> {
+  const rem = text.match(/^(?:please\s+)?(?:remember(?:\s+that|\s*[:,-])|মনে\s+(?:রাখো|রেখো|রাখবে))\s+(.+)$/i)
+  if (rem && rem[1]) {
+    const fact = rem[1].trim()
+    try {
+      const before = getStandaloneMemories().length
+      const after = await addStandaloneMemory(fact)
+      return after.length > before
+        ? 'Got it — I saved that to your personal memory.'
+        : 'That is already saved in your memory.'
+    } catch (e: any) {
+      return String(e?.message || 'Could not save that to memory.')
+    }
+  }
+  const fgt = text.match(/^(?:please\s+)?(?:forget(?:\s+that|\s*[:,-])?|ভুলে\s+(?:যাও|যেও))\s+(.+)$/i)
+  if (fgt && fgt[1]) {
+    const needle = fgt[1].trim().toLowerCase()
+    const items = getStandaloneMemories()
+    const idx = items.findIndex((m) => m.toLowerCase().includes(needle) || needle.includes(m.toLowerCase()))
+    if (idx >= 0) {
+      const removed = items[idx]
+      await forgetStandaloneMemory(idx, removed)
+      return `Forgotten: "${removed}"`
+    }
+    return 'I had nothing matching that saved in your memory.'
+  }
+  return null
 }
 
 const failedModels = new Set<string>()
@@ -848,7 +963,7 @@ async function callProviderChat(
 ): Promise<string> {
   const effectiveSystem = skipLangInstruction
     ? (systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.')
-    : `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'} ${languageInstruction()}`
+    : `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'}${memoryInstruction()} ${languageInstruction()}`
   const recent = history.slice(-16).filter((m) => m.text && !m.text.startsWith('Error:'))
   const normImages = images.filter(Boolean).map(stripDataUrl)
   if (p.kind === 'gemini' && p.api_key) {
@@ -1201,7 +1316,26 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       recent: loadStandaloneHistory(),
     } as T
   }
-  if (path === '/api/memory') return { items: [] } as T
+  if (path === '/api/memory') return { items: getStandaloneMemories(), paused: isStandaloneMemoryPaused() } as T
+  if (path === '/api/memory/add' && method === 'POST') {
+    const items = await addStandaloneMemory(String(body.text || ''))
+    return { items, paused: isStandaloneMemoryPaused() } as T
+  }
+  if (path === '/api/memory/edit' && method === 'POST') {
+    const items = await editStandaloneMemory(Number(body.index ?? -1), String(body.old_text || ''), String(body.text || ''))
+    return { items, paused: isStandaloneMemoryPaused() } as T
+  }
+  if (path === '/api/memory/forget' && method === 'POST') {
+    const items = await forgetStandaloneMemory(Number(body.index ?? -1), String(body.text || ''))
+    return { items, paused: isStandaloneMemoryPaused() } as T
+  }
+  if (path === '/api/memory/clear' && method === 'POST') {
+    return { items: await clearStandaloneMemories(), paused: isStandaloneMemoryPaused() } as T
+  }
+  if (path === '/api/memory/toggle' && method === 'POST') {
+    const paused = await setStandaloneMemoryPaused(Boolean(body.paused))
+    return { items: getStandaloneMemories(), paused } as T
+  }
   if (path === '/api/settings') {
     if (method === 'POST' && typeof body.reply_language === 'string') {
       await setReplyLanguage(body.reply_language)
@@ -1484,6 +1618,16 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     st.set({ state: 'thinking', status: 'Thinking…' })
     const afterUser = [...hist, userMsg]
     await saveStandaloneHistory(afterUser)
+    if (!images.length) {
+      const memReply = await tryStandaloneMemoryCommand(text)
+      if (memReply) {
+        const replyMsg: Msg = { type: 'reply', text: memReply, t: Date.now() / 1000, model: 'Memory' }
+        st.add(replyMsg)
+        await saveStandaloneHistory([...afterUser, replyMsg])
+        st.set({ state: 'idle', status: 'Ready' })
+        return { ok: true, reply: memReply } as T
+      }
+    }
     const cut = images.length ? backgroundAsk(text) : null
     if (cut) {  // done on this phone with a free model, with or without an API key
       let replyText = '', thumbs: string[] = []
@@ -1524,7 +1668,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
           st.set({ state: 'idle', status: 'Ready (Offline AI)' })
           return { ok: true, reply: replyText } as T
         }
-        const sys = `You are FULATO, a helpful, concise private offline AI assistant. ${languageInstruction()}`
+        const sys = `You are FULATO, a helpful, concise private offline AI assistant.${memoryInstruction()} ${languageInstruction()}`
         const localRes = await runLocalOfflineInference(text, hist, sys, requestedLocalId || undefined)
         const cleanLocal = isDegenerateReply(localRes.text)
           ? 'The on-device model returned an unreadable response. Please try rephrasing your message, or switch to another model in the picker.'

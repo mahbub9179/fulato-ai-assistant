@@ -501,11 +501,107 @@ def _memory_file() -> Path:
     return DATA / "memory" / f"{w['uid']}.json"
 
 
+def _memory_meta_file() -> Path:
+    """Per-account metadata (e.g. pause toggle) kept beside the account's memory file."""
+    base = _memory_file()
+    return base.with_name(base.stem + ".meta.json")
+
+
+_SECRET_FACT_RE = re.compile(
+    r"(?:BEGIN\s+[A-Z0-9 ]*PRIVATE\s+KEY)"
+    r"|(?:\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,})"
+    r"|(?:\bAIza[0-9A-Za-z_-]{25,})"
+    r"|(?:\bgsk_[A-Za-z0-9]{20,})"
+    r"|(?:\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,})"
+    r"|(?:\bxox[baprs]-[A-Za-z0-9-]{16,})"
+    r"|(?:\bAKIA[0-9A-Z]{16})"
+    r"|(?:\bhf_[A-Za-z0-9]{20,})"
+    r"|(?:\br8_[A-Za-z0-9]{20,})"
+    r"|(?:\bBearer\s+[A-Za-z0-9._-]{20,})"
+    r"|(?:\b(?:password|passwd|passcode|otp|cvv|pin)\s*(?:is|=|:)\s*\S{3,})"
+    r"|(?:\bmy\s+(?:password|passcode|pin|otp|cvv)\s+(?:is\s+)?\S{3,})"
+    r"|(?<!\d)(?:\d[ -]?){13,19}(?!\d)",
+    re.I,
+)
+
+
+def is_secret_fact(text: str) -> bool:
+    """Return True if text appears to contain an API key, token, password, OTP, PIN, or card number."""
+    return bool(_SECRET_FACT_RE.search(text or ""))
+
+
+def memory_paused() -> bool:
+    try:
+        meta = json.loads(_memory_meta_file().read_text(encoding="utf-8"))
+        return bool(meta.get("paused", False))
+    except Exception:
+        return False
+
+
+def set_memory_paused(paused: bool) -> bool:
+    val = bool(paused)
+    f = _memory_meta_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"paused": val}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return val
+
+
 def memories() -> list[str]:
     try:
-        return json.loads(_memory_file().read_text(encoding="utf-8"))
+        raw = json.loads(_memory_file().read_text(encoding="utf-8"))
+        return [str(x) for x in raw if isinstance(x, str) and x.strip()] if isinstance(raw, list) else []
     except Exception:
         return []
+
+
+def active_memories() -> list[str]:
+    """Memories injected into prompts; empty when the signed-in account has paused memory."""
+    return [] if memory_paused() else memories()
+
+
+def _save_memories(items: list[str]) -> list[str]:
+    f = _memory_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    trimmed = [x.strip()[:500] for x in items if isinstance(x, str) and x.strip()][-200:]
+    f.write_text(json.dumps(trimmed, ensure_ascii=False, indent=1), encoding="utf-8")
+    return trimmed
+
+
+def _clean_fact(fact: str) -> str:
+    clean = " ".join(str(fact or "").split()).strip()[:500]
+    if not clean:
+        raise ValueError("Please write something to remember.")
+    if is_secret_fact(clean):
+        raise ValueError("For your safety, passwords, API keys, tokens, OTPs, and card numbers cannot be saved in memory.")
+    return clean
+
+
+def add_memory(fact: str) -> list[str]:
+    """Validate, deduplicate, and append a memory for the signed-in account."""
+    clean = _clean_fact(fact)
+    items = memories()
+    if any(m.strip().lower() == clean.lower() for m in items):
+        return items
+    return _save_memories(items + [clean])
+
+
+def edit_memory(index: int, old_text: str, new_text: str) -> list[str]:
+    """Update an existing memory item if index and old_text still match."""
+    items = memories()
+    if not 0 <= index < len(items) or items[index] != old_text:
+        raise ValueError("That memory changed; reload and try again.")
+    clean = _clean_fact(new_text)
+    dup = any(i != index and m.strip().lower() == clean.lower() for i, m in enumerate(items))
+    if dup:
+        items.pop(index)
+        return _save_memories(items)
+    items[index] = clean
+    return _save_memories(items)
+
+
+def clear_memories() -> list[str]:
+    """Remove every saved memory for the signed-in account only."""
+    return _save_memories([])
 
 
 def remember(fact: str) -> str:
@@ -514,10 +610,15 @@ def remember(fact: str) -> str:
     Args:
         fact: The fact to remember, written as a short sentence.
     """
-    f = _memory_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    items = memories() + [fact]
-    f.write_text(json.dumps(items[-200:], ensure_ascii=False, indent=1), encoding="utf-8")
+    clean = " ".join(str(fact or "").split()).strip()[:500]
+    if not clean:
+        return "Nothing to remember."
+    if is_secret_fact(clean):
+        return "For your safety, I do not save passwords, API keys, or private tokens in memory."
+    items = memories()
+    if any(m.strip().lower() == clean.lower() for m in items):
+        return "I already remember that."
+    _save_memories(items + [clean])
     return "I'll remember that."
 
 

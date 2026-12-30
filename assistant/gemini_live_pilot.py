@@ -514,6 +514,14 @@ def _build_system_instruction(wake_name: str = "") -> str:
             f"- The user set the wake name '{wake_name}'. Only respond when the user addresses "
             f"'{wake_name}' or is in an active follow-up conversation with you.\n"
         )
+    mem_block = ""
+    try:
+        from . import tools as _tools
+        facts = _tools.active_memories()[-25:]
+        if facts:
+            mem_block = "\nRemembered facts about this user:\n" + "\n".join(f"- {f}" for f in facts) + "\n"
+    except Exception:
+        mem_block = ""
     return (
         "You are FULATO, an ultra-fast Skydive-style live voice & computer-use assistant on Windows.\n"
         "STRICT EXECUTION RULES (MUST FOLLOW):\n"
@@ -557,6 +565,7 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "   - Multi-step GUI workflows across websites & apps on ANY monitor (hybrid UI Automation + Vision, up to 12 turns) -> do_on_screen(task='<full end-to-end goal>', monitor=0|1|2|3).\n"
         "7. Ignore faint room noise, breathing, or unrelated background audio.\n"
         f"{wake_line}"
+        f"{mem_block}"
     )
 
 
