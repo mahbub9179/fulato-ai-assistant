@@ -1,6 +1,6 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ShieldCheck, AlarmClock, Bot, Check, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Info, Languages, Lock, LogOut, Monitor, Moon, Pencil, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Trash2, Volume2, VolumeX, X } from 'lucide-react'
+import { ShieldCheck, AlarmClock, ArrowRight, Bot, Brain, Check, CheckCircle2, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Infinity as InfinityIcon, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -88,69 +88,78 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
     return acc
   }, {})
   return (
-    <Section title="Reply language & Voice setup">
-      <div className="stg-card p-3.5 space-y-2.5">
-        <Row label="Always reply in" hint="Match your language automatically, or lock one reply language.">
-          <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
-            {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-          </select>
-        </Row>
-        <Row label="Screen Pilot AI" hint="Use any connected Free or Paid API key from Settings → API Keys. Auto uses real-time Gemini Live when connected.">
-          <select
-            className="field"
-            value={pilotModel}
-            onChange={(e) => {
-              const next = setPilotModel(e.target.value)
-              setPilotModelState(next)
-              say(next === 'auto' ? 'Screen Pilot AI: Auto (Fastest connected API)' : 'Screen Pilot AI model updated')
-            }}
-          >
-            <option value="auto">Auto (Fastest connected API)</option>
-            {Object.entries(groupedApiModels).map(([group, items]) => (
-              <optgroup key={group} label={group}>
-                {items.map((m) => (
-                  <option key={m.value} value={m.value}>{m.label}</option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </Row>
-        <Row label="Screen Pilot wake name" hint="Say this name before a command in Screen Pilot (leave blank to listen without a wake name).">
-          <div className="flex items-center gap-2">
-            <input
-              className="field flex-1 min-w-0"
-              maxLength={32}
-              placeholder="e.g. FULATO, Nova, Jarvis"
-              value={wake}
-              onChange={(e) => setWake(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+    <Section
+      icon={Languages}
+      title="Language & Screen Pilot"
+      subtitle="Control reply language, voice pilot model, and wake phrase."
+    >
+      <div className="stg-card p-4 space-y-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Row label="Always reply in" hint="Auto matches the language you use, or lock one language.">
+            <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
+              {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+            </select>
+          </Row>
+          <Row label="Screen Pilot AI" hint="Uses any Free or Paid key from API Keys. Auto picks the fastest.">
+            <select
+              className="field"
+              value={pilotModel}
+              onChange={(e) => {
+                const next = setPilotModel(e.target.value)
+                setPilotModelState(next)
+                say(next === 'auto' ? 'Screen Pilot AI: Auto (Fastest connected API)' : 'Screen Pilot AI model updated')
+              }}
+            >
+              <option value="auto">Auto (Fastest connected API)</option>
+              {Object.entries(groupedApiModels).map(([group, items]) => (
+                <optgroup key={group} label={group}>
+                  {items.map((m) => (
+                    <option key={m.value} value={m.value}>{m.label}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </Row>
+        </div>
+        <div className="pt-3 border-t border-[var(--border-1)] space-y-3">
+          <Row label="Screen Pilot wake name" hint="Say this name before a command in Screen Pilot (leave blank to listen to all speech).">
+            <div className="flex items-center gap-2">
+              <input
+                className="field flex-1 min-w-0"
+                maxLength={32}
+                placeholder="e.g. FULATO, Nova, Jarvis"
+                value={wake}
+                onChange={(e) => setWake(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const clean = setPilotWakeName(wake)
+                    setWake(clean)
+                    setSavedWake(clean)
+                    say(clean ? `Pilot wake name saved: "${clean}"` : 'Pilot wake name cleared (listens to all speech)')
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={wake.trim() === savedWake}
+                onClick={() => {
                   const clean = setPilotWakeName(wake)
                   setWake(clean)
                   setSavedWake(clean)
                   say(clean ? `Pilot wake name saved: "${clean}"` : 'Pilot wake name cleared (listens to all speech)')
-                }
-              }}
-            />
-            <button
-              type="button"
-              disabled={wake.trim() === savedWake}
-              onClick={() => {
-                const clean = setPilotWakeName(wake)
-                setWake(clean)
-                setSavedWake(clean)
-                say(clean ? `Pilot wake name saved: "${clean}"` : 'Pilot wake name cleared (listens to all speech)')
-              }}
-              className="btn !h-8 !px-3 text-xs shrink-0"
-            >
-              Save
+                }}
+                className="btn btn-primary !h-9 !px-3.5 text-xs shrink-0"
+              >
+                <Save size={13} />Save
+              </button>
+            </div>
+          </Row>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <span className="text-[11.5px] text-[var(--text-3)]">Live translation across 100+ languages</span>
+            <button type="button" onClick={onOpenTranslate} className="btn !h-8 !px-3 text-xs shrink-0">
+              <Languages size={13} />Open Translate
             </button>
           </div>
-        </Row>
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          <button type="button" onClick={onOpenTranslate} className="btn !h-8 !px-3 text-xs">
-            <Languages size={13} />Open Translate
-          </button>
         </div>
       </div>
     </Section>
@@ -299,7 +308,9 @@ function MemoryList() {
 
   return (
     <Section
+      icon={Brain}
       title="Personal Memory"
+      subtitle="Facts and preferences remembered strictly under your account."
       right={
         <div className="flex items-center gap-2">
           <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${paused ? 'stg-badge' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'}`}>
@@ -485,7 +496,9 @@ function FolderBrainCard() {
 
   return (
     <Section
+      icon={FolderOpen}
       title="Local Folder Brain"
+      subtitle="Search PDFs, docs, and code on this PC with instant citations."
       right={stats ? <span className="stg-badge font-mono">{stats.files} files indexed</span> : undefined}
     >
       <div className="stg-card p-3.5 space-y-3">
@@ -625,7 +638,9 @@ function SyncCard() {
 
   return (
     <Section
+      icon={RefreshCw}
       title="Encrypted PC & Phone Sync"
+      subtitle="Zero-knowledge encrypted backup between desktop and Android."
       right={<span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-300"><Lock size={11} />AES-256-GCM</span>}
     >
       <div className="stg-card p-3.5 space-y-3">
@@ -723,11 +738,15 @@ function PluginsQuickBanner({ goPlugins }: { goPlugins: () => void }) {
       .catch(() => {})
   }, [])
   return (
-    <Section title="Live App Plugins">
+    <Section
+      icon={Plug}
+      title="Live App Plugins"
+      subtitle="Connect your real accounts so Chat and Pilot take direct action."
+    >
       <button
         type="button"
         onClick={goPlugins}
-        className="stg-hero-card w-full p-3.5 flex items-center gap-3 text-left hover:border-[#2f7cf6]/50 transition-all group"
+        className="stg-hero-card w-full p-4 flex items-center gap-3.5 text-left hover:border-[#2f7cf6]/50 transition-all group"
       >
         <div className="flex -space-x-2 shrink-0">
           {(['gmail', 'google_calendar', 'google_drive', 'github'] as const).map((id) => (
@@ -737,11 +756,16 @@ function PluginsQuickBanner({ goPlugins }: { goPlugins: () => void }) {
           ))}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[13.5px] font-semibold text-[var(--text-1)]">Google Workspace, GitHub, Notion, Slack &amp; Telegram</span>
+            {count > 0 && (
+              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+                {count}/{total} live
+              </span>
+            )}
           </div>
           <p className="text-[11.5px] text-[var(--text-3)] truncate mt-0.5">
-            {count > 0 ? `${count} of ${total} live plugins connected — manage & preview live data` : 'Connect Gmail, Calendar, Drive, GitHub & more so Chat and Pilot work with your real data'}
+            {count > 0 ? 'Manage connected apps, 1-click OAuth & live data preview' : '1-click connect Gmail, Calendar, Drive, GitHub & more'}
           </p>
         </div>
         <ChevronRight size={16} className="text-[var(--text-3)] group-hover:text-[#2f7cf6] group-hover:translate-x-0.5 transition shrink-0" />
@@ -750,16 +774,128 @@ function PluginsQuickBanner({ goPlugins }: { goPlugins: () => void }) {
   )
 }
 
-function PlanCreditsCard() {
-  const [info, setInfo] = useState<{ tier_name: string; credits_used: number; credits_limit: number; credits_remaining: number; month: string } | null>(null)
+function AccessCard({ goKeys }: { goKeys: () => void }) {
+  const [info, setInfo] = useState<{
+    tier_name: string; access_label?: string; price_label?: string
+    credits_used: number; credits_limit: number; credits_remaining: number; month: string
+    billing_enabled?: boolean; free_forever?: boolean
+  } | null>(null)
   const [showPlans, setShowPlans] = useState(false)
+
   useEffect(() => {
-    api('/api/billing/status').then((r: any) => { if (r?.tier_name) setInfo(r) }).catch(() => {})
+    api('/api/billing/status')
+      .then((r: any) => {
+        if (r && (typeof r.billing_enabled === 'boolean' || r.tier_name)) {
+          setInfo(r)
+        } else {
+          setInfo({
+            tier_name: '100% Free · Unlimited',
+            access_label: '100% Free · Unlimited',
+            price_label: '$0 Forever',
+            credits_used: 0,
+            credits_limit: 0,
+            credits_remaining: 0,
+            month: new Date().toISOString().slice(0, 7),
+            billing_enabled: false,
+            free_forever: true,
+          })
+        }
+      })
+      .catch(() => {
+        setInfo({
+          tier_name: '100% Free · Unlimited',
+          access_label: '100% Free · Unlimited',
+          price_label: '$0 Forever',
+          credits_used: 0,
+          credits_limit: 0,
+          credits_remaining: 0,
+          month: new Date().toISOString().slice(0, 7),
+          billing_enabled: false,
+          free_forever: true,
+        })
+      })
   }, [])
+
   if (!info) return null
+
+  // Default today: 100% Free & Unlimited (no payment prompts, no artificial credit caps)
+  if (!info.billing_enabled) {
+    return (
+      <Section
+        icon={Zap}
+        title="Access & Usage"
+        subtitle="Everything in FULATO is unlocked with zero subscriptions or credit limits."
+        right={
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25">
+            <CheckCircle2 size={11} />100% Free · $0
+          </span>
+        }
+      >
+        <div className="stg-free-hero p-4 space-y-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-[#2563eb] text-white grid place-items-center shrink-0 shadow-sm">
+                <InfinityIcon size={21} strokeWidth={2.2} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[16px] font-semibold text-[var(--text-1)] tracking-[-0.015em] leading-snug">
+                  Unlimited Access
+                </div>
+                <p className="text-[12px] text-[var(--text-2)] leading-relaxed mt-0.5">
+                  Completely free — no subscriptions, no paywalls, and no token caps from FULATO.
+                </p>
+              </div>
+            </div>
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/14 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-[12px] font-semibold shrink-0">
+              <InfinityIcon size={14} />Unlimited
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11.5px]">
+              <span className="font-medium text-[var(--text-2)]">Usage allowance</span>
+              <span className="font-semibold text-emerald-600 dark:text-emerald-300 tabular-nums">Unlimited · $0 Forever</span>
+            </div>
+            <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
+              <div className="h-full w-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-[#2f7cf6]" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {[
+              ['Unlimited AI Chat & Pilot', 'Connect 16+ Free & Paid API providers (Gemini, Groq, OpenRouter, GitHub & more)'],
+              ['Zero-Cost Offline AI', 'Run private local models on PC or Android with zero internet fees'],
+              ['All Features Unlocked', 'Meetings Studio, Live Plugins, Autopilot, Sync & Video Studio included'],
+              ['Windows, Web & Android', 'One private workspace across all your devices with zero paywalls'],
+            ].map(([head, sub]) => (
+              <div key={head} className="stg-free-tile flex items-start gap-2">
+                <Check size={14} className="text-emerald-500 dark:text-emerald-400 mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-semibold text-[var(--text-1)] leading-snug">{head}</div>
+                  <div className="text-[11px] text-[var(--text-3)] leading-snug mt-0.5">{sub}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-1)]">
+            <span className="text-[11.5px] text-[var(--text-3)]">
+              Use free-tier keys or local models anytime — you never pay FULATO a cent.
+            </span>
+            <button type="button" onClick={goKeys} className="btn btn-primary !h-8 !px-3 text-xs shrink-0">
+              <KeyRound size={12} />Manage Free API Keys<ArrowRight size={12} />
+            </button>
+          </div>
+        </div>
+      </Section>
+    )
+  }
+
+  // Optional future billing view (only active when FULATO_BILLING_ENABLED=1)
   const pct = Math.min(100, Math.round((info.credits_used / Math.max(1, info.credits_limit)) * 100))
   return (
     <Section
+      icon={Zap}
       title="Plan & Cloud Credits"
       right={<span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#2f7cf6]/12 text-[#2f7cf6]">{info.tier_name}</span>}
     >
@@ -845,7 +981,9 @@ function RemoteDevicesCard() {
 
   return (
     <Section
+      icon={Smartphone}
       title="E2EE Remote Devices"
+      subtitle="Pair trusted phones for encrypted PC status and file access."
       right={<span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-300"><ShieldCheck size={11} />AES-256-GCM</span>}
     >
       <div className="stg-card p-3.5 space-y-3">
@@ -966,7 +1104,9 @@ function RemotePcClientCard() {
   const ready = Boolean(pcUrl.trim() && deviceId.trim() && secretB64.trim())
   return (
     <Section
+      icon={Monitor}
       title="Remote PC Control"
+      subtitle="Control your paired FULATO PC securely from this device."
       right={<span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-300"><Lock size={11} />E2EE</span>}
     >
       <div className="stg-card p-3.5 space-y-3">
@@ -1014,23 +1154,46 @@ function RemotePcClientCard() {
   )
 }
 
-function Section({ title, right, children }: { title: string; right?: any; children: any }) {
+function Section({ title, subtitle, icon: Icon, right, children }: { title: string; subtitle?: string; icon?: any; right?: any; children: any }) {
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 pb-1">
-        <h3 className="text-[13.5px] font-semibold text-[var(--text-1)] tracking-[-0.01em] flex-1">{title}</h3>{right}
+    <section className="space-y-2.5">
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+          {Icon && (
+            <span className="stg-icon-badge mt-0.5" aria-hidden="true">
+              <Icon size={14} strokeWidth={1.9} />
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[14px] font-semibold text-[var(--text-1)] tracking-[-0.015em] leading-snug">{title}</h3>
+            {subtitle && <p className="text-[12px] text-[var(--text-3)] leading-snug mt-0.5">{subtitle}</p>}
+          </div>
+        </div>
+        {right && <div className="shrink-0 flex items-center">{right}</div>}
       </div>
       {children}
-    </div>
+    </section>
   )
 }
 
 const Toggle = ({ on, set, label }: { on: boolean; set: (v: boolean) => void; label: string }) => (
   <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)} title={label}
-    className={`shrink-0 h-6 w-11 rounded-full relative transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] ${on ? 'bg-[#2563eb]' : 'bg-slate-500/35'}`}>
+    className={`shrink-0 h-6 w-11 rounded-full relative transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] ${on ? 'bg-[#2563eb]' : 'bg-slate-500/35'}`}>
     <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-150 ${on ? 'left-[22px]' : 'left-0.5'}`} />
   </button>
 )
+
+function SwitchRow({ title, desc, on, set, label, statusTone }: { title: string; desc?: string; on: boolean; set: (v: boolean) => void; label?: string; statusTone?: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3.5 py-2.5 first:pt-0.5 last:pb-0.5">
+      <div className="min-w-0 flex-1">
+        <div className={`text-[13px] font-medium leading-snug ${statusTone || 'text-[var(--text-1)]'}`}>{title}</div>
+        {desc && <div className="text-[12px] text-[var(--text-3)] leading-snug mt-0.5">{desc}</div>}
+      </div>
+      <Toggle on={on} set={set} label={label || title} />
+    </div>
+  )
+}
 
 export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }: { onClose: () => void; onAdmin: () => void; initial?: string }) {
   const desktopView = useMedia('(min-width: 1024px)')
@@ -1056,7 +1219,14 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
 
   const body = (
     <>
-      {tab === 'general' && <><AppearanceCard say={say} /><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} goPlugins={() => setTab('plugins')} onOpenTranslate={() => { onClose(); openTranslate() }} /></>}
+      {tab === 'general' && (
+        <div className="space-y-6">
+          <ProfileAccountCard onAdmin={onAdmin} say={say} />
+          <AccessCard goKeys={() => setTab('apis')} />
+          <AppearanceCard say={say} />
+          <General say={say} goKeys={() => setTab('apis')} goPlugins={() => setTab('plugins')} onOpenTranslate={() => { onClose(); openTranslate() }} />
+        </div>
+      )}
       {tab === 'plugins' && <PluginsPanel say={say} mcpSlot={!standalone && useStore.getState().user?.role === 'admin' ? <McpServers /> : null} />}
       {tab === 'skills' && <Skills say={say} />}
       {tab === 'agents' && <Agents say={say} />}
@@ -1186,7 +1356,141 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
   )
 }
 
-// ── Appearance (Light / Dark / System) ────────────────────────────────────────
+// ── Profile & Account (Unified Hero Card: Photo + Identity + Name + Security) ──
+function ProfileAccountCard({ onAdmin, say }: { onAdmin: () => void; say: (t: string) => void }) {
+  const user = useStore((s) => s.user)
+  const [pw, setPw] = useState<{ old: string; new: string } | null>(null)
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [nameBusy, setNameBusy] = useState(false)
+  const [f, setF] = useState({ first: user?.first || '', last: user?.last || '' })
+
+  useEffect(() => {
+    if (user) setF({ first: user.first || '', last: user.last || '' })
+  }, [user?.first, user?.last])
+
+  if (!user) return null
+  const setUser = (u: any) => useStore.getState().set({ user: { ...user, ...u } })
+  const initials = ((user.first[0] || '') + (user.last[0] || '')).toUpperCase() || 'U'
+  const dirty = f.first.trim() !== user.first || f.last.trim() !== user.last
+  const nameOk = f.first.trim().length > 0 && f.first.length <= 40 && f.last.length <= 40
+
+  const pickPhoto = async (file?: File) => {
+    if (!file) return
+    setPhotoBusy(true)
+    const fd = new FormData(); fd.append('file', file)
+    try { const r = await api('/api/auth/photo', { method: 'POST', body: fd }); setUser(r.user); toast('Photo updated') }
+    catch (e: any) { toast(String(e.message || e), false) } finally { setPhotoBusy(false) }
+  }
+  const removePhoto = async () => {
+    setPhotoBusy(true)
+    try { const r = await api('/api/auth/photo', { method: 'DELETE' }); setUser(r.user); toast('Photo removed') }
+    catch (e: any) { toast(String(e.message || e), false) } finally { setPhotoBusy(false) }
+  }
+  const saveName = async () => {
+    setNameBusy(true)
+    try {
+      const r = await post('/api/auth/profile', { first: f.first.trim(), last: f.last.trim() })
+      setUser(r.user); toast('Name saved')
+    } catch (e: any) { toast(String(e.message || e), false) } finally { setNameBusy(false) }
+  }
+  const changePassword = async () => {
+    if (!pw) return
+    try { await post('/api/auth/password', pw); setPw(null); say('Password changed') }
+    catch (e: any) { say(String(e.message || e)) }
+  }
+
+  return (
+    <Section
+      icon={User}
+      title="Profile & Account"
+      subtitle="Manage your identity, profile photo, and account security."
+    >
+      <div className="stg-card p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3.5">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            <div className="relative shrink-0">
+              {user.photo_v ? (
+                <img src={myPhotoUrl(user.photo_v)} alt="" className="w-14 h-14 rounded-2xl object-cover ring-2 ring-[#2f7cf6]/35" />
+              ) : (
+                <span className="w-14 h-14 rounded-2xl grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-[16px] font-semibold shadow-sm">
+                  {user.role === 'admin' ? <Shield size={22} /> : initials}
+                </span>
+              )}
+              <label
+                title={user.photo_v ? 'Change photo' : 'Add photo'}
+                className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] text-white grid place-items-center ring-2 ring-[var(--surface-solid)] cursor-pointer transition"
+              >
+                {photoBusy ? <Loader2 size={11} className="animate-spin" /> : <Camera size={11} />}
+                <input type="file" accept="image/*" className="hidden" onChange={(e) => { pickPhoto(e.target.files?.[0]); e.target.value = '' }} />
+              </label>
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[15.5px] font-semibold text-[var(--text-1)] truncate">{user.first} {user.last}</span>
+                <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${user.role === 'admin' ? 'bg-[#2f7cf6]/15 text-[#2f7cf6]' : 'stg-badge'}`}>
+                  {user.role === 'admin' ? 'Admin' : user.online_admin ? 'Online Admin' : 'Member'}
+                </span>
+              </div>
+              <div className="text-[12px] text-[var(--text-3)] truncate mt-0.5">{user.email}</div>
+              {!!user.photo_v && (
+                <button type="button" onClick={removePhoto} disabled={photoBusy} className="text-[11px] text-[var(--text-3)] hover:text-rose-500 mt-1 inline-flex items-center gap-1 transition">
+                  <Trash2 size={10.5} />Remove photo
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {user.role === 'admin' && (
+              <button type="button" className="btn btn-primary !h-8 !px-3 text-xs" onClick={onAdmin}>
+                <Shield size={13} />Admin
+              </button>
+            )}
+            {(user.provider === 'password' || user.role === 'admin') && (
+              <button type="button" className="btn !h-8 !px-2.5 text-xs" onClick={() => setPw(pw ? null : { old: '', new: '' })}>
+                <KeyRound size={13} />Password
+              </button>
+            )}
+            <button type="button" className="btn !h-8 !px-2.5 text-xs" onClick={async () => { if (await askSignOut()) signOut() }}>
+              <LogOut size={13} />Sign out
+            </button>
+          </div>
+        </div>
+
+        {pw && (
+          <div className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] p-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+            <input className="field" type="password" autoComplete="current-password" placeholder="Current password" value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} />
+            <input className="field" type="password" autoComplete="new-password" placeholder="New password (8+ chars)" value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} />
+            <button type="button" className="btn btn-primary !h-9 !px-3.5 text-xs" onClick={changePassword}>Update</button>
+          </div>
+        )}
+
+        <div className="pt-3.5 border-t border-[var(--border-1)] space-y-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="grid gap-1">
+              <span className="text-[11.5px] font-medium text-[var(--text-2)]">First name</span>
+              <input className="field" maxLength={40} autoComplete="given-name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} />
+            </label>
+            <label className="grid gap-1">
+              <span className="text-[11.5px] font-medium text-[var(--text-2)]">Last name</span>
+              <input className="field" maxLength={40} autoComplete="family-name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} />
+            </label>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className={`text-[11.5px] min-w-0 truncate ${f.first.trim() ? 'text-[var(--text-3)]' : 'text-rose-600 dark:text-rose-300'}`} role="status">
+              {!f.first.trim() ? 'First name is required.' : dirty ? 'Unsaved name changes' : 'Shown beside your home greeting'}
+            </span>
+            <button type="button" className="btn btn-primary !h-8 !px-3 text-xs shrink-0" disabled={!dirty || !nameOk || nameBusy} onClick={saveName}>
+              {nameBusy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}Save name
+            </button>
+          </div>
+        </div>
+      </div>
+    </Section>
+  )
+}
+
+// ── Appearance (Visual Theme Swatches + Tactile Glass Toggle) ─────────────────
 function AppearanceCard({ say }: { say: (t: string) => void }) {
   const [mode, setMode] = useState<ThemeMode>(() => getTheme())
   const [glass, setGl] = useState(getGlass)
@@ -1195,135 +1499,84 @@ function AppearanceCard({ say }: { say: (t: string) => void }) {
     say(next === 'light' ? 'Light mode enabled' : next === 'dark' ? 'Dark mode enabled' : 'Following system theme')
   }
   return (
-    <Section title="Appearance">
-      <p className="text-[12px] text-[var(--text-3)] -mt-1">Customize how FULATO looks on your device.</p>
-      <div className="stg-seg grid grid-cols-3 gap-1" role="radiogroup" aria-label="Appearance theme">
-        {([['light', 'Light', Sun], ['dark', 'Dark', Moon], ['system', 'System', Monitor]] as const).map(([id, label, Icon]) => (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={mode === id}
-            onClick={() => pick(id)}
-            className={`stg-seg-btn flex items-center justify-center gap-1.5 ${mode === id ? 'is-active' : ''}`}
-          >
-            <Icon size={14} />{label}
-          </button>
-        ))}
-      </div>
-      <label className="flex items-center justify-between gap-3 min-h-11 cursor-pointer">
-        <span className="min-w-0"><span className="block text-[13px] text-[var(--text-1)]">Glass menus</span>
-          <span className="block text-[12px] text-[var(--text-3)]">Menus and pop-ups let the colours behind them through. Turn off on a slow PC.</span></span>
-        <input type="checkbox" role="switch" className="w-5 h-5 shrink-0 accent-[#4f6bff]" checked={glass} onChange={(e) => { setGl(e.target.checked); setGlass(e.target.checked) }} />
-      </label>
-    </Section>
-  )
-}
-
-// ── Account ──────────────────────────────────────────────────────────────────
-function Account({ onAdmin, say }: { onAdmin: () => void; say: (t: string) => void }) {
-  const user = useStore((s) => s.user)
-  const [pw, setPw] = useState<{ old: string; new: string } | null>(null)
-  if (!user) return null
-  const change = async () => {
-    if (!pw) return
-    try { await post('/api/auth/password', pw); setPw(null); say('Password changed ✓') } catch (e: any) { say(String(e.message || e)) }
-  }
-  return (
-    <Section title="Account">
-      <div className="stg-card px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-[190px] flex-1">
-          <span className="w-9 h-9 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-[#fff] text-xs font-semibold shrink-0">
-            {user.role === 'admin' ? <Shield size={16} /> : (user.first[0] || '') + (user.last[0] || '')}</span>
-          <div className="min-w-0 flex-1">
-            <div className="text-[13.5px] text-[var(--text-1)] font-semibold truncate">{user.first} {user.last}</div>
-            <div className="text-[11.5px] text-[var(--text-3)] truncate">{user.email} · {user.role === 'admin' ? 'Admin' : user.online_admin ? 'Online admin' : 'Member'}</div>
-          </div>
+    <Section
+      icon={Palette}
+      title="Appearance"
+      subtitle="Choose your preferred color theme and visual polish."
+    >
+      <div className="stg-card p-4 space-y-3.5">
+        <div className="grid grid-cols-3 gap-2.5" role="radiogroup" aria-label="Appearance theme">
+          {([
+            ['light', 'Light', Sun],
+            ['dark', 'Dark', Moon],
+            ['system', 'System', Monitor],
+          ] as const).map(([id, label, Icon]) => {
+            const active = mode === id
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => pick(id)}
+                className={`stg-theme-tile ${active ? 'is-active' : ''}`}
+              >
+                {/* Miniature visual window swatch */}
+                <div className="w-full h-11 rounded-lg overflow-hidden border border-black/10 dark:border-white/10 flex" aria-hidden="true">
+                  {id === 'light' && (
+                    <div className="w-full h-full bg-[#f8fafc] p-1.5 flex flex-col gap-1">
+                      <div className="flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#cbd5e1]" />
+                        <span className="h-1.5 w-8 rounded-full bg-[#2563eb]" />
+                      </div>
+                      <div className="flex-1 rounded bg-white border border-slate-200/90 p-1 flex flex-col gap-1">
+                        <span className="h-1 w-9 rounded-full bg-slate-300" />
+                        <span className="h-1 w-6 rounded-full bg-slate-200" />
+                      </div>
+                    </div>
+                  )}
+                  {id === 'dark' && (
+                    <div className="w-full h-full bg-[#0d111a] p-1.5 flex flex-col gap-1">
+                      <div className="flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
+                        <span className="h-1.5 w-8 rounded-full bg-[#3b82f6]" />
+                      </div>
+                      <div className="flex-1 rounded bg-[#151c2c] border border-white/10 p-1 flex flex-col gap-1">
+                        <span className="h-1 w-9 rounded-full bg-slate-500" />
+                        <span className="h-1 w-6 rounded-full bg-slate-700" />
+                      </div>
+                    </div>
+                  )}
+                  {id === 'system' && (
+                    <>
+                      <div className="w-1/2 h-full bg-[#f8fafc] p-1 flex flex-col gap-1">
+                        <span className="h-1.5 w-5 rounded-full bg-[#2563eb]" />
+                        <div className="flex-1 rounded-sm bg-white border border-slate-200" />
+                      </div>
+                      <div className="w-1/2 h-full bg-[#0d111a] p-1 flex flex-col gap-1">
+                        <span className="h-1.5 w-5 rounded-full bg-[#3b82f6]" />
+                        <div className="flex-1 rounded-sm bg-[#151c2c] border border-white/10" />
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-1 w-full">
+                  <span className={`inline-flex items-center gap-1.5 text-[12.5px] font-semibold ${active ? 'text-[#2f7cf6]' : 'text-[var(--text-1)]'}`}>
+                    <Icon size={13} />{label}
+                  </span>
+                  {active && <Check size={13} className="text-[#2f7cf6] shrink-0" />}
+                </div>
+              </button>
+            )
+          })}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          {user.role === 'admin' && <button className="btn btn-primary !h-8 !px-2.5 text-xs" onClick={onAdmin}><Shield size={13} />Admin</button>}
-          {user.provider === 'password' || user.role === 'admin' ? <button className="btn !h-8 !px-2.5 text-xs" onClick={() => setPw(pw ? null : { old: '', new: '' })}><KeyRound size={13} />Password</button> : null}
-          <button className="btn !h-8 !px-2.5 text-xs" onClick={async () => { if (await askSignOut()) signOut() }}><LogOut size={13} />Sign out</button>
-        </div>
-      </div>
-      {pw && (
-        <div className="stg-card p-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-          <input className="field" type="password" autoComplete="current-password" placeholder="Current password" value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} />
-          <input className="field" type="password" autoComplete="new-password" placeholder="New password (8+ chars)" value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} />
-          <button className="btn btn-primary !h-9 !px-3 text-xs" onClick={change}>Update</button>
-        </div>
-      )}
-    </Section>
-  )
-}
-
-// ── General ──────────────────────────────────────────────────────────────────
-/** Each person's own picture, shown next to "Good morning". */
-function MyPhoto() {
-  const user = useStore((s) => s.user)
-  const [busy, setBusy] = useState(false)
-  if (!user) return null
-  const setUser = (u: any) => useStore.getState().set({ user: { ...user, ...u } })
-  const pick = async (file?: File) => {
-    if (!file) return
-    setBusy(true)
-    const fd = new FormData(); fd.append('file', file)
-    try { const r = await api('/api/auth/photo', { method: 'POST', body: fd }); setUser(r.user); toast('Photo updated ✓') }
-    catch (e: any) { toast(String(e.message || e), false) } finally { setBusy(false) }
-  }
-  const remove = async () => {
-    try { const r = await api('/api/auth/photo', { method: 'DELETE' }); setUser(r.user); toast('Photo removed') }
-    catch (e: any) { toast(String(e.message || e), false) }
-  }
-  return (
-    <Section title="Profile photo">
-      <p className="text-[12px] text-[var(--text-3)] -mt-1">Shown beside your home greeting. Only you can change it.</p>
-      <div className="stg-card px-3.5 py-3 flex items-center gap-3">
-        {user.photo_v
-          ? <img src={myPhotoUrl(user.photo_v)} alt="" className="w-11 h-11 rounded-full object-cover ring-2 ring-[#2f8cff]/50 shrink-0" />
-          : <span className="w-11 h-11 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-[#fff] text-sm font-semibold shrink-0">
-              {(user.first[0] || '') + (user.last[0] || '')}</span>}
-        <div className="flex flex-wrap gap-1.5 min-w-0">
-          <label className="btn btn-primary !h-8 !px-3 text-xs cursor-pointer">
-            {busy ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}{user.photo_v ? 'Change photo' : 'Add photo'}
-            <input type="file" accept="image/*" className="hidden" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }} />
-          </label>
-          {!!user.photo_v && <button className="btn !h-8 !px-2.5 text-xs" onClick={remove}><Trash2 size={13} />Remove</button>}
-        </div>
-      </div>
-    </Section>
-  )
-}
-
-/** The signed-in person's own name (their account, not the assistant's "Call me"). */
-function MyName() {
-  const user = useStore((s) => s.user)
-  const [f, setF] = useState({ first: user?.first || '', last: user?.last || '' })
-  const [busy, setBusy] = useState(false)
-  if (!user) return null
-  const dirty = f.first.trim() !== user.first || f.last.trim() !== user.last
-  const ok = f.first.trim().length > 0 && f.first.length <= 40 && f.last.length <= 40
-  const save = async () => {
-    setBusy(true)
-    try {
-      const r = await post('/api/auth/profile', { first: f.first.trim(), last: f.last.trim() })
-      useStore.getState().set({ user: { ...user, ...r.user } }); toast('Name saved ✓')
-    } catch (e: any) { toast(String(e.message || e), false) } finally { setBusy(false) }
-  }
-  return (
-    <Section title="Your name">
-      <div className="stg-card p-3.5 space-y-2.5">
-        <div className="grid grid-cols-2 gap-2.5">
-          <label className="grid gap-1"><span className="text-[11.5px] font-medium text-[var(--text-2)]">First name</span>
-            <input className="field" maxLength={40} autoComplete="given-name" value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} /></label>
-          <label className="grid gap-1"><span className="text-[11.5px] font-medium text-[var(--text-2)]">Last name</span>
-            <input className="field" maxLength={40} autoComplete="family-name" value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} /></label>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className={`text-[12px] flex-1 min-w-0 ${f.first.trim() ? 'text-[var(--text-3)]' : 'text-rose-300'}`} role="status">
-            {!f.first.trim() ? 'First name is required.' : dirty ? 'Not saved yet' : 'Shown in your greeting'}</span>
-          <button className="btn btn-primary !h-8 !px-3 text-xs shrink-0" disabled={!dirty || !ok || busy} onClick={save}>
-            {busy ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}Save</button>
+        <div className="pt-2.5 border-t border-[var(--border-1)]">
+          <SwitchRow
+            title="Glass menus"
+            desc="Translucent menus and floating panels. Turn off on older hardware for extra speed."
+            on={glass}
+            set={(next) => { setGl(next); setGlass(next) }}
+          />
         </div>
       </div>
     </Section>
@@ -1364,59 +1617,66 @@ function OfflineModelsCard({ goKeys, say }: { goKeys: () => void; say: (t: strin
   if (!st) return null
   const job = st.job
   return (
-    <Section title="Offline AI Models (Optional)" right={
-      <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium ${st.installed ? 'bg-emerald-500/15 text-emerald-300' : 'stg-badge'}`}>
-        {st.installed ? 'All installed' : `${st.installed_gb} / ${st.total_gb} GB`}
-      </span>
-    }>
-      <p className="text-[12px] text-[var(--text-3)] leading-relaxed">
-        Not required if you use a Free or Paid API key (Gemini, Groq, OpenRouter, GitHub Models, Cerebras, Claude, OpenAI).
-        Download these packs anytime if you want 100% internet-free AI on this PC.
-      </p>
-      {job.running && (
-        <div className="stg-card p-3 space-y-2 border-[#2f8cff]/35 bg-[#2f8cff]/10">
-          <div className="flex items-center gap-2 text-xs text-sky-300">
-            <Loader2 size={14} className="animate-spin shrink-0" />
-            <span className="flex-1 truncate">{job.step || 'Downloading offline models…'}</span>
-            <span className="font-mono shrink-0">{job.total_gb ? `${job.done_gb} / ${job.total_gb} GB (${job.percent}%)` : `${job.percent}%`}</span>
-          </div>
-          <div className="h-1.5 rounded-full bg-slate-500/25 overflow-hidden">
-            <div className="h-full bg-[#3b82f6] transition-all duration-300" style={{ width: `${Math.max(4, job.percent)}%` }} />
-          </div>
-          <button type="button" className="btn !h-7 !px-2.5 text-xs" onClick={cancel}>Cancel download</button>
-        </div>
-      )}
-      {job.error && !job.running && <p className="text-xs text-rose-300">{job.error}</p>}
-      <div className="stg-card divide-y divide-[var(--border-1)]">
-        {st.packs.map((p) => (
-          <div key={p.id} className="stg-card-row flex items-center gap-2.5 px-3.5 py-2.5">
-            <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-medium text-[var(--text-1)] flex items-center gap-1.5">
-                <span className="truncate">{p.title}</span>
-                <span className="text-[11px] text-[var(--text-3)] font-normal shrink-0">~{p.size_gb} GB</span>
-              </div>
-              <div className="text-[11.5px] text-[var(--text-3)] truncate">{p.description}</div>
+    <Section
+      icon={HardDrive}
+      title="Offline AI Models"
+      subtitle="Optional internet-free packs stored privately on this PC."
+      right={
+        <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${st.installed ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300' : 'stg-badge'}`}>
+          {st.installed ? 'All installed' : `${st.installed_gb} / ${st.total_gb} GB`}
+        </span>
+      }
+    >
+      <div className="stg-card p-4 space-y-3">
+        <p className="text-[12px] text-[var(--text-3)] leading-relaxed">
+          Not required if you use a Free or Paid API key (Gemini, Groq, OpenRouter, GitHub Models, Cerebras, Claude, OpenAI).
+          Download these packs anytime for 100% offline AI on this PC.
+        </p>
+        {job.running && (
+          <div className="rounded-xl border border-[#2f7cf6]/35 bg-[#2f7cf6]/10 p-3 space-y-2">
+            <div className="flex items-center gap-2 text-xs text-[#2f7cf6]">
+              <Loader2 size={14} className="animate-spin shrink-0" />
+              <span className="flex-1 truncate font-medium">{job.step || 'Downloading offline models…'}</span>
+              <span className="font-mono shrink-0">{job.total_gb ? `${job.done_gb} / ${job.total_gb} GB (${job.percent}%)` : `${job.percent}%`}</span>
             </div>
-            {p.installed ? (
-              <span className="inline-flex items-center gap-1 text-xs text-emerald-300 shrink-0"><Check size={13} />Ready</span>
-            ) : (
-              <button type="button" className="btn !h-8 !px-2.5 text-xs shrink-0" disabled={busy || job.running} onClick={() => start(p.id)}>
-                <Download size={12} />Download
-              </button>
-            )}
+            <div className="h-1.5 rounded-full bg-slate-500/20 overflow-hidden">
+              <div className="h-full bg-[#2f7cf6] transition-all duration-300" style={{ width: `${Math.max(4, job.percent)}%` }} />
+            </div>
+            <button type="button" className="btn !h-7 !px-2.5 text-xs" onClick={cancel}>Cancel download</button>
           </div>
-        ))}
-      </div>
-      {!st.installed && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn btn-primary !h-8 !px-3.5 text-xs" disabled={busy || job.running} onClick={() => start('all')}>
-            <Download size={14} />Download all offline models (~{st.total_gb} GB)
-          </button>
-          <button type="button" className="btn !h-8 !px-3 text-xs" onClick={goKeys}>
-            <KeyRound size={13} />Use Free API Key instead
-          </button>
+        )}
+        {job.error && !job.running && <p className="text-xs text-rose-600 dark:text-rose-300">{job.error}</p>}
+        <div className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] divide-y divide-[var(--border-1)] overflow-hidden">
+          {st.packs.map((p) => (
+            <div key={p.id} className="flex items-center gap-2.5 px-3.5 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium text-[var(--text-1)] flex items-center gap-1.5">
+                  <span className="truncate">{p.title}</span>
+                  <span className="text-[11px] text-[var(--text-3)] font-normal shrink-0">~{p.size_gb} GB</span>
+                </div>
+                <div className="text-[11.5px] text-[var(--text-3)] truncate">{p.description}</div>
+              </div>
+              {p.installed ? (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-300 shrink-0"><Check size={13} />Ready</span>
+              ) : (
+                <button type="button" className="btn !h-8 !px-2.5 text-xs shrink-0" disabled={busy || job.running} onClick={() => start(p.id)}>
+                  <Download size={12} />Download
+                </button>
+              )}
+            </div>
+          ))}
         </div>
-      )}
+        {!st.installed && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn btn-primary !h-8 !px-3.5 text-xs" disabled={busy || job.running} onClick={() => start('all')}>
+              <Download size={14} />Download all (~{st.total_gb} GB)
+            </button>
+            <button type="button" className="btn !h-8 !px-3 text-xs" onClick={goKeys}>
+              <KeyRound size={13} />Use Free API Key instead
+            </button>
+          </div>
+        )}
+      </div>
     </Section>
   )
 }
@@ -1476,43 +1736,48 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
   const [app, setApp] = useState('')
   useEffect(() => { installedApp().then(setApp) }, [])
   return (
-    <Section title="Software Update" right={
-      <span className="stg-badge font-mono">v{info?.current_version || APP_VERSION}</span>
-    }>
-      <div className="stg-card p-3.5 space-y-2.5">
-        <p className="text-[12px] text-[var(--text-3)] leading-snug">
-          Automatic live updates keep your app, AI providers, and security fixes current.
-        </p>
+    <Section
+      icon={RefreshCw}
+      title="Software Update"
+      subtitle="Automatic updates keep providers, security, and UI current."
+      right={<span className="stg-badge font-mono">v{info?.current_version || APP_VERSION}</span>}
+    >
+      <div className="stg-card p-4 space-y-3">
         {app && isNewerVersion(NEEDS_APK, app) && (
-          <p className="text-[12px] text-amber-300 leading-snug">
-            The pages are up to date. The Android app itself is v{app}, and v{NEEDS_APK} added parts that only a new app has. Install <a className="underline" href="https://github.com/mahbub9179/fulato-ai-assistant/releases/latest/download/FULATO.apk" target="_blank" rel="noreferrer">FULATO.apk</a> once over it; this note then goes away.
+          <p className="text-[12px] text-amber-600 dark:text-amber-300 leading-snug rounded-lg bg-amber-500/10 border border-amber-500/20 px-3 py-2">
+            The web pages are up to date. Your installed Android app is v{app}, and v{NEEDS_APK} added native features. Install <a className="underline font-medium" href="https://github.com/mahbub9179/fulato-ai-assistant/releases/latest/download/FULATO.apk" target="_blank" rel="noreferrer">FULATO.apk</a> once to finish upgrading.
           </p>
         )}
         {info?.applied_now && (
-          <p className="text-[12px] text-emerald-300">Updated to v{info.latest_version}. Reloading…</p>
+          <p className="text-[12px] font-medium text-emerald-600 dark:text-emerald-300">Updated to v{info.latest_version}. Reloading…</p>
         )}
-        {info?.error && !apply?.error && <p className="text-[12px] text-amber-300">{info.error}</p>}
+        {info?.error && !apply?.error && <p className="text-[12px] text-amber-600 dark:text-amber-300">{info.error}</p>}
         {apply?.running && (
-          <div className="flex items-center gap-2 rounded-lg bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/35 px-2.5 py-1.5 text-[12px] text-sky-300">
+          <div className="flex items-center gap-2 rounded-lg bg-[#2f7cf6]/10 border border-[#2f7cf6]/30 px-3 py-2 text-[12px] text-[#2f7cf6]">
             <Loader2 size={13} className="animate-spin shrink-0" /><span>{apply.step || 'Updating…'}</span>
           </div>
         )}
-        {apply?.done && <p className="text-[12px] text-emerald-300">{apply.step || 'Update installed. Restart FULATO to finish.'}</p>}
-        {apply?.error && <p className="text-[12px] text-rose-300">{apply.error}</p>}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" className="btn !h-8 !px-3 text-xs" disabled={busy || !!apply?.running} onClick={() => check(true)}>
-            {busy ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}Check for updates
-          </button>
-          {info?.update_available && !standalone && isAdmin && (
-            <button type="button" className="btn btn-primary !h-8 !px-3 text-xs" disabled={busy || !!apply?.running} onClick={installNow}>
-              <Download size={12} />Update to v{info.latest_version}
+        {apply?.done && <p className="text-[12px] font-medium text-emerald-600 dark:text-emerald-300">{apply.step || 'Update installed. Restart FULATO to finish.'}</p>}
+        {apply?.error && <p className="text-[12px] text-rose-600 dark:text-rose-300">{apply.error}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[12px] text-[var(--text-3)]">
+            {info?.update_available ? `Version v${info.latest_version} is ready` : `Running FULATO v${info?.current_version || APP_VERSION}`}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" className="btn !h-8 !px-3 text-xs" disabled={busy || !!apply?.running} onClick={() => check(true)}>
+              {busy ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}Check for updates
             </button>
-          )}
-          {info?.update_available && (isNative || standalone) && (
-            <a className="btn btn-primary !h-8 !px-3 text-xs" href={info.release_url} target="_blank" rel="noreferrer">
-              <ExternalLink size={12} />What&apos;s new in v{info.latest_version}
-            </a>
-          )}
+            {info?.update_available && !standalone && isAdmin && (
+              <button type="button" className="btn btn-primary !h-8 !px-3 text-xs" disabled={busy || !!apply?.running} onClick={installNow}>
+                <Download size={12} />Update to v{info.latest_version}
+              </button>
+            )}
+            {info?.update_available && (isNative || standalone) && (
+              <a className="btn btn-primary !h-8 !px-3 text-xs" href={info.release_url} target="_blank" rel="noreferrer">
+                <ExternalLink size={12} />What&apos;s new in v{info.latest_version}
+              </a>
+            )}
+          </div>
         </div>
       </div>
     </Section>
@@ -1582,183 +1847,346 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
   })
   if (!s) return <p className="text-[var(--text-3)]">Loading…</p>
   if (!isAdmin) return (
-    <div className="space-y-4">
-      <MyPhoto />
-      <MyName />
+    <div className="space-y-6">
       <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
       <MemoryList />
+      {!standalone && <PluginsQuickBanner goPlugins={goPlugins} />}
       <SyncCard />
-      {!standalone && <><PluginsQuickBanner goPlugins={goPlugins} /><PlanCreditsCard /></>}
       {standalone && <RemotePcClientCard />}
       <SoftwareUpdateCard say={say} />
-      <p className="stg-card text-[12px] text-[var(--text-3)] leading-snug p-3">
-        {standalone
-          ? 'Standalone API Mode active. Manage your Free & Paid API keys in API Keys.'
-          : "The assistant's AI brain, voice and computer settings are managed by the owner."}
-      </p>
+      <button type="button" onClick={() => useStore.getState().set({ about: 'about' })}
+        className="stg-card w-full flex items-center gap-3 p-3.5 hover:border-[var(--border-2)] text-left transition">
+        <span className="stg-icon-badge"><Info size={14} /></span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[13.5px] font-semibold text-[var(--text-1)]">About {useStore.getState().site.brand}</div>
+          <div className="text-[11.5px] text-[var(--text-3)]">
+            {standalone ? 'Standalone API Mode · Manage keys in API Keys' : 'fulato.com · Private AI Workspace'}
+          </div>
+        </div>
+        <span className="stg-badge font-mono shrink-0">v{APP_VERSION}</span>
+        <ChevronRight size={15} className="text-[var(--text-3)] shrink-0" />
+      </button>
     </div>
   )
   const groups = [...new Set(s.choices.api_models.map((m) => m.group))]
   return (
-    <div className="space-y-4">
-      <MyPhoto />
-      <MyName />
+    <div className="space-y-6">
       <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
-      {<Section title="AI brain">
-        <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Mode">
-          {([['auto', 'Auto', 'Online when there is internet'], ['online', 'Online', 'Always use the online model'], ['offline', 'Offline', 'Only this PC, no internet']] as const).map(([m, l, d]) => (
-            <button key={m} role="radio" aria-checked={s.mode === m} onClick={() => up({ mode: m })}
-              className={`stg-card p-2.5 text-left transition ${s.mode === m ? 'border-[#2563eb] ring-1 ring-[#2563eb]/50 bg-[#2563eb]/10' : 'hover:border-[var(--border-2)]'}`}>
-              <div className={`text-sm font-semibold ${s.mode === m ? 'text-[var(--text-1)]' : 'text-[var(--text-2)]'}`}>{l}</div>
-              <div className="text-[11px] text-[var(--text-3)] leading-snug mt-0.5">{d}</div>
-            </button>
-          ))}
+
+      <Section
+        icon={Sparkles}
+        title="AI Brain"
+        subtitle="Select how FULATO routes requests between cloud APIs and local models."
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5" role="radiogroup" aria-label="Mode">
+          {([
+            ['auto', 'Auto', 'Online with internet, offline fallback', Sparkles],
+            ['online', 'Online', 'Always use connected API models', Globe],
+            ['offline', 'Offline', 'Only on this PC, zero internet', Cpu],
+          ] as const).map(([m, l, d, Icon]) => {
+            const active = s.mode === m
+            return (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => up({ mode: m })}
+                className={`stg-mode-tile ${active ? 'is-active' : ''}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`inline-flex items-center gap-1.5 text-[13.5px] font-semibold ${active ? 'text-[#2f7cf6]' : 'text-[var(--text-1)]'}`}>
+                    <Icon size={14} />{l}
+                  </span>
+                  {active && <Check size={14} className="text-[#2f7cf6] shrink-0" />}
+                </div>
+                <div className="text-[11.5px] text-[var(--text-3)] leading-snug">{d}</div>
+              </button>
+            )
+          })}
         </div>
-        <div className="stg-card p-3.5 space-y-3">
-          <Row label="Online model" hint={s.choices.api_models.length ? 'Answers when the mode is Auto (with internet) or Online. An API model gives the best, most accurate answers.' : undefined}>
-            <select className="field" value={s.online.llm || ''} onChange={(e) => up({ online: { ...s.online, llm: e.target.value } })}>
-              <option value="">Same as the offline model</option>
-              {groups.map((g) => <optgroup key={g} label={g}>
-                {s.choices.api_models.filter((m) => m.group === g).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-              </optgroup>)}
-              <optgroup label="On this PC (Ollama)">{s.choices.models.filter((m) => !m.includes('embed')).map((m) => <option key={m} value={m}>{m}</option>)}</optgroup>
-            </select>
-          </Row>
-          {!s.choices.api_models.length && (
-            <div className="flex items-center gap-3 rounded-lg bg-[#2f8cff]/10 ring-1 ring-[#2f8cff]/30 p-3">
-              <KeyRound size={18} className="text-sky-300 shrink-0" />
-              <span className="text-[13px] text-slate-200 flex-1">No API key yet. Add a free Gemini, Groq, OpenRouter, GitHub Models, or Cerebras key — no 25 GB download needed.</span>
-              <button className="btn btn-primary !h-9 !px-3 text-sm shrink-0" onClick={goKeys}>Add API key</button>
+        <div className="stg-card p-4 space-y-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Row label="Online model" hint="Used in Auto (with internet) or Online mode.">
+              <select className="field" value={s.online.llm || ''} onChange={(e) => up({ online: { ...s.online, llm: e.target.value } })}>
+                <option value="">Same as offline model</option>
+                {groups.map((g) => <optgroup key={g} label={g}>
+                  {s.choices.api_models.filter((m) => m.group === g).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </optgroup>)}
+                <optgroup label="On this PC (Ollama)">{s.choices.models.filter((m) => !m.includes('embed')).map((m) => <option key={m} value={m}>{m}</option>)}</optgroup>
+              </select>
+            </Row>
+            <Row label="Offline model" hint="Runs locally on this PC without internet.">
+              <select className="field" value={s.llm} onChange={(e) => up({ llm: e.target.value })}>
+                {[s.llm, ...s.choices.models.filter((m) => m !== s.llm && !m.includes('embed'))].map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </Row>
+          </div>
+          {!s.choices.api_models.length ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[#2f7cf6]/10 border border-[#2f7cf6]/25 p-3">
+              <KeyRound size={17} className="text-[#2f7cf6] shrink-0" />
+              <span className="text-[12.5px] text-[var(--text-1)] flex-1 min-w-[180px]">
+                No API key yet. Add a free Gemini, Groq, OpenRouter, GitHub Models, or Cerebras key — no 25 GB download needed.
+              </span>
+              <button type="button" className="btn btn-primary !h-8 !px-3 text-xs shrink-0" onClick={goKeys}>Add API key</button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between pt-1 border-t border-[var(--border-1)]">
+              <span className="text-[11.5px] text-[var(--text-3)]">{s.choices.api_models.length} connected API models ready</span>
+              <button type="button" className="text-[12px] font-medium text-[#2f7cf6] hover:underline inline-flex items-center gap-1" onClick={goKeys}>
+                <KeyRound size={12} />Manage API keys
+              </button>
             </div>
           )}
-          {!!s.choices.api_models.length && <button className="text-[12px] text-sky-300 hover:underline inline-flex items-center gap-1" onClick={goKeys}><KeyRound size={12} />Manage API keys</button>}
-          <Row label="Offline model" hint="Runs on this PC and always works, even without internet.">
-            <select className="field" value={s.llm} onChange={(e) => up({ llm: e.target.value })}>
-              {[s.llm, ...s.choices.models.filter((m) => m !== s.llm && !m.includes('embed'))].map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
-          </Row>
         </div>
-      </Section>}
-      <OfflineModelsCard goKeys={goKeys} say={say} />
-      <SoftwareUpdateCard say={say} />
-      {<Section title="Voice">
-        <div className="stg-card p-3.5 space-y-3">
+      </Section>
+
+      <Section
+        icon={Volume2}
+        title="Voice & Audio"
+        subtitle="Configure speech voices, speaking speed, and output volume."
+      >
+        <div className="stg-card p-4 space-y-3.5">
           <Row label="Offline English voice">
             <select className="field" value={s.en_voice} onChange={(e) => up({ en_voice: e.target.value })}>
               {s.choices.en_voices.map((v) => <option key={v} value={v}>{voiceName(v)}</option>)}
             </select>
           </Row>
-          <div className="flex items-start gap-3 text-sm text-[var(--text-2)]"><Toggle on={!!s.online.voices} set={(v) => up({ online: { ...s.online, voices: v } })} label="Online voices" />
-            <span><b className="text-[var(--text-1)]">Natural online voices</b><span className="block text-[12px] text-[var(--text-3)]">Used when there is internet. Languages without an offline voice always use them.</span></span></div>
-          <div className="flex items-start gap-3 text-sm text-[var(--text-2)]"><Toggle on={!!s.premium_voice} set={(v) => up({ premium_voice: v })} label="Premium voice" />
-            <span><b className="text-[var(--text-1)]">Premium expressive voice</b><span className="block text-[12px] text-[var(--text-3)]">Gemini voice when online. Needs a Gemini API key.</span></span></div>
-          <Row label={`Speaking speed: ${(s.voice_rate ?? 8) > 0 ? '+' : ''}${s.voice_rate ?? 8}%`}>
-            <input type="range" min={-20} max={40} step={2} className="w-full accent-[#2f8cff]" value={s.voice_rate ?? 8} onChange={(e) => up({ voice_rate: +e.target.value })} />
-          </Row>
-          <Row label={`Loudness: ${s.voice_gain ?? 100}%`}>
-            <input type="range" min={50} max={200} step={5} className="w-full accent-[#2f8cff]" value={s.voice_gain ?? 100} onChange={(e) => up({ voice_gain: +e.target.value })} />
-          </Row>
+          <div className="divide-y divide-[var(--border-1)] border-t border-[var(--border-1)] pt-1">
+            <SwitchRow
+              title="Natural online voices"
+              desc="Used automatically when online. Languages without an offline voice always use them."
+              on={!!s.online.voices}
+              set={(v) => up({ online: { ...s.online, voices: v } })}
+              label="Online voices"
+            />
+            <SwitchRow
+              title="Premium expressive voice"
+              desc="Uses Gemini natural speech when online (requires a Gemini API key)."
+              on={!!s.premium_voice}
+              set={(v) => up({ premium_voice: v })}
+              label="Premium voice"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[var(--border-1)]">
+            <label className="block space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-medium text-[var(--text-2)]">Speaking speed</span>
+                <span className="stg-badge font-mono tabular-nums">{(s.voice_rate ?? 8) > 0 ? '+' : ''}{s.voice_rate ?? 8}%</span>
+              </div>
+              <input type="range" min={-20} max={40} step={2} className="stg-range" value={s.voice_rate ?? 8} onChange={(e) => up({ voice_rate: +e.target.value })} />
+            </label>
+            <label className="block space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-medium text-[var(--text-2)]">Loudness</span>
+                <span className="stg-badge font-mono tabular-nums">{s.voice_gain ?? 100}%</span>
+              </div>
+              <input type="range" min={50} max={200} step={5} className="stg-range" value={s.voice_gain ?? 100} onChange={(e) => up({ voice_gain: +e.target.value })} />
+            </label>
+          </div>
         </div>
-      </Section>}
-      {<Section title="Assistant">
-        <div className="stg-card flex items-center gap-3 px-3.5 py-3">
-          <span className="w-9 h-9 rounded-lg grid place-items-center bg-[#2f8cff]/15 text-[#2563eb] font-bold text-sm shrink-0">{(s.name || '?')[0].toUpperCase()}</span>
-          <span className="min-w-0"><span className="block text-[14px] font-semibold text-[var(--text-1)]">Wake name: “{s.name.charAt(0) + s.name.slice(1).toLowerCase()}”</span>
-            <span className="block text-[12px] text-[var(--text-3)]">Say it to start talking. It understands and speaks every language.</span></span></div>
-        {isAdmin && <Row label="Extra wake names" hint="Other names it answers to, separated by commas. For example: Jarvis, Buddy"><input className="field" value={names} onChange={(e) => setNames(e.target.value)} placeholder="Jarvis, Buddy" /></Row>}
-        {isAdmin && <Row label="Call me" hint="How the assistant addresses you. For example: Sir, Boss or your first name"><input className="field" value={s.user_title} onChange={(e) => up({ user_title: e.target.value })} /></Row>}
-        <MicToggle />
-      </Section>}
+      </Section>
+
+      <Section
+        icon={Mic}
+        title="Assistant & Wake Word"
+        subtitle="Customize how you call the assistant and how it addresses you."
+      >
+        <div className="stg-card p-4 space-y-3.5">
+          <div className="flex items-center gap-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-1)] px-3.5 py-2.5">
+            <span className="w-9 h-9 rounded-xl grid place-items-center bg-[#2f7cf6]/15 text-[#2f7cf6] font-bold text-sm shrink-0">
+              {(s.name || '?')[0].toUpperCase()}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13.5px] font-semibold text-[var(--text-1)] truncate">
+                Wake name: “{s.name.charAt(0) + s.name.slice(1).toLowerCase()}”
+              </div>
+              <div className="text-[11.5px] text-[var(--text-3)]">Say it to start talking in any language.</div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Row label="Extra wake names" hint="Comma-separated, e.g. Jarvis, Buddy">
+              <input className="field" value={names} onChange={(e) => setNames(e.target.value)} placeholder="Jarvis, Buddy" />
+            </Row>
+            <Row label="Call me" hint="How the assistant addresses you (e.g. your first name)">
+              <input className="field" value={s.user_title} onChange={(e) => up({ user_title: e.target.value })} />
+            </Row>
+          </div>
+          <div className="pt-2 border-t border-[var(--border-1)]">
+            <MicToggle />
+          </div>
+        </div>
+      </Section>
+
       <MemoryList />
+      {!standalone && <PluginsQuickBanner goPlugins={goPlugins} />}
       <SyncCard />
-      {!standalone && <><PluginsQuickBanner goPlugins={goPlugins} /><PlanCreditsCard /></>}
-      {isAdmin && !standalone && <><FolderBrainCard /><RemoteDevicesCard /></>}
-      {isAdmin && <><Section title="Computer access">
-        <div className="stg-card p-3.5 space-y-3 text-sm text-[var(--text-2)]">
+      {!standalone && <><FolderBrainCard /><RemoteDevicesCard /></>}
+      <OfflineModelsCard goKeys={goKeys} say={say} />
+
+      <Section
+        icon={Terminal}
+        title="Computer Access & Automation"
+        subtitle="Control how FULATO interacts with apps, windows, and local tools."
+      >
+        <div className="stg-card p-4 divide-y divide-[var(--border-1)]">
           {s.pc_access_locked ? (
-            <div className="flex items-start gap-3"><Lock size={16} className="text-emerald-300 mt-0.5 shrink-0" />
-              <span><b className="text-emerald-300">Granted permanently.</b> It can open any app, switch windows, press keys, type and control media, even when the window is closed. It stays on until the app is uninstalled.</span></div>
+            <div className="flex items-start gap-3 py-1 pb-3">
+              <span className="w-8 h-8 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 grid place-items-center shrink-0 mt-0.5">
+                <Lock size={15} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-semibold text-emerald-600 dark:text-emerald-300">Full PC access granted permanently</div>
+                <p className="text-[12px] text-[var(--text-3)] leading-snug mt-0.5">
+                  Can open apps, switch windows, press keys, type, and control media even when minimized. Remains active until uninstalled.
+                </p>
+              </div>
+            </div>
           ) : (
-            <div className="flex items-start gap-3"><Toggle on={s.pc_access} set={(v) => v && confirm('Give full PC access permanently? It stays on until the app is uninstalled.') && up({ pc_access: true })} label="Computer access" />
-              <span>Give full PC access: open any app, switch windows, press keys, type, media and volume. Once saved it stays on until the app is uninstalled.</span></div>
+            <SwitchRow
+              title="Full PC access"
+              desc="Allow opening apps, switching windows, typing, and media controls. Once saved, stays active until uninstalled."
+              on={s.pc_access}
+              set={(v) => v && confirm('Give full PC access permanently? It stays on until the app is uninstalled.') && up({ pc_access: true })}
+              label="Computer access"
+            />
           )}
-          <div className="flex items-start gap-3"><Toggle on={s.allow_commands} set={(v) => up({ allow_commands: v })} label="Run programs" />
-            <span>Let skills run programs and write files (needed for video editing and other skills). Dangerous commands are always blocked.</span></div>
+          <SwitchRow
+            title="Run programs & scripts"
+            desc="Let skills run local tools and write files (required for Video Studio & coding skills). Dangerous commands remain blocked."
+            on={s.allow_commands}
+            set={(v) => up({ allow_commands: v })}
+            label="Run programs"
+          />
         </div>
       </Section>
-      <Section title="Companion">
-        <div className="stg-card p-3.5 space-y-3 text-sm text-[var(--text-2)]">
-          <div className="flex items-start gap-3"><Toggle on={s.companion} set={(v) => up({ companion: v })} label="Companion" />
-            <span>Talk to me on its own: greetings by time of day, check-ins, short stories and jokes. Quiet at night (11 PM–7 AM) and while you are talking.</span></div>
-          {s.companion && <Row label="How often it checks in">
-            <select className="field" value={s.companion_minutes} onChange={(e) => up({ companion_minutes: +e.target.value })}>
-              {[20, 30, 45, 60, 90, 120, 180].map((m) => <option key={m} value={m}>About every {m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}</option>)}
-            </select>
-          </Row>}
-          <div className="flex items-start gap-3"><Toggle on={s.interrupt !== false} set={(v) => up({ interrupt: v })} label="Stop when I talk" />
-            <div className="min-w-0 flex-1"><div className="text-[13px] font-medium text-[var(--text-1)]">Stop when I talk</div>
-              <div className="text-[12px] text-[var(--text-3)] leading-snug">Start talking over a spoken answer and FULATO goes quiet and listens to you. Works with the microphone of this PC. Turn it off in a noisy room.</div></div></div>
-          <div className="flex items-start gap-3"><Toggle on={s.screen_helper} set={(v) => up({ screen_helper: v })} label="Screen helper" />
-            <span>Screen helper: while you work, it looks at your screen every few minutes (on this PC only, nothing is sent) and warns you if something looks wrong or could be done better.</span></div>
+
+      <Section
+        icon={Heart}
+        title="Companion & Awareness"
+        subtitle="Proactive greetings, natural interruption, and optional screen tips."
+      >
+        <div className="stg-card p-4 divide-y divide-[var(--border-1)]">
+          <div className="space-y-3 pb-2.5">
+            <SwitchRow
+              title="Proactive companion"
+              desc="Time-of-day greetings, check-ins, and short notes. Quiet automatically at night (11 PM–7 AM) and while speaking."
+              on={s.companion}
+              set={(v) => up({ companion: v })}
+              label="Companion"
+            />
+            {s.companion && (
+              <Row label="Check-in interval">
+                <select className="field" value={s.companion_minutes} onChange={(e) => up({ companion_minutes: +e.target.value })}>
+                  {[20, 30, 45, 60, 90, 120, 180].map((m) => <option key={m} value={m}>About every {m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}</option>)}
+                </select>
+              </Row>
+            )}
+          </div>
+          <SwitchRow
+            title="Stop speaking when I talk"
+            desc="Interrupt a spoken reply anytime by starting to talk. Turn off in loud rooms."
+            on={s.interrupt !== false}
+            set={(v) => up({ interrupt: v })}
+            label="Stop when I talk"
+          />
+          <SwitchRow
+            title="On-device screen helper"
+            desc="Checks your screen periodically (locally on this PC only) and flags potential issues or shortcuts."
+            on={s.screen_helper}
+            set={(v) => up({ screen_helper: v })}
+            label="Screen helper"
+          />
         </div>
       </Section>
-      </>}
-      {!isAdmin && <p className="text-xs text-[var(--text-3)]">Computer access and phone pairing are managed by the admin.</p>}
-      {local && isAdmin && (
-        <Section title="Phone" right={pair?.tls ? <span className="inline-flex items-center gap-1 text-xs text-emerald-300"><Lock size={12} />TLS encrypted</span> : null}>
-          <div className="stg-card p-3.5 space-y-3">
-            <div className="flex items-center gap-3 text-sm text-[var(--text-2)]"><Toggle on={s.lan} set={(v) => up({ lan: v })} label="LAN" />Allow my phones to connect (HTTPS/WSS)</div>
+
+      {local && (
+        <Section
+          icon={Wifi}
+          title="Phone Pairing (Wi-Fi TLS)"
+          subtitle="Pair your phone over encrypted local HTTPS/WSS with SHA-256 pinning."
+          right={pair?.tls ? <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"><Lock size={11} />TLS Encrypted</span> : null}
+        >
+          <div className="stg-card p-4 space-y-3.5">
+            <SwitchRow
+              title="Allow phone connections (HTTPS/WSS)"
+              desc="Share this PC workspace securely with the FULATO Android app on your network."
+              on={s.lan}
+              set={(v) => up({ lan: v })}
+              label="LAN"
+            />
             {s.lan && pair && (
-              <div className="space-y-3">
-                <div className="flex flex-col min-[400px]:flex-row gap-4 items-center">
-                  {qr && <img src={qr} className="rounded-lg w-32 h-32 bg-white p-1" />}
-                  <div className="space-y-1 text-sm min-w-0">
-                    <div className="text-[var(--text-3)]">Pair code</div>
-                    <div className="hud-title text-2xl text-sky-300">{pair.code}</div>
-                    <div className="text-[var(--text-3)] pt-1">Encrypted address</div>
-                    {pair.addresses.map((a) => <div key={a} className="font-mono text-[var(--text-1)] select-text break-all">https://{a}<span className="font-sans text-xs text-[var(--text-3)]"> {pair.remote?.includes(a) ? '· from anywhere' : '· same Wi-Fi'}</span></div>)}
-                    <button className="btn !py-1 !px-2 text-xs mt-1" onClick={() => loadPair(true)}><RefreshCw size={12} />New code</button>
+              <div className="space-y-3 pt-3 border-t border-[var(--border-1)]">
+                <div className="flex flex-col sm:flex-row gap-4 items-center sm:items-start">
+                  {qr && <img src={qr} alt="Phone pairing QR code" className="rounded-xl w-32 h-32 bg-white p-1.5 border border-[var(--border-1)] shadow-xs shrink-0" />}
+                  <div className="space-y-1.5 text-sm min-w-0 flex-1 text-center sm:text-left">
+                    <div className="text-[11.5px] font-medium text-[var(--text-3)]">Pair code</div>
+                    <div className="hud-title text-2xl font-bold text-[#2f7cf6] tracking-wider">{pair.code}</div>
+                    <div className="text-[11.5px] font-medium text-[var(--text-3)] pt-1">Encrypted address</div>
+                    {pair.addresses.map((a) => (
+                      <div key={a} className="font-mono text-[12px] text-[var(--text-1)] select-text break-all">
+                        https://{a}<span className="font-sans text-[11px] text-[var(--text-3)]"> {pair.remote?.includes(a) ? '· from anywhere' : '· same Wi-Fi'}</span>
+                      </div>
+                    ))}
+                    <button type="button" className="btn !h-7 !px-2.5 text-xs mt-1.5" onClick={() => loadPair(true)}>
+                      <RefreshCw size={11} />New code
+                    </button>
                   </div>
                 </div>
                 {pair.fingerprint && (
-                  <div className="stg-card p-3 space-y-1.5">
+                  <div className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] p-3 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-[var(--text-3)]">SHA-256 certificate fingerprint</span>
-                      <button type="button" className="btn !py-1 !px-2 text-xs" onClick={copyFingerprint}>
+                      <span className="text-[11.5px] font-medium text-[var(--text-2)]">SHA-256 certificate fingerprint</span>
+                      <button type="button" className="btn !h-7 !px-2 text-xs" onClick={copyFingerprint}>
                         {copiedFp ? <><Check size={12} />Copied</> : <><Copy size={12} />Copy</>}
                       </button>
                     </div>
                     <div className="font-mono text-[11px] leading-relaxed text-[var(--text-1)] break-all select-text">{pair.fingerprint}</div>
-                    <p className="text-[11.5px] text-[var(--text-3)]">Verify this SHA-256 fingerprint on your phone or browser the first time you connect so Wi-Fi traffic stays pinned to this PC.</p>
+                    <p className="text-[11px] text-[var(--text-3)]">Verify this fingerprint once on your phone so Wi-Fi traffic stays pinned to this PC.</p>
                   </div>
                 )}
               </div>
             )}
-            {s.lan && !pair?.lan && <p className="text-xs text-amber-300">Press Save to turn LAN access on.</p>}
+            {s.lan && !pair?.lan && <p className="text-xs text-amber-600 dark:text-amber-300">Press Save below to activate LAN access.</p>}
           </div>
         </Section>
       )}
+
+      <SoftwareUpdateCard say={say} />
       {isNative && <PhoneWake />}
-      {isNative && <button className="btn w-full" onClick={() => { Wake.stop().catch(() => {}); clearTlsPin().catch(() => {}); localStorage.removeItem('conn'); location.reload() }}>Disconnect from PC</button>}
-      <button onClick={() => useStore.getState().set({ about: 'about' })}
-        className="stg-card w-full flex items-center gap-3 p-3.5 hover:border-[var(--border-2)] text-left transition">
-        <Info size={18} className="text-[#4aa8ff]" />
-        <span className="flex-1 text-sm font-medium text-[var(--text-1)]">About {useStore.getState().site.brand}</span>
-        <span className="text-xs text-[var(--text-3)]">fulato.com</span>
+      {isNative && (
+        <button type="button" className="btn w-full" onClick={() => { Wake.stop().catch(() => {}); clearTlsPin().catch(() => {}); localStorage.removeItem('conn'); location.reload() }}>
+          Disconnect from PC
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={() => useStore.getState().set({ about: 'about' })}
+        className="stg-card w-full flex items-center gap-3 p-3.5 hover:border-[var(--border-2)] text-left transition group"
+      >
+        <span className="stg-icon-badge"><Info size={14} /></span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[13.5px] font-semibold text-[var(--text-1)]">About {useStore.getState().site.brand}</div>
+          <div className="text-[11.5px] text-[var(--text-3)]">fulato.com · Open-source MIT license</div>
+        </div>
+        <span className="stg-badge font-mono shrink-0">v{APP_VERSION}</span>
+        <ChevronRight size={15} className="text-[var(--text-3)] group-hover:text-[#2f7cf6] group-hover:translate-x-0.5 transition shrink-0" />
       </button>
+
       <div className="sticky -bottom-6 z-20 -mx-4 lg:-mx-6 px-4 lg:px-6 pt-3 pb-4 stg-content border-t border-[var(--border-1)]">
         <div className="stg-card px-3.5 py-2.5">
           {dirty || busy || (result && !result.ok) ? (
             <div className="flex items-center gap-2" role="status" aria-live="polite">
-              <span className={`w-2 h-2 rounded-full shrink-0 ${busy ? 'bg-[#5b9dff] motion-safe:animate-pulse' : result && !result.ok ? 'bg-rose-400' : 'bg-amber-300'}`} />
-              <span className={`text-sm flex-1 min-w-0 truncate ${result && !result.ok && !busy ? 'text-rose-300' : 'text-[var(--text-1)]'}`} title={result?.text}>
+              <span className={`w-2 h-2 rounded-full shrink-0 ${busy ? 'bg-[#5b9dff] motion-safe:animate-pulse' : result && !result.ok ? 'bg-rose-500' : 'bg-amber-500'}`} />
+              <span className={`text-sm flex-1 min-w-0 truncate ${result && !result.ok && !busy ? 'text-rose-600 dark:text-rose-300' : 'text-[var(--text-1)]'}`} title={result?.text}>
                 {busy ? 'Saving…' : result && !result.ok ? `Couldn't save: ${result.text}` : 'Unsaved changes'}</span>
-              <button className="btn !h-9 !px-3 text-[13px]" onClick={() => { discard(); setResult(null) }} disabled={busy}><RotateCcw size={14} />Discard</button>
-              <button className="btn btn-primary !h-9 !px-4 text-[13px]" onClick={save} disabled={busy} title="Save (Ctrl+S)">
+              <button type="button" className="btn !h-9 !px-3 text-[13px]" onClick={() => { discard(); setResult(null) }} disabled={busy}><RotateCcw size={14} />Discard</button>
+              <button type="button" className="btn btn-primary !h-9 !px-4 text-[13px]" onClick={save} disabled={busy} title="Save (Ctrl+S)">
                 {busy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}{result && !result.ok ? 'Retry' : 'Save'}</button>
             </div>
-          ) : result?.ok ? <div role="status" className="text-[12.5px] text-emerald-500 dark:text-emerald-300 text-center flex items-center justify-center gap-1.5"><Check size={14} />Saved</div>
-            : <div className="text-[12px] text-[var(--text-3)] text-center">No unsaved changes</div>}
+          ) : result?.ok ? <div role="status" className="text-[12.5px] text-emerald-600 dark:text-emerald-300 text-center flex items-center justify-center gap-1.5 font-medium"><Check size={14} />Saved</div>
+            : <div className="text-[12px] text-[var(--text-3)] text-center">All settings saved</div>}
         </div>
       </div>
     </div>
@@ -2246,8 +2674,14 @@ function MicToggle() {
     try { set({ micOn: (await post('/api/mic', { on })).on }) } catch { set({ micOn: !on }) }
   }
   return (
-    <div className="flex items-start gap-3 text-sm text-[var(--text-2)]"><Toggle on={micOn} set={flip} label="Listen for its name" />
-      <span><b className={micOn ? 'text-emerald-300' : 'text-rose-300'}>{micOn ? 'Listening for its name.' : 'Microphone off: it hears nothing.'}</b> Turn off while you talk to other people or work; turn on and it hears you again. (Also the Mic button at the top.)</span></div>
+    <SwitchRow
+      title={micOn ? 'Listening for wake name' : 'Microphone muted'}
+      desc={micOn ? 'Hears its wake name and replies hands-free. Turn off anytime while talking to others.' : 'Microphone is off — FULATO hears nothing until turned back on.'}
+      statusTone={micOn ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}
+      on={micOn}
+      set={flip}
+      label="Listen for its name"
+    />
   )
 }
 
@@ -2414,11 +2848,25 @@ function PhoneWake() {
   }
   if (!available) return null
   return (
-    <Section title="Hands-free on this phone">
-      <div className="stg-card p-3.5 space-y-2">
-        <div className="flex items-start gap-3 text-sm text-[var(--text-2)]"><Toggle on={on} set={set} label="Hands-free" />
-          <span>Say the wake name any time, even with the app closed or the screen off. The phone sends speech only to your PC, which answers. A small notification shows while it listens. {running ? <b className="text-emerald-300">Listening now.</b> : on ? <b className="text-amber-300">Not running: allow the microphone.</b> : null}</span></div>
-        <p className="text-[11px] text-[var(--text-3)]">After the phone restarts, tap the FULATO notification once (Android rule). Works on the same Wi-Fi as the PC.</p>
+    <Section
+      icon={Radio}
+      title="Hands-Free on This Phone"
+      subtitle="Wake FULATO by voice even when the screen is off."
+    >
+      <div className="stg-card p-4 space-y-2.5">
+        <SwitchRow
+          title="Background wake listener"
+          desc="Say the wake name anytime. Audio is processed privately on your paired PC on the same Wi-Fi."
+          on={on}
+          set={set}
+          label="Hands-free"
+        />
+        {(running || on) && (
+          <div className={`text-[12px] font-medium ${running ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'}`}>
+            {running ? 'Listening now.' : 'Not running — allow microphone permission to enable.'}
+          </div>
+        )}
+        <p className="text-[11px] text-[var(--text-3)]">After restarting your phone, tap the FULATO notification once (Android system rule).</p>
       </div>
     </Section>
   )

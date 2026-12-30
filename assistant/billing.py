@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import time
 from pathlib import Path
 
@@ -19,6 +20,16 @@ TIERS: dict[str, dict] = {
     "pro": {"id": "pro", "name": "FULATO Pro", "credits_limit": 2000, "byok_unlimited": True},
     "team": {"id": "team", "name": "FULATO Team", "credits_limit": 10000, "byok_unlimited": True},
 }
+
+
+def is_billing_enabled() -> bool:
+    """Return True only when optional paid billing is explicitly enabled via env.
+
+    By default FULATO runs in 100% Free & Unlimited mode with zero credit limits
+    or paywalls. Setting `FULATO_BILLING_ENABLED=1` activates monthly credits and
+    subscription tiers whenever paid plans are launched.
+    """
+    return os.environ.get("FULATO_BILLING_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _safe_uid(uid: str) -> str:
@@ -73,25 +84,30 @@ def _save(uid: str, data: dict) -> dict:
 
 
 def get_entitlement(uid: str) -> dict:
+    enabled = is_billing_enabled()
     rec = _load(uid)
     tier_info = TIERS.get(rec["tier"], TIERS["free"])
     limit = int(tier_info["credits_limit"])
     used = int(rec["credits_used"])
     return {
         "tier": tier_info["id"],
-        "tier_name": tier_info["name"],
+        "tier_name": tier_info["name"] if enabled else "100% Free · Unlimited",
+        "access_label": tier_info["name"] if enabled else "100% Free · Unlimited",
+        "price_label": "$0 Forever" if not enabled else ("$0 / mo" if tier_info["id"] == "free" else "Active"),
         "status": rec["status"],
         "month": rec["month"],
-        "credits_used": used,
+        "credits_used": used if enabled else 0,
         "credits_limit": limit,
-        "credits_remaining": max(0, limit - used),
+        "credits_remaining": max(0, limit - used) if enabled else limit,
         "byok_unlimited": True,
+        "billing_enabled": enabled,
+        "free_forever": not enabled,
     }
 
 
 def consume_credit(uid: str, amount: int = 1, uses_byok: bool = False) -> dict:
-    """Deduct cloud credits; BYOK and offline local AI always bypass limits at 0 cost."""
-    if uses_byok or amount <= 0:
+    """Deduct cloud credits when billing is enabled; free mode & BYOK always bypass at 0 cost."""
+    if uses_byok or amount <= 0 or not is_billing_enabled():
         return get_entitlement(uid)
     rec = _load(uid)
     tier_info = TIERS.get(rec["tier"], TIERS["free"])

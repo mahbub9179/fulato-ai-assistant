@@ -1328,6 +1328,22 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     ]
     return { connectors: items, plugins: items } as T
   }
+  if (path === '/api/billing/status') {
+    return {
+      tier: 'free',
+      tier_name: '100% Free · Unlimited',
+      access_label: '100% Free · Unlimited',
+      price_label: '$0 Forever',
+      status: 'active',
+      month: new Date().toISOString().slice(0, 7),
+      credits_used: 0,
+      credits_limit: 0,
+      credits_remaining: 0,
+      byok_unlimited: true,
+      billing_enabled: false,
+      free_forever: true,
+    } as T
+  }
   if (path === '/api/memory') return { items: getStandaloneMemories(), paused: isStandaloneMemoryPaused() } as T
   if (path === '/api/memory/add' && method === 'POST') {
     const items = await addStandaloneMemory(String(body.text || ''))
