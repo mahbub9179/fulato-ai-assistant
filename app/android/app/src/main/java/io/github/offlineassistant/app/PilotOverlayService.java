@@ -1221,22 +1221,85 @@ public class PilotOverlayService extends Service {
             return content.length() > 0 ? content.getJSONObject(0).optString("text", "").trim() : "";
         }
 
-        // OpenAI-compatible (OpenAI, Groq, OpenRouter, DeepSeek, Mistral, Cerebras, GitHub, etc.)
-        String defaultRoot = isGroqProvider() ? "https://api.groq.com/openai/v1" : "https://api.openai.com/v1";
+        // Universal OpenAI-compatible routing for ALL 16+ providers
+        String kind = providerKind == null ? "" : providerKind.trim().toLowerCase(Locale.US);
+        String defaultRoot = defaultBaseUrlFor(kind);
         String root = baseUrl.isEmpty() ? defaultRoot : baseUrl.replaceAll("/+$", "");
         String urlStr = root + "/chat/completions";
-        String fallbackModel = isGroqProvider() ? "llama-3.3-70b-versatile" : "gpt-4o-mini";
+        String resolvedModel = (modelName == null || modelName.isEmpty() || "auto".equalsIgnoreCase(modelName))
+                ? defaultModelFor(kind) : modelName;
+        String mLow = resolvedModel.toLowerCase(Locale.US);
+        boolean strictReasoning = mLow.startsWith("o1") || mLow.startsWith("o3") || mLow.startsWith("o4")
+                || mLow.startsWith("gpt-5") || mLow.contains("/o1") || mLow.contains("/o3") || mLow.contains("/gpt-5");
         JSONObject body = new JSONObject();
-        body.put("model", modelName.isEmpty() || "auto".equalsIgnoreCase(modelName) ? fallbackModel : modelName);
-        body.put("temperature", 0.2);
-        body.put("max_tokens", 300);
+        body.put("model", resolvedModel);
+        if (strictReasoning) {
+            body.put("max_completion_tokens", 300);
+        } else {
+            body.put("temperature", 0.2);
+            body.put("max_tokens", 300);
+        }
         JSONArray msgs = new JSONArray();
         msgs.put(new JSONObject().put("role", "system").put("content", systemPromptWithContext()));
         msgs.put(new JSONObject().put("role", "user").put("content", userText));
         body.put("messages", msgs);
-        String resp = httpPostJson(urlStr, body.toString(), "Authorization", "Bearer " + apiKey);
+
+        String resp;
+        if ("openrouter".equals(kind) || root.contains("openrouter.ai")) {
+            resp = httpPostJson(urlStr, body.toString(),
+                    "Authorization", "Bearer " + apiKey,
+                    "HTTP-Referer", "https://fulato.com",
+                    "X-Title", "FULATO");
+        } else {
+            resp = httpPostJson(urlStr, body.toString(), "Authorization", "Bearer " + apiKey);
+        }
         JSONObject j = new JSONObject(resp);
-        return j.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").trim();
+        JSONObject msgObj = j.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
+        String content = msgObj.optString("content", "").trim();
+        if (content.isEmpty()) {
+            content = msgObj.optString("reasoning_content", "").trim();
+        }
+        return content;
+    }
+
+    private static String defaultBaseUrlFor(String kind) {
+        switch (kind) {
+            case "groq": return "https://api.groq.com/openai/v1";
+            case "openrouter": return "https://openrouter.ai/api/v1";
+            case "github": return "https://models.inference.ai.azure.com";
+            case "cerebras": return "https://api.cerebras.ai/v1";
+            case "deepseek": return "https://api.deepseek.com/v1";
+            case "mistral": return "https://api.mistral.ai/v1";
+            case "grok": return "https://api.x.ai/v1";
+            case "perplexity": return "https://api.perplexity.ai";
+            case "nvidia": return "https://integrate.api.nvidia.com/v1";
+            case "sambanova": return "https://api.sambanova.ai/v1";
+            case "together": return "https://api.together.xyz/v1";
+            case "fireworks": return "https://api.fireworks.ai/inference/v1";
+            case "huggingface": return "https://router.huggingface.co/v1";
+            case "openai":
+            default: return "https://api.openai.com/v1";
+        }
+    }
+
+    private static String defaultModelFor(String kind) {
+        switch (kind) {
+            case "groq": return "llama-3.3-70b-versatile";
+            case "openrouter": return "meta-llama/llama-3.3-70b-instruct:free";
+            case "github": return "gpt-4o-mini";
+            case "cerebras": return "llama-3.3-70b";
+            case "deepseek": return "deepseek-chat";
+            case "mistral": return "mistral-small-latest";
+            case "grok": return "grok-3-mini";
+            case "perplexity": return "sonar";
+            case "nvidia": return "meta/llama-3.3-70b-instruct";
+            case "sambanova": return "Meta-Llama-3.3-70B-Instruct";
+            case "together": return "meta-llama/Llama-3.3-70B-Instruct-Turbo";
+            case "fireworks": return "accounts/fireworks/models/llama-v3p3-70b-instruct";
+            case "huggingface": return "Qwen/Qwen2.5-72B-Instruct";
+            case "openai":
+            default: return "gpt-4o-mini";
+        }
     }
 
     private static class HttpStatusException extends Exception {

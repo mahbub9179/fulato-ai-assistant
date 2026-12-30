@@ -63,6 +63,89 @@ class AccuracyUpgradeTests(unittest.TestCase):
         self.assertEqual(out, "Recovered cleanly!")
         self.assertEqual(calls["n"], 2)
 
+    def test_providers_reasoning_model_and_auto_recovery(self):
+        # 1. Reasoning model uses max_completion_tokens and omits temperature
+        captured = []
+
+        def fake_post_reasoning(url, headers=None, json=None, timeout=180):
+            captured.append((url, headers, dict(json or {})))
+            return SimpleNamespace(
+                ok=True,
+                status_code=200,
+                text="",
+                json=lambda: {"choices": [{"message": {"content": "", "reasoning_content": "Solved via reasoning!"}}]},
+            )
+
+        with patch.object(providers, "_get", return_value={"id": "p1", "kind": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1", "api_key": "sk-test"}), \
+             patch.object(providers.requests, "post", side_effect=fake_post_reasoning):
+            res = providers.chat("api:p1/o3-mini", [{"role": "user", "content": "hi"}], [], max_tokens=512)
+        self.assertEqual(res.message.content, "Solved via reasoning!")
+        self.assertIn("max_completion_tokens", captured[0][2])
+        self.assertNotIn("temperature", captured[0][2])
+
+        # 2. Provider rejecting tools with HTTP 400 auto-retries without tools
+        attempts = []
+
+        def fake_post_tools(url, headers=None, json=None, timeout=180):
+            attempts.append(dict(json or {}))
+            if len(attempts) == 1:
+                return SimpleNamespace(ok=False, status_code=400, text="This model does not support tool calling")
+            return SimpleNamespace(
+                ok=True,
+                status_code=200,
+                text="",
+                json=lambda: {"choices": [{"message": {"content": "Worked without tools!"}}]},
+            )
+
+        def dummy_tool(x: str) -> str:
+            """Dummy tool."""
+            return x
+
+        with patch.object(providers, "_get", return_value={"id": "p2", "kind": "openrouter", "name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "api_key": "or-test"}), \
+             patch.object(providers.requests, "post", side_effect=fake_post_tools):
+            res2 = providers.chat("api:p2/some-free:free", [{"role": "user", "content": "hi"}], [dummy_tool])
+        self.assertEqual(res2.message.content, "Worked without tools!")
+        self.assertIn("tools", attempts[0])
+        self.assertNotIn("tools", attempts[1])
+
+        # 3. Text-only model rejecting images auto-strips image_url and succeeds
+        img_attempts = []
+
+        def fake_post_img(url, headers=None, json=None, timeout=180):
+            img_attempts.append(dict(json or {}))
+            if len(img_attempts) == 1:
+                return SimpleNamespace(ok=False, status_code=400, text="image_url is not supported by this model")
+            return SimpleNamespace(
+                ok=True,
+                status_code=200,
+                text="",
+                json=lambda: {"choices": [{"message": {"content": "Text fallback succeeded!"}}]},
+            )
+
+        with patch.object(providers, "_get", return_value={"id": "p3", "kind": "groq", "name": "Groq", "base_url": "https://api.groq.com/openai/v1", "api_key": "gsk-test"}), \
+             patch.object(providers.requests, "post", side_effect=fake_post_img):
+            res3 = providers.chat("api:p3/llama-3.3-70b-versatile", [{"role": "user", "content": "describe", "images": ["AAAA"]}], [])
+        self.assertEqual(res3.message.content, "Text fallback succeeded!")
+        self.assertIsInstance(img_attempts[0]["messages"][0]["content"], list)
+        self.assertIsInstance(img_attempts[1]["messages"][0]["content"], str)
+
+        # 4. OpenRouter gets recommended headers
+        h = providers._headers({"kind": "openrouter", "base_url": "https://openrouter.ai/api/v1", "api_key": "or-key"})
+        self.assertEqual(h.get("HTTP-Referer"), "https://fulato.com")
+        self.assertEqual(h.get("X-Title"), "FULATO")
+
+        # 5. Anthropic merges consecutive same-role messages cleanly
+        sys_txt, anth = providers._to_anthropic([
+            {"role": "system", "content": "sys"},
+            {"role": "assistant", "content": "leading assistant ignored"},
+            {"role": "user", "content": "first"},
+            {"role": "user", "content": "second"},
+            {"role": "assistant", "content": "reply1"},
+        ])
+        self.assertEqual(sys_txt, "sys")
+        self.assertEqual([m["role"] for m in anth], ["user", "assistant"])
+        self.assertEqual(len(anth[0]["content"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
