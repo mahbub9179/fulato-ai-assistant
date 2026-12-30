@@ -41,6 +41,20 @@ class RemoteRelayTests(unittest.TestCase):
         self.assertTrue(dec["result"]["ok"])
         self.assertIn("cpu", dec["result"]["stats"])
 
+        # pilot_status reads screen_pilot.pilot.status()
+        env_ps = remote_relay.encrypt_command(did, secret, "pilot_status", {})
+        dec_ps = remote_relay.decrypt_response(secret, remote_relay.dispatch_encrypted(env_ps))
+        self.assertTrue(dec_ps["result"]["ok"])
+        self.assertIsInstance(dec_ps["result"]["running"], bool)
+
+        # safe_action delegates to screen_pilot._run_system_control
+        from assistant import screen_pilot
+        with patch.object(screen_pilot, "_run_system_control", return_value="Volume increased.") as mock_ctrl:
+            env_vol = remote_relay.encrypt_command(did, secret, "safe_action", {"action": "volume_up"})
+            dec_vol = remote_relay.decrypt_response(secret, remote_relay.dispatch_encrypted(env_vol))
+        self.assertTrue(dec_vol["result"]["ok"])
+        mock_ctrl.assert_called_once_with("volume_up")
+
     def test_replay_expired_tampered_and_disallowed_blocked(self):
         paired = remote_relay.create_device("Phone 2")
         did, secret = paired["device_id"], paired["secret_b64"]

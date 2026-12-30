@@ -189,7 +189,8 @@ def _execute_allowlisted(cmd: str, args: dict) -> dict:
         return {"ok": True, "stats": s}
     if cmd == "pilot_status":
         from . import screen_pilot
-        return {"ok": True, "running": bool(getattr(screen_pilot, "is_running", lambda: False)())}
+        st = screen_pilot.pilot.status()
+        return {"ok": True, "running": bool(st.get("running"))}
     if cmd == "list_files":
         base = _allowed_folder(str(args.get("folder") or "desktop"))
         sub = str(args.get("subpath") or "").strip().lstrip("\\/")
@@ -210,12 +211,9 @@ def _execute_allowlisted(cmd: str, args: dict) -> dict:
         action = str(args.get("action") or "").strip().lower()
         if action not in ("volume_up", "volume_down", "mute"):
             raise ValueError("Unsupported safe_action.")
-        from . import tools
-        if action == "volume_up":
-            tools.adjust_volume("up") if hasattr(tools, "adjust_volume") else None
-        elif action == "volume_down":
-            tools.adjust_volume("down") if hasattr(tools, "adjust_volume") else None
-        return {"ok": True, "action": action}
+        from . import screen_pilot
+        msg = screen_pilot._run_system_control(action)
+        return {"ok": True, "action": action, "message": msg}
     raise ValueError("Disallowed remote command.")
 
 

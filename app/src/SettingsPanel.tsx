@@ -206,9 +206,14 @@ function MemoryList() {
   }
 
   useEffect(() => {
-    api<{ items: string[]; paused?: boolean }>('/api/memory')
-      .then(apply)
-      .catch(() => setItems([]))
+    const load = () => {
+      api<{ items: string[]; paused?: boolean }>('/api/memory')
+        .then(apply)
+        .catch(() => setItems([]))
+    }
+    load()
+    window.addEventListener('fulato:memory-changed', load)
+    return () => window.removeEventListener('fulato:memory-changed', load)
   }, [])
 
   const add = async () => {
@@ -504,6 +509,7 @@ function SyncCard() {
     try {
       const env = JSON.parse(await file.text())
       const res = await importSyncEnvelope(env, pass)
+      window.dispatchEvent(new CustomEvent('fulato:memory-changed'))
       toast(`Synced: +${res.memories_added} new memories (${res.total_memories} total)`)
     } catch (e: any) {
       toast(String(e?.message || e), false)
@@ -643,6 +649,87 @@ function PlanCreditsCard() {
           <div className="h-full bg-[#2f8cff] transition-all" style={{ width: `${pct}%` }} />
         </div>
         <p className="text-[11.5px] text-[var(--text-3)]">Bring-your-own API keys (BYOK) and offline local AI are always free and unlimited.</p>
+      </div>
+    </Section>
+  )
+}
+
+function RemoteDevicesCard() {
+  const [devices, setDevices] = useState<{ device_id: string; label: string; revoked: boolean; last_seen: number }[]>([])
+  const [label, setLabel] = useState('')
+  const [paired, setPaired] = useState<{ device_id: string; label: string; secret_b64: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const refresh = () => {
+    api<{ devices: any[] }>('/api/remote/devices').then((r) => setDevices(r.devices || [])).catch(() => {})
+  }
+  useEffect(refresh, [])
+
+  const pair = async () => {
+    setBusy(true)
+    try {
+      const res = await post('/api/remote/pair', { label: label.trim() || 'My Phone' })
+      setPaired(res)
+      setLabel('')
+      refresh()
+      toast('Remote device paired — copy its key now (shown once)')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const revoke = async (id: string) => {
+    setBusy(true)
+    try {
+      await post('/api/remote/revoke', { device_id: id })
+      if (paired?.device_id === id) setPaired(null)
+      refresh()
+      toast('Remote device revoked')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Section title="E2EE Remote Devices">
+      <div className="stg-card p-3.5 space-y-2.5">
+        <p className="text-[12px] text-[var(--text-3)]">
+          Pair trusted phones with end-to-end encrypted AES-256-GCM keys for safe remote status &amp; file checks. Keys are shown once and can be revoked anytime.
+        </p>
+        <div className="flex gap-2">
+          <input className="field flex-1 min-w-0" placeholder="Device label (e.g. My Phone)" value={label} disabled={busy} onChange={(e) => setLabel(e.target.value)} />
+          <button type="button" className="btn shrink-0" disabled={busy} onClick={pair}><Plus size={14} />Pair</button>
+        </div>
+        {paired && (
+          <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2.5 space-y-1.5 text-[11.5px]">
+            <div className="font-semibold text-emerald-700 dark:text-emerald-300">One-time key for {paired.label}</div>
+            <div className="font-mono break-all text-[var(--text-1)]">ID: {paired.device_id}</div>
+            <div className="flex gap-2 items-center">
+              <button type="button" className="btn text-[11px]" onClick={() => { navigator.clipboard.writeText(JSON.stringify({ device_id: paired.device_id, secret_b64: paired.secret_b64 })); toast('Copied pairing JSON') }}>
+                <Copy size={12} />Copy pairing JSON
+              </button>
+              <button type="button" className="text-[11px] text-[var(--text-3)] hover:text-[var(--text-1)]" onClick={() => setPaired(null)}>Hide</button>
+            </div>
+          </div>
+        )}
+        {devices.length > 0 && (
+          <ul className="divide-y divide-[var(--border-1)] pt-1">
+            {devices.map((d) => (
+              <li key={d.device_id} className="flex items-center gap-2 py-1.5 text-[12px]">
+                <span className={`flex-1 min-w-0 truncate ${d.revoked ? 'line-through text-[var(--text-3)]' : 'text-[var(--text-1)]'}`}>{d.label} ({d.device_id})</span>
+                {d.revoked ? (
+                  <span className="text-[10.5px] text-rose-500">Revoked</span>
+                ) : (
+                  <button type="button" className="text-[11px] text-rose-500 hover:underline" disabled={busy} onClick={() => revoke(d.device_id)}>Revoke</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </Section>
   )
@@ -1154,6 +1241,8 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
 
 function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; goKeys: () => void; onOpenTranslate: () => void }) {
   const local = useStore((s) => s.local)
+  const conn = useStore((s) => s.conn)
+  const standalone = isStandaloneConn(conn)
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const [s, setS] = useState<S | null>(null)
   const [names, setNames] = useState('')
@@ -1298,8 +1387,8 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
       </Section>}
       <MemoryList />
       <SyncCard />
-      {!isStandaloneConn(useStore.getState().conn) && <><ConnectorsCard /><PlanCreditsCard /></>}
-      {isAdmin && !isStandaloneConn(useStore.getState().conn) && <FolderBrainCard />}
+      {!standalone && <><ConnectorsCard /><PlanCreditsCard /></>}
+      {isAdmin && !standalone && <><FolderBrainCard /><RemoteDevicesCard /></>}
       {isAdmin && <><Section title="Computer access">
         <div className="stg-card p-3.5 space-y-3 text-sm text-[var(--text-2)]">
           {s.pc_access_locked ? (

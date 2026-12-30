@@ -229,7 +229,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     accounts.ensure_admin()
     accounts.seal_admin_note()  # no password in plain text on disk
-    PUBLIC = {"/api/ping", "/api/site", "/api/site/photo", "/api/auth/signup", "/api/auth/login", "/api/devices/pair"}
+    PUBLIC = {"/api/ping", "/api/site", "/api/site/photo", "/api/auth/signup", "/api/auth/login", "/api/devices/pair",
+              "/api/remote/dispatch", "/api/billing/webhook"}
     safety.attach(hub)
     screen_pilot.pilot.attach(hub)
     secure.lock_down(DATA)  # only this Windows user may read data/ (accounts, keys, tokens)
@@ -1685,8 +1686,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return {"ok": remote_relay.revoke_device(str(body.get("device_id") or ""))}
 
     @app.post("/api/remote/dispatch")
-    def remote_dispatch(body: dict):
+    def remote_dispatch(body: dict, request: Request):
         from . import remote_relay
+        ip = request.client.host if request.client else "unknown"
+        if too_many(bad_tokens, "remote:" + ip, 30, 60):
+            return JSONResponse({"error": "Too many failed remote requests. Try again in a minute."}, status_code=429)
         try:
             return remote_relay.dispatch_encrypted(body)
         except ValueError as e:

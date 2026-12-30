@@ -301,6 +301,7 @@ fn ping_engine() -> bool {
     }
 }
 
+#[allow(dead_code)]
 fn post_engine(path: &str) {
     let addr: SocketAddr = ([127, 0, 0, 1], PORT).into();
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(1500)) else {
@@ -518,6 +519,7 @@ try {
     app.exit(0);
 }
 
+#[allow(dead_code)]
 fn setup_tray(app: &AppHandle, state: Arc<EngineState>) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
     let listen_item =
