@@ -1692,6 +1692,52 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except ValueError as e:
             return wsfail(e)
 
+    # Least-privilege OAuth & bot connectors (Task T9 — strictly per account)
+    @app.get("/api/connectors")
+    def connectors_list(request: Request):
+        from . import connectors
+        return {"connectors": connectors.list_connectors(uid_of(request))}
+
+    @app.post("/api/connectors/connect")
+    def connectors_connect(body: dict, request: Request):
+        from . import connectors
+        try:
+            return {"connectors": connectors.connect(
+                uid_of(request), str(body.get("id") or ""), str(body.get("token") or ""), str(body.get("account_hint") or "")
+            )}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/connectors/disconnect")
+    def connectors_disconnect(body: dict, request: Request):
+        from . import connectors
+        try:
+            return {"connectors": connectors.disconnect(uid_of(request), str(body.get("id") or ""))}
+        except ValueError as e:
+            return wsfail(e)
+
+    # Cloud starter credits, Pro entitlement & verified billing webhook (Task T10)
+    @app.get("/api/billing/status")
+    def billing_status(request: Request):
+        from . import billing
+        return billing.get_entitlement(uid_of(request))
+
+    @app.post("/api/billing/webhook")
+    async def billing_webhook(request: Request):
+        from . import billing
+        secret = os.environ.get("FULATO_BILLING_WEBHOOK_SECRET", "").strip()
+        if not secret:
+            return JSONResponse({"error": "Billing webhook is not configured."}, status_code=503)
+        raw = await request.body()
+        sig = request.headers.get("X-Fulato-Signature", "")
+        if not billing.verify_webhook_signature(raw, sig, secret):
+            return JSONResponse({"error": "Invalid webhook signature."}, status_code=401)
+        try:
+            ev = json.loads(raw.decode("utf-8"))
+            return billing.apply_subscription_event(str(ev["uid"]), str(ev["tier"]), str(ev["status"]))
+        except Exception as e:
+            return wsfail(e)
+
     @app.post("/api/ws/research")
     def ws_research(body: dict, request: Request):
         if (r := limited(request)):

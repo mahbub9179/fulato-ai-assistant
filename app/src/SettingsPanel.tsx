@@ -550,6 +550,104 @@ function SyncCard() {
   )
 }
 
+function ConnectorsCard() {
+  const [items, setItems] = useState<any[]>([])
+  const [openId, setOpenId] = useState('')
+  const [tok, setTok] = useState('')
+  const [hint, setHint] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    api<{ connectors: any[] }>('/api/connectors').then((r) => setItems(r.connectors || [])).catch(() => {})
+  }, [])
+
+  const doConnect = async (id: string) => {
+    if (!tok.trim() || busy) return
+    setBusy(true)
+    try {
+      const r = await post('/api/connectors/connect', { id, token: tok.trim(), account_hint: hint.trim() })
+      setItems(r.connectors || [])
+      setOpenId(''); setTok(''); setHint('')
+      toast('Connector saved securely')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doDisconnect = async (id: string) => {
+    setBusy(true)
+    try {
+      const r = await post('/api/connectors/disconnect', { id })
+      setItems(r.connectors || [])
+      toast('Disconnected')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!items.length) return null
+  return (
+    <Section title="Connected Apps">
+      <div className="stg-card divide-y divide-[var(--border-1)]">
+        {items.map((c) => (
+          <div key={c.id} className="p-3 space-y-2">
+            <div className="flex items-center gap-2">
+              <div className="flex-1 min-w-0">
+                <div className="text-[13px] font-medium text-[var(--text-1)] flex items-center gap-1.5">
+                  <Plug size={13} className="text-[#2f8cff]" />{c.name}
+                  {c.connected && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">Connected</span>}
+                </div>
+                <p className="text-[11.5px] text-[var(--text-3)]">{c.description}</p>
+              </div>
+              {c.connected ? (
+                <button type="button" className="btn shrink-0 text-[11.5px]" disabled={busy} onClick={() => doDisconnect(c.id)}>Disconnect</button>
+              ) : (
+                <button type="button" className="btn shrink-0 text-[11.5px]" onClick={() => { setOpenId(openId === c.id ? '' : c.id); setTok(''); setHint('') }}>
+                  {openId === c.id ? 'Cancel' : 'Connect'}
+                </button>
+              )}
+            </div>
+            {openId === c.id && !c.connected && (
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <input type="password" className="field flex-1 min-w-0" placeholder="OAuth / bot token (sealed encrypted)" value={tok} onChange={(e) => setTok(e.target.value)} />
+                <input className="field sm:w-40" placeholder="Account label (optional)" value={hint} onChange={(e) => setHint(e.target.value)} />
+                <button type="button" className="btn shrink-0" disabled={busy || tok.trim().length < 6} onClick={() => doConnect(c.id)}>Save</button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+function PlanCreditsCard() {
+  const [info, setInfo] = useState<{ tier_name: string; credits_used: number; credits_limit: number; credits_remaining: number; month: string } | null>(null)
+  useEffect(() => {
+    api('/api/billing/status').then((r: any) => { if (r?.tier_name) setInfo(r) }).catch(() => {})
+  }, [])
+  if (!info) return null
+  const pct = Math.min(100, Math.round((info.credits_used / Math.max(1, info.credits_limit)) * 100))
+  return (
+    <Section title="Plan & Cloud Credits" right={<span className="text-[11px] font-semibold text-[#2f8cff]">{info.tier_name}</span>}>
+      <div className="stg-card p-3.5 space-y-2">
+        <div className="flex items-center justify-between text-[12px]">
+          <span className="text-[var(--text-2)]">Monthly cloud credits ({info.month})</span>
+          <span className="font-medium text-[var(--text-1)]">{info.credits_remaining} / {info.credits_limit} left</span>
+        </div>
+        <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
+          <div className="h-full bg-[#2f8cff] transition-all" style={{ width: `${pct}%` }} />
+        </div>
+        <p className="text-[11.5px] text-[var(--text-3)]">Bring-your-own API keys (BYOK) and offline local AI are always free and unlimited.</p>
+      </div>
+    </Section>
+  )
+}
+
 function Section({ title, right, children }: { title: string; right?: any; children: any }) {
   return (
     <div className="space-y-2">
@@ -1200,6 +1298,7 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
       </Section>}
       <MemoryList />
       <SyncCard />
+      {!isStandaloneConn(useStore.getState().conn) && <><ConnectorsCard /><PlanCreditsCard /></>}
       {isAdmin && !isStandaloneConn(useStore.getState().conn) && <FolderBrainCard />}
       {isAdmin && <><Section title="Computer access">
         <div className="stg-card p-3.5 space-y-3 text-sm text-[var(--text-2)]">
