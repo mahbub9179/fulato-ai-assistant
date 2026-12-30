@@ -100,6 +100,15 @@ class Hub:
             if self.loop:
                 asyncio.run_coroutine_threadsafe(ws.close(code=code), self.loop)
 
+    def drop_remote(self, code: int = 4403) -> int:
+        """Disconnect every non-local WebSocket immediately (used by Hard SOS Lockdown)."""
+        socks = [ws for ws in list(self.clients) if ws not in self.local_admins]
+        for ws in socks:
+            self.forget(ws)
+            if self.loop:
+                asyncio.run_coroutine_threadsafe(ws.close(code=code), self.loop)
+        return len(socks)
+
     def forget(self, ws) -> None:
         self.clients.discard(ws)
         self.online.pop(ws, None)
@@ -281,6 +290,20 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 trusted_origin(request.headers.get("origin"), request.headers.get("host"))
             ip = request.client.host if request.client else "?"
             request.state.local = local
+            if safety.sos_active() and not local:
+                return JSONResponse(
+                    {"error": "System is in Hard SOS Lockdown. Unlock on the host PC."},
+                    status_code=423,
+                )
+            origin_hdr = request.headers.get("origin")
+            if (
+                request.method in ("POST", "PUT", "PATCH", "DELETE")
+                and not is_public(path)
+                and origin_hdr
+                and not trusted_origin(origin_hdr, request.headers.get("host"))
+                and origin_hdr.strip().lower() not in ("http://localhost", "https://localhost", "capacitor://localhost", "http://127.0.0.1", "http://tauri.localhost", "https://tauri.localhost")
+            ):
+                return JSONResponse({"error": "Cross-origin request blocked."}, status_code=403)
             if not local and too_many(bad_tokens, ip, 10, 900):
                 return JSONResponse({"error": "Too many wrong pair codes. Try again in 15 minutes."}, status_code=429)
             if not local:
@@ -323,6 +346,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         if resp.headers.get("content-type", "").startswith("text/html"):
             resp.headers.setdefault("Cache-Control", "no-cache")  # else a browser may show the page from before an update
         resp.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
+        resp.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         # no other site may frame the app, load plugins or change where links point
         resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
         if request.url.scheme == "https":
@@ -362,9 +386,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     @app.post("/api/auth/login")
     def login(body: dict, request: Request):
+        ip = request.client.host if request.client else ""
         try:
-            u = accounts.login(body.get("email"), body.get("password"), request.client.host if request.client else "")
+            u = accounts.login(body.get("email"), body.get("password"), ip)
         except Problem as e:
+            try:
+                from . import security_audit
+                security_audit.record("login_failed", actor=str(body.get("email") or "unknown")[:80], ip=ip, severity="warn", detail=str(e))
+            except Exception:
+                pass
             return fail(e, 401)
         return signed_in(u, request)
 
@@ -543,12 +573,87 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return JSONResponse({"error": "The emergency stop can only be turned off on the PC itself."},
                                 status_code=403)
         safety.halt(body.on)
+        try:
+            from . import security_audit
+            u = getattr(request.state, "user", {}) or {}
+            ip = request.client.host if request.client else ""
+            security_audit.record("emergency_stop_on" if body.on else "emergency_stop_off",
+                                  actor=u.get("email") or "admin", ip=ip,
+                                  severity="warn" if body.on else "info",
+                                  detail="Quick emergency stop toggled")
+        except Exception:
+            pass
         if body.on:
             try:
                 asst.stop_speaking()
             except Exception:
                 pass
-        return {"halted": safety.halted()}
+        return {"halted": safety.halted(), "sos_active": safety.sos_active()}
+
+    @app.post("/api/admin/sos")
+    def sos_lockdown(body: dict, request: Request):
+        u = getattr(request.state, "user", {}) or {}
+        ip = request.client.host if request.client else ""
+        sess = request.headers.get("x-session") or ""
+        info = safety.sos_activate(
+            actor=u.get("email") or "admin",
+            reason=str((body or {}).get("reason") or "")[:160],
+            keep_session_token=sess if getattr(request.state, "local", False) else "",
+            hub=hub,
+            ip=ip,
+        )
+        try:
+            asst.stop_speaking()
+        except Exception:
+            pass
+        return {"sos_active": True, "halted": True, "info": info}
+
+    @app.post("/api/admin/sos/unlock")
+    def sos_unlock_route(body: dict, request: Request):
+        u = getattr(request.state, "user", {}) or {}
+        ip = request.client.host if request.client else ""
+        try:
+            res = safety.sos_unlock(
+                u.get("id") or "",
+                str((body or {}).get("password") or ""),
+                is_local=bool(getattr(request.state, "local", False)),
+                ip=ip,
+            )
+            return res
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
+        except RuntimeError as e:
+            return JSONResponse({"error": str(e)}, status_code=429)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+    @app.get("/api/security/status")
+    def security_status(request: Request):
+        if not is_admin(request):
+            return JSONResponse({"error": "Admin access required."}, status_code=403)
+        from . import remote_relay, security_audit
+        return {
+            "sos_active": safety.sos_active(),
+            "sos_info": safety.sos_info(),
+            "halted": safety.halted(),
+            "signup_closed": not bool(accounts.site().get("signup_open", False)),
+            "dpapi_sealed": True,
+            "audit_chain": security_audit.verify_chain(),
+            "active_sessions": accounts.session_count(),
+            "paired_devices": len(devices.listing()),
+            "remote_devices": len([d for d in remote_relay.list_devices() if not d.get("revoked")]),
+            "recent_events": security_audit.recent(25),
+        }
+
+    @app.get("/api/security/audit")
+    def security_audit_list(request: Request, limit: int = 50):
+        if not is_admin(request):
+            return JSONResponse({"error": "Admin access required."}, status_code=403)
+        from . import security_audit
+        return {
+            "chain": security_audit.verify_chain(),
+            "events": security_audit.recent(limit),
+        }
 
     @app.post("/api/admin/approvals/{aid}")
     def approve(aid: str, body: Answer, request: Request):
@@ -666,7 +771,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 "status": hub.status if admin else ("Ready" if asst.ready.is_set() else hub.status),
                 "ready": asst.ready.is_set(),
                 "error": asst.error, "mode": asst.cfg.get("mode", "auto"), "online": asst.online(),
-                "mic": asst.use_mic, "mic_on": asst.mic_live() if asst.ready.is_set() else asst.cfg.get("mic_on", True), "pc_access": asst.cfg.get("pc_access", False), "pc_locked": asst.cfg.get("pc_access_locked", False), "local": is_local(request.client.host if request.client else None, request.headers),
+                "mic": asst.use_mic, "mic_on": asst.mic_live() if asst.ready.is_set() else asst.cfg.get("mic_on", True), "pc_access": asst.cfg.get("pc_access", False), "pc_locked": asst.cfg.get("pc_access_locked", False), "sos": safety.sos_active(), "local": is_local(request.client.host if request.client else None, request.headers),
                 "recent": recent}
 
     # Persistent per-account multi-thread conversations
@@ -2391,7 +2496,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         adm = user.get("role") == "admin"
         await sock.send_text(json.dumps({"type": "hello", "name": hub.name, "local": local,
                                          "state": hub.state if adm or hub.state in ("starting", "error") else "idle",
-                                         "halted": safety.halted(), **({"work": studio_more.work.state()} if adm else {}),
+                                         "halted": safety.halted(), "sos": safety.sos_active(), **({"work": studio_more.work.state()} if adm else {}),
                                          "status": hub.status if adm else "Ready", "recent": hub.recent_for(user)},
                                         ensure_ascii=False))
         try:

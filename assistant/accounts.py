@@ -402,6 +402,38 @@ def _drop_sessions(uid: str, but: str | None = None) -> None:
             _write(SESSIONS, keep)
 
 
+def verify_user_password(uid: str, password: str) -> bool:
+    """Verify an account's password in constant time using PBKDF2-SHA256."""
+    pw = str(password or "")
+    if not uid or not pw:
+        return False
+    with _lock:
+        u = _find(users(), uid=uid)
+    if not u or not u.get("hash") or not u.get("salt"):
+        _hash(pw, b"0" * 16)
+        return False
+    return bool(_check(pw, u["salt"], u["hash"]))
+
+
+def revoke_all_sessions(keep_token: str = "") -> int:
+    """Revoke every active session across all accounts (optionally keeping one host session)."""
+    mine = _token_key(keep_token) if keep_token else None
+    with _lock:
+        ss = _read(SESSIONS, {})
+        keep = {k: v for k, v in ss.items() if mine and k == mine}
+        revoked = len(ss) - len(keep)
+        if revoked > 0:
+            _write(SESSIONS, keep)
+        return revoked
+
+
+def session_count() -> int:
+    now = time.time()
+    with _lock:
+        ss = _read(SESSIONS, {})
+    return sum(1 for v in ss.values() if isinstance(v, dict) and v.get("expires", 0) > now)
+
+
 # ── usage ────────────────────────────────────────────────────────────────────
 def count_command(uid: str | None) -> None:
     day = time.strftime("%Y-%m-%d")

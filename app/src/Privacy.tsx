@@ -1,38 +1,216 @@
-/** Settings → Privacy: where the account is signed in, a copy of its data, and (on the PC, for the owner) backup and restore. */
+/** Settings → Privacy & Security Center: Hard SOS Lockdown, tamper-evident audit log, devices, data export, and backups. */
 import { useEffect, useState } from 'react'
-import { Archive, Download, Loader2, LogOut, MonitorSmartphone, RotateCcw, Trash2 } from 'lucide-react'
-import { api, downloadPost, isNative, post } from './api'
+import { Archive, Check, ChevronDown, ChevronUp, Download, Loader2, Lock, LogOut, MonitorSmartphone, RotateCcw, ShieldAlert, ShieldCheck, Trash2, Unlock } from 'lucide-react'
+import { api, downloadPost, isNative, post, useStore } from './api'
 
 type Session = { id: string; device: string; created: number; expires: number; current: boolean }
 type Backup = { name: string; size: number; created: number; locked: boolean }
 type Backups = { items: Backup[]; waiting: string; last: { name?: string; ok?: boolean; files?: number; kept?: string; t?: number } }
+type AuditEvent = { ts: number; event: string; actor: string; severity: 'info' | 'warn' | 'critical'; ip: string; detail: string }
+type SecStatus = {
+  sos_active: boolean
+  sos_info: { activated_at?: number; actor?: string; reason?: string; revoked_sessions?: number; revoked_devices?: number; revoked_remote?: number } | null
+  halted: boolean
+  signup_closed: boolean
+  dpapi_sealed: boolean
+  audit_chain: { ok: boolean; count: number; broken_at: number | null }
+  active_sessions: number
+  paired_devices: number
+  remote_devices: number
+  recent_events: AuditEvent[]
+}
 
 const when = (t: number) => new Date(t * 1000).toLocaleString('en-US', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 const size = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`)
 
 export function PrivacyTab({ say }: { say: (t: string) => void }) {
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
   const [d, setD] = useState<{ sessions: Session[]; backups: Backups | null } | null>(null)
+  const [sec, setSec] = useState<SecStatus | null>(null)
+  const [showAudit, setShowAudit] = useState(false)
+  const [sosReason, setSosReason] = useState('')
+  const [unlockPw, setUnlockPw] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState('')
   const [lock, setLock] = useState('')
   const [studio, setStudio] = useState(false)
   const [open, setOpen] = useState<{ name: string; act: 'restore' | 'delete' } | null>(null)
   const [key, setKey] = useState('')
-  const load = () => api('/api/privacy').then((r) => { setD(r); setErr('') }).catch((e) => setErr(String(e.message || e)))
-  useEffect(() => { load() }, [])
+
+  const loadSec = () => {
+    if (!isAdmin) return
+    api<SecStatus>('/api/security/status').then(setSec).catch(() => {})
+  }
+  const load = () => {
+    api('/api/privacy').then((r) => { setD(r); setErr('') }).catch((e) => setErr(String(e.message || e)))
+    loadSec()
+  }
+  useEffect(() => { load() }, [isAdmin])
+
   const act = async (k: string, fn: () => Promise<any>, done = '') => {
     setBusy(k); setErr('')
     try { const r = await fn(); setD((o) => (o ? { ...o, ...(r?.sessions ? { sessions: r.sessions } : {}), ...(r?.backups ? { backups: r.backups } : {}) } : o)); if (done) say(done); return true }
     catch (e: any) { setErr(String(e.message || e)); return false } finally { setBusy('') }
   }
   const del = (p: string) => api(p, { method: 'DELETE' })
+
+  const triggerSos = async () => {
+    setBusy('sos'); setErr('')
+    try {
+      await post('/api/admin/sos', { reason: sosReason.trim() || 'Activated from Security Center' })
+      useStore.getState().set({ sos: true, halted: true, approvals: [] })
+      setSosReason('')
+      say('Hard SOS Lockdown activated')
+      load()
+    } catch (e: any) {
+      setErr(String(e?.message || e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const liftSos = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!unlockPw.trim()) return
+    setBusy('unlock'); setErr('')
+    try {
+      await post('/api/admin/sos/unlock', { password: unlockPw })
+      useStore.getState().set({ sos: false, halted: false })
+      setUnlockPw('')
+      say('SOS Lockdown lifted')
+      load()
+    } catch (ex: any) {
+      setErr(String(ex?.message || ex))
+    } finally {
+      setBusy('')
+    }
+  }
+
   if (!d) return <p className="text-[var(--text-3)] text-[13px]">{err || 'Loading…'}</p>
   const spin = (k: string, Icon: typeof Download) => (busy === k ? <Loader2 size={14} className="animate-spin" /> : <Icon size={14} />)
   const others = d.sessions.filter((s) => !s.current).length
   const b = d.backups
+
   return (
     <div className="space-y-6">
-      {err && <p role="alert" className="text-[12.5px] text-rose-500">{err}</p>}
+      {err && <p role="alert" className="text-[12.5px] text-rose-600 dark:text-rose-300 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2">{err}</p>}
+
+      {isAdmin && sec && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-[14px] font-semibold text-[var(--text-1)] flex items-center gap-2">
+              {sec.sos_active ? <ShieldAlert size={16} className="text-rose-500" /> : <ShieldCheck size={16} className="text-emerald-500" />}
+              Security Center &amp; Hard SOS
+            </h3>
+            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+              sec.sos_active ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300 animate-pulse' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+            }`}>
+              {sec.sos_active ? 'SOS LOCKED' : 'Protected'}
+            </span>
+          </div>
+
+          <div className="stg-card p-4 space-y-3.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px]">
+              {[
+                ['SOS Status', sec.sos_active ? 'LOCKED' : 'Clear', sec.sos_active ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-300'],
+                ['Secrets Vault', sec.dpapi_sealed ? 'Sealed' : 'Unsealed', 'text-emerald-600 dark:text-emerald-300'],
+                ['Public Sign-Up', sec.signup_closed ? 'Closed' : 'Open', sec.signup_closed ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'],
+                ['Audit Chain', sec.audit_chain.ok ? `Valid (${sec.audit_chain.count})` : 'Tampered!', sec.audit_chain.ok ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-500'],
+              ].map(([lbl, val, tone]) => (
+                <div key={lbl} className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] px-3 py-2">
+                  <div className="text-[10.5px] text-[var(--text-3)]">{lbl}</div>
+                  <div className={`text-[12.5px] font-semibold mt-0.5 ${tone}`}>{val}</div>
+                </div>
+              ))}
+            </div>
+
+            {sec.sos_active ? (
+              <form onSubmit={liftSos} className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 space-y-2.5">
+                <div className="text-[12.5px] font-semibold text-rose-600 dark:text-rose-200 flex items-center gap-1.5">
+                  <Lock size={13} />Hard SOS Lockdown is active
+                </div>
+                {sec.sos_info?.reason && (
+                  <p className="text-[12px] text-[var(--text-2)]">Reason: {sec.sos_info.reason}</p>
+                )}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="password"
+                    className="field flex-1"
+                    autoComplete="current-password"
+                    placeholder="Admin password (host PC only)"
+                    value={unlockPw}
+                    onChange={(e) => setUnlockPw(e.target.value)}
+                  />
+                  <button type="submit" disabled={!!busy || !unlockPw.trim()} className="btn btn-primary !h-9 !px-4 text-xs shrink-0">
+                    {busy === 'unlock' ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}Unlock System
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="rounded-xl border border-rose-500/25 bg-rose-500/5 p-3.5 space-y-2.5">
+                <p className="text-[12px] text-[var(--text-2)] leading-snug">
+                  Trigger Hard SOS Lockdown to freeze PC automation, revoke all other sessions, disconnect LAN &amp; E2EE phones, and block remote API access until unlocked with your Admin password on this PC. Shortcut: <kbd className="px-1.5 py-0.5 rounded bg-[var(--surface-3)] font-mono text-[10.5px]">Ctrl+Shift+Backspace</kbd>.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    maxLength={160}
+                    className="field flex-1 !text-[12.5px]"
+                    placeholder="Optional reason (e.g. Suspected compromise)"
+                    value={sosReason}
+                    onChange={(e) => setSosReason(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={triggerSos}
+                    className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50 cursor-pointer"
+                  >
+                    {busy === 'sos' ? <Loader2 size={13} className="animate-spin" /> : <Lock size={13} />}Activate Hard SOS
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowAudit((v) => !v)}
+              className="w-full flex items-center justify-between text-[12px] font-medium text-[var(--text-2)] hover:text-[var(--text-1)] pt-1 border-t border-[var(--border-1)]"
+            >
+              <span>Tamper-Evident Security Audit Log ({sec.audit_chain.count})</span>
+              {showAudit ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+
+            {showAudit && (
+              <div className="max-h-60 overflow-y-auto scroll-thin rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] divide-y divide-[var(--border-1)]">
+                {sec.recent_events.length === 0 ? (
+                  <p className="p-3 text-[12px] text-[var(--text-3)]">No security events recorded yet.</p>
+                ) : (
+                  sec.recent_events.map((ev, idx) => (
+                    <div key={`${ev.ts}-${idx}`} className="px-3 py-2 text-[11.5px] space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-semibold text-[var(--text-1)]">{ev.event}</span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                          ev.severity === 'critical' ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300'
+                            : ev.severity === 'warn' ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300'
+                              : 'bg-slate-500/15 text-[var(--text-3)]'
+                        }`}>{ev.severity}</span>
+                      </div>
+                      <div className="text-[var(--text-3)] flex flex-wrap gap-x-2">
+                        <span>{when(ev.ts)}</span>
+                        <span>· {ev.actor}</span>
+                        {ev.ip && <span>· {ev.ip}</span>}
+                      </div>
+                      {ev.detail && <div className="text-[var(--text-2)] break-words">{ev.detail}</div>}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       <section className="space-y-2">
         <div className="flex items-center gap-2"><h3 className="flex-1 text-[13.5px] font-semibold text-[var(--text-1)]">Signed-in devices ({d.sessions.length})</h3>
           {others > 1 && <button className="btn !h-8 text-xs" disabled={!!busy} onClick={() => act('others', () => del('/api/privacy/sessions/others'), 'All other devices are signed out')}>{spin('others', LogOut)}Sign out all others</button>}</div>
@@ -71,7 +249,20 @@ export function PrivacyTab({ say }: { say: (t: string) => void }) {
             <label className="block space-y-1"><span className="block text-[12.5px] font-medium text-[var(--text-2)]">Password for the backup (optional)</span>
               <input className="field" type="password" autoComplete="new-password" value={lock} onChange={(e) => setLock(e.target.value)} />
               <span className="block text-[11.5px] text-[var(--text-3)]">At least 10 characters. If you forget it, the backup cannot be opened by anyone.</span></label>
-            <label className="flex items-center gap-2 text-[12.5px] text-[var(--text-2)]"><input type="checkbox" checked={studio} onChange={(e) => setStudio(e.target.checked)} />Include Video Studio projects and clips (much bigger)</label>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={studio}
+              onClick={() => setStudio((v) => !v)}
+              className="flex items-center justify-between gap-3 w-full text-left py-1 cursor-pointer"
+            >
+              <span className="text-[12.5px] text-[var(--text-2)]">Include Video Studio projects and clips (much bigger)</span>
+              <span className={`shrink-0 h-6 w-11 rounded-full relative transition-colors ${studio ? 'bg-[#2563eb]' : 'bg-slate-500/35'}`}>
+                <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all flex items-center justify-center ${studio ? 'left-[22px]' : 'left-0.5'}`}>
+                  {studio && <Check size={11} className="text-[#2563eb]" />}
+                </span>
+              </span>
+            </button>
             <button className="btn btn-primary !h-9 text-xs" disabled={!!busy || (!!lock && lock.length < 10)}>{spin('make', Archive)}{busy === 'make' ? 'Making and checking…' : 'Make a backup'}</button>
           </form>
           {b.items.length > 0 && (

@@ -106,6 +106,20 @@ def revoke_device(device_id: str) -> bool:
         return True
 
 
+def revoke_all_devices() -> int:
+    """Revoke every paired E2EE remote device immediately."""
+    with _lock:
+        devs = _load_devices()
+        count = 0
+        for dev in devs.values():
+            if not dev.get("revoked"):
+                dev["revoked"] = True
+                count += 1
+        if count > 0:
+            _save_devices(devs)
+        return count
+
+
 def _aes_encrypt(key: bytes, payload: dict, device_id: str) -> dict:
     nonce = os.urandom(12)
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -259,6 +273,9 @@ def _execute_allowlisted(cmd: str, args: dict) -> dict:
 
 def dispatch_encrypted(envelope: dict) -> dict:
     """Authenticate, check freshness/replay, run allowlisted command, and encrypt response."""
+    from . import safety
+    if safety.sos_active():
+        raise PermissionError("System is in SOS Lockdown.")
     device_id = str((envelope or {}).get("device_id") or "").strip()
     if not device_id:
         raise ValueError("Missing device_id.")
