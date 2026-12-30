@@ -1729,23 +1729,39 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except ValueError as e:
             return wsfail(e)
 
-    # Least-privilege OAuth & bot connectors (Task T9 — strictly per account)
+    # Live App Plugins & OAuth connectors (strictly per account)
     @app.get("/api/connectors")
+    @app.get("/api/plugins")
     def connectors_list(request: Request):
         from . import connectors
-        return {"connectors": connectors.list_connectors(uid_of(request))}
+        items = connectors.list_connectors(uid_of(request))
+        return {"connectors": items, "plugins": items}
 
     @app.post("/api/connectors/connect")
+    @app.post("/api/plugins/connect")
     def connectors_connect(body: dict, request: Request):
         from . import connectors
         try:
-            return {"connectors": connectors.connect(
+            items = connectors.connect(
                 uid_of(request), str(body.get("id") or ""), str(body.get("token") or ""), str(body.get("account_hint") or "")
-            )}
+            )
+            return {"connectors": items, "plugins": items}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/plugins/google-suite")
+    def plugins_connect_google_suite(body: dict, request: Request):
+        from . import connectors
+        try:
+            items = connectors.connect_google_suite(
+                uid_of(request), str(body.get("token") or ""), str(body.get("account_hint") or "")
+            )
+            return {"connectors": items, "plugins": items}
         except ValueError as e:
             return wsfail(e)
 
     @app.post("/api/connectors/test")
+    @app.post("/api/plugins/test")
     def connectors_test(body: dict, request: Request):
         from . import connectors
         try:
@@ -1753,11 +1769,24 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except ValueError as e:
             return wsfail(e)
 
+    @app.post("/api/plugins/action")
+    def plugins_action(body: dict, request: Request):
+        from . import connectors
+        try:
+            params = body.get("params") if isinstance(body.get("params"), dict) else {}
+            return connectors.execute_action(
+                uid_of(request), str(body.get("id") or ""), str(body.get("action") or ""), params
+            )
+        except ValueError as e:
+            return wsfail(e)
+
     @app.post("/api/connectors/disconnect")
+    @app.post("/api/plugins/disconnect")
     def connectors_disconnect(body: dict, request: Request):
         from . import connectors
         try:
-            return {"connectors": connectors.disconnect(uid_of(request), str(body.get("id") or ""))}
+            items = connectors.disconnect(uid_of(request), str(body.get("id") or ""))
+            return {"connectors": items, "plugins": items}
         except ValueError as e:
             return wsfail(e)
 

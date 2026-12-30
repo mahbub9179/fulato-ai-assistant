@@ -1,6 +1,6 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ShieldCheck, AlarmClock, Bot, Check, Copy, Cpu, Download, ExternalLink, Info, Languages, Lock, LogOut, Monitor, Moon, Pencil, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Search, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { ShieldCheck, AlarmClock, Bot, Check, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Info, Languages, Lock, LogOut, Monitor, Moon, Pencil, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Trash2, Volume2, VolumeX, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -16,6 +16,8 @@ import { ProviderLogo } from './ProviderLogos'
 import { getPilotWakeName, setPilotWakeName, getPilotModel, setPilotModel } from './FlowerPilot'
 import { exportSyncEnvelope, importSyncEnvelope } from './sync'
 import { sendRemoteCommand } from './remoteClient'
+import { PluginsPanel } from './PluginsPanel'
+import { PluginLogo } from './PluginLogos'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
@@ -167,6 +169,7 @@ type Provs = { member?: boolean; presets: Record<string, { name: string; base_ur
 const TABS = [
   { id: 'general', label: 'General', icon: Settings2 },
   { id: 'apis', label: 'API Keys', icon: KeyRound },
+  { id: 'plugins', label: 'Plugins', icon: Plug },
   { id: 'local', label: 'Local AI', icon: Cpu },
   { id: 'tasks', label: 'Tasks', icon: AlarmClock },
   { id: 'skills', label: 'Skills', icon: Sparkles },
@@ -296,57 +299,69 @@ function MemoryList() {
 
   return (
     <Section
-      title={`Memory${items ? ` (${items.length})` : ''}`}
+      title="Personal Memory"
       right={
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-[var(--text-3)]">{paused ? 'Paused' : 'Active'}</span>
+          <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${paused ? 'stg-badge' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'}`}>
+            {paused ? 'Paused' : `${items?.length ?? 0} Active`}
+          </span>
           <Toggle on={!paused} set={togglePaused} label="Use saved memory in replies" />
         </div>
       }
     >
-      <p className="text-[12px] text-[var(--text-3)]">
-        Personal facts remembered only for this account. Passwords, API keys, and tokens are blocked automatically.
-      </p>
-      <div className="flex gap-2">
-        <input
-          className="field flex-1 min-w-0"
-          placeholder="Add a fact (e.g. Prefer short answers)"
-          value={draft}
-          maxLength={500}
-          disabled={busy}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
-        />
-        <button type="button" className="btn shrink-0" disabled={busy || !draft.trim()} onClick={add}>
-          <Plus size={14} />Add
-        </button>
-      </div>
-      {items && items.length > 4 && (
-        <div className="relative">
-          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-3)] pointer-events-none" />
-          <input
-            className="field w-full pl-8"
-            placeholder="Search memories…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+      <div className="stg-card p-3.5 space-y-3">
+        <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-3)]">
+          <span>Remembered strictly under your account.</span>
+          <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-300 font-medium shrink-0">
+            <ShieldCheck size={12} />Secret-filtered
+          </span>
         </div>
-      )}
-      {items === null ? (
-        <Loader2 size={15} className="animate-spin text-[var(--text-3)]" />
-      ) : !items.length ? (
-        <p className="text-[12.5px] text-[var(--text-3)]">Nothing remembered yet. Add one above or say “remember …” in chat.</p>
-      ) : !shown.length ? (
-        <p className="text-[12.5px] text-[var(--text-3)]">No memories match “{query}”.</p>
-      ) : (
-        <>
-          <ul className="stg-card divide-y divide-[var(--border-1)]">
+
+        <div className="flex gap-2">
+          <input
+            className="field !min-h-9 !h-9 flex-1 min-w-0 !text-[13px]"
+            placeholder="Teach a fact (e.g. Prefer concise answers with code)"
+            value={draft}
+            maxLength={500}
+            disabled={busy}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
+          />
+          <button type="button" className="btn btn-primary !h-9 !px-3.5 text-xs shrink-0" disabled={busy || !draft.trim()} onClick={add}>
+            <Plus size={14} />Add
+          </button>
+        </div>
+
+        {items && items.length > 4 && (
+          <div className="relative">
+            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-3)] pointer-events-none" />
+            <input
+              type="search"
+              className="field !min-h-8 !h-8 w-full !pl-8 !text-[12.5px]"
+              placeholder="Filter memories…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+        )}
+
+        {items === null ? (
+          <div className="py-2 flex items-center gap-2 text-xs text-[var(--text-3)]"><Loader2 size={14} className="animate-spin" />Loading…</div>
+        ) : !items.length ? (
+          <div className="rounded-xl border border-dashed border-[var(--border-2)] px-3.5 py-3 text-[12px] text-[var(--text-3)]">
+            Nothing saved yet. Add a preference above or say <b className="text-[var(--text-2)]">“remember …”</b> in chat.
+          </div>
+        ) : !shown.length ? (
+          <p className="text-[12px] text-[var(--text-3)]">No memories match “{query}”.</p>
+        ) : (
+          <ul className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] divide-y divide-[var(--border-1)] overflow-hidden">
             {shown.map(({ text, index }) => (
-              <li key={`${index}-${text.slice(0, 16)}`} className="stg-card-row flex items-start gap-2 px-3 py-2 text-[13px] text-[var(--text-1)]">
+              <li key={`${index}-${text.slice(0, 16)}`} className="group flex items-start gap-2.5 px-3 py-2.5 text-[13px] text-[var(--text-1)]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#2f7cf6] mt-2 shrink-0" aria-hidden="true" />
                 {editing?.index === index ? (
                   <div className="flex-1 min-w-0 flex gap-1.5 items-center">
                     <input
-                      className="field flex-1 min-w-0"
+                      className="field !min-h-8 !h-8 flex-1 min-w-0 !text-[12.5px]"
                       value={editing.value}
                       maxLength={500}
                       autoFocus
@@ -356,44 +371,47 @@ function MemoryList() {
                         else if (e.key === 'Escape') setEditing(null)
                       }}
                     />
-                    <button type="button" className="p-1.5 text-emerald-500 hover:bg-emerald-500/10 rounded" title="Save" aria-label="Save memory" disabled={busy} onClick={saveEdit}><Check size={14} /></button>
-                    <button type="button" className="p-1.5 text-[var(--text-3)] hover:bg-[var(--surface-2)] rounded" title="Cancel" aria-label="Cancel edit" onClick={() => setEditing(null)}><X size={14} /></button>
+                    <button type="button" className="p-1.5 text-emerald-500 hover:bg-emerald-500/10 rounded-lg" title="Save" aria-label="Save memory" disabled={busy} onClick={saveEdit}><Check size={14} /></button>
+                    <button type="button" className="p-1.5 text-[var(--text-3)] hover:bg-[var(--surface-3)] rounded-lg" title="Cancel" aria-label="Cancel edit" onClick={() => setEditing(null)}><X size={14} /></button>
                   </div>
                 ) : (
                   <>
-                    <span className={`flex-1 min-w-0 break-words ${paused ? 'opacity-60' : ''}`} dir="auto">{text}</span>
-                    <button type="button" className="p-1 text-[var(--text-3)] hover:text-[var(--text-1)]" title="Edit" aria-label={`Edit ${text}`} disabled={busy} onClick={() => setEditing({ index, orig: text, value: text })}><Pencil size={13} /></button>
-                    <button type="button" className="p-1 text-[var(--text-3)] hover:text-rose-400" title="Forget" aria-label={`Forget ${text}`} disabled={busy} onClick={() => drop(index)}><Trash2 size={14} /></button>
+                    <span className={`flex-1 min-w-0 break-words leading-snug ${paused ? 'opacity-55' : ''}`} dir="auto">{text}</span>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button type="button" className="p-1 rounded-md text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-3)]" title="Edit" aria-label={`Edit ${text}`} disabled={busy} onClick={() => setEditing({ index, orig: text, value: text })}><Pencil size={13} /></button>
+                      <button type="button" className="p-1 rounded-md text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10" title="Forget" aria-label={`Forget ${text}`} disabled={busy} onClick={() => drop(index)}><Trash2 size={13} /></button>
+                    </div>
                   </>
                 )}
               </li>
             ))}
           </ul>
-          {items.length > 0 && (
-            <div className="flex items-center justify-end gap-3">
-              <button
-                type="button"
-                className="text-[11.5px] text-[var(--text-3)] hover:text-[var(--text-1)] inline-flex items-center gap-1"
-                onClick={() => {
-                  const blob = new Blob([JSON.stringify({ memories: items, paused }, null, 2)], { type: 'application/json' })
-                  const url = URL.createObjectURL(blob)
-                  const a = document.createElement('a')
-                  a.href = url
-                  a.download = 'fulato-memory.json'
-                  a.click()
-                  URL.revokeObjectURL(url)
-                  toast('Memory exported')
-                }}
-              >
-                <Download size={12} />Export .json
-              </button>
-              {items.length > 1 && (
-                <button type="button" className="text-[11.5px] text-[var(--text-3)] hover:text-rose-400" disabled={busy} onClick={clearAll}>Clear all</button>
-              )}
-            </div>
-          )}
-        </>
-      )}
+        )}
+
+        {items && items.length > 0 && (
+          <div className="flex items-center justify-between pt-1 border-t border-[var(--border-1)]">
+            <button
+              type="button"
+              className="btn !h-7 !px-2.5 text-[11.5px]"
+              onClick={() => {
+                const blob = new Blob([JSON.stringify({ memories: items, paused }, null, 2)], { type: 'application/json' })
+                const url = URL.createObjectURL(blob)
+                const a = document.createElement('a')
+                a.href = url
+                a.download = 'fulato-memory.json'
+                a.click()
+                URL.revokeObjectURL(url)
+                toast('Memory exported')
+              }}
+            >
+              <Download size={12} />Export .json
+            </button>
+            {items.length > 1 && (
+              <button type="button" className="text-[11.5px] font-medium text-[var(--text-3)] hover:text-rose-500" disabled={busy} onClick={clearAll}>Clear all</button>
+            )}
+          </div>
+        )}
+      </div>
     </Section>
   )
 }
@@ -468,50 +486,53 @@ function FolderBrainCard() {
   return (
     <Section
       title="Local Folder Brain"
-      right={stats ? <span className="text-[11px] text-[var(--text-3)]">{stats.files} files</span> : undefined}
+      right={stats ? <span className="stg-badge font-mono">{stats.files} files indexed</span> : undefined}
     >
-      <p className="text-[12px] text-[var(--text-3)]">
-        Index a local folder so chat and Pilot can answer questions directly from your files with citations. Secret files (<code>.env</code>, keys) are skipped automatically.
-      </p>
-      <div className="flex flex-wrap gap-1.5">
-        {([['documents', 'Documents'], ['desktop', 'Desktop'], ['downloads', 'Downloads']] as const).map(([preset, label]) => (
-          <button
-            key={preset}
-            type="button"
-            disabled={busy}
-            onClick={() => addPreset(preset)}
-            className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] hover:border-[#2f8cff]/50 text-[var(--text-2)] hover:text-[var(--text-1)]"
-          >
-            + {label}
-          </button>
-        ))}
-      </div>
-      <div className="flex gap-2">
-        <input
-          className="field flex-1 min-w-0"
-          placeholder="Folder path (e.g. C:\Users\You\Documents\Notes)"
-          value={draft}
-          disabled={busy}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
-        />
-        <button type="button" className="btn shrink-0" disabled={busy || !draft.trim()} onClick={add}>
-          <Plus size={14} />Add
-        </button>
-        <button type="button" className="btn shrink-0" disabled={busy} onClick={reindex} title="Re-index now" aria-label="Re-index">
-          <RefreshCw size={14} className={busy ? 'animate-spin' : ''} />
-        </button>
-      </div>
-      {folders.length > 0 && (
-        <ul className="stg-card divide-y divide-[var(--border-1)]">
-          {folders.map((f) => (
-            <li key={f} className="stg-card-row flex items-center gap-2 px-3 py-2 text-[12.5px] text-[var(--text-1)]">
-              <span className="flex-1 min-w-0 truncate" title={f}>{f}</span>
-              <button type="button" className="p-1 text-[var(--text-3)] hover:text-rose-400" title="Remove folder" aria-label={`Remove ${f}`} disabled={busy} onClick={() => remove(f)}><Trash2 size={13} /></button>
-            </li>
+      <div className="stg-card p-3.5 space-y-3">
+        <p className="text-[12px] text-[var(--text-3)] leading-relaxed">
+          Mount local folders so Chat &amp; Pilot answer questions directly from your PDFs, docs, and code with citations. Secret files (<code>.env</code>, keys) are skipped automatically.
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {([['documents', 'Documents'], ['desktop', 'Desktop'], ['downloads', 'Downloads']] as const).map(([preset, label]) => (
+            <button
+              key={preset}
+              type="button"
+              disabled={busy}
+              onClick={() => addPreset(preset)}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] hover:border-[#2f7cf6]/50 hover:bg-[#2f7cf6]/8 text-[var(--text-2)] hover:text-[#2f7cf6] transition-colors"
+            >
+              <FolderOpen size={12} />+ {label}
+            </button>
           ))}
-        </ul>
-      )}
+        </div>
+        <div className="flex gap-2">
+          <input
+            className="field !min-h-9 !h-9 flex-1 min-w-0 !text-[12.5px] font-mono"
+            placeholder="C:\Users\You\Documents\Notes"
+            value={draft}
+            disabled={busy}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
+          />
+          <button type="button" className="btn btn-primary !h-9 !px-3 text-xs shrink-0" disabled={busy || !draft.trim()} onClick={add}>
+            <Plus size={14} />Add
+          </button>
+          <button type="button" className="btn !h-9 !px-2.5 shrink-0" disabled={busy} onClick={reindex} title="Re-index now" aria-label="Re-index">
+            <RefreshCw size={14} className={busy ? 'animate-spin' : ''} />
+          </button>
+        </div>
+        {folders.length > 0 && (
+          <ul className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] divide-y divide-[var(--border-1)] overflow-hidden">
+            {folders.map((f) => (
+              <li key={f} className="flex items-center gap-2.5 px-3 py-2 text-[12px] text-[var(--text-1)]">
+                <FolderOpen size={13} className="text-[#2f7cf6] shrink-0" />
+                <span className="flex-1 min-w-0 truncate font-mono" title={f}>{f}</span>
+                <button type="button" className="p-1 rounded-md text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10" title="Remove folder" aria-label={`Remove ${f}`} disabled={busy} onClick={() => remove(f)}><Trash2 size={13} /></button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </Section>
   )
 }
@@ -600,35 +621,71 @@ function SyncCard() {
     }
   }
 
+  const strength = pass.length === 0 ? 0 : pass.length < 8 ? 1 : pass.length < 14 ? 2 : 3
+
   return (
-    <Section title="Encrypted PC & Phone Sync">
-      <div className="stg-card p-3.5 space-y-2.5">
-        <p className="text-[12px] text-[var(--text-3)]">
-          Move your personal memory and preferences between PC and Android using zero-knowledge AES-256-GCM encryption. Your passphrase is never saved.
+    <Section
+      title="Encrypted PC & Phone Sync"
+      right={<span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-300"><Lock size={11} />AES-256-GCM</span>}
+    >
+      <div className="stg-card p-3.5 space-y-3">
+        <p className="text-[12px] text-[var(--text-3)] leading-relaxed">
+          Carry your memory and preferences between PC and Android with zero-knowledge encryption. Your passphrase never leaves your device.
         </p>
-        <div className="flex gap-4 text-[12px] text-[var(--text-2)]">
-          <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={includeMemory} onChange={(e) => setIncludeMemory(e.target.checked)} />Memories</label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={includePrefs} onChange={(e) => setIncludePrefs(e.target.checked)} />Preferences</label>
+
+        {/* Tactile scope selector pills (no raw HTML checkboxes) */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-medium text-[var(--text-3)]">Include:</span>
+          {([['Memories', includeMemory, setIncludeMemory], ['Preferences', includePrefs, setIncludePrefs]] as const).map(([lbl, on, setOn]) => (
+            <button
+              key={lbl}
+              type="button"
+              role="switch"
+              aria-checked={on}
+              onClick={() => setOn(!on)}
+              className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1.5 border transition-colors ${
+                on
+                  ? 'border-[#2f7cf6]/45 bg-[#2f7cf6]/12 text-[#2f7cf6]'
+                  : 'border-[var(--border-1)] bg-[var(--surface-2)] text-[var(--text-3)]'
+              }`}
+            >
+              <Check size={11} className={on ? 'opacity-100' : 'opacity-30'} />{lbl}
+            </button>
+          ))}
         </div>
-        <input
-          type="password"
-          className="field w-full"
-          placeholder="Sync passphrase (min 8 characters)"
-          value={pass}
-          autoComplete="new-password"
-          onChange={(e) => setPass(e.target.value)}
-        />
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn flex-1 min-w-[125px]" disabled={busy || pass.length < 8} onClick={doExport}>
-            <Download size={14} />Export File
+
+        <div className="space-y-1.5">
+          <input
+            type="password"
+            className="field !min-h-9 !h-9 w-full !text-[13px]"
+            placeholder="Sync passphrase (min 8 characters)"
+            value={pass}
+            autoComplete="new-password"
+            onChange={(e) => setPass(e.target.value)}
+          />
+          {pass.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              {[1, 2, 3].map((lvl) => (
+                <span key={lvl} className={`h-1 flex-1 rounded-full transition-colors ${strength >= lvl ? (strength === 1 ? 'bg-amber-400' : strength === 2 ? 'bg-[#2f7cf6]' : 'bg-emerald-500') : 'bg-[var(--surface-3)]'}`} />
+              ))}
+              <span className="text-[10.5px] text-[var(--text-3)] ml-1">
+                {strength === 1 ? 'Too short' : strength === 2 ? 'Good' : 'Strong'}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <button type="button" className="btn !h-9 text-xs" disabled={busy || pass.length < 8} onClick={doExport}>
+            <Download size={13} />Export File
           </button>
-          <button type="button" className="btn flex-1 min-w-[125px]" disabled={busy || pass.length < 8} onClick={doCopyCode}>
-            <Copy size={14} />Copy Code
+          <button type="button" className="btn !h-9 text-xs" disabled={busy || pass.length < 8} onClick={doCopyCode}>
+            <Copy size={13} />Copy Code
           </button>
-          <button type="button" className="btn flex-1 min-w-[125px]" disabled={busy || pass.length < 8} onClick={() => fileRef.current?.click()}>
-            <RefreshCw size={14} />Import File
+          <button type="button" className="btn !h-9 text-xs" disabled={busy || pass.length < 8} onClick={() => fileRef.current?.click()}>
+            <RefreshCw size={13} />Import File
           </button>
-          <button type="button" className="btn flex-1 min-w-[125px]" disabled={busy} onClick={() => setPasteOpen((v) => !v)}>
+          <button type="button" className="btn !h-9 text-xs" disabled={busy} onClick={() => setPasteOpen((v) => !v)}>
             Paste Code
           </button>
           <input
@@ -643,9 +700,9 @@ function SyncCard() {
           />
         </div>
         {pasteOpen && (
-          <div className="space-y-1.5 pt-1">
+          <div className="space-y-2 pt-1">
             <textarea className="field w-full text-[11.5px] font-mono" rows={2} placeholder="Paste encrypted sync JSON here…" value={pasteText} onChange={(e) => setPasteText(e.target.value)} />
-            <button type="button" className="btn w-full" disabled={busy || pass.length < 8 || !pasteText.trim()} onClick={doImportCode}>Import &amp; Merge Code</button>
+            <button type="button" className="btn btn-primary w-full !h-9 text-xs" disabled={busy || pass.length < 8 || !pasteText.trim()} onClick={doImportCode}>Import &amp; Merge Code</button>
           </div>
         )}
       </div>
@@ -653,97 +710,42 @@ function SyncCard() {
   )
 }
 
-function ConnectorsCard() {
-  const [items, setItems] = useState<any[]>([])
-  const [openId, setOpenId] = useState('')
-  const [tok, setTok] = useState('')
-  const [hint, setHint] = useState('')
-  const [busy, setBusy] = useState(false)
-
+function PluginsQuickBanner({ goPlugins }: { goPlugins: () => void }) {
+  const [count, setCount] = useState(0)
+  const [total, setTotal] = useState(7)
   useEffect(() => {
-    api<{ connectors: any[] }>('/api/connectors').then((r) => setItems(r.connectors || [])).catch(() => {})
+    api<{ plugins?: any[]; connectors?: any[] }>('/api/plugins')
+      .then((r) => {
+        const list = r.plugins || r.connectors || []
+        setTotal(list.length || 7)
+        setCount(list.filter((c: any) => c.connected).length)
+      })
+      .catch(() => {})
   }, [])
-
-  const doConnect = async (id: string) => {
-    if (!tok.trim() || busy) return
-    setBusy(true)
-    try {
-      const r = await post('/api/connectors/connect', { id, token: tok.trim(), account_hint: hint.trim() })
-      setItems(r.connectors || [])
-      setOpenId(''); setTok(''); setHint('')
-      toast('Connector saved securely')
-    } catch (e: any) {
-      toast(String(e?.message || e), false)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const doDisconnect = async (id: string) => {
-    setBusy(true)
-    try {
-      const r = await post('/api/connectors/disconnect', { id })
-      setItems(r.connectors || [])
-      toast('Disconnected')
-    } catch (e: any) {
-      toast(String(e?.message || e), false)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  if (!items.length) return null
   return (
-    <Section title="Connected Apps">
-      <div className="stg-card divide-y divide-[var(--border-1)]">
-        {items.map((c) => (
-          <div key={c.id} className="p-3 space-y-2">
-            <div className="flex items-center gap-2">
-              <div className="flex-1 min-w-0">
-                <div className="text-[13px] font-medium text-[var(--text-1)] flex items-center gap-1.5">
-                  <Plug size={13} className="text-[#2f8cff]" />{c.name}
-                  {c.connected && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">Connected</span>}
-                </div>
-                <p className="text-[11.5px] text-[var(--text-3)]">{c.description}</p>
-              </div>
-              {c.connected ? (
-                <div className="flex gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    className="btn text-[11.5px]"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true)
-                      try {
-                        const r = await post('/api/connectors/test', { id: c.id })
-                        toast(String(r?.detail || (r?.ok ? 'Connected' : 'Check failed')), Boolean(r?.ok))
-                      } catch (e: any) {
-                        toast(String(e?.message || e), false)
-                      } finally {
-                        setBusy(false)
-                      }
-                    }}
-                  >
-                    Test
-                  </button>
-                  <button type="button" className="btn text-[11.5px]" disabled={busy} onClick={() => doDisconnect(c.id)}>Disconnect</button>
-                </div>
-              ) : (
-                <button type="button" className="btn shrink-0 text-[11.5px]" onClick={() => { setOpenId(openId === c.id ? '' : c.id); setTok(''); setHint('') }}>
-                  {openId === c.id ? 'Cancel' : 'Connect'}
-                </button>
-              )}
-            </div>
-            {openId === c.id && !c.connected && (
-              <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                <input type="password" className="field flex-1 min-w-0" placeholder="OAuth / bot token (sealed encrypted)" value={tok} onChange={(e) => setTok(e.target.value)} />
-                <input className="field sm:w-40" placeholder="Account label (optional)" value={hint} onChange={(e) => setHint(e.target.value)} />
-                <button type="button" className="btn shrink-0" disabled={busy || tok.trim().length < 6} onClick={() => doConnect(c.id)}>Save</button>
-              </div>
-            )}
+    <Section title="Live App Plugins">
+      <button
+        type="button"
+        onClick={goPlugins}
+        className="stg-hero-card w-full p-3.5 flex items-center gap-3 text-left hover:border-[#2f7cf6]/50 transition-all group"
+      >
+        <div className="flex -space-x-2 shrink-0">
+          {(['gmail', 'google_calendar', 'google_drive', 'github'] as const).map((id) => (
+            <span key={id} className="w-8 h-8 rounded-full bg-[var(--surface-solid)] border border-[var(--border-1)] grid place-items-center shadow-xs">
+              <PluginLogo id={id} size={16} />
+            </span>
+          ))}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="text-[13.5px] font-semibold text-[var(--text-1)]">Google Workspace, GitHub, Notion, Slack &amp; Telegram</span>
           </div>
-        ))}
-      </div>
+          <p className="text-[11.5px] text-[var(--text-3)] truncate mt-0.5">
+            {count > 0 ? `${count} of ${total} live plugins connected — manage & preview live data` : 'Connect Gmail, Calendar, Drive, GitHub & more so Chat and Pilot work with your real data'}
+          </p>
+        </div>
+        <ChevronRight size={16} className="text-[var(--text-3)] group-hover:text-[#2f7cf6] group-hover:translate-x-0.5 transition shrink-0" />
+      </button>
     </Section>
   )
 }
@@ -757,26 +759,43 @@ function PlanCreditsCard() {
   if (!info) return null
   const pct = Math.min(100, Math.round((info.credits_used / Math.max(1, info.credits_limit)) * 100))
   return (
-    <Section title="Plan & Cloud Credits" right={<span className="text-[11px] font-semibold text-[#2f8cff]">{info.tier_name}</span>}>
-      <div className="stg-card p-3.5 space-y-2">
-        <div className="flex items-center justify-between text-[12px]">
-          <span className="text-[var(--text-2)]">Monthly cloud credits ({info.month})</span>
-          <span className="font-medium text-[var(--text-1)]">{info.credits_remaining} / {info.credits_limit} left</span>
-        </div>
-        <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
-          <div className="h-full bg-[#2f8cff] transition-all" style={{ width: `${pct}%` }} />
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-[11.5px] text-[var(--text-3)]">BYOK and offline local AI are always free and unlimited.</p>
-          <button type="button" className="text-[11px] text-[#2f8cff] hover:underline shrink-0" onClick={() => setShowPlans((v) => !v)}>
+    <Section
+      title="Plan & Cloud Credits"
+      right={<span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#2f7cf6]/12 text-[#2f7cf6]">{info.tier_name}</span>}
+    >
+      <div className="stg-card p-4 space-y-3">
+        <div className="flex items-end justify-between gap-2">
+          <div>
+            <div className="text-[11.5px] text-[var(--text-3)]">Monthly cloud allowance ({info.month})</div>
+            <div className="text-[18px] font-semibold text-[var(--text-1)] tabular-nums leading-tight mt-0.5">
+              {info.credits_remaining.toLocaleString()} <span className="text-[12.5px] font-normal text-[var(--text-3)]">/ {info.credits_limit.toLocaleString()} left</span>
+            </div>
+          </div>
+          <button type="button" className="btn !h-8 !px-3 text-[11.5px] shrink-0" onClick={() => setShowPlans((v) => !v)}>
             {showPlans ? 'Hide plans' : 'Compare plans'}
           </button>
         </div>
+        <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
+          <div className="h-full rounded-full bg-gradient-to-r from-[#2563eb] to-[#14b8a6] transition-all duration-300" style={{ width: `${Math.max(4, pct)}%` }} />
+        </div>
+        <p className="text-[11.5px] text-[var(--text-3)] flex items-center gap-1.5">
+          <Check size={12} className="text-emerald-500 shrink-0" />
+          <span>Bring-Your-Own-Key (16+ API providers) and offline local AI are always free &amp; unlimited.</span>
+        </p>
         {showPlans && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11.5px]">
-            <div className="rounded-lg border border-[var(--border-1)] p-2 space-y-0.5"><div className="font-semibold text-[var(--text-1)]">Free Starter</div><div className="text-[var(--text-3)]">50 cloud credits/mo + full PC &amp; Android app</div></div>
-            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2 space-y-0.5"><div className="font-semibold text-emerald-600 dark:text-emerald-400">BYOK (Free)</div><div className="text-[var(--text-3)]">Unlimited with your own API keys (16+ providers)</div></div>
-            <div className="rounded-lg border border-[#2f8cff]/35 bg-[#2f8cff]/5 p-2 space-y-0.5"><div className="font-semibold text-[#2f8cff]">FULATO Pro</div><div className="text-[var(--text-3)]">2,000 credits/mo + Cloud Sync, Meetings &amp; Relay</div></div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-[11.5px]">
+            <div className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] p-3 space-y-1">
+              <div className="font-semibold text-[var(--text-1)]">Free Starter</div>
+              <div className="text-[var(--text-3)] leading-snug">50 cloud credits/mo + full Windows &amp; Android apps</div>
+            </div>
+            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/8 p-3 space-y-1">
+              <div className="font-semibold text-emerald-600 dark:text-emerald-300">BYOK · Unlimited</div>
+              <div className="text-[var(--text-2)] leading-snug">Use your own free or paid API keys with zero limits</div>
+            </div>
+            <div className="rounded-xl border border-[#2f7cf6]/40 bg-[#2f7cf6]/8 p-3 space-y-1">
+              <div className="font-semibold text-[#2f7cf6]">FULATO Pro</div>
+              <div className="text-[var(--text-2)] leading-snug">2,000 credits/mo + Cloud Sync, Meetings &amp; Relay</div>
+            </div>
           </div>
         )}
       </div>
@@ -825,36 +844,45 @@ function RemoteDevicesCard() {
   }
 
   return (
-    <Section title="E2EE Remote Devices">
-      <div className="stg-card p-3.5 space-y-2.5">
-        <p className="text-[12px] text-[var(--text-3)]">
-          Pair trusted phones with end-to-end encrypted AES-256-GCM keys for safe remote status &amp; file checks. Keys are shown once and can be revoked anytime.
+    <Section
+      title="E2EE Remote Devices"
+      right={<span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-300"><ShieldCheck size={11} />AES-256-GCM</span>}
+    >
+      <div className="stg-card p-3.5 space-y-3">
+        <p className="text-[12px] text-[var(--text-3)] leading-relaxed">
+          Pair trusted phones with one-time end-to-end encrypted keys for remote PC status, safe media controls, and file previews. Revoke any device instantly.
         </p>
         <div className="flex gap-2">
-          <input className="field flex-1 min-w-0" placeholder="Device label (e.g. My Phone)" value={label} disabled={busy} onChange={(e) => setLabel(e.target.value)} />
-          <button type="button" className="btn shrink-0" disabled={busy} onClick={pair}><Plus size={14} />Pair</button>
+          <input className="field !min-h-9 !h-9 flex-1 min-w-0 !text-[12.5px]" placeholder="Device label (e.g. Pixel 9 Pro)" value={label} disabled={busy} onChange={(e) => setLabel(e.target.value)} />
+          <button type="button" className="btn btn-primary !h-9 !px-3.5 text-xs shrink-0" disabled={busy} onClick={pair}><Plus size={14} />Pair Device</button>
         </div>
         {paired && (
-          <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2.5 space-y-1.5 text-[11.5px]">
-            <div className="font-semibold text-emerald-700 dark:text-emerald-300">One-time key for {paired.label}</div>
-            <div className="font-mono break-all text-[var(--text-1)]">ID: {paired.device_id}</div>
-            <div className="flex gap-2 items-center">
-              <button type="button" className="btn text-[11px]" onClick={() => { navigator.clipboard.writeText(JSON.stringify({ device_id: paired.device_id, secret_b64: paired.secret_b64 })); toast('Copied pairing JSON') }}>
-                <Copy size={12} />Copy pairing JSON
-              </button>
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 space-y-2 text-[11.5px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5">
+                <Smartphone size={13} />One-time key for {paired.label}
+              </span>
               <button type="button" className="text-[11px] text-[var(--text-3)] hover:text-[var(--text-1)]" onClick={() => setPaired(null)}>Hide</button>
             </div>
+            <div className="font-mono text-[11px] px-2.5 py-1.5 rounded-lg bg-[var(--surface-solid)] border border-[var(--border-1)] break-all text-[var(--text-1)]">ID: {paired.device_id}</div>
+            <button type="button" className="btn btn-primary !h-8 !px-3 text-[11.5px]" onClick={() => { navigator.clipboard.writeText(JSON.stringify({ device_id: paired.device_id, secret_b64: paired.secret_b64 })); toast('Copied pairing JSON') }}>
+              <Copy size={12} />Copy Pairing JSON
+            </button>
           </div>
         )}
         {devices.length > 0 && (
-          <ul className="divide-y divide-[var(--border-1)] pt-1">
+          <ul className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] divide-y divide-[var(--border-1)] overflow-hidden">
             {devices.map((d) => (
-              <li key={d.device_id} className="flex items-center gap-2 py-1.5 text-[12px]">
-                <span className={`flex-1 min-w-0 truncate ${d.revoked ? 'line-through text-[var(--text-3)]' : 'text-[var(--text-1)]'}`}>{d.label} ({d.device_id})</span>
+              <li key={d.device_id} className="flex items-center gap-2.5 px-3 py-2 text-[12px]">
+                <Smartphone size={13} className={d.revoked ? 'text-[var(--text-3)] shrink-0' : 'text-[#2f7cf6] shrink-0'} />
+                <div className="flex-1 min-w-0">
+                  <span className={`font-medium truncate block ${d.revoked ? 'line-through text-[var(--text-3)]' : 'text-[var(--text-1)]'}`}>{d.label}</span>
+                  <span className="font-mono text-[10.5px] text-[var(--text-3)]">{d.device_id}</span>
+                </div>
                 {d.revoked ? (
-                  <span className="text-[10.5px] text-rose-500">Revoked</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-rose-500/12 text-rose-600 dark:text-rose-300">Revoked</span>
                 ) : (
-                  <button type="button" className="text-[11px] text-rose-500 hover:underline" disabled={busy} onClick={() => revoke(d.device_id)}>Revoke</button>
+                  <button type="button" className="h-7 px-2.5 rounded-lg text-[11px] font-medium text-rose-500 hover:bg-rose-500/10 transition" disabled={busy} onClick={() => revoke(d.device_id)}>Revoke</button>
                 )}
               </li>
             ))}
@@ -937,32 +965,38 @@ function RemotePcClientCard() {
 
   const ready = Boolean(pcUrl.trim() && deviceId.trim() && secretB64.trim())
   return (
-    <Section title="Remote PC Control (E2EE)">
-      <div className="stg-card p-3.5 space-y-2.5">
-        <p className="text-[12px] text-[var(--text-3)]">
+    <Section
+      title="Remote PC Control"
+      right={<span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-300"><Lock size={11} />E2EE</span>}
+    >
+      <div className="stg-card p-3.5 space-y-3">
+        <p className="text-[12px] text-[var(--text-3)] leading-relaxed">
           Connect to your paired FULATO PC using AES-256-GCM encryption. Keys stay in memory only and are never saved in plaintext.
         </p>
-        <input className="field w-full" placeholder="PC address (e.g. https://192.168.1.10:8766)" value={pcUrl} onChange={(e) => setPcUrl(e.target.value)} />
+        <input className="field !min-h-9 !h-9 w-full font-mono !text-[12px]" placeholder="https://192.168.1.10:8766" value={pcUrl} onChange={(e) => setPcUrl(e.target.value)} />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <input className="field" placeholder="Device ID" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} />
-          <input type="password" className="field" placeholder="Pairing secret key" value={secretB64} autoComplete="off" onChange={(e) => setSecretB64(e.target.value)} />
+          <input className="field !min-h-9 !h-9 font-mono !text-[12px]" placeholder="Device ID" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} />
+          <input type="password" className="field !min-h-9 !h-9 font-mono !text-[12px]" placeholder="Pairing secret key" value={secretB64} autoComplete="off" onChange={(e) => setSecretB64(e.target.value)} />
         </div>
         <div className="flex flex-wrap gap-1.5">
-          <button type="button" className="btn text-[11.5px]" onClick={pasteJson}>Paste Pairing JSON</button>
-          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('pc_status')}>PC Status</button>
-          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => { setFolder('desktop'); runCmd('list_files', { folder: 'desktop' }) }}>Desktop</button>
-          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => { setFolder('documents'); runCmd('list_files', { folder: 'documents' }) }}>Documents</button>
-          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('safe_action', { action: 'volume_up' })}>Vol +</button>
-          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('safe_action', { action: 'volume_down' })}>Vol −</button>
-          <button type="button" className="btn text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('safe_action', { action: 'mute' })}>Mute</button>
+          <button type="button" className="btn btn-primary !h-8 !px-3 text-[11.5px]" onClick={pasteJson}><Copy size={12} />Paste Pairing JSON</button>
+          <button type="button" className="btn !h-8 !px-2.5 text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('pc_status')}><Monitor size={12} />PC Status</button>
+          <button type="button" className="btn !h-8 !px-2.5 text-[11.5px]" disabled={busy || !ready} onClick={() => { setFolder('desktop'); runCmd('list_files', { folder: 'desktop' }) }}><FolderOpen size={12} />Desktop</button>
+          <button type="button" className="btn !h-8 !px-2.5 text-[11.5px]" disabled={busy || !ready} onClick={() => { setFolder('documents'); runCmd('list_files', { folder: 'documents' }) }}><FolderOpen size={12} />Documents</button>
+          <button type="button" className="btn !h-8 !px-2.5 text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('safe_action', { action: 'volume_up' })}><Volume2 size={12} />+</button>
+          <button type="button" className="btn !h-8 !px-2.5 text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('safe_action', { action: 'volume_down' })}><Volume2 size={12} />−</button>
+          <button type="button" className="btn !h-8 !px-2.5 text-[11.5px]" disabled={busy || !ready} onClick={() => runCmd('safe_action', { action: 'mute' })}><VolumeX size={12} />Mute</button>
         </div>
         {entries.length > 0 && (
-          <div className="max-h-36 overflow-y-auto scroll-thin rounded-lg border border-[var(--border-1)] divide-y divide-[var(--border-1)]">
+          <div className="max-h-40 overflow-y-auto scroll-thin rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] divide-y divide-[var(--border-1)]">
             {entries.slice(0, 30).map((it) => (
-              <div key={it.name} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11.5px]">
-                <span className="truncate text-[var(--text-1)]">{it.dir ? '📁 ' : ''}{it.name}</span>
+              <div key={it.name} className="flex items-center justify-between gap-2 px-3 py-1.5 text-[12px]">
+                <span className="truncate text-[var(--text-1)] inline-flex items-center gap-1.5">
+                  {it.dir && <FolderOpen size={12} className="text-[#2f7cf6] shrink-0" />}
+                  <span className="truncate">{it.name}</span>
+                </span>
                 {!it.dir && (
-                  <button type="button" className="text-[11px] text-[#2f8cff] hover:underline shrink-0" disabled={busy} onClick={() => runCmd('file_preview', { folder, subpath: it.name })}>
+                  <button type="button" className="text-[11px] font-medium text-[#2f7cf6] hover:underline shrink-0" disabled={busy} onClick={() => runCmd('file_preview', { folder, subpath: it.name })}>
                     Preview
                   </button>
                 )}
@@ -971,7 +1005,7 @@ function RemotePcClientCard() {
           </div>
         )}
         {output && (
-          <pre className="text-[11.5px] whitespace-pre-wrap break-words rounded-lg bg-[var(--surface-2)] p-2.5 max-h-44 overflow-y-auto scroll-thin text-[var(--text-2)] select-text">
+          <pre className="text-[11.5px] whitespace-pre-wrap break-words rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] p-3 max-h-44 overflow-y-auto scroll-thin text-[var(--text-1)] select-text">
             {output}
           </pre>
         )}
@@ -1002,7 +1036,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
   const desktopView = useMedia('(min-width: 1024px)')
   const conn = useStore((s) => s.conn)
   const standalone = isStandaloneConn(conn)
-  const tabs = standalone ? TABS.filter((t) => t.id === 'general' || t.id === 'apis' || t.id === 'local') : TABS
+  const tabs = standalone ? TABS.filter((t) => t.id === 'general' || t.id === 'apis' || t.id === 'plugins' || t.id === 'local') : TABS
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>((tabs.some((t) => t.id === initial) ? initial : 'general') as any)
   const [msg, setMsg] = useState('')
   const chipRefs = useRef<Record<string, HTMLButtonElement | null>>({})
@@ -1022,7 +1056,8 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
 
   const body = (
     <>
-      {tab === 'general' && <><AppearanceCard say={say} /><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} onOpenTranslate={() => { onClose(); openTranslate() }} /></>}
+      {tab === 'general' && <><AppearanceCard say={say} /><Account onAdmin={onAdmin} say={say} /><General say={say} goKeys={() => setTab('apis')} goPlugins={() => setTab('plugins')} onOpenTranslate={() => { onClose(); openTranslate() }} /></>}
+      {tab === 'plugins' && <PluginsPanel say={say} mcpSlot={!standalone && useStore.getState().user?.role === 'admin' ? <McpServers /> : null} />}
       {tab === 'skills' && <Skills say={say} />}
       {tab === 'agents' && <Agents say={say} />}
       {tab === 'apis' && <Apis say={say} />}
@@ -1484,7 +1519,7 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
   )
 }
 
-function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; goKeys: () => void; onOpenTranslate: () => void }) {
+function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string) => void; goKeys: () => void; goPlugins: () => void; onOpenTranslate: () => void }) {
   const local = useStore((s) => s.local)
   const conn = useStore((s) => s.conn)
   const standalone = isStandaloneConn(conn)
@@ -1553,7 +1588,7 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
       <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
       <MemoryList />
       <SyncCard />
-      {!standalone && <><ConnectorsCard /><PlanCreditsCard /></>}
+      {!standalone && <><PluginsQuickBanner goPlugins={goPlugins} /><PlanCreditsCard /></>}
       {standalone && <RemotePcClientCard />}
       <SoftwareUpdateCard say={say} />
       <p className="stg-card text-[12px] text-[var(--text-3)] leading-snug p-3">
@@ -1636,7 +1671,7 @@ function General({ say, goKeys, onOpenTranslate }: { say: (t: string) => void; g
       </Section>}
       <MemoryList />
       <SyncCard />
-      {!standalone && <><ConnectorsCard /><PlanCreditsCard /></>}
+      {!standalone && <><PluginsQuickBanner goPlugins={goPlugins} /><PlanCreditsCard /></>}
       {isAdmin && !standalone && <><FolderBrainCard /><RemoteDevicesCard /></>}
       {isAdmin && <><Section title="Computer access">
         <div className="stg-card p-3.5 space-y-3 text-sm text-[var(--text-2)]">
@@ -1738,6 +1773,8 @@ function Skills({ say }: { say: (t: string) => void }) {
   const [busy, setBusy] = useState(false)
   const [teach, setTeach] = useState(false)
   const [f, setF] = useState({ name: '', description: '', body: '' })
+  const [skillQuery, setSkillQuery] = useState('')
+  const [skillFilter, setSkillFilter] = useState<'all' | 'built-in' | 'library'>('all')
   const load = () => api('/api/skills').then(setD).catch((e) => say(String(e)))
   useEffect(() => { load() }, [])
   const running = d?.skills.some((s) => s.job?.running)
@@ -1777,8 +1814,41 @@ function Skills({ say }: { say: (t: string) => void }) {
       </Section>
       </> : <p className="text-[13px] text-[var(--text-3)]">Skills are installed and managed by the owner. Ask in chat and the assistant uses the right one.</p>}
       <Section title={`Skills (${d.skills.length})`} right={<button className="p-1 text-[var(--text-3)] hover:text-[var(--text-1)]" onClick={load} aria-label="Refresh skills"><RefreshCw size={14} /></button>}>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-1.5">
+            {([['all', 'All'], ['built-in', 'Built-in'], ['library', 'Library']] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSkillFilter(id)}
+                className={`h-8 px-3 rounded-full text-[12px] font-medium border transition-colors ${
+                  skillFilter === id
+                    ? 'border-[#2f7cf6] bg-[#2f7cf6]/12 text-[#2f7cf6]'
+                    : 'border-[var(--border-1)] bg-[var(--surface-1)] text-[var(--text-2)] hover:text-[var(--text-1)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="relative flex-1 min-w-[160px]">
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-3)] pointer-events-none" />
+            <input
+              type="search"
+              className="field !min-h-8 !h-8 !pl-8 !text-[12.5px]"
+              placeholder="Search skills…"
+              value={skillQuery}
+              onChange={(e) => setSkillQuery(e.target.value)}
+            />
+          </div>
+        </div>
         <div className="space-y-2.5">
-          {d.skills.map((s) => {
+          {d.skills.filter((s) => {
+            if (skillFilter === 'built-in' && s.source !== 'built-in') return false
+            if (skillFilter === 'library' && s.source === 'built-in') return false
+            const q = skillQuery.trim().toLowerCase()
+            return !q || `${s.title} ${s.id} ${s.description}`.toLowerCase().includes(q)
+          }).map((s) => {
             const need = s.requirements.filter((r) => !r.installed)
             const mb = need.reduce((a, r) => a + (r.size_mb || 0), 0)
             const j = s.job
@@ -1790,12 +1860,12 @@ function Skills({ say }: { say: (t: string) => void }) {
                     <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
                       <span className="stg-badge !rounded-md">{s.source === 'built-in' ? 'Built-in' : s.source.startsWith('catalog') || s.id.startsWith('cct-') ? 'Library' : 'Added'}</span>
                       {s.category && <span className="stg-badge !rounded-md capitalize">{s.category}</span>}
-                      <span className={`px-2 py-0.5 rounded-md font-medium ${s.enabled ? 'bg-emerald-500/15 text-emerald-300' : 'stg-badge !rounded-md'}`}>{s.enabled ? 'On' : 'Off'}</span>
-                      {!s.trusted && s.source !== 'built-in' && <span className="px-2 py-0.5 rounded-md font-medium bg-amber-500/15 text-amber-300">Not trusted</span>}
+                      <span className={`px-2 py-0.5 rounded-md font-medium ${s.enabled ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300' : 'stg-badge !rounded-md'}`}>{s.enabled ? 'On' : 'Off'}</span>
+                      {!s.trusted && s.source !== 'built-in' && <span className="px-2 py-0.5 rounded-md font-medium bg-amber-500/15 text-amber-600 dark:text-amber-300">Not trusted</span>}
                     </div>
                   </div>
                   {s.installed
-                    ? <span className="text-[11.5px] font-medium text-emerald-300 flex items-center gap-1 shrink-0"><Check size={13} />Installed</span>
+                    ? <span className="text-[11.5px] font-medium text-emerald-600 dark:text-emerald-300 flex items-center gap-1 shrink-0"><Check size={13} />Installed</span>
                     : j?.running ? <span className="text-[11.5px] text-sky-300 flex items-center gap-1 shrink-0"><Loader2 size={12} className="animate-spin" />Downloading</span>
                       : <button className="btn !h-8 !px-2.5 text-xs shrink-0" onClick={() => act(() => post(`/api/skills/${s.id}/download`, {}), 'Download started')}>
                         <Download size={12} />Download{mb ? ` ${mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB'}` : ''}</button>}

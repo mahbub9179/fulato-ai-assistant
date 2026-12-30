@@ -18,7 +18,7 @@ def test_agent(asst, aid: str, task: str = "") -> dict:
     a = next((x for x in asst.skills.agents() if x["id"] == aid), None)
     if not a:
         raise ValueError("That agent does not exist.")
-    model = a.get("model") or asst.brain.model
+    model = asst.brain._agent_model(a) if hasattr(asst.brain, "_agent_model") else (a.get("model") or asst.brain.model)
     t = time.time()
     try:
         with asst._lock:

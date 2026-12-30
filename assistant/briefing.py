@@ -211,10 +211,26 @@ def build_daily_briefing(uid: str, include_weather: bool = True) -> dict:
     notes = planner.notes()[-5:][::-1]
     recent_meetings = meetings.list_meetings(uid)[:3]
 
+    # Live Google Calendar events if the user connected Google Calendar plugin (fail-soft)
+    calendar_events: list[dict] = []
+    if include_weather:
+        try:
+            from . import connectors
+            if connectors.get_token(uid, "google_calendar"):
+                cal = connectors.execute_action(uid, "google_calendar", "list_events", {"days": 2, "max_results": 4})
+                calendar_events = list(cal.get("items") or [])[:3]
+        except Exception:
+            calendar_events = []
+
     parts = [f"Today is {date_label} ({time_label})."]
     if weather:
         loc = f" in {weather['city']}" if weather.get("city") else ""
         parts.append(f"Weather{loc}: {weather['temp_c']}°C, {weather['label']}.")
+    if calendar_events:
+        first_ev = calendar_events[0].get("summary") or "an event"
+        parts.append(
+            f"Google Calendar has {len(calendar_events)} upcoming event{'s' if len(calendar_events) != 1 else ''} (next: {first_ev})."
+        )
     if waiting:
         parts.append(f"You have {len(waiting)} upcoming reminder{'s' if len(waiting) != 1 else ''}.")
     else:
@@ -229,6 +245,8 @@ def build_daily_briefing(uid: str, include_weather: bool = True) -> dict:
         "date": date_label,
         "time": time_label,
         "weather": weather,
+        "calendar_count": len(calendar_events),
+        "calendar_events": calendar_events,
         "reminders_count": len(waiting),
         "reminders": [{"text": w.get("text", ""), "at": w.get("at", 0)} for w in waiting[:5]],
         "notes_count": len(notes),

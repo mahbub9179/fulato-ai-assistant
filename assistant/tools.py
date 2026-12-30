@@ -1202,14 +1202,48 @@ REGISTRY.update({f.__name__: f for f in _PLAN + [telegram_send]})
 SAFE |= set(_PLAN)
 ONLINE_ONLY |= {telegram_send}
 
+def list_connected_plugins() -> str:
+    """List this user's connected live app plugins (Gmail, Google Calendar, Google Drive, GitHub, Notion, Slack, Telegram) and their available actions."""
+    from . import connectors
+    uid = who()["uid"] or "owner"
+    items = connectors.list_connectors(uid)
+    connected = [c for c in items if c.get("connected")]
+    if not connected:
+        return "No app plugins are connected yet. Connect Gmail, Google Calendar, Google Drive, GitHub, Notion, Slack, or Telegram in Settings -> Plugins."
+    return "\n".join(f"- {c['id']} ({c['name']}): actions = {', '.join(c['actions'])}" for c in connected)
+
+
+def use_plugin(plugin: str, action: str, params_json: str = "{}") -> str:
+    """Run a live action on one of this user's connected plugins (gmail, google_calendar, google_drive, github, notion, slack, telegram_bot).
+
+    Args:
+        plugin: Plugin id (gmail, google_calendar, google_drive, github, notion, slack, telegram_bot).
+        action: Action name (e.g. search_emails, read_email, create_draft, list_events, create_event, search_files, read_file, list_repos, list_issues, create_issue, search_pages, read_page, append_note, list_channels, read_channel, send_message, get_updates).
+        params_json: Optional JSON object string of parameters for the action.
+    """
+    from . import connectors
+    uid = who()["uid"] or "owner"
+    try:
+        params = json.loads(params_json) if isinstance(params_json, str) and params_json.strip() else (params_json if isinstance(params_json, dict) else {})
+    except Exception:
+        return "Error: params_json must be a valid JSON object."
+    try:
+        res = connectors.execute_action(uid, plugin, action, params if isinstance(params, dict) else {})
+        return json.dumps(res, ensure_ascii=False)[:7000]
+    except ValueError as e:
+        return f"Plugin error: {e}"
+
+
 from .video import change_video_edit, edit_video, video_jobs_status  # noqa: E402
 from .office import create_document  # noqa: E402
 from .knowledge import search_my_documents  # noqa: E402
 from .mcp_client import mcp_call, mcp_tools  # noqa: E402
 
-TOOLS += [create_document, search_my_documents]
-REGISTRY.update(create_document=create_document, search_my_documents=search_my_documents)
-SAFE |= {create_document, search_my_documents}
+TOOLS += [create_document, search_my_documents, list_connected_plugins, use_plugin]
+REGISTRY.update(create_document=create_document, search_my_documents=search_my_documents,
+                list_connected_plugins=list_connected_plugins, use_plugin=use_plugin)
+SAFE |= {create_document, search_my_documents, list_connected_plugins, use_plugin}
+ONLINE_ONLY |= {use_plugin}
 TOOLS += [mcp_tools, mcp_call]  # owner only: never in CUSTOMER
 REGISTRY.update(mcp_tools=mcp_tools, mcp_call=mcp_call)
 SAFE.add(mcp_tools)  # writes only into the account's own Documents workspace, never the PC
@@ -1270,7 +1304,7 @@ def video_on() -> bool:
 # commands, power, PC speakers), the owner's credentials (call_api, Telegram) or the shared skill library.
 CUSTOMER = {get_datetime, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
             find_skill, search_build_guides, get_build_blueprint, ask_agent, set_reminder, list_schedule, cancel_schedule, add_note, list_notes, delete_note,
-            video_jobs_status, create_document, search_my_documents}
+            video_jobs_status, create_document, search_my_documents, list_connected_plugins, use_plugin}
 
 
 def tools_for(online: bool, pc_access: bool = True, commands: bool = True) -> list:

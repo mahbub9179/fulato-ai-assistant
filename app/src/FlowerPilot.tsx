@@ -764,14 +764,26 @@ export function PilotIsland({
             title={st.running || speaking ? 'Click to stop' : 'Listening — drag anywhere'}
           >
             <span
-              className="pilot-orb-aura"
-              style={{ transform: `scale(${auraScale.toFixed(2)})`, opacity: Math.min(1, 0.52 + audioLevel * 0.48) }}
+              className="pilot-orb-ring"
+              style={{ transform: `scale(${Math.min(1.24, 1 + audioLevel * 0.24).toFixed(3)})` }}
+              aria-hidden="true"
             />
-            <Logo size={56} mood={flowerMood} />
+            <span
+              className="pilot-orb-aura"
+              style={{ transform: `scale(${auraScale.toFixed(2)})`, opacity: Math.min(0.85, 0.3 + audioLevel * 0.55) }}
+              aria-hidden="true"
+            />
+            <span className="pilot-orb-core">
+              <Logo size={52} mood={flowerMood} />
+            </span>
           </button>
 
           <div className="pilot-orb-pill">
-            <span className={`pilot-orb-dot ${st.running || hearing || speaking ? 'is-act' : 'is-live'}`} />
+            {hearing || speaking || st.running ? (
+              <span className={`pilot-eq ${st.running ? 'is-act' : ''}`} aria-hidden="true"><i /><i /><i /><i /></span>
+            ) : (
+              <span className="pilot-orb-dot is-live" />
+            )}
             <span className="pilot-orb-text">{statusText}</span>
             <div className="pilot-orb-actions">
               {st.running || speaking ? (

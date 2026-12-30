@@ -1316,6 +1316,18 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       recent: loadStandaloneHistory(),
     } as T
   }
+  if (path === '/api/plugins' || path === '/api/connectors') {
+    const items = [
+      { id: 'gmail', name: 'Gmail', tagline: 'Draft-only Inbox Access', category: 'google', description: 'Search your inbox, read emails, and draft replies — never auto-sends.', access_badge: 'Draft-only', actions: ['search_emails', 'read_email', 'create_draft'], connected: false },
+      { id: 'google_calendar', name: 'Google Calendar', tagline: 'Live Schedule & Events', category: 'google', description: 'Read upcoming events and create calendar entries from chat or Pilot.', access_badge: 'Read & Write', actions: ['list_events', 'create_event'], connected: false },
+      { id: 'google_drive', name: 'Google Drive & Docs', tagline: 'Files, Docs & Sheets', category: 'google', description: 'Search Drive files and read Docs or Sheets directly into AI context.', access_badge: 'Read-only', actions: ['search_files', 'read_file'], connected: false },
+      { id: 'github', name: 'GitHub', tagline: 'Repos, Issues & PRs', category: 'developer', description: 'Browse repositories, inspect open issues, and file issues from chat.', access_badge: 'Read & Write', actions: ['list_repos', 'list_issues', 'create_issue'], connected: false },
+      { id: 'notion', name: 'Notion', tagline: 'Pages, Wikis & Notes', category: 'developer', description: 'Search pages, read notes, and append fresh ideas to Notion.', access_badge: 'Read & Append', actions: ['search_pages', 'read_page', 'append_note'], connected: false },
+      { id: 'slack', name: 'Slack', tagline: 'Channels & Team Updates', category: 'messaging', description: 'Read channel updates and post team messages directly from FULATO.', access_badge: 'Read & Post', actions: ['list_channels', 'read_channel', 'send_message'], connected: false },
+      { id: 'telegram_bot', name: 'Telegram Bot', tagline: 'Alerts & Remote Messages', category: 'messaging', description: 'Read incoming bot messages and send alerts through your private bot.', access_badge: 'Read & Send', actions: ['get_updates', 'send_message'], connected: false },
+    ]
+    return { connectors: items, plugins: items } as T
+  }
   if (path === '/api/memory') return { items: getStandaloneMemories(), paused: isStandaloneMemoryPaused() } as T
   if (path === '/api/memory/add' && method === 'POST') {
     const items = await addStandaloneMemory(String(body.text || ''))

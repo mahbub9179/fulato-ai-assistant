@@ -131,6 +131,7 @@ Expert tools available via `tool <name> <json_args>` (single-line valid JSON):
   snap_window {"title":"...","layout":"left|right|maximize|minimize|restore"}
   schedule_and_notes {"action":"remind|alarm|schedule_task|add_note|list","text":"...","when":"..."}
   search_knowledge {"query":"..."} — search the user's saved personal documents/notes
+  use_plugin {"plugin":"gmail|google_calendar|google_drive|github|notion|slack|telegram_bot","action":"...","params_json":"{}"} — run live connected app plugins
   build_blueprint {"topic":"...","language":"","query":"","mode":"blueprint|search|categories"} — 31 build-your-own-x blueprints & 383 curated guides
   pc_diagnostics {} — CPU, RAM, Disk, Battery, GPU & top processes
   close_app {"app":"..."} | focus_window {"title":"...","action":"focus|maximize|minimize"}
@@ -2104,6 +2105,7 @@ class ScreenPilotManager:
             "run_shell": "Running shell…",
             "schedule_and_notes": "Scheduling…",
             "search_knowledge": "Searching notes…",
+            "use_plugin": "Running plugin…",
             "build_blueprint": "Checking blueprint…",
             "snap_window": "Arranging window…",
             "list_windows": "Checking windows…",
@@ -2194,6 +2196,13 @@ class ScreenPilotManager:
 
         if name == "search_knowledge":
             return pilot_skills.search_knowledge_tool(str(args.get("query") or ""))
+
+        if name == "use_plugin":
+            return pilot_skills.use_plugin_tool(
+                plugin=str(args.get("plugin") or ""),
+                action=str(args.get("action") or "list"),
+                params=args.get("params_json") or args.get("params") or "{}",
+            )
 
         if name == "build_blueprint":
             return pilot_skills.build_x_lookup_tool(

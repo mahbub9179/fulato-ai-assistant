@@ -110,16 +110,24 @@ export default function Compare() {
               )}
             </div>
             {synth.state !== 'idle' && (
-              <article className="mb-3 rounded-xl border border-[#2f7bf6]/40 bg-[#2f7bf6]/6 min-w-0 flex flex-col">
-                <header className="flex items-center gap-2 px-3 h-10 border-b border-[#2f7bf6]/20">
-                  <Sparkles size={14} className="text-[#2f7bf6]" />
-                  <span className="flex-1 text-[13px] font-semibold">Synthesized Best Answer</span>
-                  {synth.ms !== undefined && <span className="text-[11.5px] tabular-nums text-[var(--text-3)]">{(synth.ms / 1000).toFixed(1)} s</span>}
+              <article className="mb-4 rounded-2xl border border-[#2f7cf6]/45 stg-hero-card overflow-hidden min-w-0 flex flex-col">
+                <header className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-[#2f7cf6]/20">
+                  <span className="w-7 h-7 rounded-lg bg-[#2f7cf6]/15 text-[#2f7cf6] grid place-items-center shrink-0">
+                    <Sparkles size={14} />
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <span className="text-[13.5px] font-semibold text-[var(--text-1)]">Synthesized Best Answer</span>
+                    <span className="ml-2 text-[11px] text-[var(--text-3)]">Combined from {doneAnswers.length} models</span>
+                  </div>
+                  {synth.state === 'done' && (
+                    <span className="stg-badge !text-[10.5px] tabular-nums">{wordCount(synth.text)} words</span>
+                  )}
+                  {synth.ms !== undefined && <span className="stg-badge !text-[10.5px] tabular-nums">{(synth.ms / 1000).toFixed(1)} s</span>}
                   {synth.state === 'done' && (
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        className="ws-btn !h-7 text-[11.5px]"
+                        className="btn btn-primary !h-7 !px-2.5 text-[11.5px]"
                         onClick={() => {
                           useStore.getState().set({ draft: { n: Date.now(), text: synth.text || '' } })
                           toast('Sent to chat box')
@@ -132,8 +140,8 @@ export default function Compare() {
                     </div>
                   )}
                 </header>
-                <div className="p-3 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap select-text bn" dir="auto">
-                  {synth.state === 'busy' ? <span className="text-[var(--text-3)] inline-flex items-center gap-2"><Loader2 size={13} className="animate-spin" />Combining best points…</span>
+                <div className="p-4 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap select-text bn" dir="auto">
+                  {synth.state === 'busy' ? <span className="text-[var(--text-3)] inline-flex items-center gap-2"><Loader2 size={13} className="animate-spin" />Synthesizing strongest verified points…</span>
                     : synth.state === 'failed' ? <span className="text-rose-500">{synth.text}</span> : <RichCode text={synth.text || ''} />}
                 </div>
               </article>

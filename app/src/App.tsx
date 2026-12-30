@@ -562,6 +562,7 @@ function useNav({ onOpen, onApps, onAdmin }: NavProps): NavEntry[] {
     { icon: Sparkles, label: 'Skills', fn: () => onOpen('skills'), group: 'workspace' },
     ...(canVideo ? [{ icon: Clapperboard, label: 'Video Studio', fn: () => useStore.getState().set({ studio: true }), group: 'workspace' as const }] : []),
     { icon: KeyRound, label: 'API Keys', fn: () => onOpen('apis'), group: 'configure' },
+    { icon: Plug, label: 'Plugins', fn: () => onOpen('plugins'), group: 'configure' },
     { icon: Cpu, label: 'Local Models', fn: () => onOpen('local'), group: 'configure' },
     { icon: Settings, label: 'Settings', fn: () => onOpen('general'), group: 'configure' },
     ...(isAdmin ? [{ icon: Shield, label: 'Admin', fn: onAdmin, group: 'configure' as const }] : []),

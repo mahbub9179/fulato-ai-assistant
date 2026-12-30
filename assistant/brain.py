@@ -418,6 +418,8 @@ class Brain:
             "- For long jobs (editing a video, building something) work step by step with the tools and give a short "
             "summary at the end.\n"
             + self._skill_text()
+            + (__import__("assistant.connectors", fromlist=["x"]).connected_prompt_line(tools.who()["uid"] or "owner")
+               if online else "")
             + (f"APIs you can call with call_api (only when online):\n{providers.apis_prompt()}\n"
                if online and providers.apis_prompt() else "")
             + f"Things the user asked you to remember:\n{mem}"
@@ -501,12 +503,30 @@ class Brain:
             self.history = owner
 
     def _agent_model(self, a: dict) -> str:
-        """An agent's own model, unless it is an online model on the owner's keys and someone else is asking:
-        then this PC's main model (nobody runs on another account's keys)."""
-        m = a.get("model") or self.model
-        if providers.account() and (providers.is_api_model(m) or m.endswith(":cloud") or "-cloud" in m):
-            return self.model
-        return m
+        """Pick the agent's model cleanly: respect API-first mode when no model is pinned,
+        and never run a member account on the owner's keys."""
+        pinned = str(a.get("model") or "").strip()
+        if pinned:
+            if providers.account() and (providers.is_api_model(pinned) or pinned.endswith(":cloud") or "-cloud" in pinned):
+                pass  # fall through to member's own API model or local fallback
+            else:
+                return pinned
+        # In API-first mode (online + configured API keys + mode != offline), use the active API model
+        # instead of forcing local Ollama to boot up.
+        if self.cfg.get("mode", "auto") != "offline":
+            try:
+                api_models = providers.all_models()
+            except Exception:
+                api_models = []
+            if api_models:
+                if not providers.account():
+                    chosen = str(self.cfg.get("online", {}).get("llm") or "").strip()
+                    if chosen and providers.is_api_model(chosen):
+                        return chosen
+                first_val = api_models[0].get("value") if isinstance(api_models[0], dict) else ""
+                if first_val:
+                    return first_val
+        return self.model
 
     @staticmethod
     def _owner_uid() -> str:

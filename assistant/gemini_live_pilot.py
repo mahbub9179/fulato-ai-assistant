@@ -493,6 +493,24 @@ LIVE_TOOLS: list[dict[str, Any]] = [
                 },
             },
             {
+                "name": "use_plugin",
+                "description": (
+                    "Access the user's connected live app plugins: Gmail (search_emails, read_email, create_draft), "
+                    "Google Calendar (list_events, create_event), Google Drive (search_files, read_file), "
+                    "GitHub (list_repos, list_issues, create_issue), Notion (search_pages, read_page, append_note), "
+                    "Slack (list_channels, read_channel, send_message), and Telegram (get_updates, send_message)."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "plugin": {"type": "STRING", "description": "Plugin id: gmail, google_calendar, google_drive, github, notion, slack, telegram_bot (or empty to list connected)."},
+                        "action": {"type": "STRING", "description": "Action name (e.g. search_emails, list_events, search_files, list_repos, search_pages, list_channels, get_updates, or 'list')."},
+                        "params_json": {"type": "STRING", "description": "Optional JSON object string with action arguments."},
+                    },
+                    "required": ["plugin", "action"],
+                },
+            },
+            {
                 "name": "pc_diagnostics",
                 "description": "Inspect real-time PC health: CPU, RAM, Disk, Battery, GPU/VRAM usage, and top memory-consuming apps.",
                 "parameters": {"type": "OBJECT", "properties": {}},
@@ -522,6 +540,12 @@ def _build_system_instruction(wake_name: str = "") -> str:
             mem_block = "\nRemembered facts about this user:\n" + "\n".join(f"- {f}" for f in facts) + "\n"
     except Exception:
         mem_block = ""
+    plugin_line = ""
+    try:
+        from . import connectors as _conn, tools as _tools
+        plugin_line = _conn.connected_prompt_line(_tools.who()["uid"] or "owner")
+    except Exception:
+        plugin_line = ""
     return (
         "You are FULATO, an ultra-fast Skydive-style live voice & computer-use assistant on Windows.\n"
         "STRICT EXECUTION RULES (MUST FOLLOW):\n"
@@ -549,6 +573,8 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "   - Media & PDF processing -> process_media(action='remove_bg|convert|resize|compress|extract_audio|trim_video|compress_video|video_to_gif|merge_pdf|split_pdf', path='...', params={...}).\n"
         "   - Reminders, alarms, scheduled tasks & notes -> schedule_and_notes(action='remind|alarm|schedule_task|add_note|list', text='...', when='...').\n"
         "   - Personal documents / saved knowledge base -> search_knowledge(query='...').\n"
+        "   - Connected app plugins (Gmail, Google Calendar, Google Drive, GitHub, Notion, Slack, Telegram) -> use_plugin(plugin='...', action='...', params_json='{...}').\n"
+        f"{plugin_line}"
         "   - Build-your-own-X / from-scratch system architectures & curated tutorials (31 systems, 383 guides: 3D renderer, AI/LLM, AR, BitTorrent, blockchain, bot, CLI, database, distributed systems, Docker, emulator/VM, frontend framework, game, Git, memory allocator, network stack, neural network, OS, physics engine, processor, compiler/interpreter, regex, search engine, shell, template engine, text editor, visual recognition, voxel engine, web browser, web server, DNS/etc.) -> build_blueprint(topic='...', language='...', mode='blueprint|search|categories'), and call coding_agent(goal='...') to build and test it.\n"
         "   - Clipboard -> clipboard(action='read|write|paste', text='...').\n"
         "   - Window management & side-by-side snapping -> list_windows(), snap_window(title='...', layout='left|right|maximize|minimize|restore'), focus_window(...).\n"

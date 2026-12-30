@@ -1,7 +1,7 @@
 /** System-wide Quick Bar (Alt+Space or Ctrl+Alt+J in the desktop app): instant prompt + clipboard/text actions. */
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { Copy, Loader2, Maximize2, Mic, Send, Square, X } from 'lucide-react'
+import { Check, Copy, CornerUpLeft, Languages, Lightbulb, ListChecks, Loader2, Maximize2, Mic, Send, SpellCheck, Square, Wand2, X } from 'lucide-react'
 import { connectLive, post, useStore } from './api'
 import { Logo } from './brand'
 import { chatModel } from './ModelPicker'
@@ -13,13 +13,13 @@ const openMain = async () => {
   hide()
 }
 
-const TEXT_ACTIONS: { id: string; label: string; prompt: (s: string) => string }[] = [
-  { id: 'rewrite', label: 'Rewrite', prompt: (s) => `Rewrite this more clearly and naturally, keeping the same language and meaning:\n\n${s}` },
-  { id: 'grammar', label: 'Fix grammar', prompt: (s) => `Fix grammar, spelling, and punctuation in the same language. Return only the corrected text:\n\n${s}` },
-  { id: 'reply', label: 'Reply', prompt: (s) => `Draft a concise, polite reply in the same language to this message:\n\n${s}` },
-  { id: 'translate', label: 'Translate', prompt: (s) => `Translate this naturally (if English translate clearly; if non-English translate to English):\n\n${s}` },
-  { id: 'summarize', label: 'Summarize', prompt: (s) => `Summarize this in 3 concise bullet points in the same language:\n\n${s}` },
-  { id: 'explain', label: 'Explain', prompt: (s) => `Explain this simply and clearly in the same language:\n\n${s}` },
+const TEXT_ACTIONS: { id: string; label: string; icon: any; prompt: (s: string) => string }[] = [
+  { id: 'rewrite', label: 'Rewrite', icon: Wand2, prompt: (s) => `Rewrite this more clearly and naturally, keeping the same language and meaning:\n\n${s}` },
+  { id: 'grammar', label: 'Fix grammar', icon: SpellCheck, prompt: (s) => `Fix grammar, spelling, and punctuation in the same language. Return only the corrected text:\n\n${s}` },
+  { id: 'reply', label: 'Reply', icon: CornerUpLeft, prompt: (s) => `Draft a concise, polite reply in the same language to this message:\n\n${s}` },
+  { id: 'translate', label: 'Translate', icon: Languages, prompt: (s) => `Translate this naturally (if English translate clearly; if non-English translate to English):\n\n${s}` },
+  { id: 'summarize', label: 'Summarize', icon: ListChecks, prompt: (s) => `Summarize this in 3 concise bullet points in the same language:\n\n${s}` },
+  { id: 'explain', label: 'Explain', icon: Lightbulb, prompt: (s) => `Explain this simply and clearly in the same language:\n\n${s}` },
 ]
 
 export default function Quick() {
@@ -95,19 +95,20 @@ export default function Quick() {
 
   return (
     <div className="h-dvh flex flex-col bg-[var(--surface-solid)] text-[var(--text-1)] border border-[var(--border-1)] overflow-hidden">
-      <header className="drag shrink-0 h-11 pl-3 pr-1.5 flex items-center gap-2 border-b border-[var(--border-1)] select-none">
-        <Logo size={18} />
-        <span className="text-[13px] font-semibold">FULATO Quick</span>
-        <span role="status" className="flex-1 min-w-0 truncate text-[11.5px] text-[var(--text-3)]">{status}</span>
+      <header className="drag shrink-0 h-12 pl-3.5 pr-2 flex items-center gap-2 border-b border-[var(--border-1)] bg-[var(--surface-1)] select-none">
+        <Logo size={20} />
+        <span className="text-[13.5px] font-semibold tracking-tight">FULATO Quick</span>
+        <span role="status" className="stg-badge !text-[10.5px] !py-0.5 truncate max-w-[140px]">{status}</span>
+        <div className="flex-1" />
         {answer && (
           <>
             <button
               type="button"
-              className="no-drag px-2 h-7 rounded-lg text-[11px] font-medium bg-[#2f8cff]/12 text-[#2f8cff] hover:bg-[#2f8cff]/20 shrink-0"
+              className="no-drag btn btn-primary !h-7 !px-2.5 text-[11px] shrink-0"
               title="Copy answer and return to your app"
               onClick={() => { navigator.clipboard.writeText(answer); hide() }}
             >
-              Copy &amp; Hide
+              <Check size={12} />Copy &amp; Hide
             </button>
             <button
               className="no-drag ws-icon"
@@ -124,19 +125,23 @@ export default function Quick() {
       </header>
 
       {!needSignin && (
-        <div className="shrink-0 flex items-center gap-1.5 px-3 py-2 border-b border-[var(--border-1)] overflow-x-auto no-scrollbar">
-          {TEXT_ACTIONS.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              disabled={!connected || busy}
-              onClick={() => runTextAction(a)}
-              className="shrink-0 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[var(--text-2)] hover:text-[var(--text-1)] border border-[var(--border-1)] transition-colors disabled:opacity-45"
-              title={`${a.label} text in box or clipboard`}
-            >
-              {a.label}
-            </button>
-          ))}
+        <div className="shrink-0 flex items-center gap-1.5 px-3 py-2 border-b border-[var(--border-1)] bg-[var(--surface-solid)] overflow-x-auto no-scrollbar">
+          {TEXT_ACTIONS.map((a) => {
+            const Icon = a.icon
+            return (
+              <button
+                key={a.id}
+                type="button"
+                disabled={!connected || busy}
+                onClick={() => runTextAction(a)}
+                className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium bg-[var(--surface-2)] hover:bg-[#2f7cf6]/12 hover:border-[#2f7cf6]/40 text-[var(--text-2)] hover:text-[#2f7cf6] border border-[var(--border-1)] transition-colors disabled:opacity-45"
+                title={`${a.label} text in box or clipboard`}
+              >
+                <Icon size={12} strokeWidth={1.9} />
+                <span>{a.label}</span>
+              </button>
+            )
+          })}
         </div>
       )}
 

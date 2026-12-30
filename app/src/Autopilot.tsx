@@ -1,6 +1,6 @@
 import { HomeButton } from './HomeButton'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Ban, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleDashed, Compass, Loader2, Play, RotateCcw, ShieldCheck, Wrench, XCircle } from 'lucide-react'
+import { ArrowRight, Ban, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleDashed, Clock, Compass, Loader2, Moon, Play, RotateCcw, ShieldCheck, Sun, Wrench, XCircle } from 'lucide-react'
 import { api, post, toast } from './api'
 import { ModelPicker, chatModel } from './ModelPicker'
 import { useAutopilot, openAutopilot } from './overlays'
@@ -44,7 +44,16 @@ export function Autopilot() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [openStep, setOpenStep] = useState<number | null>(null)
-  const [briefing, setBriefing] = useState<{ summary_text?: string; date?: string; voice_briefing?: boolean } | null>(null)
+  const [briefing, setBriefing] = useState<{
+    summary_text?: string
+    date?: string
+    voice_briefing?: boolean
+    weather?: { city?: string; temp_c?: number; label?: string } | null
+    reminders_count?: number
+    notes_count?: number
+    meetings_count?: number
+    calendar_count?: number
+  } | null>(null)
   const [routines, setRoutines] = useState<{ id: string; name: string; cadence: string; time: string; enabled: boolean }[]>([])
   const [prefs, setPrefs] = useState<{ quiet_start: number; quiet_end: number; voice_briefing: boolean }>({ quiet_start: 22, quiet_end: 7, voice_briefing: false })
   const curId = useRef('')
@@ -135,48 +144,87 @@ export function Autopilot() {
             {err && <p className="text-[12.5px] text-rose-300">{err}</p>}
           </div>
 
-          <div className="px-3.5 pt-3 pb-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--text-3)]">
-            Daily Briefing &amp; Routines
+          <div className="px-3.5 pt-3 pb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-semibold tracking-wider uppercase text-[var(--text-3)]">Daily Briefing &amp; Routines</span>
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--text-3)]">
+              <Moon size={10} />{String(prefs.quiet_start).padStart(2, '0')}:00–{String(prefs.quiet_end).padStart(2, '0')}:00
+            </span>
           </div>
-          <div className="px-3 pb-2 space-y-2 border-b border-[var(--border-1)]">
+          <div className="px-3 pb-3 space-y-2.5 border-b border-[var(--border-1)]">
             {briefing?.summary_text && (
-              <div className="ap-card px-2.5 py-2 space-y-1.5">
-                <p className="text-[11.5px] leading-relaxed text-[var(--text-2)]">{briefing.summary_text}</p>
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <label className="inline-flex items-center gap-1.5 text-[10.5px] text-[var(--text-3)] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={prefs.voice_briefing}
-                      onChange={(e) => {
-                        const next = { ...prefs, voice_briefing: e.target.checked }
-                        setPrefs(next)
-                        post('/api/routines/prefs', next).catch(() => {})
-                      }}
-                    />
-                    Voice on open (quiet {String(prefs.quiet_start).padStart(2, '0')}:00–{String(prefs.quiet_end).padStart(2, '0')}:00)
-                  </label>
+              <div className="stg-hero-card p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-7 h-7 rounded-lg bg-[#2f7cf6]/15 text-[#2f7cf6] grid place-items-center shrink-0">
+                      <Sun size={14} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-semibold text-[var(--text-1)] truncate">
+                        {briefing.weather ? `${briefing.weather.temp_c}°C · ${briefing.weather.label}` : 'Today’s Brief'}
+                      </div>
+                      <div className="text-[10.5px] text-[var(--text-3)] truncate">
+                        {briefing.weather?.city || briefing.date || 'Live summary'}
+                      </div>
+                    </div>
+                  </div>
                   <SpeakButton text={briefing.summary_text} />
+                </div>
+
+                <p className="text-[11.5px] leading-relaxed text-[var(--text-2)]">{briefing.summary_text}</p>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                  {Boolean(briefing.calendar_count) && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2f7cf6]/12 text-[#2f7cf6] font-medium">
+                      <CalendarDays size={10} />{briefing.calendar_count} Calendar
+                    </span>
+                  )}
+                  <span className="stg-badge !text-[10.5px]">{briefing.reminders_count ?? 0} Reminders</span>
+                  <span className="stg-badge !text-[10.5px]">{briefing.notes_count ?? 0} Notes</span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-1)]">
+                  <span className="text-[11px] text-[var(--text-2)]">Voice on open (quiet {String(prefs.quiet_start).padStart(2, '0')}:00–{String(prefs.quiet_end).padStart(2, '0')}:00)</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={prefs.voice_briefing}
+                    aria-label="Voice briefing on open"
+                    onClick={() => {
+                      const next = { ...prefs, voice_briefing: !prefs.voice_briefing }
+                      setPrefs(next)
+                      post('/api/routines/prefs', next).catch(() => {})
+                    }}
+                    className={`shrink-0 h-5 w-9 rounded-full relative transition-colors ${prefs.voice_briefing ? 'bg-[#2f7cf6]' : 'bg-slate-500/35'}`}
+                  >
+                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${prefs.voice_briefing ? 'left-[18px]' : 'left-0.5'}`} />
+                  </button>
                 </div>
               </div>
             )}
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               {routines.map((rt) => (
-                <div key={rt.id} className="flex items-center gap-1.5 text-[11.5px] px-1">
-                  <input
-                    type="checkbox"
-                    checked={rt.enabled}
-                    onChange={(e) => {
-                      post('/api/routines/toggle', { id: rt.id, enabled: e.target.checked })
+                <div key={rt.id} className="ap-card px-2.5 py-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={rt.enabled}
+                    aria-label={`Enable ${rt.name}`}
+                    onClick={() => {
+                      post('/api/routines/toggle', { id: rt.id, enabled: !rt.enabled })
                         .then((r: any) => setRoutines(Array.isArray(r?.routines) ? r.routines : []))
                         .catch(() => {})
                     }}
-                    aria-label={`Enable ${rt.name}`}
-                  />
-                  <span className="flex-1 min-w-0 truncate text-[var(--text-1)]">{rt.name}</span>
-                  <span className="text-[10px] text-[var(--text-3)]">{rt.time}</span>
+                    className={`shrink-0 h-4 w-7 rounded-full relative transition-colors ${rt.enabled ? 'bg-[#2f7cf6]' : 'bg-slate-500/35'}`}
+                  >
+                    <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${rt.enabled ? 'left-[14px]' : 'left-0.5'}`} />
+                  </button>
+                  <span className="flex-1 min-w-0 truncate text-[12px] font-medium text-[var(--text-1)]">{rt.name}</span>
+                  <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[var(--text-3)] shrink-0">
+                    <Clock size={9} />{rt.time}
+                  </span>
                   <button
                     type="button"
-                    className="text-[10.5px] text-[#3b82f6] hover:underline shrink-0"
+                    className="h-6 px-2 rounded-md text-[11px] font-semibold bg-[#2f7cf6]/12 text-[#2f7cf6] hover:bg-[#2f7cf6] hover:text-white transition-colors shrink-0"
                     onClick={() => {
                       if (rt.id === 'morning_digest') {
                         post('/api/routines/run', { id: rt.id })

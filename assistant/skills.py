@@ -63,6 +63,14 @@ def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", s.lower()).strip("-")[:60] or "skill"
 
 
+def _clean_desc(text: str) -> str:
+    """Normalize literal \\n escapes and strip dangling example leads like 'Specifically:'."""
+    t = str(text or "").replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", " ")
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"(?:\s*(?:Specifically|Examples?|For example|When to use)\s*:)+\s*$", "", t, flags=re.I).strip()
+    return t
+
+
 class Skills:
     def __init__(self, hub=None):
         self.hub = hub
@@ -100,7 +108,7 @@ class Skills:
                     except Exception:
                         log.warning("bad %s", mf)
                 items[sid] = {"id": sid, "name": meta.get("name") or md.parent.name,
-                              "description": str(meta.get("description", "")).strip(),
+                              "description": _clean_desc(meta.get("description", "")),
                               "path": str(md.parent), "source": source, "manifest": manifest,
                               "title": manifest.get("title") or meta.get("name") or md.parent.name,
                               "category": manifest.get("category", "skill"),
@@ -385,6 +393,8 @@ class Skills:
         for f in sorted(AGENTS.glob("*.json")):
             try:
                 a = json.loads(f.read_text(encoding="utf-8"))
+                if a.get("description"):
+                    a["description"] = _clean_desc(a["description"])
                 out.append(a | {"id": f.stem, "active": f.stem == self.state.get("agent")})
             except Exception:
                 log.warning("bad agent file %s", f)
@@ -393,6 +403,8 @@ class Skills:
     def save_agent(self, a: dict) -> str:
         aid = _slug(a.get("id") or a["name"])
         keep = {k: a.get(k) for k in ("name", "description", "instructions", "model", "skills", "origin") if a.get(k)}
+        if keep.get("description"):
+            keep["description"] = _clean_desc(keep["description"])
         (AGENTS / f"{aid}.json").write_text(json.dumps(keep, indent=2, ensure_ascii=False), encoding="utf-8")
         return aid
 

@@ -1,6 +1,9 @@
 /** Live Meeting, Lecture & Call Copilot (Task T6). */
-import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, Download, FileText, Loader2, Mic, Plus, Sparkles, Square, Trash2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  CheckCircle2, Clock, Download, FileText, ListChecks, Loader2, MessageSquare,
+  Mic, Plus, Search, Send, Sparkles, Square, Trash2, X,
+} from 'lucide-react'
 import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { useMeetings } from './overlays'
 import { chatModel } from './ModelPicker'
@@ -52,6 +55,7 @@ export default function Meetings() {
   const standalone = isStandaloneConn(useStore((s) => s.conn))
 
   const [list, setList] = useState<MeetingSummaryItem[]>([])
+  const [filter, setFilter] = useState('')
   const [active, setActive] = useState<MeetingDoc | null>(null)
   const [newTitle, setNewTitle] = useState('')
   const [noteDraft, setNoteDraft] = useState('')
@@ -83,11 +87,19 @@ export default function Meetings() {
 
   useEffect(() => {
     refreshList()
+    const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    window.addEventListener('keydown', onEsc)
     return () => {
+      window.removeEventListener('keydown', onEsc)
       if (timerRef.current) window.clearInterval(timerRef.current)
       try { recRef.current?.abort() } catch {}
     }
   }, [])
+
+  const filteredList = useMemo(() => {
+    const q = filter.trim().toLowerCase()
+    return q ? list.filter((m) => m.title.toLowerCase().includes(q)) : list
+  }, [list, filter])
 
   const openDoc = async (id: string) => {
     setAskAns(''); setAskQ('')
@@ -102,9 +114,10 @@ export default function Meetings() {
     }
   }
 
-  const create = async () => {
-    const title = newTitle.trim() || `Meeting ${new Date().toLocaleString()}`
+  const create = async (presetTitle?: string) => {
+    const title = (presetTitle ?? newTitle).trim() || `Meeting · ${new Date().toLocaleDateString([], { month: 'short', day: 'numeric' })} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
     setNewTitle('')
+    setAskAns(''); setAskQ('')
     if (standalone) {
       const now = Date.now() / 1000
       const doc: MeetingDoc = { id: Math.random().toString(16).slice(2, 14).padEnd(12, '0'), title, created_at: now, updated_at: now, segments: [], summary: null }
@@ -214,7 +227,7 @@ export default function Meetings() {
         setActive(await post(`/api/meetings/${active.id}/summarize`, { model: chatModel() }))
       }
       refreshList()
-      toast('Meeting notes generated')
+      toast('Meeting intelligence updated')
     } catch (e: any) {
       toast(String(e?.message || e), false)
     } finally {
@@ -282,146 +295,310 @@ export default function Meetings() {
   }
 
   const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  const fmtClock = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
   return (
-    <div className="fixed inset-0 z-[70] bg-[var(--bg)] text-[var(--text-1)] flex flex-col">
-      <header className="shrink-0 h-14 px-4 border-b border-[var(--border-1)] flex items-center gap-3 bg-[var(--surface-solid)]">
-        <FileText size={18} className="text-[#2f8cff]" />
-        <h2 className="text-[15px] font-semibold flex-1 truncate">Meeting &amp; Lecture Copilot</h2>
+    <div className="fixed inset-0 z-[70] bg-[var(--bg)] text-[var(--text-1)] flex flex-col pt-safe pb-safe" role="dialog" aria-label="Meeting Copilot">
+      {/* Studio Top Bar */}
+      <header className="win-pad shrink-0 h-14 px-4 sm:px-5 border-b border-[var(--border-1)] flex items-center gap-3 bg-[var(--surface-solid)]">
+        <span className="w-8 h-8 rounded-xl bg-[#2f7cf6]/12 border border-[#2f7cf6]/25 grid place-items-center text-[#2f7cf6] shrink-0">
+          <FileText size={16} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[15px] font-semibold leading-tight truncate">Meeting &amp; Lecture Copilot</h2>
+          <p className="hidden sm:block text-[11.5px] text-[var(--text-3)] truncate">Live transcription, executive summaries, action items &amp; instant Q&amp;A</p>
+        </div>
         {recording && (
-          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-rose-500 bg-rose-500/10 px-2.5 py-1 rounded-full">
+          <span className="inline-flex items-center gap-2 text-[12px] font-semibold text-rose-500 bg-rose-500/12 border border-rose-500/25 px-3 py-1 rounded-full shrink-0">
             <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
-            REC {fmtTime(elapsed)}
+            <span className="tabular-nums">REC {fmtTime(elapsed)}</span>
+            <span className="pilot-eq" aria-hidden="true"><i /><i /><i /></span>
           </span>
         )}
-        <button className="ws-icon" aria-label="Close Meetings" onClick={close}><X size={18} /></button>
+        <button className="stg-close shrink-0" aria-label="Close Meetings" onClick={close}><X size={16} /></button>
       </header>
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[260px_1fr]">
-        <aside className="border-b md:border-b-0 md:border-r border-[var(--border-1)] p-3 flex flex-col gap-2 overflow-y-auto scroll-thin bg-[var(--surface-1)]">
+      <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[290px_1fr]">
+        {/* Left Meeting Library */}
+        <aside className="border-b md:border-b-0 md:border-r border-[var(--border-1)] p-3.5 flex flex-col gap-3 min-h-0 max-h-[34vh] md:max-h-none bg-[var(--surface-1)]">
           <div className="flex gap-1.5">
             <input
-              className="field flex-1 min-w-0 text-[12.5px]"
-              placeholder="New meeting title…"
+              className="field !min-h-9 !h-9 flex-1 min-w-0 !text-[12.5px]"
+              placeholder="New meeting or lecture…"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') create() }}
             />
-            <button type="button" className="btn shrink-0 px-2.5" onClick={create} aria-label="Create meeting"><Plus size={14} /></button>
+            <button type="button" className="btn btn-primary !h-9 !px-3 shrink-0" onClick={() => create()} aria-label="Create meeting">
+              <Plus size={15} />
+            </button>
           </div>
-          {list.length === 0 ? (
-            <p className="text-[12px] text-[var(--text-3)] p-2">No meetings yet. Start one above.</p>
-          ) : (
-            <ul className="space-y-1">
-              {list.map((m) => (
-                <li key={m.id} className={`flex items-center gap-1.5 rounded-lg px-2.5 py-2 cursor-pointer text-[12.5px] ${active?.id === m.id ? 'bg-[#2f8cff]/12 text-[var(--text-1)] font-medium' : 'hover:bg-[var(--surface-2)] text-[var(--text-2)]'}`} onClick={() => openDoc(m.id)}>
-                  <span className="flex-1 min-w-0 truncate">{m.title}</span>
-                  <span className="text-[10.5px] text-[var(--text-3)]">{m.segments}</span>
-                  <button type="button" className="p-0.5 text-[var(--text-3)] hover:text-rose-400" aria-label="Delete meeting" onClick={(e) => { e.stopPropagation(); drop(m.id) }}><Trash2 size={12} /></button>
-                </li>
-              ))}
-            </ul>
+
+          {list.length > 3 && (
+            <div className="relative">
+              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-3)] pointer-events-none" />
+              <input
+                type="search"
+                className="field !min-h-8 !h-8 !pl-8 !text-[12px]"
+                placeholder="Search recordings…"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            </div>
           )}
+
+          <div className="flex-1 min-h-0 overflow-y-auto scroll-thin space-y-1.5">
+            {filteredList.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--border-2)] p-4 text-center space-y-1">
+                <p className="text-[12.5px] font-medium text-[var(--text-2)]">No meetings yet</p>
+                <p className="text-[11.5px] text-[var(--text-3)]">Enter a title above to start capturing notes.</p>
+              </div>
+            ) : (
+              filteredList.map((m) => {
+                const isSel = active?.id === m.id
+                return (
+                  <div
+                    key={m.id}
+                    onClick={() => openDoc(m.id)}
+                    className={`group rounded-xl px-3 py-2.5 cursor-pointer border transition-all ${
+                      isSel
+                        ? 'border-[#2f7cf6]/45 bg-[#2f7cf6]/10'
+                        : 'border-transparent hover:border-[var(--border-1)] hover:bg-[var(--surface-2)]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className={`text-[13px] truncate ${isSel ? 'font-semibold text-[var(--text-1)]' : 'font-medium text-[var(--text-1)]'}`}>
+                          {m.title}
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-3)]">
+                          <span>{m.segments} line{m.segments === 1 ? '' : 's'}</span>
+                          {m.has_summary && (
+                            <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-300 font-medium">
+                              <Sparkles size={10} />AI Notes
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-md text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10 transition"
+                        aria-label="Delete meeting"
+                        onClick={(e) => { e.stopPropagation(); drop(m.id) }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
         </aside>
 
-        <main className="min-h-0 flex flex-col p-4 overflow-y-auto scroll-thin gap-4">
+        {/* Main Studio Workspace */}
+        <main className="min-h-0 flex flex-col overflow-hidden bg-[var(--bg)]">
           {!active ? (
-            <div className="m-auto text-center max-w-sm space-y-2 text-[var(--text-3)]">
-              <Sparkles size={28} className="mx-auto text-[#2f8cff]/70" />
-              <p className="text-[14px] font-medium text-[var(--text-1)]">Capture live notes &amp; action items</p>
-              <p className="text-[12.5px]">Create a meeting or lecture on the left, record with your mic or paste notes, and generate structured summaries in any language.</p>
+            <div className="m-auto text-center max-w-md px-6 py-10 space-y-4">
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-[#2f7cf6]/12 border border-[#2f7cf6]/25 grid place-items-center text-[#2f7cf6]">
+                <Mic size={28} strokeWidth={1.7} />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-[19px] font-semibold text-[var(--text-1)] tracking-tight">Turn conversations into clear decisions</h3>
+                <p className="text-[13px] text-[var(--text-3)] leading-relaxed">
+                  Record live audio or paste notes in any language. FULATO extracts executive summaries, decisions, 1-click tasks, and answers follow-up questions.
+                </p>
+              </div>
+              <button type="button" className="btn btn-primary !h-10 !px-5 text-[13px] mx-auto" onClick={() => create()}>
+                <Plus size={15} />Start New Meeting
+              </button>
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[17px] font-semibold flex-1 min-w-0 truncate">{active.title}</h3>
-                <button type="button" className={`btn ${recording ? '!border-rose-500/50 !text-rose-500' : ''}`} onClick={toggleRecording}>
-                  {recording ? <><Square size={13} />Stop Mic</> : <><Mic size={13} />Live Mic</>}
-                </button>
-                <button type="button" className="btn" disabled={busy || !active.segments.length} onClick={summarize}>
-                  {busy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}Summarize
-                </button>
-                <button type="button" className="btn" onClick={exportMd}><Download size={13} />Export .md</button>
-              </div>
-
-              {active.summary && (
-                <section className="stg-card p-3.5 space-y-3">
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-3)] mb-1">Executive Summary</div>
-                    <p className="text-[13px] whitespace-pre-wrap" dir="auto">{active.summary.executive}</p>
+              {/* Active Meeting Action Header */}
+              <div className="shrink-0 px-5 py-3.5 border-b border-[var(--border-1)] bg-[var(--surface-solid)] flex flex-wrap items-center gap-2.5">
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-[16px] font-semibold text-[var(--text-1)] truncate">{active.title}</h3>
+                  <div className="text-[11.5px] text-[var(--text-3)] flex items-center gap-2 mt-0.5">
+                    <span className="inline-flex items-center gap-1"><Clock size={11} />{new Date(active.created_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                    <span>· {active.segments.length} transcript {active.segments.length === 1 ? 'segment' : 'segments'}</span>
                   </div>
-                  {Boolean(active.summary.decisions?.length) && (
-                    <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-3)] mb-1">Key Decisions</div>
-                      <ul className="list-disc pl-4 text-[12.5px] space-y-0.5">{active.summary.decisions!.map((d, i) => <li key={i} dir="auto">{d}</li>)}</ul>
-                    </div>
-                  )}
-                  {Boolean(active.summary.actions?.length) && (
-                    <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-3)] mb-1">Action Items</div>
-                      <ul className="space-y-1.5">
-                        {active.summary.actions!.map((a, i) => (
-                          <li key={i} className="flex items-start gap-2 text-[12.5px]">
-                            <span className="flex-1 min-w-0" dir="auto">{a.text}</span>
-                            {!standalone && (
-                              <button type="button" disabled={a.sent_to_tasks} onClick={() => pushTask(i)} className="shrink-0 text-[11px] px-2 py-0.5 rounded-full border border-[var(--border-1)] text-[var(--text-2)] hover:text-[var(--text-1)] disabled:opacity-50 inline-flex items-center gap-1">
-                                <CheckCircle2 size={11} />{a.sent_to_tasks ? 'In Tasks' : 'Add to Tasks'}
-                              </button>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </section>
-              )}
-
-              <section className="stg-card p-3 space-y-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-3)]">Ask this meeting</div>
-                <div className="flex gap-2">
-                  <input
-                    className="field flex-1 min-w-0 text-[12.5px]"
-                    placeholder="Ask anything about what was discussed…"
-                    value={askQ}
-                    disabled={asking || !active.segments.length}
-                    onChange={(e) => setAskQ(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') askMeeting() }}
-                  />
-                  <button type="button" className="btn shrink-0 text-[12px]" disabled={asking || !askQ.trim() || !active.segments.length} onClick={askMeeting}>
-                    {asking ? <Loader2 size={12} className="animate-spin" /> : 'Ask'}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className={`btn !h-9 !px-3.5 text-[12.5px] ${recording ? '!border-rose-500/50 !bg-rose-500/12 !text-rose-500' : ''}`}
+                    onClick={toggleRecording}
+                  >
+                    {recording ? <><Square size={13} />Stop Mic</> : <><Mic size={13} />Live Mic</>}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary !h-9 !px-3.5 text-[12.5px]"
+                    disabled={busy || !active.segments.length}
+                    onClick={summarize}
+                  >
+                    {busy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                    <span>Generate AI Notes</span>
+                  </button>
+                  <button type="button" className="btn !h-9 !px-3 text-[12.5px]" onClick={exportMd}>
+                    <Download size={13} /><span>.md</span>
                   </button>
                 </div>
-                {askAns && <p className="text-[12.5px] whitespace-pre-wrap text-[var(--text-1)] pt-1" dir="auto">{askAns}</p>}
-              </section>
+              </div>
 
-              <section className="space-y-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-3)]">Transcript ({active.segments.length})</div>
-                <div className="flex gap-2">
-                  <input
-                    className="field flex-1 min-w-0"
-                    placeholder="Type or paste a meeting note / transcript line…"
-                    value={noteDraft}
-                    onChange={(e) => setNoteDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && noteDraft.trim()) {
-                        appendSegment(noteDraft, 'Note')
-                        setNoteDraft('')
-                      }
-                    }}
-                  />
-                  <button type="button" className="btn shrink-0" disabled={!noteDraft.trim()} onClick={() => { appendSegment(noteDraft, 'Note'); setNoteDraft('') }}>Add</button>
-                </div>
-                {active.segments.length > 0 && (
-                  <ul className="stg-card divide-y divide-[var(--border-1)]">
-                    {active.segments.map((s, i) => (
-                      <li key={i} className="px-3 py-2 text-[12.5px]" dir="auto">
-                        <span className="font-semibold text-[var(--text-2)] mr-2">{s.speaker}:</span>
-                        <span className="text-[var(--text-1)] whitespace-pre-wrap">{s.text}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+              {/* 2-Column Content: Transcript left, AI Intelligence + Q&A right */}
+              <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[1.1fr_0.9fr] overflow-hidden">
+                {/* Transcript Column */}
+                <section className="min-h-0 flex flex-col border-b xl:border-b-0 xl:border-r border-[var(--border-1)]">
+                  <div className="shrink-0 px-5 py-2.5 border-b border-[var(--border-1)] flex items-center justify-between text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
+                    <span className="inline-flex items-center gap-1.5"><MessageSquare size={12} />Transcript</span>
+                    <span>{active.segments.length} {active.segments.length === 1 ? 'entry' : 'entries'}</span>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-4 sm:p-5 space-y-2.5">
+                    {active.segments.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-[var(--border-2)] p-6 text-center text-[12.5px] text-[var(--text-3)]">
+                        Press <b className="text-[var(--text-1)]">Live Mic</b> to capture speech automatically, or type notes in the bar below.
+                      </div>
+                    ) : (
+                      active.segments.map((s, i) => (
+                        <div key={i} className="stg-card p-3 flex items-start gap-3">
+                          <span className="w-7 h-7 rounded-full bg-[#2f7cf6]/12 text-[#2f7cf6] text-[11px] font-semibold grid place-items-center shrink-0 mt-0.5">
+                            {(s.speaker || 'S')[0].toUpperCase()}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 text-[11px] text-[var(--text-3)]">
+                              <span className="font-semibold text-[var(--text-2)]">{s.speaker}</span>
+                              {s.t ? <span>{fmtClock(s.t)}</span> : null}
+                            </div>
+                            <p className="bn text-[13.5px] text-[var(--text-1)] leading-relaxed whitespace-pre-wrap mt-0.5 select-text" dir="auto">{s.text}</p>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  {/* Capture Composer */}
+                  <div className="shrink-0 p-3.5 border-t border-[var(--border-1)] bg-[var(--surface-solid)]">
+                    <div className="flex items-center gap-2">
+                      <input
+                        className="field flex-1 min-w-0 !h-10"
+                        placeholder="Add a note or paste a transcript line… (Enter to save)"
+                        value={noteDraft}
+                        onChange={(e) => setNoteDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && noteDraft.trim()) {
+                            appendSegment(noteDraft, 'Note')
+                            setNoteDraft('')
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary !h-10 !px-3.5 shrink-0"
+                        disabled={!noteDraft.trim()}
+                        onClick={() => { appendSegment(noteDraft, 'Note'); setNoteDraft('') }}
+                      >
+                        <Plus size={15} />Add
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                {/* AI Intelligence & Q&A Column */}
+                <section className="min-h-0 overflow-y-auto scroll-thin p-4 sm:p-5 space-y-4">
+                  {/* Executive Summary & Actions */}
+                  {active.summary ? (
+                    <div className="stg-hero-card p-4 space-y-4">
+                      <div className="flex items-center gap-2">
+                        <Sparkles size={15} className="text-[#2f7cf6]" />
+                        <h4 className="text-[13.5px] font-semibold text-[var(--text-1)]">AI Meeting Intelligence</h4>
+                      </div>
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)] mb-1">Executive Summary</div>
+                        <p className="bn text-[13px] text-[var(--text-1)] leading-relaxed whitespace-pre-wrap select-text" dir="auto">{active.summary.executive}</p>
+                      </div>
+                      {Boolean(active.summary.decisions?.length) && (
+                        <div className="pt-2 border-t border-[var(--border-1)]">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)] mb-1.5">Key Decisions</div>
+                          <ul className="space-y-1.5">
+                            {active.summary.decisions!.map((d, i) => (
+                              <li key={i} className="flex items-start gap-2 text-[12.5px] text-[var(--text-1)]" dir="auto">
+                                <span className="w-4 h-4 rounded-full bg-[#2f7cf6]/15 text-[#2f7cf6] text-[10px] font-bold grid place-items-center shrink-0 mt-0.5">{i + 1}</span>
+                                <span className="flex-1">{d}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {Boolean(active.summary.actions?.length) && (
+                        <div className="pt-2 border-t border-[var(--border-1)]">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)] mb-2 flex items-center gap-1.5">
+                            <ListChecks size={12} />Action Items
+                          </div>
+                          <ul className="space-y-2">
+                            {active.summary.actions!.map((a, i) => (
+                              <li key={i} className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-solid)] px-3 py-2 flex items-center gap-2.5 text-[12.5px]">
+                                <span className="flex-1 min-w-0 text-[var(--text-1)]" dir="auto">{a.text}</span>
+                                {!standalone && (
+                                  <button
+                                    type="button"
+                                    disabled={a.sent_to_tasks}
+                                    onClick={() => pushTask(i)}
+                                    className={`shrink-0 h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 border transition ${
+                                      a.sent_to_tasks
+                                        ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-600 dark:text-emerald-300'
+                                        : 'border-[var(--border-2)] hover:border-[#2f7cf6] text-[var(--text-2)] hover:text-[#2f7cf6]'
+                                    }`}
+                                  >
+                                    <CheckCircle2 size={11} />{a.sent_to_tasks ? 'In Tasks' : 'Send to Tasks'}
+                                  </button>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="stg-card p-4 text-center space-y-2">
+                      <Sparkles size={18} className="mx-auto text-[#2f7cf6]/80" />
+                      <div className="text-[13px] font-medium text-[var(--text-1)]">Ready to distill insights</div>
+                      <p className="text-[12px] text-[var(--text-3)]">Add at least one transcript line, then click <b>Generate AI Notes</b> to create an executive brief and action checklist.</p>
+                    </div>
+                  )}
+
+                  {/* Conversational Q&A over this meeting */}
+                  <div className="stg-card p-4 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-lg bg-[#2f7cf6]/12 text-[#2f7cf6] grid place-items-center"><MessageSquare size={13} /></span>
+                      <span className="text-[13px] font-semibold text-[var(--text-1)]">Ask this meeting</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        className="field !min-h-9 !h-9 flex-1 min-w-0 !text-[12.5px]"
+                        placeholder="e.g. What deadlines or owners were agreed?"
+                        value={askQ}
+                        disabled={asking || !active.segments.length}
+                        onChange={(e) => setAskQ(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') askMeeting() }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary !h-9 !px-3 shrink-0 text-[12px]"
+                        disabled={asking || !askQ.trim() || !active.segments.length}
+                        onClick={askMeeting}
+                      >
+                        {asking ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                      </button>
+                    </div>
+                    {askAns && (
+                      <div className="rounded-xl border border-[#2f7cf6]/25 bg-[#2f7cf6]/6 p-3 bn text-[13px] leading-relaxed whitespace-pre-wrap text-[var(--text-1)] select-text" dir="auto">
+                        {askAns}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              </div>
             </>
           )}
         </main>

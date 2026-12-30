@@ -74,6 +74,53 @@ class ConnectorsTests(unittest.TestCase):
         self.assertFalse(bad_res["ok"])
         self.assertIn("Invalid Telegram bot token format", bad_res["detail"])
 
+    def test_google_suite_connect_and_live_plugin_actions(self):
+        # 1-click Google Suite connects Gmail, Calendar, and Drive together
+        items = connectors.connect_google_suite("user-g", "ya29.google-suite-test-token", "me@gmail.com")
+        connected_ids = {c["id"] for c in items if c["connected"]}
+        self.assertTrue({"gmail", "google_calendar", "google_drive"}.issubset(connected_ids))
+
+        # Gmail draft-only policy enforced inside execute_action
+        with self.assertRaises(ValueError):
+            connectors.execute_action("user-g", "gmail", "send_email", {"to": "a@b.com"})
+
+        # Gmail draft creation
+        with patch.object(connectors, "_http_json", return_value={"id": "draft-123"}) as mock_http:
+            res = connectors.execute_action(
+                "user-g", "gmail", "create_draft",
+                {"to": "client@example.com", "subject": "Proposal", "body": "Attached."},
+            )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["draft_id"], "draft-123")
+        mock_http.assert_called_once()
+
+        # Google Calendar list_events
+        cal_payload = {"items": [{"id": "ev1", "summary": "Product Sync", "start": {"dateTime": "2026-12-30T15:00:00Z"}, "end": {"dateTime": "2026-12-30T16:00:00Z"}}]}
+        with patch.object(connectors, "_http_json", return_value=cal_payload):
+            cal = connectors.execute_action("user-g", "google_calendar", "list_events", {"days": 3})
+        self.assertEqual(cal["count"], 1)
+        self.assertEqual(cal["items"][0]["summary"], "Product Sync")
+
+        # Google Drive read_file exports Google Doc cleanly and rejects invalid IDs
+        with self.assertRaises(ValueError):
+            connectors.execute_action("user-g", "google_drive", "read_file", {"file_id": "../secret"})
+        with patch.object(connectors, "_http_json", return_value={"id": "1234567890abcd", "name": "Roadmap", "mimeType": "application/vnd.google-apps.document"}), \
+             patch.object(connectors, "_http_text", return_value="Q1 Goals: Ship plugins"):
+            doc = connectors.execute_action("user-g", "google_drive", "read_file", {"file_id": "1234567890abcd"})
+        self.assertTrue(doc["ok"])
+        self.assertIn("Ship plugins", doc["text"])
+
+        # GitHub repo validation rejects path traversal before HTTP
+        connectors.connect("user-g", "github", "ghp_1234567890abcdef", "dev")
+        with self.assertRaises(ValueError):
+            connectors.execute_action("user-g", "github", "list_issues", {"repo": "owner/repo/../../evil"})
+
+        # Prompt line includes connected plugins
+        pline = connectors.connected_prompt_line("user-g")
+        self.assertIn("google_calendar", pline)
+        self.assertIn("gmail", pline)
+        self.assertIn("github", pline)
+
 
 if __name__ == "__main__":
     unittest.main()
