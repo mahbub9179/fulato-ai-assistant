@@ -106,14 +106,14 @@ def _record_sync(uid: str, ts: float | None = None) -> float:
     return stamp
 
 
-def build_account_payload(uid: str, include_memory: bool = True) -> dict:
+def build_account_payload(uid: str, include_memory: bool = True, include_prefs: bool = True) -> dict:
     cfg = config.load()
     return {
         "schema": 1,
         "exported_at": round(time.time(), 3),
         "memories": tools.memories() if include_memory else [],
-        "memory_paused": tools.memory_paused(),
-        "reply_language": str(cfg.get("reply_language") or "auto"),
+        "memory_paused": tools.memory_paused() if include_memory else None,
+        "reply_language": str(cfg.get("reply_language") or "auto") if include_prefs else None,
     }
 
 

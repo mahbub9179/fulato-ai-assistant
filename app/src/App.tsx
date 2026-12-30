@@ -41,7 +41,7 @@ const Translate = lazy(() => import('./Translate').then((m) => ({ default: m.Tra
 const Compare = lazy(() => import('./Compare'))
 const Meetings = lazy(() => import('./Meetings'))
 
-type SharedPayload = { mimeType?: string; subject?: string; text?: string; fileName?: string; fileKind?: string; imageDataUrl?: string }
+type SharedPayload = { mimeType?: string; subject?: string; text?: string; fileName?: string; fileKind?: string; imageDataUrl?: string; imageDataUrls?: string[] }
 const ShareReceiver = registerPlugin<{
   consumePending(): Promise<{ item: SharedPayload | null }>
   addListener(eventName: 'shared', cb: (item: SharedPayload) => void): Promise<{ remove: () => void }>
@@ -1671,7 +1671,19 @@ function Composer({ big = false }: { big?: boolean }) {
     let handle: { remove: () => void } | null = null
     const accept = (item: SharedPayload | null | undefined) => {
       if (!item) return
-      if (item.imageDataUrl) setPics((old) => (old.includes(item.imageDataUrl!) ? old : [...old.slice(0, 3), item.imageDataUrl!]))
+      const incoming = [
+        ...(Array.isArray(item.imageDataUrls) ? item.imageDataUrls : []),
+        ...(item.imageDataUrl ? [item.imageDataUrl] : []),
+      ].filter(Boolean)
+      if (incoming.length) {
+        setPics((old) => {
+          const merged = [...old]
+          for (const url of incoming) {
+            if (!merged.includes(url) && merged.length < 4) merged.push(url)
+          }
+          return merged
+        })
+      }
       setSharedItem(item)
       setTimeout(() => inputRef.current?.focus(), 40)
     }

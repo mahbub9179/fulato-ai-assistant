@@ -55,6 +55,21 @@ class RemoteRelayTests(unittest.TestCase):
         self.assertTrue(dec_vol["result"]["ok"])
         mock_ctrl.assert_called_once_with("volume_up")
 
+        # file_preview allows safe text files and blocks .env / traversal
+        desk = self.data_dir / "Desktop"
+        desk.mkdir(exist_ok=True)
+        (desk / "notes.txt").write_text("hello remote preview", encoding="utf-8")
+        (desk / ".env").write_text("SECRET=1", encoding="utf-8")
+        with patch.object(remote_relay, "_allowed_folder", return_value=desk.resolve()):
+            env_ok = remote_relay.encrypt_command(did, secret, "file_preview", {"folder": "desktop", "subpath": "notes.txt"})
+            dec_ok = remote_relay.decrypt_response(secret, remote_relay.dispatch_encrypted(env_ok))
+            self.assertTrue(dec_ok["result"]["ok"])
+            self.assertEqual(dec_ok["result"]["text"], "hello remote preview")
+
+            env_sec = remote_relay.encrypt_command(did, secret, "file_preview", {"folder": "desktop", "subpath": ".env"})
+            dec_sec = remote_relay.decrypt_response(secret, remote_relay.dispatch_encrypted(env_sec))
+            self.assertFalse(dec_sec["result"]["ok"])
+
     def test_replay_expired_tampered_and_disallowed_blocked(self):
         paired = remote_relay.create_device("Phone 2")
         did, secret = paired["device_id"], paired["secret_b64"]

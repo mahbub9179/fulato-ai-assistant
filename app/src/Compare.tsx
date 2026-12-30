@@ -1,7 +1,7 @@
 /** One question to several models, with the answers next to each other. */
 import { useEffect, useRef, useState } from 'react'
 import { Check, Cloud, Copy, Cpu, Loader2, Send, Sparkles, X } from 'lucide-react'
-import { post, toast } from './api'
+import { post, toast, useStore } from './api'
 import { modelList, setChatModel, type ModelOpt } from './ModelPicker'
 import { useCompare } from './overlays'
 import { RichCode } from './Workspace'
@@ -116,7 +116,20 @@ export default function Compare() {
                   <span className="flex-1 text-[13px] font-semibold">Synthesized Best Answer</span>
                   {synth.ms !== undefined && <span className="text-[11.5px] tabular-nums text-[var(--text-3)]">{(synth.ms / 1000).toFixed(1)} s</span>}
                   {synth.state === 'done' && (
-                    <button className="ws-icon" aria-label="Copy best answer" onClick={() => { navigator.clipboard.writeText(synth.text || ''); toast('Copied') }}><Copy size={13} /></button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="ws-btn !h-7 text-[11.5px]"
+                        onClick={() => {
+                          useStore.getState().set({ draft: { n: Date.now(), text: synth.text || '' } })
+                          toast('Sent to chat box')
+                          close()
+                        }}
+                      >
+                        Send to Chat
+                      </button>
+                      <button className="ws-icon" aria-label="Copy best answer" onClick={() => { navigator.clipboard.writeText(synth.text || ''); toast('Copied') }}><Copy size={13} /></button>
+                    </div>
                   )}
                 </header>
                 <div className="p-3 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap select-text bn" dir="auto">

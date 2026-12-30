@@ -368,9 +368,27 @@ function MemoryList() {
               </li>
             ))}
           </ul>
-          {items.length > 1 && (
-            <div className="flex justify-end">
-              <button type="button" className="text-[11.5px] text-[var(--text-3)] hover:text-rose-400" disabled={busy} onClick={clearAll}>Clear all</button>
+          {items.length > 0 && (
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                className="text-[11.5px] text-[var(--text-3)] hover:text-[var(--text-1)] inline-flex items-center gap-1"
+                onClick={() => {
+                  const blob = new Blob([JSON.stringify({ memories: items, paused }, null, 2)], { type: 'application/json' })
+                  const url = URL.createObjectURL(blob)
+                  const a = document.createElement('a')
+                  a.href = url
+                  a.download = 'fulato-memory.json'
+                  a.click()
+                  URL.revokeObjectURL(url)
+                  toast('Memory exported')
+                }}
+              >
+                <Download size={12} />Export .json
+              </button>
+              {items.length > 1 && (
+                <button type="button" className="text-[11.5px] text-[var(--text-3)] hover:text-rose-400" disabled={busy} onClick={clearAll}>Clear all</button>
+              )}
             </div>
           )}
         </>
@@ -434,6 +452,18 @@ function FolderBrainCard() {
     }
   }
 
+  const addPreset = async (preset: 'documents' | 'desktop' | 'downloads') => {
+    setBusy(true)
+    try {
+      apply(await post('/api/knowledge/folders/preset', { preset }))
+      toast(`Indexed ${preset}`)
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <Section
       title="Local Folder Brain"
@@ -442,6 +472,19 @@ function FolderBrainCard() {
       <p className="text-[12px] text-[var(--text-3)]">
         Index a local folder so chat and Pilot can answer questions directly from your files with citations. Secret files (<code>.env</code>, keys) are skipped automatically.
       </p>
+      <div className="flex flex-wrap gap-1.5">
+        {(['documents', 'desktop', 'downloads'] as const).map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            disabled={busy}
+            onClick={() => addPreset(preset)}
+            className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-[var(--border-1)] bg-[var(--surface-2)] hover:border-[#2f8cff]/50 text-[var(--text-2)] hover:text-[var(--text-1)] capitalize"
+          >
+            + {preset}
+          </button>
+        ))}
+      </div>
       <div className="flex gap-2">
         <input
           className="field flex-1 min-w-0"
@@ -474,6 +517,10 @@ function FolderBrainCard() {
 
 function SyncCard() {
   const [pass, setPass] = useState('')
+  const [includeMemory, setIncludeMemory] = useState(true)
+  const [includePrefs, setIncludePrefs] = useState(true)
+  const [pasteOpen, setPasteOpen] = useState(false)
+  const [pasteText, setPasteText] = useState('')
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -484,7 +531,7 @@ function SyncCard() {
     }
     setBusy(true)
     try {
-      const env = await exportSyncEnvelope(pass)
+      const env = await exportSyncEnvelope(pass, { includeMemory, includePrefs })
       const blob = new Blob([JSON.stringify(env, null, 2)], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -500,6 +547,29 @@ function SyncCard() {
     }
   }
 
+  const doCopyCode = async () => {
+    if (pass.length < 8) {
+      toast('Enter a sync passphrase (at least 8 characters).', false)
+      return
+    }
+    setBusy(true)
+    try {
+      const env = await exportSyncEnvelope(pass, { includeMemory, includePrefs })
+      await navigator.clipboard.writeText(JSON.stringify(env))
+      toast('Encrypted sync code copied')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runImportObj = async (env: any) => {
+    const res = await importSyncEnvelope(env, pass)
+    window.dispatchEvent(new CustomEvent('fulato:memory-changed'))
+    toast(`Synced: +${res.memories_added} new memories (${res.total_memories} total)`)
+  }
+
   const doImport = async (file: File) => {
     if (pass.length < 8) {
       toast('Enter your sync passphrase first (at least 8 characters).', false)
@@ -507,15 +577,25 @@ function SyncCard() {
     }
     setBusy(true)
     try {
-      const env = JSON.parse(await file.text())
-      const res = await importSyncEnvelope(env, pass)
-      window.dispatchEvent(new CustomEvent('fulato:memory-changed'))
-      toast(`Synced: +${res.memories_added} new memories (${res.total_memories} total)`)
+      await runImportObj(JSON.parse(await file.text()))
     } catch (e: any) {
       toast(String(e?.message || e), false)
     } finally {
       setBusy(false)
       if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  const doImportCode = async () => {
+    if (pass.length < 8 || !pasteText.trim()) return
+    setBusy(true)
+    try {
+      await runImportObj(JSON.parse(pasteText.trim()))
+      setPasteText(''); setPasteOpen(false)
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -525,6 +605,10 @@ function SyncCard() {
         <p className="text-[12px] text-[var(--text-3)]">
           Move your personal memory and preferences between PC and Android using zero-knowledge AES-256-GCM encryption. Your passphrase is never saved.
         </p>
+        <div className="flex gap-4 text-[12px] text-[var(--text-2)]">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={includeMemory} onChange={(e) => setIncludeMemory(e.target.checked)} />Memories</label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={includePrefs} onChange={(e) => setIncludePrefs(e.target.checked)} />Preferences</label>
+        </div>
         <input
           type="password"
           className="field w-full"
@@ -534,11 +618,17 @@ function SyncCard() {
           onChange={(e) => setPass(e.target.value)}
         />
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn flex-1 min-w-[140px]" disabled={busy || pass.length < 8} onClick={doExport}>
-            <Download size={14} />Export Encrypted Sync
+          <button type="button" className="btn flex-1 min-w-[125px]" disabled={busy || pass.length < 8} onClick={doExport}>
+            <Download size={14} />Export File
           </button>
-          <button type="button" className="btn flex-1 min-w-[140px]" disabled={busy || pass.length < 8} onClick={() => fileRef.current?.click()}>
-            <RefreshCw size={14} />Import &amp; Merge
+          <button type="button" className="btn flex-1 min-w-[125px]" disabled={busy || pass.length < 8} onClick={doCopyCode}>
+            <Copy size={14} />Copy Code
+          </button>
+          <button type="button" className="btn flex-1 min-w-[125px]" disabled={busy || pass.length < 8} onClick={() => fileRef.current?.click()}>
+            <RefreshCw size={14} />Import File
+          </button>
+          <button type="button" className="btn flex-1 min-w-[125px]" disabled={busy} onClick={() => setPasteOpen((v) => !v)}>
+            Paste Code
           </button>
           <input
             ref={fileRef}
@@ -551,6 +641,12 @@ function SyncCard() {
             }}
           />
         </div>
+        {pasteOpen && (
+          <div className="space-y-1.5 pt-1">
+            <textarea className="field w-full text-[11.5px] font-mono" rows={2} placeholder="Paste encrypted sync JSON here…" value={pasteText} onChange={(e) => setPasteText(e.target.value)} />
+            <button type="button" className="btn w-full" disabled={busy || pass.length < 8 || !pasteText.trim()} onClick={doImportCode}>Import &amp; Merge Code</button>
+          </div>
+        )}
       </div>
     </Section>
   )
@@ -610,7 +706,27 @@ function ConnectorsCard() {
                 <p className="text-[11.5px] text-[var(--text-3)]">{c.description}</p>
               </div>
               {c.connected ? (
-                <button type="button" className="btn shrink-0 text-[11.5px]" disabled={busy} onClick={() => doDisconnect(c.id)}>Disconnect</button>
+                <div className="flex gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    className="btn text-[11.5px]"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true)
+                      try {
+                        const r = await post('/api/connectors/test', { id: c.id })
+                        toast(String(r?.detail || (r?.ok ? 'Connected' : 'Check failed')), Boolean(r?.ok))
+                      } catch (e: any) {
+                        toast(String(e?.message || e), false)
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                  >
+                    Test
+                  </button>
+                  <button type="button" className="btn text-[11.5px]" disabled={busy} onClick={() => doDisconnect(c.id)}>Disconnect</button>
+                </div>
               ) : (
                 <button type="button" className="btn shrink-0 text-[11.5px]" onClick={() => { setOpenId(openId === c.id ? '' : c.id); setTok(''); setHint('') }}>
                   {openId === c.id ? 'Cancel' : 'Connect'}
@@ -633,6 +749,7 @@ function ConnectorsCard() {
 
 function PlanCreditsCard() {
   const [info, setInfo] = useState<{ tier_name: string; credits_used: number; credits_limit: number; credits_remaining: number; month: string } | null>(null)
+  const [showPlans, setShowPlans] = useState(false)
   useEffect(() => {
     api('/api/billing/status').then((r: any) => { if (r?.tier_name) setInfo(r) }).catch(() => {})
   }, [])
@@ -648,7 +765,19 @@ function PlanCreditsCard() {
         <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
           <div className="h-full bg-[#2f8cff] transition-all" style={{ width: `${pct}%` }} />
         </div>
-        <p className="text-[11.5px] text-[var(--text-3)]">Bring-your-own API keys (BYOK) and offline local AI are always free and unlimited.</p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11.5px] text-[var(--text-3)]">BYOK and offline local AI are always free and unlimited.</p>
+          <button type="button" className="text-[11px] text-[#2f8cff] hover:underline shrink-0" onClick={() => setShowPlans((v) => !v)}>
+            {showPlans ? 'Hide plans' : 'Compare plans'}
+          </button>
+        </div>
+        {showPlans && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11.5px]">
+            <div className="rounded-lg border border-[var(--border-1)] p-2 space-y-0.5"><div className="font-semibold text-[var(--text-1)]">Free Starter</div><div className="text-[var(--text-3)]">50 cloud credits/mo + full PC &amp; Android app</div></div>
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2 space-y-0.5"><div className="font-semibold text-emerald-600 dark:text-emerald-400">BYOK (Free)</div><div className="text-[var(--text-3)]">Unlimited with your own API keys (16+ providers)</div></div>
+            <div className="rounded-lg border border-[#2f8cff]/35 bg-[#2f8cff]/5 p-2 space-y-0.5"><div className="font-semibold text-[#2f8cff]">FULATO Pro</div><div className="text-[var(--text-3)]">2,000 credits/mo + Cloud Sync, Meetings &amp; Relay</div></div>
+          </div>
+        )}
       </div>
     </Section>
   )

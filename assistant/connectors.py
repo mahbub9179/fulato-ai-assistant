@@ -124,6 +124,43 @@ def get_token(uid: str, cid: str) -> str:
         return ""
 
 
+def test_connector(uid: str, cid: str) -> dict:
+    """Safely verify a connected token without exposing or logging secrets."""
+    import urllib.error
+    import urllib.request
+
+    key = str(cid or "").strip().lower()
+    if key not in CATALOG:
+        raise ValueError("Unknown connector.")
+    tok = get_token(uid, key)
+    if not tok:
+        return {"ok": False, "detail": "Not connected."}
+    try:
+        if key == "telegram_bot":
+            url = f"https://api.telegram.org/bot{tok}/getMe"
+            req = urllib.request.Request(url, method="GET")
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if data.get("ok"):
+                    uname = str((data.get("result") or {}).get("username") or "bot")
+                    return {"ok": True, "detail": f"Connected as @{uname}"}
+                return {"ok": False, "detail": "Telegram rejected the bot token."}
+        # Google OAuth connectors: check tokeninfo using Authorization header
+        req = urllib.request.Request(
+            "https://oauth2.googleapis.com/tokeninfo",
+            headers={"Authorization": f"Bearer {tok}"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            email = str(data.get("email") or "Google account")
+            return {"ok": True, "detail": f"Token active ({email})"}
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "detail": f"Service returned HTTP {e.code}."}
+    except Exception:
+        return {"ok": False, "detail": "Could not reach the service right now."}
+
+
 def enforce_policy(cid: str, action: str) -> None:
     """Block unsafe autonomous actions such as silent email sending."""
     key = str(cid or "").strip().lower()

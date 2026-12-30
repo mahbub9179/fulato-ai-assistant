@@ -186,6 +186,31 @@ def push_action_to_tasks(uid: str, mid: str, index: int) -> dict:
     return _save(uid, m)
 
 
+def ask_meeting(asst, uid: str, mid: str, question: str, model: str = "auto", online: bool = True) -> dict:
+    """Answer a question strictly from this meeting's transcript and summary."""
+    q = str(question or "").strip()[:1000]
+    if len(q) < 2:
+        raise ValueError("Ask a question about this meeting.")
+    m = get_meeting(uid, mid)
+    segs = m.get("segments") or []
+    if not segs:
+        raise ValueError("This meeting has no transcript yet.")
+    transcript = "\n".join(f"{s.get('speaker', 'Speaker')}: {s.get('text', '')}" for s in segs)[-18000:]
+    summary_txt = ""
+    if isinstance(m.get("summary"), dict) and m["summary"].get("executive"):
+        summary_txt = f"SUMMARY:\n{m['summary']['executive']}\n\n"
+    r = ws.assist(
+        asst,
+        "write",
+        f"Answer this question in the same language using ONLY the meeting transcript below. "
+        f"If the transcript does not cover it, say so plainly.\n\nQuestion: {q}",
+        context=f"{summary_txt}TRANSCRIPT ({m['title']}):\n{transcript}",
+        model=model,
+        online=online,
+    )
+    return {"answer": str(r.get("text") or "").strip(), "model": str(r.get("model") or "")}
+
+
 def export_markdown(uid: str, mid: str) -> str:
     m = get_meeting(uid, mid)
     lines = [f"# {m.get('title') or 'Meeting Notes'}", ""]

@@ -55,6 +55,9 @@ export default function Meetings() {
   const [active, setActive] = useState<MeetingDoc | null>(null)
   const [newTitle, setNewTitle] = useState('')
   const [noteDraft, setNoteDraft] = useState('')
+  const [askQ, setAskQ] = useState('')
+  const [askAns, setAskAns] = useState('')
+  const [asking, setAsking] = useState(false)
   const [recording, setRecording] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -87,6 +90,7 @@ export default function Meetings() {
   }, [])
 
   const openDoc = async (id: string) => {
+    setAskAns(''); setAskQ('')
     if (standalone) {
       setActive(loadLocal().find((d) => d.id === id) || null)
       return
@@ -215,6 +219,25 @@ export default function Meetings() {
       toast(String(e?.message || e), false)
     } finally {
       setBusy(false)
+    }
+  }
+
+  const askMeeting = async () => {
+    if (!active || !askQ.trim() || asking) return
+    setAsking(true); setAskAns('')
+    try {
+      if (standalone) {
+        const transcript = active.segments.map((s) => `${s.speaker}: ${s.text}`).join('\n')
+        const r = await post('/api/command', { text: `Answer strictly from this meeting transcript:\n\n${transcript}\n\nQuestion: ${askQ.trim()}`, speak: false, model: chatModel() })
+        setAskAns(String(r?.reply || ''))
+      } else {
+        const r = await post(`/api/meetings/${active.id}/ask`, { question: askQ.trim(), model: chatModel() })
+        setAskAns(String(r?.answer || ''))
+      }
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setAsking(false)
     }
   }
 
@@ -352,6 +375,24 @@ export default function Meetings() {
                   )}
                 </section>
               )}
+
+              <section className="stg-card p-3 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-3)]">Ask this meeting</div>
+                <div className="flex gap-2">
+                  <input
+                    className="field flex-1 min-w-0 text-[12.5px]"
+                    placeholder="Ask anything about what was discussed…"
+                    value={askQ}
+                    disabled={asking || !active.segments.length}
+                    onChange={(e) => setAskQ(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') askMeeting() }}
+                  />
+                  <button type="button" className="btn shrink-0 text-[12px]" disabled={asking || !askQ.trim() || !active.segments.length} onClick={askMeeting}>
+                    {asking ? <Loader2 size={12} className="animate-spin" /> : 'Ask'}
+                  </button>
+                </div>
+                {askAns && <p className="text-[12.5px] whitespace-pre-wrap text-[var(--text-1)] pt-1" dir="auto">{askAns}</p>}
+              </section>
 
               <section className="space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-3)]">Transcript ({active.segments.length})</div>

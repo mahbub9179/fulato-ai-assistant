@@ -44,14 +44,18 @@ export function Autopilot() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [openStep, setOpenStep] = useState<number | null>(null)
-  const [briefing, setBriefing] = useState<{ summary_text?: string; date?: string } | null>(null)
+  const [briefing, setBriefing] = useState<{ summary_text?: string; date?: string; voice_briefing?: boolean } | null>(null)
   const [routines, setRoutines] = useState<{ id: string; name: string; cadence: string; time: string; enabled: boolean }[]>([])
+  const [prefs, setPrefs] = useState<{ quiet_start: number; quiet_end: number; voice_briefing: boolean }>({ quiet_start: 22, quiet_end: 7, voice_briefing: false })
   const curId = useRef('')
 
   const loadList = () => api<{ tasks: Row[] }>('/api/tasks').then((r) => setRows(r.tasks)).catch(() => {})
   const loadBriefing = () => {
     api('/api/briefing').then((b: any) => setBriefing(b)).catch(() => {})
-    api('/api/routines').then((r: any) => setRoutines(Array.isArray(r?.routines) ? r.routines : [])).catch(() => {})
+    api('/api/routines').then((r: any) => {
+      setRoutines(Array.isArray(r?.routines) ? r.routines : [])
+      if (r?.prefs) setPrefs(r.prefs)
+    }).catch(() => {})
   }
   const show = (id: string) => { curId.current = id; setOpenStep(null); api<Task>(`/api/tasks/${id}`).then(setCur).catch((e) => setErr(String(e.message || e))) }
   useEffect(() => { if (open) { loadList(); loadBriefing() } }, [open])
@@ -136,7 +140,24 @@ export function Autopilot() {
           </div>
           <div className="px-3 pb-2 space-y-2 border-b border-[var(--border-1)]">
             {briefing?.summary_text && (
-              <p className="ap-card px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-2)]">{briefing.summary_text}</p>
+              <div className="ap-card px-2.5 py-2 space-y-1.5">
+                <p className="text-[11.5px] leading-relaxed text-[var(--text-2)]">{briefing.summary_text}</p>
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <label className="inline-flex items-center gap-1.5 text-[10.5px] text-[var(--text-3)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={prefs.voice_briefing}
+                      onChange={(e) => {
+                        const next = { ...prefs, voice_briefing: e.target.checked }
+                        setPrefs(next)
+                        post('/api/routines/prefs', next).catch(() => {})
+                      }}
+                    />
+                    Voice on open (quiet {prefs.quiet_start}:00–{prefs.quiet_end}:00)
+                  </label>
+                  <SpeakButton text={briefing.summary_text} />
+                </div>
+              </div>
             )}
             <div className="space-y-1">
               {routines.map((rt) => (

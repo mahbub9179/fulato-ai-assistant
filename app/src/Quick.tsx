@@ -100,14 +100,24 @@ export default function Quick() {
         <span className="text-[13px] font-semibold">FULATO Quick</span>
         <span role="status" className="flex-1 min-w-0 truncate text-[11.5px] text-[var(--text-3)]">{status}</span>
         {answer && (
-          <button
-            className="no-drag ws-icon"
-            title={copied ? 'Copied' : 'Copy latest answer'}
-            aria-label="Copy latest answer"
-            onClick={() => { navigator.clipboard.writeText(answer); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
-          >
-            <Copy size={14} />
-          </button>
+          <>
+            <button
+              type="button"
+              className="no-drag px-2 h-7 rounded-lg text-[11px] font-medium bg-[#2f8cff]/12 text-[#2f8cff] hover:bg-[#2f8cff]/20 shrink-0"
+              title="Copy answer and return to your app"
+              onClick={() => { navigator.clipboard.writeText(answer); hide() }}
+            >
+              Copy &amp; Hide
+            </button>
+            <button
+              className="no-drag ws-icon"
+              title={copied ? 'Copied' : 'Copy latest answer'}
+              aria-label="Copy latest answer"
+              onClick={() => { navigator.clipboard.writeText(answer); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
+            >
+              <Copy size={14} />
+            </button>
+          </>
         )}
         <button className="no-drag ws-icon" title="Open FULATO" aria-label="Open FULATO" onClick={openMain}><Maximize2 size={14} /></button>
         <button className="no-drag ws-icon" title="Hide (Esc)" aria-label="Hide" onClick={hide}><X size={15} /></button>

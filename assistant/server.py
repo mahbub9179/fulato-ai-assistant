@@ -1557,6 +1557,24 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except ValueError as e:
             return wsfail(e)
 
+    @app.post("/api/knowledge/folders/preset")
+    def knowledge_folders_preset(body: dict, request: Request):
+        uid = uid_of(request)
+        preset = str(body.get("preset") or "").strip().lower()
+        mapping = {
+            "documents": Path.home() / "Documents",
+            "desktop": Path.home() / "Desktop",
+            "downloads": Path.home() / "Downloads",
+        }
+        if preset not in mapping:
+            return wsfail(ValueError("Unknown preset folder."))
+        try:
+            folders = knowledge.add_folder(uid, str(mapping[preset]))
+            sync_res = knowledge.sync(uid)
+            return {"folders": folders, "stats": knowledge.stats(uid), "sync": sync_res}
+        except ValueError as e:
+            return wsfail(e)
+
     @app.post("/api/knowledge/folders/remove")
     def knowledge_folders_remove(body: dict, request: Request):
         uid = uid_of(request)
@@ -1583,7 +1601,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
         tok = tools.set_who(request.state.user, not request.state.local)
         try:
             uid = uid_of(request)
-            payload = sync_mod.build_account_payload(uid, include_memory=True)
+            payload = sync_mod.build_account_payload(
+                uid,
+                include_memory=bool(body.get("include_memory", True)),
+                include_prefs=bool(body.get("include_prefs", True)),
+            )
             envelope = sync_mod.encrypt_envelope(payload, str(body.get("passphrase") or ""))
             return {"envelope": envelope}
         except ValueError as e:
@@ -1653,6 +1675,17 @@ def create_app(hub: Hub, asst) -> FastAPI:
         finally:
             tools._WHO.reset(tok)
 
+    @app.post("/api/meetings/{mid}/ask")
+    def meetings_ask(mid: str, body: dict, request: Request):
+        from . import meetings
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return meetings.ask_meeting(asst, uid_of(request), mid, str(body.get("question") or ""), str(body.get("model") or "auto"), asst.online())
+        except Exception as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
     @app.get("/api/meetings/{mid}/markdown")
     def meetings_markdown(mid: str, request: Request):
         from . import meetings
@@ -1709,6 +1742,14 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return {"connectors": connectors.connect(
                 uid_of(request), str(body.get("id") or ""), str(body.get("token") or ""), str(body.get("account_hint") or "")
             )}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/connectors/test")
+    def connectors_test(body: dict, request: Request):
+        from . import connectors
+        try:
+            return connectors.test_connector(uid_of(request), str(body.get("id") or ""))
         except ValueError as e:
             return wsfail(e)
 

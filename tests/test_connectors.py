@@ -51,6 +51,22 @@ class ConnectorsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             connectors.connect("user-a", "unknown_app", "123456")
 
+    def test_connector_verification_ping_hides_secret(self):
+        import io
+        import urllib.request
+        tok = "123456:FAKE_TELEGRAM_BOT_TOKEN_XYZ"
+        connectors.connect("user-t", "telegram_bot", tok, "mybot")
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        with patch.object(urllib.request, "urlopen", return_value=_FakeResp(b'{"ok":true,"result":{"username":"fulato_bot"}}')):
+            res = connectors.test_connector("user-t", "telegram_bot")
+        self.assertTrue(res["ok"])
+        self.assertIn("@fulato_bot", res["detail"])
+        self.assertNotIn(tok, str(res))
+
 
 if __name__ == "__main__":
     unittest.main()

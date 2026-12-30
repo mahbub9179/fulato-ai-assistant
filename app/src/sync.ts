@@ -78,22 +78,27 @@ export async function decryptSyncEnvelope(envelope: SyncEnvelope, passphrase: st
   }
 }
 
-export async function exportSyncEnvelope(passphrase: string): Promise<SyncEnvelope> {
+export async function exportSyncEnvelope(
+  passphrase: string,
+  opts: { includeMemory?: boolean; includePrefs?: boolean } = {},
+): Promise<SyncEnvelope> {
+  const includeMemory = opts.includeMemory !== false
+  const includePrefs = opts.includePrefs !== false
   if (isStandaloneConn(useStore.getState().conn)) {
-    const mem = await api<{ items: string[]; paused?: boolean }>('/api/memory')
-    const st = await api<{ reply_language?: string }>('/api/settings')
+    const mem = includeMemory ? await api<{ items: string[]; paused?: boolean }>('/api/memory') : { items: [], paused: undefined }
+    const st = includePrefs ? await api<{ reply_language?: string }>('/api/settings') : { reply_language: undefined }
     return encryptSyncEnvelope(
       {
         schema: 1,
         exported_at: Date.now() / 1000,
         memories: mem.items || [],
-        memory_paused: Boolean(mem.paused),
-        reply_language: String(st.reply_language || 'auto'),
+        memory_paused: typeof mem.paused === 'boolean' ? mem.paused : null,
+        reply_language: st.reply_language ?? null,
       },
       passphrase,
     )
   }
-  const res = await post('/api/sync/export', { passphrase })
+  const res = await post('/api/sync/export', { passphrase, include_memory: includeMemory, include_prefs: includePrefs })
   return res.envelope as SyncEnvelope
 }
 

@@ -52,6 +52,11 @@ class MeetingsTests(unittest.TestCase):
         self.assertIn("Tag v1.8.1", md)
         self.assertIn("Ship Android Pilot update on Friday.", md)
 
+        # Ask this meeting Q&A
+        with patch.object(ws, "assist", return_value={"text": "Friday.", "model": "test-model"}):
+            ans = meetings.ask_meeting(None, "user-1", m["id"], "When is the release?")
+        self.assertEqual(ans["answer"], "Friday.")
+
     def test_summary_plain_text_fallback(self):
         m = meetings.create_meeting("user-1", "Notes")
         meetings.append_segment("user-1", m["id"], "Quick check-in.", "Host")

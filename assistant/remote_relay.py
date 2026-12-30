@@ -207,6 +207,27 @@ def _execute_allowlisted(cmd: str, args: dict) -> dict:
             except OSError:
                 continue
         return {"ok": True, "folder": str(args.get("folder") or "desktop"), "entries": entries}
+    if cmd == "file_preview":
+        from . import knowledge
+        base = _allowed_folder(str(args.get("folder") or "desktop"))
+        sub = str(args.get("subpath") or "").strip().lstrip("\\/")
+        if not sub:
+            raise ValueError("Provide a file path inside the allowed folder.")
+        target = (base / sub).resolve()
+        if not target.is_relative_to(base):
+            raise ValueError("Path outside allowed folder is blocked.")
+        if knowledge._is_excluded_path(target, base):
+            raise ValueError("That file type or sensitive file cannot be previewed remotely.")
+        if not target.is_file():
+            raise ValueError("File not found.")
+        raw = target.read_bytes()[:16384]
+        return {
+            "ok": True,
+            "folder": str(args.get("folder") or "desktop"),
+            "name": target.name,
+            "truncated": target.stat().st_size > 16384,
+            "text": raw.decode("utf-8", errors="replace"),
+        }
     if cmd == "safe_action":
         action = str(args.get("action") or "").strip().lower()
         if action not in ("volume_up", "volume_down", "mute"):
