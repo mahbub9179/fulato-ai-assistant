@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core'
 import { link } from './edition'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -38,6 +39,12 @@ const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Wor
 const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Autopilot })))
 const Translate = lazy(() => import('./Translate').then((m) => ({ default: m.Translate })))
 const Compare = lazy(() => import('./Compare'))
+
+type SharedPayload = { mimeType?: string; subject?: string; text?: string; fileName?: string; fileKind?: string; imageDataUrl?: string }
+const ShareReceiver = registerPlugin<{
+  consumePending(): Promise<{ item: SharedPayload | null }>
+  addListener(eventName: 'shared', cb: (item: SharedPayload) => void): Promise<{ remove: () => void }>
+}>('ShareReceiver')
 
 /** Brand, owner and photo: set by the admin, updated live. */
 function useBrand() {
@@ -1607,6 +1614,7 @@ function Composer({ big = false }: { big?: boolean }) {
   const standalone = isStandaloneConn(conn)
   const [text, setText] = useState('')
   const [pics, setPics] = useState<string[]>([])
+  const [sharedItem, setSharedItem] = useState<SharedPayload | null>(null)
   const [rec, setRec] = useState<MediaRecorder | null>(null)
   const [speechRec, setSpeechRec] = useState<any>(null)
   const [busy, setBusy] = useState(false)
@@ -1653,6 +1661,19 @@ function Composer({ big = false }: { big?: boolean }) {
   }, [text, pics.length])
 
   useEffect(() => { if (draft.n) { setText(draft.text); setTimeout(() => inputRef.current?.focus(), 30) } }, [draft.n])
+  useEffect(() => {
+    if (!isNative || !Capacitor.isPluginAvailable('ShareReceiver')) return
+    let handle: { remove: () => void } | null = null
+    const accept = (item: SharedPayload | null | undefined) => {
+      if (!item) return
+      if (item.imageDataUrl) setPics((old) => (old.includes(item.imageDataUrl!) ? old : [...old.slice(0, 3), item.imageDataUrl!]))
+      setSharedItem(item)
+      setTimeout(() => inputRef.current?.focus(), 40)
+    }
+    ShareReceiver.consumePending().then((res) => accept(res?.item)).catch(() => {})
+    ShareReceiver.addListener('shared', (item) => accept(item)).then((h) => { handle = h }).catch(() => {})
+    return () => { handle?.remove?.() }
+  }, [])
   useEffect(() => {
     const pickPicture = () => fileRef.current?.click()
     window.addEventListener('fulato:attach', pickPicture)
@@ -1815,6 +1836,41 @@ function Composer({ big = false }: { big?: boolean }) {
           modelId={chatModel()}
           onClose={() => setPilotOpen(false)}
         />
+      )}
+      {sharedItem && (
+        <div className="mx-2.5 mt-2 rounded-xl border border-[#2f8cff]/30 bg-[#2f8cff]/8 px-3 py-2 text-[12px] text-[var(--text-1)] space-y-1.5">
+          <div className="flex items-start gap-2">
+            <span className="flex-1 min-w-0 truncate font-medium">
+              Shared{sharedItem.fileName ? `: ${sharedItem.fileName}` : sharedItem.subject ? `: ${sharedItem.subject}` : ' into FULATO'}
+            </span>
+            <button type="button" className="text-[var(--text-3)] hover:text-[var(--text-1)]" aria-label="Dismiss shared item" onClick={() => setSharedItem(null)}><X size={13} /></button>
+          </div>
+          {sharedItem.text && <p className="text-[11.5px] text-[var(--text-2)] line-clamp-2 break-words">{sharedItem.text}</p>}
+          <div className="flex flex-wrap gap-1.5">
+            {([
+              ['Summarize', 'Summarize this clearly in concise bullet points:'],
+              ['Translate', 'Translate this naturally:'],
+              ['Draft reply', 'Draft a concise, polite reply to this:'],
+              ['Explain', 'Explain this simply and clearly:'],
+            ] as const).map(([label, prefix]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  const payload = sharedItem.text
+                    ? `${prefix}\n\n${sharedItem.text}`
+                    : `${prefix} ${sharedItem.fileName || 'this shared item'}`
+                  setText(payload)
+                  setSharedItem(null)
+                  setTimeout(() => inputRef.current?.focus(), 30)
+                }}
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface-solid)] border border-[var(--border-1)] text-[var(--text-1)] hover:border-[#2f8cff]/50"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       {pics.length > 0 && (
         <div className="flex gap-2 px-3 pt-2.5 flex-wrap">

@@ -1,5 +1,6 @@
 package io.github.offlineassistant.app;
 
+import android.content.Intent;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
@@ -62,7 +63,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(VideoSaverPlugin.class); // Finished Video Studio exports go to the gallery
         registerPlugin(DeviceVoicePlugin.class); // The phone's own speech to text and text to speech
         registerPlugin(PilotOverlayPlugin.class); // Always-on-top floating FULATO Pilot over all phone apps
+        registerPlugin(ShareReceiverPlugin.class); // Receive text, links, images & PDFs shared into FULATO
         super.onCreate(savedInstanceState);
+        ShareReceiverPlugin.handleIncomingIntent(this, getIntent());
 
         if (this.bridge != null) {
             this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {
@@ -87,6 +90,13 @@ public class MainActivity extends BridgeActivity {
         }
 
         ensureTopBackCallback();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        ShareReceiverPlugin.handleIncomingIntent(this, intent);
     }
 
     @Override
