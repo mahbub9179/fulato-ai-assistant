@@ -19,7 +19,7 @@ import { langOfText, micProblem } from './deviceVoice'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
 import { ModelPicker, chatModel } from './ModelPicker'
-import { openAutopilot, openTranslate, openWorkspace, useAutopilot, useCompare, useTranslate, useWs, type WsId } from './overlays'
+import { openAutopilot, openMeetings, openTranslate, openWorkspace, useAutopilot, useCompare, useMeetings, useTranslate, useWs, type WsId } from './overlays'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
 import ChatPictures from './ChatPictures'
@@ -39,6 +39,7 @@ const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Wor
 const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Autopilot })))
 const Translate = lazy(() => import('./Translate').then((m) => ({ default: m.Translate })))
 const Compare = lazy(() => import('./Compare'))
+const Meetings = lazy(() => import('./Meetings'))
 
 type SharedPayload = { mimeType?: string; subject?: string; text?: string; fileName?: string; fileKind?: string; imageDataUrl?: string }
 const ShareReceiver = registerPlugin<{
@@ -119,7 +120,8 @@ export default function App() {
   const apOpen = useAutopilot((s) => s.open)
   const trOpen = useTranslate((s) => s.open)
   const cmpOpen = useCompare((s) => s.open)
-  const overlayOpen = Boolean(wizard || panel || admin || apps || menu || studio || about || wsOpen || apOpen || trOpen || cmpOpen)
+  const mtgOpen = useMeetings((s) => s.open)
+  const overlayOpen = Boolean(wizard || panel || admin || apps || menu || studio || about || wsOpen || apOpen || trOpen || cmpOpen || mtgOpen)
   const wide = useMedia('(min-width: 768px)')
 
   useEffect(() => {
@@ -189,6 +191,7 @@ export default function App() {
       if (document.querySelector('[data-phone-editor]')) { window.dispatchEvent(new Event('fulato-studio-back')); return true }
       if (st.studio) { st.set({ studio: false }); return true }
       // 3. Full-screen secondary views (Translate, Workspace & Autopilot)
+      if (useMeetings.getState().open) { useMeetings.setState({ open: false }); return true }
       if (useCompare.getState().open) { useCompare.setState({ open: false }); return true }
       if (tr.open) { useTranslate.setState({ open: false }); return true }
       if (ws.open) { ws.set({ open: null }); return true }
@@ -307,6 +310,7 @@ export default function App() {
         {apOpen && <Autopilot />}
         {trOpen && <Translate />}
         {cmpOpen && <Compare />}
+        {mtgOpen && <Meetings />}
       </Suspense>
       <AnimatePresence>
         {menu && <MobileNav key="nav" onClose={() => setMenu(false)} onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />}
@@ -550,6 +554,7 @@ function useNav({ onOpen, onApps, onAdmin }: NavProps): NavEntry[] {
   return [
     { icon: MessageSquare, label: 'Chat', fn: () => {}, active: true, group: 'workspace' },
     { icon: Languages, label: 'Translate', fn: openTranslate, group: 'workspace' },
+    { icon: FileText, label: 'Meetings', fn: openMeetings, group: 'workspace' },
     ...(isAdmin ? [{ icon: LayoutGrid, label: 'Apps', fn: onApps, group: 'workspace' as const }] : []),
     { icon: Bot, label: 'Agents', fn: () => onOpen('agents'), group: 'workspace' },
     { icon: Rocket, label: 'Autopilot', fn: openAutopilot, group: 'workspace' },

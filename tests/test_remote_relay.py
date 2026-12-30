@@ -1,0 +1,83 @@
+"""Unit tests for Task T7: E2EE Phone-to-PC remote command relay."""
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from assistant import config, remote_relay, secure
+
+
+class RemoteRelayTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self._tmp.name)
+        self.p_cfg = patch.object(config, "DATA", self.data_dir)
+        self.p_seal = patch.object(secure, "seal", side_effect=lambda v: "SEALED:" + v)
+        self.p_unseal = patch.object(secure, "unseal", side_effect=lambda v: v.removeprefix("SEALED:"))
+        self.p_cfg.start()
+        self.p_seal.start()
+        self.p_unseal.start()
+        remote_relay._seen_ids.clear()
+        remote_relay._seen_set.clear()
+
+    def tearDown(self):
+        self.p_unseal.stop()
+        self.p_seal.stop()
+        self.p_cfg.stop()
+        self._tmp.cleanup()
+
+    def test_pair_encrypt_dispatch_and_secret_hidden(self):
+        paired = remote_relay.create_device("My Android Phone")
+        did, secret = paired["device_id"], paired["secret_b64"]
+        listed = remote_relay.list_devices()
+        self.assertEqual(len(listed), 1)
+        self.assertNotIn("secret_b64", listed[0])
+        self.assertNotIn("secret_sealed", listed[0])
+
+        env = remote_relay.encrypt_command(did, secret, "pc_status", {})
+        resp_env = remote_relay.dispatch_encrypted(env)
+        dec = remote_relay.decrypt_response(secret, resp_env)
+        self.assertTrue(dec["result"]["ok"])
+        self.assertIn("cpu", dec["result"]["stats"])
+
+    def test_replay_expired_tampered_and_disallowed_blocked(self):
+        paired = remote_relay.create_device("Phone 2")
+        did, secret = paired["device_id"], paired["secret_b64"]
+
+        # Replay rejected
+        env = remote_relay.encrypt_command(did, secret, "pc_status", {}, req_id="req-once-1")
+        remote_relay.dispatch_encrypted(env)
+        with self.assertRaises(ValueError):
+            remote_relay.dispatch_encrypted(env)
+
+        # Expired timestamp rejected
+        stale = remote_relay.encrypt_command(did, secret, "pc_status", {}, ts=time.time() - 120)
+        with self.assertRaises(ValueError):
+            remote_relay.dispatch_encrypted(stale)
+
+        # Tampered ciphertext rejected
+        bad = dict(remote_relay.encrypt_command(did, secret, "pc_status", {}))
+        bad["ciphertext_b64"] = "AA" + bad["ciphertext_b64"][2:]
+        with self.assertRaises(ValueError):
+            remote_relay.dispatch_encrypted(bad)
+
+        # Path traversal blocked
+        trav = remote_relay.encrypt_command(did, secret, "list_files", {"folder": "desktop", "subpath": "../../Windows"})
+        resp = remote_relay.decrypt_response(secret, remote_relay.dispatch_encrypted(trav))
+        self.assertFalse(resp["result"]["ok"])
+
+        # Disallowed command blocked
+        shell = remote_relay.encrypt_command(did, secret, "run_shell", {"cmd": "whoami"})
+        resp2 = remote_relay.decrypt_response(secret, remote_relay.dispatch_encrypted(shell))
+        self.assertFalse(resp2["result"]["ok"])
+
+        # Revocation blocks immediately
+        self.assertTrue(remote_relay.revoke_device(did))
+        after = remote_relay.encrypt_command(did, secret, "pc_status", {})
+        with self.assertRaises(ValueError):
+            remote_relay.dispatch_encrypted(after)
+
+
+if __name__ == "__main__":
+    unittest.main()

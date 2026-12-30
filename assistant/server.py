@@ -246,7 +246,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
     OWNER_WRITES = ("/api/skills", "/api/agents")  # /api/providers: every account manages its own keys
 
     def admin_only(path: str, method: str) -> bool:
-        if path.startswith(("/api/admin/", "/api/mcp", "/api/knowledge/folders")) or path.startswith("/api/tls/") or path == "/api/pair":
+        if (
+            path.startswith(("/api/admin/", "/api/mcp", "/api/knowledge/folders", "/api/remote/devices", "/api/remote/pair", "/api/remote/revoke"))
+            or path.startswith("/api/tls/")
+            or path == "/api/pair"
+        ):
             return True
         if any(path == p or path.startswith(p + "/") for p in studio_more.ADMIN_ONLY):
             return True
@@ -1598,6 +1602,95 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return wsfail(e)
         finally:
             tools._WHO.reset(tok)
+
+    # Live Meeting & Lecture Copilot (Task T6 — strictly per account)
+    @app.get("/api/meetings")
+    def meetings_list(request: Request):
+        from . import meetings
+        return {"meetings": meetings.list_meetings(uid_of(request))}
+
+    @app.post("/api/meetings")
+    def meetings_create(body: dict, request: Request):
+        from . import meetings
+        return meetings.create_meeting(uid_of(request), str(body.get("title") or ""))
+
+    @app.get("/api/meetings/{mid}")
+    def meetings_get(mid: str, request: Request):
+        from . import meetings
+        try:
+            return meetings.get_meeting(uid_of(request), mid)
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/meetings/{mid}/segment")
+    def meetings_segment(mid: str, body: dict, request: Request):
+        from . import meetings
+        try:
+            return meetings.append_segment(uid_of(request), mid, str(body.get("text") or ""), str(body.get("speaker") or "Speaker"))
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/meetings/{mid}/summarize")
+    def meetings_summarize(mid: str, body: dict, request: Request):
+        from . import meetings
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return meetings.summarize_meeting(asst, uid_of(request), mid, str(body.get("model") or "auto"), asst.online())
+        except Exception as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/meetings/{mid}/action-to-task")
+    def meetings_action_to_task(mid: str, body: dict, request: Request):
+        from . import meetings
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return meetings.push_action_to_tasks(uid_of(request), mid, int(body.get("index", -1)))
+        except ValueError as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.get("/api/meetings/{mid}/markdown")
+    def meetings_markdown(mid: str, request: Request):
+        from . import meetings
+        try:
+            return {"markdown": meetings.export_markdown(uid_of(request), mid)}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.delete("/api/meetings/{mid}")
+    def meetings_delete(mid: str, request: Request):
+        from . import meetings
+        try:
+            return {"ok": meetings.delete_meeting(uid_of(request), mid)}
+        except ValueError as e:
+            return wsfail(e)
+
+    # Anywhere Phone-to-PC E2EE Remote Control (Task T7)
+    @app.get("/api/remote/devices")
+    def remote_devices_list():
+        from . import remote_relay
+        return {"devices": remote_relay.list_devices()}
+
+    @app.post("/api/remote/pair")
+    def remote_pair(body: dict):
+        from . import remote_relay
+        return remote_relay.create_device(str(body.get("label") or "My Phone"))
+
+    @app.post("/api/remote/revoke")
+    def remote_revoke(body: dict):
+        from . import remote_relay
+        return {"ok": remote_relay.revoke_device(str(body.get("device_id") or ""))}
+
+    @app.post("/api/remote/dispatch")
+    def remote_dispatch(body: dict):
+        from . import remote_relay
+        try:
+            return remote_relay.dispatch_encrypted(body)
+        except ValueError as e:
+            return wsfail(e)
 
     @app.post("/api/ws/research")
     def ws_research(body: dict, request: Request):
