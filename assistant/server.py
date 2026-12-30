@@ -230,7 +230,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     accounts.ensure_admin()
     accounts.seal_admin_note()  # no password in plain text on disk
     PUBLIC = {"/api/ping", "/api/site", "/api/site/photo", "/api/auth/signup", "/api/auth/login", "/api/devices/pair",
-              "/api/remote/dispatch", "/api/billing/webhook"}
+              "/api/remote/dispatch", "/api/billing/webhook", "/api/plugins/oauth/callback"}
     safety.attach(hub)
     screen_pilot.pilot.attach(hub)
     secure.lock_down(DATA)  # only this Windows user may read data/ (accounts, keys, tokens)
@@ -244,7 +244,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
     # owner's credentials (API keys, Telegram) is for admins only.
     OWNER_PATHS = ("/api/apps", "/api/action", "/api/mic", "/api/listen", "/api/stop", "/api/telegram", "/api/settings",
                    "/api/apis")
-    OWNER_WRITES = ("/api/skills", "/api/agents")  # /api/providers: every account manages its own keys
+    OWNER_WRITES = ("/api/skills", "/api/agents", "/api/plugins/oauth/apps")  # /api/providers: every account manages its own keys
 
     def admin_only(path: str, method: str) -> bool:
         if (
@@ -1730,21 +1730,43 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return wsfail(e)
 
     # Live App Plugins & OAuth connectors (strictly per account)
+    def _is_admin_req(request: Request) -> bool:
+        u = getattr(request.state, "user", None)
+        return not u or u.get("role") == "admin"
+
+    def _req_origin(request: Request) -> str:
+        origin = request.headers.get("origin") or ""
+        if origin:
+            return origin.rstrip("/")
+        host = request.headers.get("host") or ""
+        scheme = request.url.scheme or "http"
+        return f"{scheme}://{host}" if host else ""
+
     @app.get("/api/connectors")
     @app.get("/api/plugins")
     def connectors_list(request: Request):
-        from . import connectors
-        items = connectors.list_connectors(uid_of(request))
-        return {"connectors": items, "plugins": items}
+        from . import connectors, plugin_oauth
+        adm = _is_admin_req(request)
+        items = connectors.list_connectors(uid_of(request), is_admin=adm)
+        return {
+            "connectors": items,
+            "plugins": items,
+            "oauth_apps": plugin_oauth.list_oauth_apps(_req_origin(request)),
+            "is_admin": adm,
+        }
 
     @app.post("/api/connectors/connect")
     @app.post("/api/plugins/connect")
     def connectors_connect(body: dict, request: Request):
         from . import connectors
         try:
-            items = connectors.connect(
-                uid_of(request), str(body.get("id") or ""), str(body.get("token") or ""), str(body.get("account_hint") or "")
+            connectors.connect(
+                uid_of(request), str(body.get("id") or ""), str(body.get("token") or ""),
+                str(body.get("account_hint") or ""),
+                refresh_token=str(body.get("refresh_token") or ""),
+                expires_at=float(body.get("expires_at") or 0),
             )
+            items = connectors.list_connectors(uid_of(request), is_admin=_is_admin_req(request))
             return {"connectors": items, "plugins": items}
         except ValueError as e:
             return wsfail(e)
@@ -1753,12 +1775,72 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def plugins_connect_google_suite(body: dict, request: Request):
         from . import connectors
         try:
-            items = connectors.connect_google_suite(
-                uid_of(request), str(body.get("token") or ""), str(body.get("account_hint") or "")
+            connectors.connect_google_suite(
+                uid_of(request), str(body.get("token") or ""), str(body.get("account_hint") or ""),
+                refresh_token=str(body.get("refresh_token") or ""),
+                expires_at=float(body.get("expires_at") or 0),
             )
+            items = connectors.list_connectors(uid_of(request), is_admin=_is_admin_req(request))
             return {"connectors": items, "plugins": items}
         except ValueError as e:
             return wsfail(e)
+
+    @app.post("/api/plugins/auto-connect")
+    def plugins_auto_connect(body: dict, request: Request):
+        from . import connectors
+        try:
+            items = connectors.auto_connect_local(uid_of(request), str(body.get("id") or ""), is_admin=_is_admin_req(request))
+            return {"connectors": items, "plugins": items}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.get("/api/plugins/oauth/apps")
+    def plugins_oauth_apps_list(request: Request):
+        from . import plugin_oauth
+        return {"apps": plugin_oauth.list_oauth_apps(_req_origin(request))}
+
+    @app.post("/api/plugins/oauth/apps")
+    def plugins_oauth_apps_save(body: dict, request: Request):
+        from . import connectors, plugin_oauth
+        try:
+            apps = plugin_oauth.save_app_creds(
+                str(body.get("provider") or ""),
+                str(body.get("client_id") or ""),
+                str(body.get("client_secret") or ""),
+            )
+            items = connectors.list_connectors(uid_of(request), is_admin=_is_admin_req(request))
+            return {"apps": apps, "plugins": items, "connectors": items}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.delete("/api/plugins/oauth/apps/{provider}")
+    def plugins_oauth_apps_delete(provider: str, request: Request):
+        from . import connectors, plugin_oauth
+        try:
+            apps = plugin_oauth.remove_app_creds(provider)
+            items = connectors.list_connectors(uid_of(request), is_admin=_is_admin_req(request))
+            return {"apps": apps, "plugins": items, "connectors": items}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/plugins/oauth/start")
+    def plugins_oauth_start(body: dict, request: Request):
+        from . import plugin_oauth
+        try:
+            return plugin_oauth.start_oauth(
+                uid_of(request),
+                str(body.get("id") or body.get("plugin") or ""),
+                origin=_req_origin(request),
+            )
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.get("/api/plugins/oauth/callback")
+    def plugins_oauth_callback(state: str = "", code: str = "", error: str = ""):
+        from fastapi.responses import HTMLResponse
+        from . import plugin_oauth
+        res = plugin_oauth.complete_oauth(state=state, code=code, error=error)
+        return HTMLResponse(plugin_oauth.callback_html(res), status_code=200 if res.get("ok") else 400)
 
     @app.post("/api/connectors/test")
     @app.post("/api/plugins/test")
@@ -1785,7 +1867,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def connectors_disconnect(body: dict, request: Request):
         from . import connectors
         try:
-            items = connectors.disconnect(uid_of(request), str(body.get("id") or ""))
+            connectors.disconnect(uid_of(request), str(body.get("id") or ""))
+            items = connectors.list_connectors(uid_of(request), is_admin=_is_admin_req(request))
             return {"connectors": items, "plugins": items}
         except ValueError as e:
             return wsfail(e)

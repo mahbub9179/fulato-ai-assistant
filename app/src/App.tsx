@@ -125,6 +125,35 @@ export default function App() {
   const wide = useMedia('(min-width: 768px)')
 
   useEffect(() => {
+    // Capture 1-click Google OAuth plugin redirect (#provider_token=...) and clear hash immediately
+    const sp = new URLSearchParams(window.location.search)
+    const target = sp.get('plugin_oauth')
+    if (!target) return
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+    const ptok = hash.get('provider_token') || ''
+    const pref = hash.get('provider_refresh_token') || ''
+    try { window.history.replaceState({}, '', window.location.pathname) } catch {}
+    if (!ptok) return
+    const endpoint = target === 'google_suite' ? '/api/plugins/google-suite' : '/api/plugins/connect'
+    const payload = target === 'google_suite'
+      ? { token: ptok, refresh_token: pref, expires_at: Math.floor(Date.now() / 1000) + 3500 }
+      : { id: target, token: ptok, refresh_token: pref, expires_at: Math.floor(Date.now() / 1000) + 3500 }
+    post(endpoint, payload)
+      .then(() => {
+        if (window.opener && window.opener !== window) {
+          try {
+            window.opener.postMessage({ type: 'fulato:plugin-oauth', ok: true, provider: 'google', plugins: [target] }, window.location.origin)
+          } catch {}
+          window.close()
+        } else {
+          toast('Google plugin connected automatically!')
+          setPanel('plugins')
+        }
+      })
+      .catch((e: any) => toast(String(e?.message || e), false))
+  }, [])
+
+  useEffect(() => {
     const openWiz = () => setWizard(true)
     const openSettings = (ev: Event) => {
       const tab = String((ev as CustomEvent).detail || 'apis')

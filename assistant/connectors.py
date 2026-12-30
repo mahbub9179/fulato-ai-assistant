@@ -161,21 +161,44 @@ def _save(uid: str, data: dict) -> None:
     tmp.replace(p)
 
 
-def list_connectors(uid: str) -> list[dict]:
+def list_connectors(uid: str, is_admin: bool = False) -> list[dict]:
+    from . import plugin_oauth
+
     saved = _load(uid)
+    tg_auto = ""
+    if is_admin:
+        try:
+            from . import planner
+            tg = planner.tg_conf()
+            if tg.get("token"):
+                tg_auto = f"@{tg.get('bot') or 'bot'}"
+        except Exception:
+            tg_auto = ""
     out = []
     for cid, meta in CATALOG.items():
         rec = saved.get(cid) if isinstance(saved.get(cid), dict) else None
+        oauth_prov = plugin_oauth.PLUGIN_TO_PROVIDER.get(cid, "")
         out.append({
             **meta,
             "connected": bool(rec and rec.get("token_sealed")),
             "account_hint": str(rec.get("account_hint") or "") if rec else "",
             "updated_at": float(rec.get("updated_at") or 0) if rec else 0.0,
+            "has_refresh": bool(rec and rec.get("refresh_token_sealed")),
+            "oauth_provider": oauth_prov,
+            "oauth_ready": bool(oauth_prov and plugin_oauth.is_configured(oauth_prov)),
+            "auto_import_hint": tg_auto if cid == "telegram_bot" else "",
         })
     return out
 
 
-def connect(uid: str, cid: str, token: str, account_hint: str = "") -> list[dict]:
+def connect(
+    uid: str,
+    cid: str,
+    token: str,
+    account_hint: str = "",
+    refresh_token: str = "",
+    expires_at: float = 0.0,
+) -> list[dict]:
     key = str(cid or "").strip().lower()
     if key not in CATALOG:
         raise ValueError("Unknown plugin.")
@@ -183,32 +206,69 @@ def connect(uid: str, cid: str, token: str, account_hint: str = "") -> list[dict
     if len(tok) < 6:
         raise ValueError("Enter a valid plugin token.")
     data = _load(uid)
-    data[key] = {
+    prev = data.get(key) if isinstance(data.get(key), dict) else {}
+    rec: dict[str, Any] = {
         "token_sealed": secure.seal(tok),
         "account_hint": " ".join(str(account_hint or "").split()).strip()[:80],
         "updated_at": round(time.time(), 2),
     }
+    if refresh_token:
+        rec["refresh_token_sealed"] = secure.seal(str(refresh_token).strip())
+    elif prev.get("refresh_token_sealed"):
+        rec["refresh_token_sealed"] = prev["refresh_token_sealed"]
+    if expires_at and float(expires_at) > 0:
+        rec["expires_at"] = round(float(expires_at), 2)
+    data[key] = rec
     _save(uid, data)
     return list_connectors(uid)
 
 
-def connect_google_suite(uid: str, token: str, account_hint: str = "") -> list[dict]:
+def connect_google_suite(
+    uid: str,
+    token: str,
+    account_hint: str = "",
+    refresh_token: str = "",
+    expires_at: float = 0.0,
+) -> list[dict]:
     """Connect Gmail, Google Calendar, and Google Drive together with one Google OAuth token."""
     tok = str(token or "").strip()
     if len(tok) < 10:
         raise ValueError("Enter a valid Google OAuth access token.")
     sealed = secure.seal(tok)
+    sealed_ref = secure.seal(str(refresh_token).strip()) if refresh_token else ""
     hint = " ".join(str(account_hint or "").split()).strip()[:80]
     now = round(time.time(), 2)
     data = _load(uid)
     for gid in GOOGLE_SUITE_IDS:
-        data[gid] = {
+        rec: dict[str, Any] = {
             "token_sealed": sealed,
             "account_hint": hint,
             "updated_at": now,
         }
+        if sealed_ref:
+            rec["refresh_token_sealed"] = sealed_ref
+        if expires_at and float(expires_at) > 0:
+            rec["expires_at"] = round(float(expires_at), 2)
+        data[gid] = rec
     _save(uid, data)
     return list_connectors(uid)
+
+
+def auto_connect_local(uid: str, cid: str, is_admin: bool = False) -> list[dict]:
+    """1-click auto-connect using an existing sealed FULATO integration (currently Telegram from Tasks)."""
+    key = str(cid or "").strip().lower()
+    if key == "telegram_bot":
+        if not is_admin:
+            raise ValueError("Only the PC admin can import the PC's configured Telegram bot.")
+        from . import planner
+        tg = planner.tg_conf()
+        tok = str(tg.get("token") or "").strip()
+        if not tok:
+            raise ValueError("No Telegram bot is connected in Settings -> Tasks yet.")
+        bot_name = f"@{tg.get('bot')}" if tg.get("bot") else "Telegram Bot"
+        connect(uid, "telegram_bot", tok, account_hint=bot_name)
+        return list_connectors(uid, is_admin=is_admin)
+    raise ValueError("Auto-import is not available for this plugin.")
 
 
 def disconnect(uid: str, cid: str) -> list[dict]:
@@ -223,9 +283,28 @@ def disconnect(uid: str, cid: str) -> list[dict]:
 
 
 def get_token(uid: str, cid: str) -> str:
-    rec = _load(uid).get(str(cid or "").strip().lower())
+    key = str(cid or "").strip().lower()
+    data = _load(uid)
+    rec = data.get(key)
     if not isinstance(rec, dict) or not rec.get("token_sealed"):
         return ""
+    # Auto-refresh Google OAuth tokens silently before expiry when a refresh_token is sealed
+    exp = float(rec.get("expires_at") or 0)
+    if key in GOOGLE_SUITE_IDS and rec.get("refresh_token_sealed") and exp > 0 and time.time() > exp - 90:
+        try:
+            from . import plugin_oauth
+            ref = secure.unseal(str(rec["refresh_token_sealed"]))
+            refreshed = plugin_oauth.refresh_google_token(ref)
+            if refreshed:
+                new_tok, new_exp = refreshed
+                rec["token_sealed"] = secure.seal(new_tok)
+                rec["expires_at"] = new_exp
+                rec["updated_at"] = round(time.time(), 2)
+                data[key] = rec
+                _save(uid, data)
+                return new_tok
+        except Exception:
+            pass
     try:
         return secure.unseal(str(rec["token_sealed"]))
     except Exception:

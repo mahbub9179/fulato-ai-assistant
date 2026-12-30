@@ -163,3 +163,23 @@ export async function cloudSignOut(accessToken: string): Promise<void> {
 export function cloudGoogleAuthUrl(redirectTo = 'https://fulato.com/account.html'): string {
   return `${CLOUD_AUTH_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}`
 }
+
+const GOOGLE_PLUGIN_SCOPES: Record<string, string> = {
+  google_suite: 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/drive.readonly',
+  gmail: 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose',
+  google_calendar: 'https://www.googleapis.com/auth/calendar.events',
+  google_drive: 'https://www.googleapis.com/auth/drive.readonly',
+}
+
+export function cloudGooglePluginAuthUrl(target: string, origin: string): string {
+  const scopes = GOOGLE_PLUGIN_SCOPES[target] || GOOGLE_PLUGIN_SCOPES.google_suite
+  const redirectTo = `${origin.replace(/\/+$/, '')}/?plugin_oauth=${encodeURIComponent(target)}`
+  const qs = new URLSearchParams({
+    provider: 'google',
+    scopes,
+    redirect_to: redirectTo,
+    access_type: 'offline',
+    prompt: 'consent',
+  })
+  return `${CLOUD_AUTH_URL}/auth/v1/authorize?${qs.toString()}`
+}
