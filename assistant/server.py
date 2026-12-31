@@ -257,7 +257,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     def admin_only(path: str, method: str) -> bool:
         if (
-            path.startswith(("/api/admin/", "/api/mcp", "/api/knowledge/folders", "/api/remote/devices", "/api/remote/pair", "/api/remote/revoke"))
+            path.startswith(("/api/admin/", "/api/mcp"))
+            or path.startswith(("/api/knowledge/folders", "/api/remote/devices", "/api/remote/pair", "/api/remote/revoke"))
             or path.startswith("/api/tls/")
             or path == "/api/pair"
         ):

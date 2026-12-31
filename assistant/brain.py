@@ -236,7 +236,8 @@ class Brain:
                         stream_cb = on_text if (on_text and (used or not fresh)) else None
                         def _run_api():
                             try:
-                                res.append(providers.chat(model, msgs, mine, timeout=limit, on_text=stream_cb))
+                                kw = {"timeout": limit, **({"on_text": stream_cb} if stream_cb is not None else {})}
+                                res.append(providers.chat(model, msgs, mine, **kw))
                             except BaseException as exc:
                                 err.append(exc)
                             finally:
@@ -250,7 +251,8 @@ class Brain:
                             raise err[0]
                         return res[0].message
                     stream_cb = on_text if (on_text and (used or not fresh)) else None
-                    return providers.chat(model, msgs, mine, timeout=limit, on_text=stream_cb).message
+                    kw = {"timeout": limit, **({"on_text": stream_cb} if stream_cb is not None else {})}
+                    return providers.chat(model, msgs, mine, **kw).message
 
                 try:
                     m = _call_api_once()
