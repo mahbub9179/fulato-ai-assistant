@@ -1951,6 +1951,46 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       return { ok: true, deleted: tid, was_active: wasActive, active_id: store.active_id } as T
     }
   }
+  if (pathname === '/api/custom-instructions') {
+    const uid = _vault?.activeUserId || 'default'
+    const key = `fulato.custom_instructions.v1.${uid}`
+    if (method === 'POST') {
+      const next = {
+        about_me: String(body?.about_me || '').trim().slice(0, 1500),
+        reply_style: String(body?.reply_style || '').trim().slice(0, 1500),
+      }
+      try { localStorage.setItem(key, JSON.stringify(next)) } catch {}
+      return { ok: true, ...next } as T
+    }
+    try {
+      const cur = JSON.parse(localStorage.getItem(key) || '{}')
+      return { about_me: String(cur?.about_me || ''), reply_style: String(cur?.reply_style || '') } as T
+    } catch {
+      return { about_me: '', reply_style: '' } as T
+    }
+  }
+  if (pathname === '/api/prompts' || pathname.startsWith('/api/prompts/')) {
+    const uid = _vault?.activeUserId || 'default'
+    const key = `fulato.saved_prompts.v1.${uid}`
+    const loadList = (): any[] => { try { const a = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(a) ? a : [] } catch { return [] } }
+    const saveList = (a: any[]) => { try { localStorage.setItem(key, JSON.stringify(a.slice(0, 60))) } catch {} }
+    if (pathname === '/api/prompts' && method === 'GET') return { prompts: loadList() } as T
+    if (pathname === '/api/prompts' && method === 'POST') {
+      const title = String(body?.title || '').trim().slice(0, 80)
+      const pbody = String(body?.body || '').trim().slice(0, 4000)
+      if (!title || !pbody) throw new Error('Title and prompt text are required.')
+      const rawSlash = String(body?.slash || title).trim().toLowerCase().replace(/^\/+/, '').replace(/[^a-z0-9_-]+/g, '').slice(0, 24)
+      const entry = { id: Math.random().toString(36).slice(2, 12), title, slash: '/' + (rawSlash || 'prompt'), body: pbody, created_at: Math.floor(Date.now() / 1000) }
+      const list = [entry, ...loadList().filter((x) => x.id !== body?.id)]
+      saveList(list)
+      return { ok: true, prompt: entry } as T
+    }
+    if (method === 'DELETE') {
+      const pid = pathname.slice('/api/prompts/'.length)
+      saveList(loadList().filter((x) => x.id !== pid))
+      return { ok: true, deleted: pid } as T
+    }
+  }
   if (pathname === '/api/translate/prefs') {
     const uid = _vault?.activeUserId || 'default'
     const key = `fulato.translate.prefs.v1.${uid}`

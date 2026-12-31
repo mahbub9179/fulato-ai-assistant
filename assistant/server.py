@@ -863,6 +863,71 @@ def create_app(hub: Hub, asst) -> FastAPI:
             )
         return res
 
+    @app.get("/api/custom-instructions")
+    def custom_instructions_get(request: Request):
+        from . import prompts as prompts_mod
+        return prompts_mod.get_custom_instructions(uid_of(request))
+
+    @app.post("/api/custom-instructions")
+    def custom_instructions_set(body: dict, request: Request):
+        from . import prompts as prompts_mod
+        res = prompts_mod.save_custom_instructions(
+            uid_of(request),
+            str(body.get("about_me") or ""),
+            str(body.get("reply_style") or ""),
+        )
+        return {"ok": True, **res}
+
+    @app.get("/api/prompts")
+    def prompts_list(request: Request):
+        from . import prompts as prompts_mod
+        return {"prompts": prompts_mod.list_prompts(uid_of(request))}
+
+    @app.post("/api/prompts")
+    def prompts_save(body: dict, request: Request):
+        from . import prompts as prompts_mod
+        try:
+            item = prompts_mod.save_prompt(
+                uid_of(request),
+                str(body.get("title") or ""),
+                str(body.get("body") or ""),
+                slash=str(body.get("slash") or ""),
+                pid=str(body.get("id") or ""),
+            )
+            return {"ok": True, "prompt": item}
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    @app.delete("/api/prompts/{pid}")
+    def prompts_delete(pid: str, request: Request):
+        from . import prompts as prompts_mod
+        ok = prompts_mod.delete_prompt(uid_of(request), pid)
+        if not ok:
+            return JSONResponse({"error": "Prompt not found."}, status_code=404)
+        return {"ok": True, "deleted": pid}
+
+    @app.post("/api/sync/export")
+    def sync_export(body: dict, request: Request):
+        from . import sync as sync_mod
+        try:
+            bundle = sync_mod.export_account_sync(uid_of(request), str(body.get("passphrase") or ""))
+            return {"ok": True, "bundle": bundle}
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    @app.post("/api/sync/import")
+    def sync_import(body: dict, request: Request):
+        from . import sync as sync_mod
+        try:
+            counts = sync_mod.import_account_sync(
+                uid_of(request),
+                body.get("bundle") or {},
+                str(body.get("passphrase") or ""),
+            )
+            return {"ok": True, "imported": counts}
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
     @app.get("/api/weather")
     async def weather(city: str = "", lat: float | None = None, lon: float | None = None):
         try:
@@ -945,6 +1010,47 @@ def create_app(hub: Hub, asst) -> FastAPI:
         if asst.cfg.get("lan", False) and asst.on_lan_change:
             threading.Thread(target=asst.on_lan_change, daemon=True).start()
         return {"fingerprint": info.fingerprint, "fingerprint_hex": info.fingerprint_hex, "cert_expires": info.expires}
+
+    @app.post("/api/extract-file")
+    async def extract_file(request: Request, file: UploadFile = File(...)):
+        """Extract clean text from an uploaded document (PDF, DOCX, PPTX, XLSX, CSV, TXT, code) for chat context."""
+        data = await file.read()
+        if not data:
+            return JSONResponse({"error": "Empty file"}, status_code=400)
+        if len(data) > 15 * 1024 * 1024:
+            return JSONResponse({"error": "File is too large (max 15 MB)."}, status_code=413)
+        raw_name = Path(file.filename or "document.txt").name
+        ext = Path(raw_name).suffix.lower()
+        allowed = wsp.DOC_EXT | {".ts", ".tsx", ".jsx", ".java", ".go", ".rs", ".c", ".cpp", ".h", ".sh", ".ps1", ".sql", ".yaml", ".yml", ".xml", ".log", ".ini", ".toml"}
+        if ext and ext not in allowed:
+            return JSONResponse({"error": f"Unsupported file type: {ext}"}, status_code=400)
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext or ".txt") as tf:
+                tf.write(data)
+                tmp_path = Path(tf.name)
+            pages = wsp.read_pages(tmp_path)
+            joined = "\n\n".join(p.strip() for p in pages if p and p.strip()).strip()
+            truncated = len(joined) > 24000
+            if truncated:
+                joined = joined[:24000] + "\n…[truncated]"
+            return {
+                "ok": True,
+                "name": raw_name,
+                "ext": ext or ".txt",
+                "text": joined,
+                "chars": len(joined),
+                "pages": len(pages),
+                "truncated": truncated,
+            }
+        except Exception as e:
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
+        finally:
+            if tmp_path:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
     @app.post("/api/command")
     def command(c: Text, request: Request):

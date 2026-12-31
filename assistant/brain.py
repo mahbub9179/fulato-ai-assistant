@@ -233,9 +233,10 @@ class Brain:
                         res: list = []
                         err: list = []
                         done = threading.Event()
+                        stream_cb = on_text if (on_text and (used or not fresh)) else None
                         def _run_api():
                             try:
-                                res.append(providers.chat(model, msgs, mine, timeout=limit))
+                                res.append(providers.chat(model, msgs, mine, timeout=limit, on_text=stream_cb))
                             except BaseException as exc:
                                 err.append(exc)
                             finally:
@@ -248,7 +249,8 @@ class Brain:
                         if err:
                             raise err[0]
                         return res[0].message
-                    return providers.chat(model, msgs, mine, timeout=limit).message
+                    stream_cb = on_text if (on_text and (used or not fresh)) else None
+                    return providers.chat(model, msgs, mine, timeout=limit, on_text=stream_cb).message
 
                 try:
                     m = _call_api_once()
@@ -419,6 +421,7 @@ class Brain:
                "- Computer access is OFF in Settings: you cannot open or control anything on the PC. If asked, say "
                "the user can turn on Computer access in Settings.\n")
             + "- FIRST-TRY COMPREHENSION: Understand casual phrasing, typos, phonetic transcriptions, voice recognition slips, and mixed-language sentences (code-switching in any language) on the very first try. When intent is reasonably clear, infer the best action and execute immediately instead of asking the user to repeat or clarify. If a tool fails or finds nothing, retry once with a normalized name or alternative tool before reporting failure.\n"
+            + (lambda: __import__("assistant.prompts", fromlist=["instructions_prompt_block"]).instructions_prompt_block(tools.who()))()
             + "- Never say you are doing or checking something without calling the tool in the same turn; "
             "call it, then report the actual result.\n"
             "- Never call power with confirmed=true unless the user clearly said yes to it.\n"

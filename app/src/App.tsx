@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { link } from './edition'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, ArrowDown, Rocket, Bot, Brain, Check, Clapperboard, Copy, Download, GitCompare, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MemoryStick, MessageSquare, Mic, MicOff,
+  AlarmClock, ArrowDown, AudioLines, Rocket, Bot, Brain, Check, Clapperboard, Copy, Download, Eye, GitCompare, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MemoryStick, MessageSquare, Mic, MicOff,
   Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Pin, Play, Plug, Plus, RefreshCw, Search, Send, Settings, SkipForward,
   Sparkles, Square, SquarePen, Trash2, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
@@ -41,6 +41,7 @@ const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Aut
 const Translate = lazy(() => import('./Translate').then((m) => ({ default: m.Translate })))
 const Compare = lazy(() => import('./Compare'))
 const Meetings = lazy(() => import('./Meetings'))
+const VoiceLive = lazy(() => import('./VoiceLive'))
 
 type SharedPayload = { mimeType?: string; subject?: string; text?: string; fileName?: string; fileKind?: string; imageDataUrl?: string; imageDataUrls?: string[] }
 const ShareReceiver = registerPlugin<{
@@ -418,26 +419,110 @@ function AlertModal() {
   )
 }
 
-/** Code block with language tag and stateful 1-click Copy feedback. */
+/** Lightweight XSS-safe syntax highlighter for fenced code blocks. */
+function highlightCode(code: string): React.ReactNode[] {
+  const rx = /(\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:const|let|var|function|return|async|await|import|export|default|from|if|else|elif|for|while|do|switch|case|break|continue|class|extends|new|this|try|catch|finally|throw|def|lambda|pass|with|as|in|not|and|or|yield|interface|type|enum|public|private|protected|static|readonly|true|false|null|undefined|None|True|False|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|JOIN|CREATE|TABLE)\b|\b\d+(?:\.\d+)?\b)/g
+  const out: React.ReactNode[] = []
+  let last = 0
+  let m: RegExpExecArray | null
+  let k = 0
+  while ((m = rx.exec(code)) !== null) {
+    if (m.index > last) out.push(code.slice(last, m.index))
+    const tok = m[0]
+    let cls = 'tok-kw'
+    if (tok.startsWith('//') || tok.startsWith('/*') || tok.startsWith('#')) cls = 'tok-cmt'
+    else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith('`')) cls = 'tok-str'
+    else if (/^\d/.test(tok)) cls = 'tok-num'
+    out.push(<span key={k++} className={cls}>{tok}</span>)
+    last = m.index + tok.length
+  }
+  if (last < code.length) out.push(code.slice(last))
+  return out
+}
+
+/** Code block with language tag, syntax highlighting, 1-click Copy, and live Preview for HTML/SVG artifacts. */
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const [mobileView, setMobileView] = useState(false)
+  const lowLang = (lang || '').toLowerCase()
+  const trimmed = code.trim()
+  const isSvg = lowLang === 'svg' || /^<svg[\s>]/i.test(trimmed)
+  const isHtml = lowLang === 'html' || lowLang === 'htm' || /^<!doctype\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)
+  const canPreview = isHtml || isSvg
+  const srcDoc = isSvg
+    ? `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;background:#0f172a;padding:16px;box-sizing:border-box}svg{max-width:100%;max-height:100%}</style></head><body>${code}</body></html>`
+    : code
+
   const copy = () => {
     navigator.clipboard?.writeText(code)
     setCopied(true)
     toast('Copied')
     window.setTimeout(() => setCopied(false), 1500)
   }
+  const downloadArtifact = () => {
+    const ext = isSvg ? 'svg' : 'html'
+    const blob = new Blob([code], { type: isSvg ? 'image/svg+xml;charset=utf-8' : 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `fulato-artifact-${Date.now()}.${ext}`
+    a.click()
+    URL.revokeObjectURL(url)
+    toast(`Downloaded .${ext}`)
+  }
+
   return (
-    <div dir="ltr" className="chat-code">
-      <div className="chat-code-top">
-        <span className="font-mono text-[11.5px] uppercase tracking-wider opacity-85">{lang || 'code'}</span>
-        <button type="button" onClick={copy} className={copied ? 'is-copied' : ''}>
-          {copied ? <Check size={12.5} /> : <Copy size={12.5} />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
-        </button>
+    <>
+      <div dir="ltr" className="chat-code">
+        <div className="chat-code-top">
+          <span className="font-mono text-[11.5px] uppercase tracking-wider opacity-85">{lang || 'code'}</span>
+          <div className="flex items-center gap-1">
+            {canPreview && (
+              <button type="button" onClick={() => setPreviewOpen(true)} title="Live interactive preview">
+                <Eye size={12.5} />
+                <span>Preview</span>
+              </button>
+            )}
+            <button type="button" onClick={copy} className={copied ? 'is-copied' : ''}>
+              {copied ? <Check size={12.5} /> : <Copy size={12.5} />}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
+        </div>
+        <code>{highlightCode(code)}</code>
       </div>
-      <code>{code}</code>
-    </div>
+      {previewOpen && (
+        <div className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-sm grid place-items-center p-3 sm:p-6" onClick={() => setPreviewOpen(false)}>
+          <div className="surface-solid w-full max-w-[1040px] h-[min(86dvh,760px)] rounded-2xl border border-[var(--border-2)] shadow-2xl flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--border-1)] shrink-0">
+              <Eye size={15} className="text-[#2f7cf6]" />
+              <span className="font-semibold text-[13.5px] text-[var(--text-1)]">Live Artifact Preview</span>
+              <span className="text-[11px] font-mono uppercase px-2 py-0.5 rounded-md bg-[var(--surface-2)] text-[var(--text-3)]">{isSvg ? 'SVG' : 'HTML'}</span>
+              <div className="flex-1" />
+              <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border-1)] text-[11.5px]">
+                <button type="button" onClick={() => setMobileView(false)} className={`px-2.5 h-6 rounded-md font-medium transition-colors ${!mobileView ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-3)] hover:text-[var(--text-1)]'}`}>Desktop</button>
+                <button type="button" onClick={() => setMobileView(true)} className={`px-2.5 h-6 rounded-md font-medium transition-colors ${mobileView ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-3)] hover:text-[var(--text-1)]'}`}>Mobile</button>
+              </div>
+              <button type="button" onClick={downloadArtifact} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[12px] font-medium text-[var(--text-1)] border border-[var(--border-1)]">
+                <Download size={13} /><span>Download</span>
+              </button>
+              <button type="button" onClick={() => setPreviewOpen(false)} aria-label="Close preview" className="w-8 h-8 rounded-lg grid place-items-center text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)]">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 bg-[var(--bg)] grid place-items-center p-2 sm:p-4 overflow-auto">
+              <iframe
+                title="FULATO Live Artifact Preview"
+                sandbox="allow-scripts"
+                srcDoc={srcDoc}
+                className={`h-full bg-white rounded-xl border border-[var(--border-1)] shadow-lg transition-all ${mobileView ? 'w-[390px] max-w-full' : 'w-full'}`}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -496,6 +581,36 @@ function LinkedText({ text }: { text: string }) {
     const raw = lines[i]
     const trimmed = raw.trim()
     if (!trimmed) { i++; continue }
+
+    // Markdown table (| a | b | followed by | --- | --- |)
+    if (trimmed.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1].trim())) {
+      const splitRow = (row: string) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
+      const start = i
+      const headers = splitRow(lines[i])
+      i += 2
+      const bodyRows: string[][] = []
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        bodyRows.push(splitRow(lines[i]))
+        i++
+      }
+      blocks.push(
+        <div key={`tbl-${start}`} className="md-table-wrap">
+          <table className="md-table">
+            <thead>
+              <tr>{headers.map((h, hi) => <th key={hi}>{renderInline(h, `th-${start}-${hi}`)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {bodyRows.map((r, ri) => (
+                <tr key={ri}>
+                  {headers.map((_, ci) => <td key={ci}>{renderInline(r[ci] || '', `td-${start}-${ri}-${ci}`)}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      )
+      continue
+    }
 
     // Horizontal rule
     if (/^[-*_]{3,}$/.test(trimmed)) {
@@ -2308,6 +2423,7 @@ function Composer({ big = false }: { big?: boolean }) {
   const standalone = isStandaloneConn(conn)
   const [text, setText] = useState('')
   const [pics, setPics] = useState<string[]>([])
+  const [docs, setDocs] = useState<{ name: string; ext: string; text: string; chars: number }[]>([])
   const [sharedItem, setSharedItem] = useState<SharedPayload | null>(null)
   const [rec, setRec] = useState<MediaRecorder | null>(null)
   const [speechRec, setSpeechRec] = useState<any>(null)
@@ -2315,8 +2431,21 @@ function Composer({ big = false }: { big?: boolean }) {
   const [drag, setDrag] = useState(false)
   const [toolsOpen, setLocalToolsOpen] = useState(false)
   const [pilotOpen, setPilotOpen] = useState(false)
+  const [voiceLiveOpen, setVoiceLiveOpen] = useState(false)
   const [pilotMode, setPilotMode] = useState<PilotMode>('drive')
+  const [savedPrompts, setSavedPrompts] = useState<{ id: string; title: string; slash: string; body: string }[]>([])
   const [slashIdx, setSlashIdx] = useState(0)
+
+  useEffect(() => {
+    const loadP = () => {
+      api<{ prompts?: any[] }>('/api/prompts')
+        .then((r) => setSavedPrompts(Array.isArray(r?.prompts) ? r.prompts : []))
+        .catch(() => {})
+    }
+    loadP()
+    window.addEventListener('fulato:prompts-changed', loadP)
+    return () => window.removeEventListener('fulato:prompts-changed', loadP)
+  }, [])
   const [slashHidden, setSlashHidden] = useState(false)
   const [hintIdx, setHintIdx] = useState(() => Math.floor(Math.random() * COMPOSER_PLACEHOLDERS.length))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
@@ -2339,7 +2468,14 @@ function Composer({ big = false }: { big?: boolean }) {
     { cmd: '/research', label: 'Deep Research', desc: 'Research a topic with key takeaways', icon: Search, template: 'Research and summarize the key facts, pros/cons, and recommendations for: ' },
     { cmd: '/remember', label: 'Save Memory', desc: 'Teach FULATO a personal fact or preference', icon: Brain, template: 'Remember this: ' },
     { cmd: '/plan', label: 'Step-by-Step Plan', desc: 'Break any goal into actionable steps', icon: LayoutDashboard, template: 'Create a practical step-by-step action plan for: ' },
-  ], [canVideo, set])
+    ...savedPrompts.map((pr) => ({
+      cmd: pr.slash.startsWith('/') ? pr.slash : `/${pr.slash}`,
+      label: pr.title,
+      desc: pr.body.slice(0, 72),
+      icon: Sparkles,
+      template: pr.body,
+    })),
+  ], [canVideo, set, savedPrompts])
 
   const slashQuery = !slashHidden && text.startsWith('/') && !text.includes('\n') && !text.includes(' ')
     ? text.slice(1).toLowerCase()
@@ -2432,10 +2568,43 @@ function Composer({ big = false }: { big?: boolean }) {
   useEffect(() => { if (state === 'thinking' || state === 'speaking') set({ listenUntil: 0 }) }, [state])
 
   const addFiles = async (files: FileList | File[] | null) => {
-    const list = Array.from(files || []).filter((f) => f.type.startsWith('image/')).slice(0, 4 - pics.length)
-    if (!list.length) return toast('Only pictures can be attached for now', false)
-    try { const out = await Promise.all(list.map(shrink)); setPics((p) => [...p, ...out].slice(0, 4)) }
-    catch (e: any) { toast(String(e.message || e), false) }
+    const all = Array.from(files || [])
+    if (!all.length) return
+    const imgFiles = all.filter((f) => f.type.startsWith('image/')).slice(0, Math.max(0, 4 - pics.length))
+    const docFiles = all.filter((f) => !f.type.startsWith('image/')).slice(0, Math.max(0, 3 - docs.length))
+    if (imgFiles.length) {
+      try {
+        const out = await Promise.all(imgFiles.map(shrink))
+        setPics((p) => [...p, ...out].slice(0, 4))
+      } catch (e: any) {
+        toast(String(e.message || e), false)
+      }
+    }
+    const textExts = new Set(['.txt', '.md', '.csv', '.json', '.py', '.js', '.ts', '.tsx', '.jsx', '.html', '.css', '.sql', '.yaml', '.yml', '.xml', '.log', '.sh', '.ps1', '.java', '.go', '.rs', '.c', '.cpp', '.h', '.toml', '.ini'])
+    for (const f of docFiles) {
+      const m = f.name.match(/(\.[a-z0-9]+)$/i)
+      const ext = m ? m[1].toLowerCase() : '.txt'
+      try {
+        if (textExts.has(ext) || f.type.startsWith('text/')) {
+          const raw = await f.text()
+          const clipped = raw.length > 24000 ? raw.slice(0, 24000) + '\n…[truncated]' : raw
+          setDocs((d) => [...d, { name: f.name, ext, text: clipped, chars: clipped.length }].slice(0, 3))
+        } else if (!standalone) {
+          const fd = new FormData()
+          fd.append('file', f, f.name)
+          const r = await api<any>('/api/extract-file', { method: 'POST', body: fd })
+          if (r?.text) {
+            setDocs((d) => [...d, { name: r.name || f.name, ext: r.ext || ext, text: String(r.text), chars: Number(r.chars || String(r.text).length) }].slice(0, 3))
+          } else {
+            toast(`No readable text found in ${f.name}`, false)
+          }
+        } else {
+          toast(`Connect to your PC or use TXT/CSV/MD/code files for ${f.name}`, false)
+        }
+      } catch (e: any) {
+        toast(String(e?.message || `Could not read ${f.name}`), false)
+      }
+    }
   }
 
   const cancel = () => {
@@ -2457,8 +2626,15 @@ function Composer({ big = false }: { big?: boolean }) {
   }, [])
 
   const send = async (overrideText?: string) => {
-    const t = (overrideText !== undefined ? overrideText : text).trim()
-    if (!t && !pics.length) return
+    const rawUser = (overrideText !== undefined ? overrideText : text).trim()
+    const attachedDocs = overrideText !== undefined ? [] : [...docs]
+    if (!rawUser && !pics.length && !attachedDocs.length) return
+    const docBlock = attachedDocs.length
+      ? attachedDocs.map((d) => `[Attached file: ${d.name}]\n${d.text}\n[/Attached file]`).join('\n\n')
+      : ''
+    const t = docBlock
+      ? `${docBlock}\n\n${rawUser || 'Analyze and summarize the attached file(s).'}`
+      : rawUser
     const images = overrideText !== undefined ? [] : [...pics]
     if (!images.length && backgroundAsk(t)) {  // "remove the background" right after a picture means that picture
       const last = [...useStore.getState().msgs].reverse().find((m) => m.thumbs?.length)
@@ -2467,7 +2643,7 @@ function Composer({ big = false }: { big?: boolean }) {
     const ac = new AbortController()
     abortRef.current = ac
     playSendSound()
-    if (overrideText === undefined) { setText(''); setPics([]) }
+    if (overrideText === undefined) { setText(''); setPics([]); setDocs([]) }
     setSlashHidden(false)
     setHintIdx((i) => (i + 1) % COMPOSER_PLACEHOLDERS.length)
     setBusy(true)
@@ -2596,6 +2772,11 @@ function Composer({ big = false }: { big?: boolean }) {
           onClose={() => setPilotOpen(false)}
         />
       )}
+      {voiceLiveOpen && (
+        <Suspense fallback={null}>
+          <VoiceLive open={voiceLiveOpen} onClose={() => setVoiceLiveOpen(false)} />
+        </Suspense>
+      )}
       {sharedItem && (
         <div className="mx-2.5 mt-2 rounded-xl border border-[#2f8cff]/30 bg-[#2f8cff]/8 px-3 py-2 text-[12px] text-[var(--text-1)] space-y-1.5">
           <div className="flex items-start gap-2">
@@ -2631,13 +2812,24 @@ function Composer({ big = false }: { big?: boolean }) {
           </div>
         </div>
       )}
-      {pics.length > 0 && (
-        <div className="flex gap-2 px-3 pt-2.5 flex-wrap">
+      {(pics.length > 0 || docs.length > 0) && (
+        <div className="flex gap-2 px-3 pt-2.5 flex-wrap items-center">
           {pics.map((p, i) => (
-            <div key={i} className="relative shrink-0">
+            <div key={`p-${i}`} className="relative shrink-0">
               <img src={p} className="h-12 w-12 object-cover rounded-lg border border-[#2f8cff]/40" />
-              <button className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black/80 border border-white/20 grid place-items-center"
+              <button className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-black/80 border border-white/20 grid place-items-center text-white"
                 onClick={() => setPics((x) => x.filter((_, j) => j !== i))} title="Remove"><X size={12} /></button>
+            </div>
+          ))}
+          {docs.map((d, i) => (
+            <div key={`d-${i}`} className="inline-flex items-center gap-2 h-9 pl-2.5 pr-1.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border-1)] text-[12px] text-[var(--text-1)] max-w-[220px]">
+              <FileText size={14} className="shrink-0 text-[#2f7cf6]" />
+              <span className="truncate font-medium" title={d.name}>{d.name}</span>
+              <span className="text-[10.5px] text-[var(--text-4)] shrink-0">{Math.max(1, Math.round(d.chars / 1000))}k</span>
+              <button type="button" onClick={() => setDocs((x) => x.filter((_, j) => j !== i))} title="Remove file" aria-label={`Remove ${d.name}`}
+                className="w-5 h-5 rounded-md grid place-items-center text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-3)]">
+                <X size={12} />
+              </button>
             </div>
           ))}
         </div>
@@ -2674,7 +2866,7 @@ function Composer({ big = false }: { big?: boolean }) {
           rows={1}
           dir="auto"
           className="composer-textarea bn w-full resize-none bg-transparent outline-none text-[14.5px] leading-[1.55] text-[var(--text-1)] placeholder:text-[var(--text-4)] scroll-thin"
-          placeholder={pics.length ? 'Ask about this image…' : `${COMPOSER_PLACEHOLDERS[hintIdx]} (type / for commands)`}
+          placeholder={pics.length ? 'Ask about this image…' : docs.length ? 'Ask about the attached file(s)…' : `${COMPOSER_PLACEHOLDERS[hintIdx]} (type / for commands)`}
           value={text}
           onChange={(e) => { setText(e.target.value); setSlashHidden(false) }}
           onKeyDown={(e) => {
@@ -2722,7 +2914,7 @@ function Composer({ big = false }: { big?: boolean }) {
                 anchorRef={plusRef}
               />
             </div>
-            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+            <input ref={fileRef} type="file" accept="image/*,.pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.json,.py,.js,.ts,.tsx,.jsx,.html,.css,.sql,.yaml,.yml,.xml,.log" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
             {canPilot && (
               <button
                 type="button"
@@ -2748,6 +2940,16 @@ function Composer({ big = false }: { big?: boolean }) {
               ))}
               {rec || speechRec ? <MicOff size={15} /> : <Mic size={15} />}
             </motion.button>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.88 }}
+              onClick={() => setVoiceLiveOpen(true)}
+              title="Hands-free Live Voice Conversation"
+              aria-label="Live Voice Conversation"
+              className={`${h} shrink-0 rounded-full grid place-items-center text-[var(--text-3)] hover:bg-[var(--surface-2)] hover:text-[#2f7cf6] transition-colors`}
+            >
+              <AudioLines size={15.5} />
+            </motion.button>
             {canCancel ? (
               <motion.button
                 type="button"
@@ -2761,7 +2963,7 @@ function Composer({ big = false }: { big?: boolean }) {
               </motion.button>
             ) : (
               <motion.button whileTap={{ scale: 0.88 }} className={`${h} shrink-0 rounded-full grid place-items-center btn-primary disabled:opacity-40`}
-                onClick={() => send()} disabled={busy || (!text.trim() && !pics.length)} title="Send (Enter)" aria-label="Send message">
+                onClick={() => send()} disabled={busy || (!text.trim() && !pics.length && !docs.length)} title="Send (Enter)" aria-label="Send message">
                 <Send size={14} className="-ml-0.5" />
               </motion.button>
             )}

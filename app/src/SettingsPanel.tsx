@@ -1,6 +1,6 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ShieldCheck, AlarmClock, ArrowRight, Bot, Brain, Check, CheckCircle2, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Infinity as InfinityIcon, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
+import { ShieldCheck, AlarmClock, ArrowRight, Bot, Brain, Check, CheckCircle2, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Infinity as InfinityIcon, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -1681,6 +1681,214 @@ function OfflineModelsCard({ goKeys, say }: { goKeys: () => void; say: (t: strin
   )
 }
 
+function PersonalizationAndSync({ say }: { say: (t: string) => void }) {
+  const [aboutMe, setAboutMe] = useState('')
+  const [replyStyle, setReplyStyle] = useState('')
+  const [savingCi, setSavingCi] = useState(false)
+  const [prompts, setPrompts] = useState<{ id: string; title: string; slash: string; body: string }[]>([])
+  const [pTitle, setPTitle] = useState('')
+  const [pSlash, setPSlash] = useState('')
+  const [pBody, setPBody] = useState('')
+  const [syncPass, setSyncPass] = useState('')
+  const [syncBusy, setSyncBusy] = useState(false)
+  const syncFileRef = useRef<HTMLInputElement>(null)
+  const standalone = isStandaloneConn(useStore.getState().conn)
+
+  useEffect(() => {
+    api<{ about_me?: string; reply_style?: string }>('/api/custom-instructions')
+      .then((r) => { setAboutMe(String(r?.about_me || '')); setReplyStyle(String(r?.reply_style || '')) })
+      .catch(() => {})
+    api<{ prompts?: any[] }>('/api/prompts')
+      .then((r) => setPrompts(Array.isArray(r?.prompts) ? r.prompts : []))
+      .catch(() => {})
+  }, [])
+
+  const saveCi = async () => {
+    setSavingCi(true)
+    try {
+      await post('/api/custom-instructions', { about_me: aboutMe, reply_style: replyStyle })
+      say('Custom instructions saved')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setSavingCi(false)
+    }
+  }
+
+  const addPrompt = async () => {
+    if (!pTitle.trim() || !pBody.trim()) return toast('Enter a title and prompt text.', false)
+    try {
+      const r = await post('/api/prompts', { title: pTitle.trim(), slash: pSlash.trim(), body: pBody.trim() })
+      if (r?.prompt) {
+        setPrompts((old) => [r.prompt, ...old.filter((x) => x.id !== r.prompt.id)])
+        setPTitle(''); setPSlash(''); setPBody('')
+        window.dispatchEvent(new Event('fulato:prompts-changed'))
+        say(`Saved ${r.prompt.slash}`)
+      }
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    }
+  }
+
+  const delPrompt = async (id: string) => {
+    try {
+      await api(`/api/prompts/${id}`, { method: 'DELETE' })
+      setPrompts((old) => old.filter((x) => x.id !== id))
+      window.dispatchEvent(new Event('fulato:prompts-changed'))
+      say('Prompt removed')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    }
+  }
+
+  const exportSync = async () => {
+    if (syncPass.length < 6) return toast('Enter a sync passphrase (at least 6 characters).', false)
+    setSyncBusy(true)
+    try {
+      const r = await post('/api/sync/export', { passphrase: syncPass })
+      const blob = new Blob([JSON.stringify(r.bundle, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `fulato-sync-${new Date().toISOString().slice(0, 10)}.fulato-sync.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      say('Encrypted sync file downloaded')
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
+  const importSync = async (file: File | null) => {
+    if (!file) return
+    if (syncPass.length < 6) return toast('Enter the sync passphrase first.', false)
+    setSyncBusy(true)
+    try {
+      const bundle = JSON.parse(await file.text())
+      const r = await post('/api/sync/import', { bundle, passphrase: syncPass })
+      const c = r?.imported || {}
+      window.dispatchEvent(new Event('fulato:chats-changed'))
+      window.dispatchEvent(new Event('fulato:prompts-changed'))
+      window.dispatchEvent(new Event('fulato:memory-changed'))
+      say(`Imported ${c.threads || 0} chats, ${c.prompts || 0} prompts, ${c.memory || 0} memories`)
+    } catch (e: any) {
+      toast(String(e?.message || e), false)
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <Section
+        icon={Sparkles}
+        title="Custom Instructions & Prompts"
+        subtitle="Personalize how FULATO replies to you and save reusable /slash templates."
+      >
+        <div className="stg-card p-4 space-y-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Row label="About you" hint="Role, goals, tech stack, or preferences.">
+              <textarea
+                rows={3}
+                className="field !h-auto py-2 resize-y text-[13px]"
+                value={aboutMe}
+                onChange={(e) => setAboutMe(e.target.value)}
+                placeholder="e.g. Software founder building AI apps; prefer practical steps."
+              />
+            </Row>
+            <Row label="How FULATO should respond" hint="Tone, format, length, or language rules.">
+              <textarea
+                rows={3}
+                className="field !h-auto py-2 resize-y text-[13px]"
+                value={replyStyle}
+                onChange={(e) => setReplyStyle(e.target.value)}
+                placeholder="e.g. Concise, direct, use bullet points and working code."
+              />
+            </Row>
+          </div>
+          <div className="flex justify-end">
+            <button type="button" onClick={saveCi} disabled={savingCi} className="btn-primary h-8 px-3.5 text-[12.5px]">
+              {savingCi ? 'Saving…' : 'Save instructions'}
+            </button>
+          </div>
+
+          <div className="border-t border-[var(--border-1)] pt-3.5 space-y-2.5">
+            <div className="text-[12.5px] font-semibold text-[var(--text-1)]">Saved Prompt Library (type <code className="font-mono text-[#2f7cf6]">/</code> in chat)</div>
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-2">
+              <input className="field h-9 text-[13px]" value={pTitle} onChange={(e) => setPTitle(e.target.value)} placeholder="Prompt title (e.g. LinkedIn Post)" />
+              <input className="field h-9 text-[13px] font-mono" value={pSlash} onChange={(e) => setPSlash(e.target.value)} placeholder="/linkedin" />
+            </div>
+            <textarea
+              rows={2}
+              className="field !h-auto py-2 resize-y text-[13px]"
+              value={pBody}
+              onChange={(e) => setPBody(e.target.value)}
+              placeholder="Prompt template text that inserts when you run the /command…"
+            />
+            <div className="flex justify-end">
+              <button type="button" onClick={addPrompt} className="btn h-8 px-3 text-[12.5px]">
+                <Plus size={13} />Add prompt
+              </button>
+            </div>
+            {prompts.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                {prompts.map((pr) => (
+                  <div key={pr.id} className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-1)] px-3 py-2 text-[12.5px]">
+                    <span className="font-mono font-semibold text-[#2f7cf6] shrink-0">{pr.slash}</span>
+                    <span className="font-medium text-[var(--text-1)] truncate">{pr.title}</span>
+                    <span className="text-[11.5px] text-[var(--text-3)] truncate flex-1 hidden sm:inline">— {pr.body}</span>
+                    <button type="button" onClick={() => delPrompt(pr.id)} title="Delete prompt" aria-label={`Delete ${pr.title}`}
+                      className="w-7 h-7 rounded-lg grid place-items-center text-[var(--text-3)] hover:text-rose-400 hover:bg-rose-500/10 shrink-0">
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </Section>
+
+      {!standalone && (
+        <Section
+          icon={ShieldCheck}
+          title="Encrypted Device Sync"
+          subtitle="Export or import your chats, memory, and prompts between PC and phone with AES-256-GCM encryption."
+        >
+          <div className="stg-card p-4 space-y-3">
+            <Row label="Sync passphrase" hint="Never stored. Required to decrypt your sync file on another device.">
+              <input
+                type="password"
+                className="field h-9 text-[13px]"
+                value={syncPass}
+                onChange={(e) => setSyncPass(e.target.value)}
+                placeholder="Enter a strong passphrase (6+ characters)"
+              />
+            </Row>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={exportSync} disabled={syncBusy} className="btn-primary h-8 px-3.5 text-[12.5px]">
+                <Download size={13} />{syncBusy ? 'Working…' : 'Export encrypted sync'}
+              </button>
+              <button type="button" onClick={() => syncFileRef.current?.click()} disabled={syncBusy} className="btn h-8 px-3.5 text-[12.5px]">
+                <Upload size={13} />Import sync file
+              </button>
+              <input
+                ref={syncFileRef}
+                type="file"
+                accept=".json,.fulato-sync.json"
+                hidden
+                onChange={(e) => { importSync(e.target.files?.[0] || null); e.target.value = '' }}
+              />
+            </div>
+          </div>
+        </Section>
+      )}
+    </>
+  )
+}
+
 function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const conn = useStore((s) => s.conn)
@@ -1853,6 +2061,7 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
       {!standalone && <PluginsQuickBanner goPlugins={goPlugins} />}
       <SyncCard />
       {standalone && <RemotePcClientCard />}
+      <PersonalizationAndSync say={say} />
       <SoftwareUpdateCard say={say} />
       <button type="button" onClick={() => useStore.getState().set({ about: 'about' })}
         className="stg-card w-full flex items-center gap-3 p-3.5 hover:border-[var(--border-2)] text-left transition">
@@ -2152,6 +2361,7 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
         </Section>
       )}
 
+      <PersonalizationAndSync say={say} />
       <SoftwareUpdateCard say={say} />
       {isNative && <PhoneWake />}
       {isNative && (

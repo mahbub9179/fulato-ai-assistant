@@ -4068,6 +4068,54 @@ html[data-theme="light"] .chat-link:hover { color: #1d4ed8; }
 .chat-code-top button.is-copied {
   color: #34d399;
 }
+/* Code syntax tokens (dark code surface in both themes) */
+.tok-kw { color: #93c5fd; font-weight: 500; }
+.tok-str { color: #86efac; }
+.tok-cmt { color: #64748b; font-style: italic; }
+.tok-num { color: #fcd34d; }
+
+/* Responsive GFM Markdown tables */
+.md-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 0.35em 0;
+  border-radius: 10px;
+  border: 1px solid var(--border-1);
+}
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+}
+.md-table th {
+  background: var(--surface-2);
+  color: var(--text-1);
+  font-weight: 600;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-1);
+  white-space: nowrap;
+}
+.md-table td {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-1);
+  color: var(--text-2);
+  vertical-align: top;
+}
+.md-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.md-table tbody tr:hover td {
+  background: rgba(47, 124, 246, 0.04);
+}
+html[data-theme="light"] .md-table th {
+  background: #f8fafc;
+  color: #0f172a;
+}
+html[data-theme="light"] .md-table td {
+  color: #334155;
+}
 
 /* Theme-aware Mobile & Pro Split Chat Surfaces */
 .chat-mobile-root {
