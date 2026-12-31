@@ -89,5 +89,22 @@ class TestProviderSseStreaming(unittest.TestCase):
         self.assertEqual(calls[0].function.arguments, {"name": "Chrome"})
 
 
+class TestLocalhostAdminClaim(unittest.TestCase):
+    def test_first_local_cloud_login_claims_admin_when_placeholder_unclaimed(self):
+        from assistant import accounts
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            with patch.object(accounts, "USERS", d / "users.json"), \
+                 patch.object(accounts, "SESSIONS", d / "sessions.json"), \
+                 patch.object(accounts, "SITE", d / "site.json"), \
+                 patch.object(accounts, "ADMIN_NOTE", d / "admin_note.txt"):
+                accounts._fails.clear()
+                accounts._save_users([accounts._new_user("Admin", "", "admin@fulato.local", None, "admin", "password")])
+                cloud = {"email": "owner@example.com", "first": "Owner", "last": "One"}
+                with patch.object(accounts, "_cloud_verify", return_value=cloud):
+                    u = accounts.login("owner@example.com", "StrongPass123", "127.0.0.1")
+                self.assertEqual(u["role"], "admin")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -297,7 +297,11 @@ def login(email, password, ip: str = "") -> dict:
                         raise Problem("Wrong email or password.")
                     u["salt"], u["hash"] = _hash(str(password or ""))
                 else:
-                    role = "admin" if not us else "user"
+                    # On a fresh local PC where only the unclaimed passwordless placeholder admin exists,
+                    # let the first owner signing in on localhost claim the admin role.
+                    has_claimed_admin = any(x.get("role") == "admin" and x.get("hash") for x in us)
+                    is_local_ip = ip in ("", "127.0.0.1", "::1", "localhost")
+                    role = "admin" if (not us or (is_local_ip and not has_claimed_admin)) else "user"
                     u = _new_user(cloud["first"], cloud["last"], cloud["email"], str(password or ""), role, "cloud")
                     us.append(u)
                 _save_users(us)
