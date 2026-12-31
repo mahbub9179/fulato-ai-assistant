@@ -205,6 +205,11 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
       await launchOAuth(p.id, false)
       return
     }
+    // 1b. Google plugins (Gmail, Calendar, Drive): instant 1-click OAuth even before local OAuth App setup
+    if (p.oauth_provider === 'google') {
+      await launchOAuth(p.id, true)
+      return
+    }
     // 2. Telegram 1-click auto-import from existing Tasks Telegram bot
     if (p.id === 'telegram_bot' && p.auto_import_hint) {
       setBusyId(p.id)
