@@ -29,7 +29,7 @@ import { isSetupWizardDone } from './SetupWizard'
 import FloatingAssistant from './FloatingAssistant'
 import { PilotIsland, type PilotEngine, type PilotMode } from './FlowerPilot'
 import { playCancelSound, playSendSound, playToggleSound } from './sounds'
-import { applyTheme } from './theme'
+import { applyThemeAnimated } from './theme'
 
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
@@ -774,8 +774,8 @@ function ThemeQuickSwitch() {
     return () => obs.disconnect()
   }, [])
 
-  const pick = (mode: 'light' | 'dark') => {
-    applyTheme(mode)
+  const pick = (mode: 'light' | 'dark', ev: React.MouseEvent<HTMLButtonElement>) => {
+    applyThemeAnimated(mode, ev)
     setDark(mode === 'dark')
     playToggleSound(mode === 'dark')
   }
@@ -788,7 +788,7 @@ function ThemeQuickSwitch() {
         aria-checked={!dark}
         aria-label="Light mode"
         title="Light mode"
-        onClick={() => pick('light')}
+        onClick={(e) => pick('light', e)}
         className={`topbar-theme-btn w-7 h-7 rounded-full grid place-items-center transition-all ${!dark ? 'is-active' : ''}`}
       >
         <Sun size={13.5} strokeWidth={1.9} />
@@ -799,7 +799,7 @@ function ThemeQuickSwitch() {
         aria-checked={dark}
         aria-label="Dark mode"
         title="Dark mode"
-        onClick={() => pick('dark')}
+        onClick={(e) => pick('dark', e)}
         className={`topbar-theme-btn w-7 h-7 rounded-full grid place-items-center transition-all ${dark ? 'is-active' : ''}`}
       >
         <Moon size={13.5} strokeWidth={1.9} />

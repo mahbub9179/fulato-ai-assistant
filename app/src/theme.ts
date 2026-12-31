@@ -69,3 +69,75 @@ export function toggleTheme(): ThemeMode {
   const curResolved = resolveTheme(getTheme())
   return applyTheme(curResolved === 'light' ? 'dark' : 'light')
 }
+
+/** Smooth circular ripple transition (View Transitions API) when switching Light <-> Dark.
+ *  Falls back gracefully to a gentle CSS cross-fade on browsers without startViewTransition
+ *  and swaps immediately when prefers-reduced-motion is enabled.
+ */
+export function applyThemeAnimated(
+  mode: ThemeMode,
+  ev?: { clientX?: number; clientY?: number; currentTarget?: HTMLElement | null },
+): ThemeMode {
+  const curResolved = resolveTheme(getTheme())
+  const nextResolved = resolveTheme(mode)
+  if (typeof document === 'undefined' || curResolved === nextResolved) {
+    return applyTheme(mode)
+  }
+  const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  if (reduceMotion) {
+    return applyTheme(mode)
+  }
+
+  let x = typeof window !== 'undefined' ? window.innerWidth / 2 : 0
+  let y = 28
+  if (ev?.clientX && ev?.clientY) {
+    x = ev.clientX
+    y = ev.clientY
+  } else if (ev?.currentTarget?.getBoundingClientRect) {
+    const r = ev.currentTarget.getBoundingClientRect()
+    x = r.left + r.width / 2
+    y = r.top + r.height / 2
+  }
+
+  const startVT = (document as any).startViewTransition?.bind(document)
+  if (typeof startVT === 'function') {
+    const maxR = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y),
+    )
+    document.documentElement.classList.add('theme-vt-active')
+    const transition = startVT(() => {
+      applyTheme(mode)
+    })
+    transition.ready
+      .then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${maxR}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 480,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            pseudoElement: '::view-transition-new(root)',
+          },
+        )
+      })
+      .catch(() => {})
+    transition.finished
+      .finally(() => {
+        document.documentElement.classList.remove('theme-vt-active')
+      })
+    return mode
+  }
+
+  // Smooth CSS fallback for engines without View Transitions
+  document.documentElement.classList.add('theme-fade-transition')
+  applyTheme(mode)
+  window.setTimeout(() => {
+    document.documentElement.classList.remove('theme-fade-transition')
+  }, 340)
+  return mode
+}

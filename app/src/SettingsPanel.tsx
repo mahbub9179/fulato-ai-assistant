@@ -9,7 +9,8 @@ import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut
 import { askSignOut } from './ConfirmDialog'
 import { openTranslate } from './overlays'
 import { useMedia } from './hooks'
-import { applyTheme, getGlass, getTheme, setGlass, ThemeMode } from './theme'
+import { applyThemeAnimated, getGlass, getTheme, setGlass, ThemeMode } from './theme'
+import { playClickSound, playToggleSound } from './sounds'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, NEEDS_APK, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
 import { ProviderLogo } from './ProviderLogos'
@@ -1240,15 +1241,15 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
   if (!desktopView) {
     return (
       <motion.div
-        className="fixed inset-0 z-50 flex flex-col bg-[var(--surface-solid)]"
-        initial={{ opacity: 0, x: 24 }}
+        className="fixed inset-0 z-50 flex flex-col bg-[var(--surface-solid)] shadow-2xl"
+        initial={{ opacity: 0.4, x: '100%' }}
         animate={{ opacity: 1, x: 0 }}
-        exit={{ opacity: 0, x: 24 }}
-        transition={{ duration: 0.18 }}
+        exit={{ opacity: 0.3, x: '100%' }}
+        transition={{ type: 'spring', stiffness: 360, damping: 34, mass: 0.88 }}
       >
         <div role="dialog" aria-modal="true" aria-label="Settings" className="settings stg-content h-full flex flex-col pt-safe pb-safe">
           <div className="stg-header win-pad flex items-center gap-2 px-3 h-14 shrink-0">
-            <HomeButton onClick={onClose} />
+            <HomeButton onClick={() => { playClickSound(); onClose() }} />
             <h2 className="text-[16px] font-semibold text-[var(--text-1)]">Settings</h2>
             <span role="status" className="text-[12px] text-[var(--text-3)] ml-2 truncate min-w-0 flex-1 text-right" title={msg}>{msg}</span>
           </div>
@@ -1262,7 +1263,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
                 key={t.id}
                 ref={(el) => { chipRefs.current[t.id] = el }}
                 type="button"
-                onClick={() => setTab(t.id)}
+                onClick={() => { playClickSound(); setTab(t.id) }}
                 role="tab"
                 aria-selected={tab === t.id}
                 className={`stg-nav-item !w-auto shrink-0 snap-center !h-8 !px-3 !text-[12.5px] ${tab === t.id ? 'is-active' : ''}`}
@@ -1273,7 +1274,18 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
             ))}
           </div>
           <div className="stg-content flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-thin p-4 pb-6 space-y-4">
-            {body}
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={tab}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-4"
+              >
+                {body}
+              </motion.div>
+            </AnimatePresence>
           </div>
         </div>
       </motion.div>
@@ -1282,12 +1294,12 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
 
   return (
     <motion.div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-md"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
-      onClick={onClose}
+      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+      onClick={() => { playClickSound(); onClose() }}
     >
       <motion.div
         role="dialog"
@@ -1295,10 +1307,10 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
         aria-label="Settings"
         className="settings stg-dialog w-[min(980px,94vw)] h-[min(760px,90dvh)] rounded-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
-        initial={{ opacity: 0, scale: 0.98, y: 6 }}
+        initial={{ opacity: 0, scale: 0.92, y: 24 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.98, y: 6 }}
-        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+        exit={{ opacity: 0, scale: 0.94, y: 16 }}
+        transition={{ type: 'spring', stiffness: 390, damping: 31, mass: 0.85 }}
       >
         <div className="stg-header flex items-center gap-3 px-6 py-3.5 shrink-0">
           <div className="min-w-0">
@@ -1334,7 +1346,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
                 type="button"
                 role="tab"
                 aria-selected={tab === t.id}
-                onClick={() => setTab(t.id)}
+                onClick={() => { playClickSound(); setTab(t.id) }}
                 className={`stg-nav-item ${tab === t.id ? 'is-active' : ''}`}
               >
                 <t.icon size={16} strokeWidth={1.6} />
@@ -1346,9 +1358,18 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
             </div>
           </div>
           <div className="stg-content flex-1 min-w-0 overflow-y-auto overflow-x-hidden scroll-thin p-6">
-            <div className="max-w-[700px] mx-auto space-y-5">
-              {body}
-            </div>
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={tab}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="max-w-[700px] mx-auto space-y-5"
+              >
+                {body}
+              </motion.div>
+            </AnimatePresence>
           </div>
         </div>
       </motion.div>
@@ -1494,8 +1515,9 @@ function ProfileAccountCard({ onAdmin, say }: { onAdmin: () => void; say: (t: st
 function AppearanceCard({ say }: { say: (t: string) => void }) {
   const [mode, setMode] = useState<ThemeMode>(() => getTheme())
   const [glass, setGl] = useState(getGlass)
-  const pick = (next: ThemeMode) => {
-    setMode(applyTheme(next))
+  const pick = (next: ThemeMode, ev: React.MouseEvent<HTMLButtonElement>) => {
+    setMode(applyThemeAnimated(next, ev))
+    playToggleSound(next === 'dark')
     say(next === 'light' ? 'Light mode enabled' : next === 'dark' ? 'Dark mode enabled' : 'Following system theme')
   }
   return (
@@ -1518,7 +1540,7 @@ function AppearanceCard({ say }: { say: (t: string) => void }) {
                 type="button"
                 role="radio"
                 aria-checked={active}
-                onClick={() => pick(id)}
+                onClick={(e) => pick(id, e)}
                 className={`stg-theme-tile ${active ? 'is-active' : ''}`}
               >
                 {/* Miniature visual window swatch */}
