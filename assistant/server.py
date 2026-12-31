@@ -2142,6 +2142,29 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except ValueError as e:
             return wsfail(e)
 
+    @app.post("/api/plugins/oauth/open-browser")
+    def plugins_oauth_open_browser(body: dict, request: Request):
+        """Open a verified HTTPS OAuth URL in the host PC's default browser so frameless desktop apps are never hijacked."""
+        if not is_local(request.client.host if request.client else None, request.headers):
+            return JSONResponse({"error": "only from this PC"}, status_code=403)
+        url = str(body.get("url") or "").strip()
+        from urllib.parse import urlparse
+        import webbrowser
+        parsed = urlparse(url)
+        allowed_hosts = {
+            "accounts.google.com",
+            "mqmqhfmmpxrzdcaruhor.supabase.co",
+            "github.com",
+            "api.notion.com",
+            "slack.com",
+            "login.microsoftonline.com",
+            "discord.com",
+        }
+        if parsed.scheme != "https" or (parsed.hostname or "").lower() not in allowed_hosts:
+            return JSONResponse({"error": "Unsupported OAuth host."}, status_code=400)
+        webbrowser.open(url, new=2)
+        return {"ok": True}
+
     @app.get("/api/plugins/oauth/callback")
     def plugins_oauth_callback(state: str = "", code: str = "", error: str = ""):
         from fastapi.responses import HTMLResponse

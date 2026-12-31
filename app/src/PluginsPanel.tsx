@@ -4,7 +4,7 @@ import {
   Check, Copy, ExternalLink, Eye, KeyRound, Loader2, Plug, RefreshCw,
   Search, Settings2, ShieldCheck, Sparkles, Unlink, X, Zap,
 } from 'lucide-react'
-import { api, isStandaloneConn, post, toast, useStore } from './api'
+import { api, isNative, isStandaloneConn, post, toast, useStore } from './api'
 import { cloudGooglePluginAuthUrl } from './cloudAuth'
 import { PluginLogo } from './PluginLogos'
 
@@ -107,7 +107,9 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
   const [hint, setHint] = useState('')
   const [busyId, setBusyId] = useState('')
   const [waitingOauth, setWaitingOauth] = useState('')
+  const [oauthModal, setOauthModal] = useState<{ targetId: string; title: string; url: string } | null>(null)
   const [preview, setPreview] = useState<Record<string, { loading?: boolean; error?: string; rows?: { title: string; sub?: string; badge?: string }[]; count?: number }>>({})
+  const popupRef = useRef<Window | null>(null)
   const pollRef = useRef<number | null>(null)
 
   const load = async () => {
@@ -134,6 +136,9 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
       const d = ev.data
       if (!d || d.type !== 'fulato:plugin-oauth') return
       setWaitingOauth('')
+      setOauthModal(null)
+      try { popupRef.current?.close() } catch {}
+      popupRef.current = null
       if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null }
       if (d.ok) {
         load()
@@ -164,7 +169,38 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
     })
   }, [items, cat, query])
 
-  /** Launch 1-click browser OAuth popup and auto-refresh on completion. */
+  const cancelOAuth = () => {
+    setWaitingOauth('')
+    setOauthModal(null)
+    try { popupRef.current?.close() } catch {}
+    popupRef.current = null
+    if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null }
+  }
+
+  useEffect(() => {
+    if (!oauthModal) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') cancelOAuth() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [oauthModal])
+
+  /** Open an OAuth URL safely in the system browser (desktop app / phone) or centered popup (web), never hijacking the app window. */
+  const openExternalOAuth = async (url: string) => {
+    const isDesktopShell = typeof window !== 'undefined' && Boolean((window as any).__TAURI__ || (window as any).__TAURI_INTERNALS__ || (window as any).desktop)
+    if (isDesktopShell && !standalone) {
+      try {
+        await post('/api/plugins/oauth/open-browser', { url })
+        return null
+      } catch {}
+    }
+    if (isNative) {
+      window.open(url, '_system', 'noopener,noreferrer')
+      return null
+    }
+    return openCenteredPopup(url)
+  }
+
+  /** Launch 1-click browser OAuth popup and auto-refresh on completion, with a clean Cancel modal. */
   const launchOAuth = async (targetId: string, useCloudGoogleFallback = false) => {
     setBusyId(`oauth:${targetId}`)
     try {
@@ -176,21 +212,38 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
         authUrl = String(res?.auth_url || '')
       }
       if (!authUrl) throw new Error('Could not build authorization link.')
-      const pop = openCenteredPopup(authUrl)
-      if (!pop) {
-        window.location.href = authUrl
-        return
-      }
+      const label = targetId === 'google_suite'
+        ? 'Google Suite'
+        : items.find((x) => x.id === targetId)?.name || targetId
+      const pop = await openExternalOAuth(authUrl)
+      popupRef.current = pop
       setWaitingOauth(targetId)
+      setOauthModal({ targetId, title: label, url: authUrl })
       setOpenId('')
       if (pollRef.current) window.clearInterval(pollRef.current)
-      pollRef.current = window.setInterval(() => {
-        if (pop.closed) {
-          if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null }
-          setWaitingOauth('')
+      pollRef.current = window.setInterval(async () => {
+        if (pop && pop.closed) {
+          cancelOAuth()
           load()
+          return
         }
-      }, 800)
+        // When opened in external system browser (desktop app or phone), auto-detect connection completion
+        if (!pop) {
+          try {
+            const r = await api<{ plugins?: PluginItem[]; connectors?: PluginItem[] }>('/api/plugins')
+            const list = r.plugins || r.connectors || []
+            const connectedNow = targetId === 'google_suite'
+              ? list.some((x) => (x.id === 'gmail' || x.id === 'google_calendar' || x.id === 'google_drive') && x.connected)
+              : list.some((x) => x.id === targetId && x.connected)
+            if (connectedNow) {
+              setItems(list)
+              cancelOAuth()
+              toast(`${label} connected!`)
+              say(`${label} connected`)
+            }
+          } catch {}
+        }
+      }, 1500)
     } catch (e: any) {
       toast(String(e?.message || e), false)
     } finally {
@@ -801,6 +854,62 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
 
       {/* Optional MCP Servers section for PC Admin */}
       {mcpSlot && <div className="pt-2">{mcpSlot}</div>}
+
+      {/* Clean OAuth Connecting Popup Modal with Cancel (never traps desktop or mobile users) */}
+      {oauthModal && (
+        <div className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm grid place-items-center p-4" onClick={cancelOAuth}>
+          <div
+            role="dialog"
+            aria-label={`Connect ${oauthModal.title}`}
+            onClick={(e) => e.stopPropagation()}
+            className="surface-solid w-full max-w-[400px] rounded-2xl border border-[var(--border-2)] shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-[var(--surface-2)] border border-[var(--border-1)] grid place-items-center shrink-0">
+                  <PluginLogo id={oauthModal.targetId} size={24} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[15px] font-semibold text-[var(--text-1)] truncate">Connect {oauthModal.title}</div>
+                  <div className="text-[12px] text-[var(--text-3)]">Finish sign-in in your browser</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={cancelOAuth}
+                aria-label="Cancel connection"
+                className="w-8 h-8 rounded-lg grid place-items-center text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] shrink-0"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[var(--surface-2)] border border-[var(--border-1)] px-3.5 py-3 flex items-center gap-3">
+              <Loader2 size={17} className="animate-spin text-[#2f7cf6] shrink-0" />
+              <div className="text-[12.5px] text-[var(--text-2)] leading-relaxed">
+                Sign in on the browser window that just opened. This dialog closes automatically once connected.
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => { void openExternalOAuth(oauthModal.url) }}
+                className="btn !h-9 !px-3 text-[12.5px]"
+              >
+                <ExternalLink size={13} /><span>Open browser again</span>
+              </button>
+              <button
+                type="button"
+                onClick={cancelOAuth}
+                className="btn !h-9 !px-4 text-[12.5px] text-rose-500 hover:bg-rose-500/10 border-rose-500/25"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
