@@ -157,8 +157,9 @@ def _headers(p: dict) -> dict:
         if p.get("kind") == "anthropic":
             h["x-api-key"] = p["api_key"]
             h["anthropic-version"] = "2023-06-01"
-    if p.get("kind") == "openrouter":
-        h["X-Title"] = "Offline Assistant"
+    if p.get("kind") == "openrouter" or "openrouter.ai" in (p.get("base_url") or "").lower():
+        h["HTTP-Referer"] = "https://fulato.com"
+        h["X-Title"] = "FULATO"
     return h
 
 
@@ -367,6 +368,59 @@ def _to_openai(msgs: list) -> list[dict]:
     return out
 
 
+def _is_reasoning_model(name: str) -> bool:
+    """Detect reasoning models that reject `temperature` or require `max_completion_tokens`."""
+    low = (name or "").strip().lower().rsplit("/", 1)[-1]
+    return low.startswith(("o1", "o3", "o4", "gpt-5")) or "deepseek-reasoner" in low or "deepseek-r1" in low
+
+
+def _is_openai_strict_reasoning(name: str) -> bool:
+    low = (name or "").strip().lower().rsplit("/", 1)[-1]
+    return low.startswith(("o1", "o3", "o4", "gpt-5"))
+
+
+def _strip_images_openai(msgs: list[dict]) -> list[dict]:
+    out = []
+    for m in msgs:
+        c = m.get("content")
+        if isinstance(c, list):
+            texts = [str(part.get("text") or "") for part in c if isinstance(part, dict) and part.get("type") == "text"]
+            out.append({**m, "content": "\n".join(t for t in texts if t) or "[Image omitted: model is text-only]"})
+        else:
+            out.append(m)
+    return out
+
+
+def _merge_anthropic_roles(msgs: list[dict]) -> list[dict]:
+    """Ensure Anthropic messages alternate cleanly between `user` and `assistant`, starting with `user`."""
+    merged: list[dict] = []
+    for m in msgs:
+        role = m.get("role", "user")
+        content = m.get("content")
+        blocks = content if isinstance(content, list) else [{"type": "text", "text": str(content or "")}]
+        if merged and merged[-1]["role"] == role:
+            prev = merged[-1]["content"]
+            prev_blocks = prev if isinstance(prev, list) else [{"type": "text", "text": str(prev or "")}]
+            merged[-1]["content"] = prev_blocks + blocks
+        else:
+            merged.append({"role": role, "content": blocks})
+    while merged and merged[0]["role"] != "user":
+        merged.pop(0)
+    return merged or [{"role": "user", "content": [{"type": "text", "text": "Hello"}]}]
+
+
+def _strip_images_anthropic(msgs: list[dict]) -> list[dict]:
+    out = []
+    for m in msgs:
+        c = m.get("content")
+        if isinstance(c, list):
+            kept = [b for b in c if not (isinstance(b, dict) and b.get("type") == "image")]
+            out.append({**m, "content": kept or [{"type": "text", "text": "[Image omitted: model is text-only]"}]})
+        else:
+            out.append(m)
+    return out
+
+
 def _to_anthropic(msgs: list) -> tuple[str, list[dict]]:
     """Convert internal chat history into Anthropic Messages API (system prompt + messages)."""
     sys_parts: list[str] = []
@@ -412,7 +466,7 @@ def _to_anthropic(msgs: list) -> tuple[str, list[dict]]:
             out.append({"role": "user", "content": blocks})
         else:
             out.append({"role": "user", "content": str(m.get("content") or "")})
-    return "\n\n".join(sys_parts), out
+    return "\n\n".join(sys_parts), _merge_anthropic_roles(out)
 
 
 def _anthropic_tools(tools: list) -> list[dict]:
@@ -439,6 +493,17 @@ def _chat_anthropic(p: dict, name: str, msgs: list, tools: list, temperature: fl
         body["tools"] = _anthropic_tools(tools)
     headers = {"Content-Type": "application/json", "x-api-key": p.get("api_key", ""), "anthropic-version": "2023-06-01"}
     r = requests.post(p["base_url"] + "/messages", headers=headers, json=body, timeout=timeout)
+    if not r.ok and r.status_code in (400, 422):
+        err_low = (r.text or "").lower()
+        retried = False
+        if "tools" in body and any(k in err_low for k in ("tool", "function", "input_schema")):
+            body.pop("tools", None)
+            retried = True
+        if any(k in err_low for k in ("image", "vision", "media_type", "source")):
+            body["messages"] = _strip_images_anthropic(body["messages"])
+            retried = True
+        if retried:
+            r = requests.post(p["base_url"] + "/messages", headers=headers, json=body, timeout=timeout)
     if not r.ok:
         raise RuntimeError(f"{p['name']} error {r.status_code}: {r.text[:300]}")
     data = r.json()
@@ -460,19 +525,161 @@ def _chat_anthropic(p: dict, name: str, msgs: list, tools: list, temperature: fl
     return SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=calls, raw=raw))
 
 
+def _parse_sse_stream(r, on_text=None) -> tuple[str, list, list]:
+    """Read an OpenAI-compatible Server-Sent Events stream, invoking on_text per token."""
+    content_parts: list[str] = []
+    reasoning_parts: list[str] = []
+    tc_map: dict[int, dict] = {}
+    for raw_line in r.iter_lines(decode_unicode=True):
+        if not raw_line:
+            continue
+        line = raw_line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if not payload or payload == "[DONE]":
+            break
+        try:
+            ev = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+        choices = ev.get("choices") or []
+        if not choices:
+            continue
+        delta = choices[0].get("delta") or {}
+        piece = delta.get("content")
+        if piece:
+            content_parts.append(piece)
+            if on_text:
+                try:
+                    on_text(piece)
+                except Exception:
+                    pass
+        rpiece = delta.get("reasoning_content")
+        if rpiece:
+            reasoning_parts.append(rpiece)
+        for tc in delta.get("tool_calls") or []:
+            idx = int(tc.get("index", 0))
+            slot = tc_map.setdefault(idx, {
+                "id": "",
+                "type": tc.get("type") or "function",
+                "function": {"name": "", "arguments": ""},
+            })
+            if tc.get("id"):
+                slot["id"] = tc["id"]
+            if tc.get("extra_content"):
+                slot["extra_content"] = tc["extra_content"]
+            fn = tc.get("function") or {}
+            if fn.get("name"):
+                slot["function"]["name"] += fn["name"]
+            if fn.get("arguments"):
+                slot["function"]["arguments"] += fn["arguments"]
+
+    content = "".join(content_parts)
+    raw_tcs = [tc_map[k] for k in sorted(tc_map)]
+    calls = []
+    for c in raw_tcs:
+        args_str = c["function"].get("arguments") or "{}"
+        try:
+            args = json.loads(args_str) if isinstance(args_str, str) else args_str
+        except json.JSONDecodeError:
+            args = {}
+        calls.append(SimpleNamespace(
+            id=c.get("id") or uuid.uuid4().hex[:12],
+            function=SimpleNamespace(name=c["function"]["name"], arguments=args),
+        ))
+    if not content and not calls and reasoning_parts:
+        content = "".join(reasoning_parts)
+        if on_text and content:
+            try:
+                on_text(content)
+            except Exception:
+                pass
+    return content, calls, raw_tcs
+
+
 def chat(model: str, msgs: list, tools: list, temperature: float = 0.4, timeout: float = 180,
-         max_tokens: int = 2000) -> SimpleNamespace:
-    """One step of a tool-using chat with an API model. Returns an object shaped like Ollama's reply."""
+         max_tokens: int = 2000, on_text=None) -> SimpleNamespace:
+    """One step of a tool-using chat with any API model (OpenAI-compatible or Anthropic).
+
+    Automatically adapts payloads across all 16+ providers: handles reasoning models
+    (max_completion_tokens / no temperature), strips unsupported tools or images on
+    HTTP 400/422, falls back to `reasoning_content` when `content` is empty, and
+    streams tokens in real time via SSE when `on_text` is provided.
+    """
     pid, _, name = model[4:].partition("/")
     p = _get(pid)
-    if p.get("kind") == "anthropic":
-        return _chat_anthropic(p, name, msgs, tools, temperature, timeout, max_tokens=max_tokens)
-    body = {"model": name, "messages": _to_openai(msgs), "temperature": temperature, "max_tokens": max_tokens}
-    if tools:
+    kind = (p.get("kind") or "").lower()
+    if kind == "anthropic":
+        res = _chat_anthropic(p, name, msgs, tools, temperature, timeout, max_tokens=max_tokens)
+        if on_text and res.message.content and not res.message.tool_calls:
+            try:
+                on_text(res.message.content)
+            except Exception:
+                pass
+        return res
+
+    oa_msgs = _to_openai(msgs)
+    body: dict = {"model": name, "messages": oa_msgs}
+    if _is_openai_strict_reasoning(name):
+        body["max_completion_tokens"] = max_tokens
+    else:
+        body["temperature"] = temperature
+        body["max_tokens"] = max_tokens
+
+    skip_tools = kind == "perplexity" or "deepseek-reasoner" in name.lower()
+    if tools and not skip_tools:
         body["tools"] = [_tool_schema(t) for t in tools]
-    r = requests.post(p["base_url"] + "/chat/completions", headers=_headers(p), json=body, timeout=timeout)
+
+    url = p["base_url"] + "/chat/completions"
+    hdrs = _headers(p)
+    want_stream = on_text is not None
+    if want_stream:
+        body["stream"] = True
+
+    r = requests.post(url, headers=hdrs, json=body, timeout=timeout, **({"stream": True} if want_stream else {}))
+
+    for _ in range(2):
+        if r.ok or r.status_code not in (400, 422):
+            break
+        err_low = (r.text or "").lower()
+        changed = False
+        if body.get("stream") and "stream" in err_low:
+            body.pop("stream", None)
+            want_stream = False
+            changed = True
+        if "max_tokens" in body and any(k in err_low for k in ("max_completion_tokens", "max_tokens", "temperature")):
+            body.pop("max_tokens", None)
+            body["max_completion_tokens"] = max_tokens
+            body.pop("temperature", None)
+            changed = True
+        elif "temperature" in body and "temperature" in err_low:
+            body.pop("temperature", None)
+            changed = True
+        if "tools" in body and any(k in err_low for k in ("tool", "function", "not support")):
+            body.pop("tools", None)
+            changed = True
+        if any(k in err_low for k in ("image", "vision", "multimodal", "image_url")):
+            stripped = _strip_images_openai(body["messages"])
+            if stripped != body["messages"]:
+                body["messages"] = stripped
+                changed = True
+        if not changed:
+            break
+        r = requests.post(url, headers=hdrs, json=body, timeout=timeout, **({"stream": True} if want_stream else {}))
+
     if not r.ok:
         raise RuntimeError(f"{p['name']} error {r.status_code}: {r.text[:300]}")
+
+    ctype = (r.headers.get("content-type") or "").lower() if hasattr(r, "headers") else ""
+    if want_stream and "text/event-stream" in ctype:
+        content, calls, raw_tcs = _parse_sse_stream(r, on_text=on_text)
+        raw = {"role": "assistant", "content": content,
+               **({"tool_calls": [{**orig, "id": c.id, "type": "function",
+                                   "function": {"name": c.function.name, "arguments": json.dumps(c.function.arguments)}}
+                                  for c, orig in zip(calls, raw_tcs)]} if calls else {})}
+        return SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=calls, raw=raw))
+
     msg = r.json()["choices"][0]["message"]
     calls = []
     for c in msg.get("tool_calls") or []:
@@ -483,13 +690,21 @@ def chat(model: str, msgs: list, tools: list, temperature: float = 0.4, timeout:
             args = {}
         calls.append(SimpleNamespace(id=c.get("id") or uuid.uuid4().hex[:12],
                                      function=SimpleNamespace(name=c["function"]["name"], arguments=args)))
+    content = msg.get("content") or ""
+    if not content and not calls:
+        content = str(msg.get("reasoning_content") or "")
+    if on_text and content and not calls:
+        try:
+            on_text(content)
+        except Exception:
+            pass
     # Send the tool calls back exactly as they came, extra fields included: Gemini 3 refuses the next step
     # (error 400) without its "extra_content.google.thought_signature".
-    raw = {"role": "assistant", "content": msg.get("content") or "",
+    raw = {"role": "assistant", "content": content,
            **({"tool_calls": [{**orig, "id": c.id, "type": "function",
                                "function": {"name": c.function.name, "arguments": json.dumps(c.function.arguments)}}
                               for c, orig in zip(calls, msg.get("tool_calls") or [])]} if calls else {})}
-    return SimpleNamespace(message=SimpleNamespace(content=msg.get("content") or "", tool_calls=calls, raw=raw))
+    return SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=calls, raw=raw))
 
 
 # ── custom API tools ────────────────────────────────────────────────────────

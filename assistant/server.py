@@ -100,6 +100,15 @@ class Hub:
             if self.loop:
                 asyncio.run_coroutine_threadsafe(ws.close(code=code), self.loop)
 
+    def drop_remote(self, code: int = 4403) -> int:
+        """Disconnect every non-local WebSocket immediately (used by Hard SOS Lockdown)."""
+        socks = [ws for ws in list(self.clients) if ws not in self.local_admins]
+        for ws in socks:
+            self.forget(ws)
+            if self.loop:
+                asyncio.run_coroutine_threadsafe(ws.close(code=code), self.loop)
+        return len(socks)
+
     def forget(self, ws) -> None:
         self.clients.discard(ws)
         self.online.pop(ws, None)
@@ -229,7 +238,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     accounts.ensure_admin()
     accounts.seal_admin_note()  # no password in plain text on disk
-    PUBLIC = {"/api/ping", "/api/site", "/api/site/photo", "/api/auth/signup", "/api/auth/login", "/api/devices/pair"}
+    PUBLIC = {"/api/ping", "/api/site", "/api/site/photo", "/api/auth/signup", "/api/auth/login", "/api/devices/pair",
+              "/api/remote/dispatch", "/api/billing/webhook", "/api/plugins/oauth/callback"}
     safety.attach(hub)
     screen_pilot.pilot.attach(hub)
     secure.lock_down(DATA)  # only this Windows user may read data/ (accounts, keys, tokens)
@@ -243,10 +253,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
     # owner's credentials (API keys, Telegram) is for admins only.
     OWNER_PATHS = ("/api/apps", "/api/action", "/api/mic", "/api/listen", "/api/stop", "/api/telegram", "/api/settings",
                    "/api/apis")
-    OWNER_WRITES = ("/api/skills", "/api/agents")  # /api/providers: every account manages its own keys
+    OWNER_WRITES = ("/api/skills", "/api/agents", "/api/plugins/oauth/apps")  # /api/providers: every account manages its own keys
 
     def admin_only(path: str, method: str) -> bool:
-        if path.startswith(("/api/admin/", "/api/mcp")) or path.startswith("/api/tls/") or path == "/api/pair":
+        if (
+            path.startswith(("/api/admin/", "/api/mcp"))
+            or path.startswith(("/api/knowledge/folders", "/api/remote/devices", "/api/remote/pair", "/api/remote/revoke"))
+            or path.startswith("/api/tls/")
+            or path == "/api/pair"
+        ):
             return True
         if any(path == p or path.startswith(p + "/") for p in studio_more.ADMIN_ONLY):
             return True
@@ -276,6 +291,20 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 trusted_origin(request.headers.get("origin"), request.headers.get("host"))
             ip = request.client.host if request.client else "?"
             request.state.local = local
+            if safety.sos_active() and not local:
+                return JSONResponse(
+                    {"error": "System is in Hard SOS Lockdown. Unlock on the host PC."},
+                    status_code=423,
+                )
+            origin_hdr = request.headers.get("origin")
+            if (
+                request.method in ("POST", "PUT", "PATCH", "DELETE")
+                and not is_public(path)
+                and origin_hdr
+                and not trusted_origin(origin_hdr, request.headers.get("host"))
+                and origin_hdr.strip().lower() not in ("http://localhost", "https://localhost", "capacitor://localhost", "http://127.0.0.1", "http://tauri.localhost", "https://tauri.localhost")
+            ):
+                return JSONResponse({"error": "Cross-origin request blocked."}, status_code=403)
             if not local and too_many(bad_tokens, ip, 10, 900):
                 return JSONResponse({"error": "Too many wrong pair codes. Try again in 15 minutes."}, status_code=429)
             if not local:
@@ -318,6 +347,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         if resp.headers.get("content-type", "").startswith("text/html"):
             resp.headers.setdefault("Cache-Control", "no-cache")  # else a browser may show the page from before an update
         resp.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
+        resp.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         # no other site may frame the app, load plugins or change where links point
         resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
         if request.url.scheme == "https":
@@ -357,9 +387,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     @app.post("/api/auth/login")
     def login(body: dict, request: Request):
+        ip = request.client.host if request.client else ""
         try:
-            u = accounts.login(body.get("email"), body.get("password"), request.client.host if request.client else "")
+            u = accounts.login(body.get("email"), body.get("password"), ip)
         except Problem as e:
+            try:
+                from . import security_audit
+                security_audit.record("login_failed", actor=str(body.get("email") or "unknown")[:80], ip=ip, severity="warn", detail=str(e))
+            except Exception:
+                pass
             return fail(e, 401)
         return signed_in(u, request)
 
@@ -538,12 +574,87 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return JSONResponse({"error": "The emergency stop can only be turned off on the PC itself."},
                                 status_code=403)
         safety.halt(body.on)
+        try:
+            from . import security_audit
+            u = getattr(request.state, "user", {}) or {}
+            ip = request.client.host if request.client else ""
+            security_audit.record("emergency_stop_on" if body.on else "emergency_stop_off",
+                                  actor=u.get("email") or "admin", ip=ip,
+                                  severity="warn" if body.on else "info",
+                                  detail="Quick emergency stop toggled")
+        except Exception:
+            pass
         if body.on:
             try:
                 asst.stop_speaking()
             except Exception:
                 pass
-        return {"halted": safety.halted()}
+        return {"halted": safety.halted(), "sos_active": safety.sos_active()}
+
+    @app.post("/api/admin/sos")
+    def sos_lockdown(body: dict, request: Request):
+        u = getattr(request.state, "user", {}) or {}
+        ip = request.client.host if request.client else ""
+        sess = request.headers.get("x-session") or ""
+        info = safety.sos_activate(
+            actor=u.get("email") or "admin",
+            reason=str((body or {}).get("reason") or "")[:160],
+            keep_session_token=sess if getattr(request.state, "local", False) else "",
+            hub=hub,
+            ip=ip,
+        )
+        try:
+            asst.stop_speaking()
+        except Exception:
+            pass
+        return {"sos_active": True, "halted": True, "info": info}
+
+    @app.post("/api/admin/sos/unlock")
+    def sos_unlock_route(body: dict, request: Request):
+        u = getattr(request.state, "user", {}) or {}
+        ip = request.client.host if request.client else ""
+        try:
+            res = safety.sos_unlock(
+                u.get("id") or "",
+                str((body or {}).get("password") or ""),
+                is_local=bool(getattr(request.state, "local", False)),
+                ip=ip,
+            )
+            return res
+        except PermissionError as e:
+            return JSONResponse({"error": str(e)}, status_code=403)
+        except RuntimeError as e:
+            return JSONResponse({"error": str(e)}, status_code=429)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=401)
+
+    @app.get("/api/security/status")
+    def security_status(request: Request):
+        if not is_admin(request):
+            return JSONResponse({"error": "Admin access required."}, status_code=403)
+        from . import remote_relay, security_audit
+        return {
+            "sos_active": safety.sos_active(),
+            "sos_info": safety.sos_info(),
+            "halted": safety.halted(),
+            "signup_closed": not bool(accounts.site().get("signup_open", False)),
+            "dpapi_sealed": True,
+            "audit_chain": security_audit.verify_chain(),
+            "active_sessions": accounts.session_count(),
+            "paired_devices": len(devices.listing()),
+            "remote_devices": len([d for d in remote_relay.list_devices() if not d.get("revoked")]),
+            "recent_events": security_audit.recent(25),
+        }
+
+    @app.get("/api/security/audit")
+    def security_audit_list(request: Request, limit: int = 50):
+        if not is_admin(request):
+            return JSONResponse({"error": "Admin access required."}, status_code=403)
+        from . import security_audit
+        return {
+            "chain": security_audit.verify_chain(),
+            "events": security_audit.recent(limit),
+        }
 
     @app.post("/api/admin/approvals/{aid}")
     def approve(aid: str, body: Answer, request: Request):
@@ -650,12 +761,173 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.get("/api/status")
     def status(request: Request):
         admin = request.state.user.get("role") == "admin"  # what the PC is doing right now is not a member's business
+        recent = hub.recent_for(request.state.user)
+        if not recent:
+            try:
+                from . import chats
+                recent = chats.get_active_messages(uid_of(request))
+            except Exception:
+                pass
         return {"name": hub.name, "state": hub.state if admin or hub.state in ("starting", "error") else "idle",
                 "status": hub.status if admin else ("Ready" if asst.ready.is_set() else hub.status),
                 "ready": asst.ready.is_set(),
                 "error": asst.error, "mode": asst.cfg.get("mode", "auto"), "online": asst.online(),
-                "mic": asst.use_mic, "mic_on": asst.mic_live() if asst.ready.is_set() else asst.cfg.get("mic_on", True), "pc_access": asst.cfg.get("pc_access", False), "pc_locked": asst.cfg.get("pc_access_locked", False), "local": is_local(request.client.host if request.client else None, request.headers),
-                "recent": hub.recent_for(request.state.user)}
+                "mic": asst.use_mic, "mic_on": asst.mic_live() if asst.ready.is_set() else asst.cfg.get("mic_on", True), "pc_access": asst.cfg.get("pc_access", False), "pc_locked": asst.cfg.get("pc_access_locked", False), "sos": safety.sos_active(), "local": is_local(request.client.host if request.client else None, request.headers),
+                "recent": recent}
+
+    # Persistent per-account multi-thread conversations
+    @app.post("/api/clear")
+    def clear_chat(request: Request):
+        from . import chats
+        uid = uid_of(request)
+        chats.clear_active(uid)
+        if asst.brain:
+            asst.brain.clear_account_history(uid)
+        hub.recent = collections.deque(
+            [e for e in hub.recent if not (e.get("type") in ("user", "reply") and e.get("to") == uid)],
+            maxlen=hub.recent.maxlen,
+        )
+        return {"ok": True}
+
+    @app.get("/api/chats")
+    def chats_list(request: Request, q: str = ""):
+        from . import chats
+        return chats.list_threads(uid_of(request), q[:100])
+
+    @app.post("/api/chats/new")
+    def chats_new(request: Request):
+        from . import chats
+        uid = uid_of(request)
+        t = chats.create_thread(uid)
+        if asst.brain:
+            asst.brain.clear_account_history(uid)
+        hub.recent = collections.deque(
+            [e for e in hub.recent if not (e.get("type") in ("user", "reply") and e.get("to") == uid)],
+            maxlen=hub.recent.maxlen,
+        )
+        return {"thread": t, "messages": []}
+
+    @app.get("/api/chats/{tid}")
+    def chats_get(tid: str, request: Request):
+        from . import chats
+        t = chats.get_thread(uid_of(request), tid)
+        if not t:
+            return JSONResponse({"error": "Conversation not found."}, status_code=404)
+        return {"thread": t, "messages": t["messages"]}
+
+    @app.post("/api/chats/{tid}/activate")
+    def chats_activate(tid: str, request: Request):
+        from . import chats
+        uid = uid_of(request)
+        try:
+            t = chats.activate_thread(uid, tid)
+        except KeyError:
+            return JSONResponse({"error": "Conversation not found."}, status_code=404)
+        if asst.brain:
+            asst.brain.load_account_history(uid, chats.to_brain_history(t["messages"]))
+        hub.recent = collections.deque(
+            [e for e in hub.recent if not (e.get("type") in ("user", "reply") and e.get("to") == uid)],
+            maxlen=hub.recent.maxlen,
+        )
+        return {"thread": t, "messages": t["messages"]}
+
+    @app.post("/api/chats/{tid}/rename")
+    def chats_rename(tid: str, body: dict, request: Request):
+        from . import chats
+        try:
+            return chats.rename_thread(uid_of(request), tid, str(body.get("title") or ""))
+        except KeyError:
+            return JSONResponse({"error": "Conversation not found."}, status_code=404)
+
+    @app.post("/api/chats/{tid}/pin")
+    def chats_pin(tid: str, body: dict, request: Request):
+        from . import chats
+        try:
+            return chats.pin_thread(uid_of(request), tid, bool(body.get("pinned", True)))
+        except KeyError:
+            return JSONResponse({"error": "Conversation not found."}, status_code=404)
+
+    @app.delete("/api/chats/{tid}")
+    def chats_delete(tid: str, request: Request):
+        from . import chats
+        uid = uid_of(request)
+        try:
+            res = chats.delete_thread(uid, tid)
+        except KeyError:
+            return JSONResponse({"error": "Conversation not found."}, status_code=404)
+        if res.get("was_active"):
+            if asst.brain:
+                asst.brain.clear_account_history(uid)
+            hub.recent = collections.deque(
+                [e for e in hub.recent if not (e.get("type") in ("user", "reply") and e.get("to") == uid)],
+                maxlen=hub.recent.maxlen,
+            )
+        return res
+
+    @app.get("/api/custom-instructions")
+    def custom_instructions_get(request: Request):
+        from . import prompts as prompts_mod
+        return prompts_mod.get_custom_instructions(uid_of(request))
+
+    @app.post("/api/custom-instructions")
+    def custom_instructions_set(body: dict, request: Request):
+        from . import prompts as prompts_mod
+        res = prompts_mod.save_custom_instructions(
+            uid_of(request),
+            str(body.get("about_me") or ""),
+            str(body.get("reply_style") or ""),
+        )
+        return {"ok": True, **res}
+
+    @app.get("/api/prompts")
+    def prompts_list(request: Request):
+        from . import prompts as prompts_mod
+        return {"prompts": prompts_mod.list_prompts(uid_of(request))}
+
+    @app.post("/api/prompts")
+    def prompts_save(body: dict, request: Request):
+        from . import prompts as prompts_mod
+        try:
+            item = prompts_mod.save_prompt(
+                uid_of(request),
+                str(body.get("title") or ""),
+                str(body.get("body") or ""),
+                slash=str(body.get("slash") or ""),
+                pid=str(body.get("id") or ""),
+            )
+            return {"ok": True, "prompt": item}
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    @app.delete("/api/prompts/{pid}")
+    def prompts_delete(pid: str, request: Request):
+        from . import prompts as prompts_mod
+        ok = prompts_mod.delete_prompt(uid_of(request), pid)
+        if not ok:
+            return JSONResponse({"error": "Prompt not found."}, status_code=404)
+        return {"ok": True, "deleted": pid}
+
+    @app.post("/api/sync/export")
+    def sync_export(body: dict, request: Request):
+        from . import sync as sync_mod
+        try:
+            bundle = sync_mod.export_account_sync(uid_of(request), str(body.get("passphrase") or ""))
+            return {"ok": True, "bundle": bundle}
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    @app.post("/api/sync/import")
+    def sync_import(body: dict, request: Request):
+        from . import sync as sync_mod
+        try:
+            counts = sync_mod.import_account_sync(
+                uid_of(request),
+                body.get("bundle") or {},
+                str(body.get("passphrase") or ""),
+            )
+            return {"ok": True, "imported": counts}
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
 
     @app.get("/api/weather")
     async def weather(city: str = "", lat: float | None = None, lon: float | None = None):
@@ -739,6 +1011,47 @@ def create_app(hub: Hub, asst) -> FastAPI:
         if asst.cfg.get("lan", False) and asst.on_lan_change:
             threading.Thread(target=asst.on_lan_change, daemon=True).start()
         return {"fingerprint": info.fingerprint, "fingerprint_hex": info.fingerprint_hex, "cert_expires": info.expires}
+
+    @app.post("/api/extract-file")
+    async def extract_file(request: Request, file: UploadFile = File(...)):
+        """Extract clean text from an uploaded document (PDF, DOCX, PPTX, XLSX, CSV, TXT, code) for chat context."""
+        data = await file.read()
+        if not data:
+            return JSONResponse({"error": "Empty file"}, status_code=400)
+        if len(data) > 15 * 1024 * 1024:
+            return JSONResponse({"error": "File is too large (max 15 MB)."}, status_code=413)
+        raw_name = Path(file.filename or "document.txt").name
+        ext = Path(raw_name).suffix.lower()
+        allowed = wsp.DOC_EXT | {".ts", ".tsx", ".jsx", ".java", ".go", ".rs", ".c", ".cpp", ".h", ".sh", ".ps1", ".sql", ".yaml", ".yml", ".xml", ".log", ".ini", ".toml"}
+        if ext and ext not in allowed:
+            return JSONResponse({"error": f"Unsupported file type: {ext}"}, status_code=400)
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext or ".txt") as tf:
+                tf.write(data)
+                tmp_path = Path(tf.name)
+            pages = wsp.read_pages(tmp_path)
+            joined = "\n\n".join(p.strip() for p in pages if p and p.strip()).strip()
+            truncated = len(joined) > 24000
+            if truncated:
+                joined = joined[:24000] + "\n…[truncated]"
+            return {
+                "ok": True,
+                "name": raw_name,
+                "ext": ext or ".txt",
+                "text": joined,
+                "chars": len(joined),
+                "pages": len(pages),
+                "truncated": truncated,
+            }
+        except Exception as e:
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
+        finally:
+            if tmp_path:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
     @app.post("/api/command")
     def command(c: Text, request: Request):
@@ -1477,7 +1790,30 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def memory_list(request: Request):
         tok = tools.set_who(request.state.user, not request.state.local)
         try:
-            return {"items": tools.memories()}
+            return {"items": tools.memories(), "paused": tools.memory_paused()}
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/memory/add")
+    def memory_add(body: dict, request: Request):
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            items = tools.add_memory(str(body.get("text") or ""))
+            return {"items": items, "paused": tools.memory_paused()}
+        except ValueError as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/memory/edit")
+    def memory_edit(body: dict, request: Request):
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            i = int(body.get("index", -1))
+            items = tools.edit_memory(i, str(body.get("old_text") or ""), str(body.get("text") or ""))
+            return {"items": items, "paused": tools.memory_paused()}
+        except ValueError as e:
+            return wsfail(e)
         finally:
             tools._WHO.reset(tok)
 
@@ -1492,7 +1828,461 @@ def create_app(hub: Hub, asst) -> FastAPI:
             items.pop(i)
             f = tools._memory_file()
             f.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
-            return {"items": items}
+            return {"items": items, "paused": tools.memory_paused()}
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/memory/clear")
+    def memory_clear(request: Request):
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return {"items": tools.clear_memories(), "paused": tools.memory_paused()}
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/memory/toggle")
+    def memory_toggle(body: dict, request: Request):
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            paused = tools.set_memory_paused(bool(body.get("paused")))
+            return {"items": tools.memories(), "paused": paused}
+        finally:
+            tools._WHO.reset(tok)
+
+    # Local folder brain (admin-only: indexes host PC folders into the owner's private RAG index)
+    @app.get("/api/knowledge/folders")
+    def knowledge_folders_list(request: Request):
+        uid = uid_of(request)
+        return {"folders": knowledge.list_folders(uid), "stats": knowledge.stats(uid)}
+
+    @app.post("/api/knowledge/folders/add")
+    def knowledge_folders_add(body: dict, request: Request):
+        uid = uid_of(request)
+        try:
+            folders = knowledge.add_folder(uid, str(body.get("path") or ""))
+            sync_res = knowledge.sync(uid)
+            return {"folders": folders, "stats": knowledge.stats(uid), "sync": sync_res}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/knowledge/folders/preset")
+    def knowledge_folders_preset(body: dict, request: Request):
+        uid = uid_of(request)
+        preset = str(body.get("preset") or "").strip().lower()
+        mapping = {
+            "documents": Path.home() / "Documents",
+            "desktop": Path.home() / "Desktop",
+            "downloads": Path.home() / "Downloads",
+        }
+        if preset not in mapping:
+            return wsfail(ValueError("Unknown preset folder."))
+        try:
+            folders = knowledge.add_folder(uid, str(mapping[preset]))
+            sync_res = knowledge.sync(uid)
+            return {"folders": folders, "stats": knowledge.stats(uid), "sync": sync_res}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/knowledge/folders/remove")
+    def knowledge_folders_remove(body: dict, request: Request):
+        uid = uid_of(request)
+        try:
+            folders = knowledge.remove_folder(uid, str(body.get("path") or ""))
+            sync_res = knowledge.sync(uid)
+            return {"folders": folders, "stats": knowledge.stats(uid), "sync": sync_res}
+        except ValueError as e:
+            return wsfail(e)
+
+    # Zero-knowledge AES-256-GCM sync envelope (strictly per signed-in account)
+    @app.get("/api/sync/status")
+    def sync_status(request: Request):
+        from . import sync as sync_mod
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return sync_mod.get_sync_status(uid_of(request))
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/sync/export")
+    def sync_export(body: dict, request: Request):
+        from . import sync as sync_mod
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            uid = uid_of(request)
+            payload = sync_mod.build_account_payload(
+                uid,
+                include_memory=bool(body.get("include_memory", True)),
+                include_prefs=bool(body.get("include_prefs", True)),
+            )
+            envelope = sync_mod.encrypt_envelope(payload, str(body.get("passphrase") or ""))
+            return {"envelope": envelope}
+        except ValueError as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/sync/import")
+    def sync_import(body: dict, request: Request):
+        from . import sync as sync_mod
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            uid = uid_of(request)
+            payload = sync_mod.decrypt_envelope(body.get("envelope") or {}, str(body.get("passphrase") or ""))
+            return sync_mod.merge_account_payload(uid, payload)
+        except ValueError as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
+    # Live Meeting & Lecture Copilot (Task T6 — strictly per account)
+    @app.get("/api/meetings")
+    def meetings_list(request: Request):
+        from . import meetings
+        return {"meetings": meetings.list_meetings(uid_of(request))}
+
+    @app.post("/api/meetings")
+    def meetings_create(body: dict, request: Request):
+        from . import meetings
+        return meetings.create_meeting(uid_of(request), str(body.get("title") or ""))
+
+    @app.get("/api/meetings/{mid}")
+    def meetings_get(mid: str, request: Request):
+        from . import meetings
+        try:
+            return meetings.get_meeting(uid_of(request), mid)
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/meetings/{mid}/segment")
+    def meetings_segment(mid: str, body: dict, request: Request):
+        from . import meetings
+        try:
+            return meetings.append_segment(uid_of(request), mid, str(body.get("text") or ""), str(body.get("speaker") or "Speaker"))
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/meetings/{mid}/summarize")
+    def meetings_summarize(mid: str, body: dict, request: Request):
+        from . import meetings
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return meetings.summarize_meeting(asst, uid_of(request), mid, str(body.get("model") or "auto"), asst.online())
+        except Exception as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/meetings/{mid}/action-to-task")
+    def meetings_action_to_task(mid: str, body: dict, request: Request):
+        from . import meetings
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return meetings.push_action_to_tasks(uid_of(request), mid, int(body.get("index", -1)))
+        except ValueError as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/meetings/{mid}/ask")
+    def meetings_ask(mid: str, body: dict, request: Request):
+        from . import meetings
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return meetings.ask_meeting(asst, uid_of(request), mid, str(body.get("question") or ""), str(body.get("model") or "auto"), asst.online())
+        except Exception as e:
+            return wsfail(e)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.get("/api/meetings/{mid}/markdown")
+    def meetings_markdown(mid: str, request: Request):
+        from . import meetings
+        try:
+            return {"markdown": meetings.export_markdown(uid_of(request), mid)}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.delete("/api/meetings/{mid}")
+    def meetings_delete(mid: str, request: Request):
+        from . import meetings
+        try:
+            return {"ok": meetings.delete_meeting(uid_of(request), mid)}
+        except ValueError as e:
+            return wsfail(e)
+
+    # Anywhere Phone-to-PC E2EE Remote Control (Task T7)
+    @app.get("/api/remote/devices")
+    def remote_devices_list():
+        from . import remote_relay
+        return {"devices": remote_relay.list_devices()}
+
+    @app.post("/api/remote/pair")
+    def remote_pair(body: dict):
+        from . import remote_relay
+        return remote_relay.create_device(str(body.get("label") or "My Phone"))
+
+    @app.post("/api/remote/revoke")
+    def remote_revoke(body: dict):
+        from . import remote_relay
+        return {"ok": remote_relay.revoke_device(str(body.get("device_id") or ""))}
+
+    @app.post("/api/remote/dispatch")
+    def remote_dispatch(body: dict, request: Request):
+        from . import remote_relay
+        ip = request.client.host if request.client else "unknown"
+        if too_many(bad_tokens, "remote:" + ip, 30, 60):
+            return JSONResponse({"error": "Too many failed remote requests. Try again in a minute."}, status_code=429)
+        try:
+            return remote_relay.dispatch_encrypted(body)
+        except ValueError as e:
+            return wsfail(e)
+
+    # Live App Plugins & OAuth connectors (strictly per account)
+    def _is_admin_req(request: Request) -> bool:
+        u = getattr(request.state, "user", None)
+        return not u or u.get("role") == "admin"
+
+    def _req_origin(request: Request) -> str:
+        origin = request.headers.get("origin") or ""
+        if origin:
+            return origin.rstrip("/")
+        host = request.headers.get("host") or ""
+        scheme = request.url.scheme or "http"
+        return f"{scheme}://{host}" if host else ""
+
+    @app.get("/api/connectors")
+    @app.get("/api/plugins")
+    def connectors_list(request: Request):
+        from . import connectors, plugin_oauth
+        adm = _is_admin_req(request)
+        items = connectors.list_connectors(uid_of(request), is_admin=adm)
+        return {
+            "connectors": items,
+            "plugins": items,
+            "oauth_apps": plugin_oauth.list_oauth_apps(_req_origin(request)),
+            "is_admin": adm,
+        }
+
+    @app.post("/api/connectors/connect")
+    @app.post("/api/plugins/connect")
+    def connectors_connect(body: dict, request: Request):
+        from . import connectors
+        try:
+            connectors.connect(
+                uid_of(request), str(body.get("id") or ""), str(body.get("token") or ""),
+                str(body.get("account_hint") or ""),
+                refresh_token=str(body.get("refresh_token") or ""),
+                expires_at=float(body.get("expires_at") or 0),
+            )
+            items = connectors.list_connectors(uid_of(request), is_admin=_is_admin_req(request))
+            return {"connectors": items, "plugins": items}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/plugins/google-suite")
+    def plugins_connect_google_suite(body: dict, request: Request):
+        from . import connectors
+        try:
+            connectors.connect_google_suite(
+                uid_of(request), str(body.get("token") or ""), str(body.get("account_hint") or ""),
+                refresh_token=str(body.get("refresh_token") or ""),
+                expires_at=float(body.get("expires_at") or 0),
+            )
+            items = connectors.list_connectors(uid_of(request), is_admin=_is_admin_req(request))
+            return {"connectors": items, "plugins": items}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/plugins/auto-connect")
+    def plugins_auto_connect(body: dict, request: Request):
+        from . import connectors
+        try:
+            items = connectors.auto_connect_local(uid_of(request), str(body.get("id") or ""), is_admin=_is_admin_req(request))
+            return {"connectors": items, "plugins": items}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.get("/api/plugins/oauth/apps")
+    def plugins_oauth_apps_list(request: Request):
+        from . import plugin_oauth
+        return {"apps": plugin_oauth.list_oauth_apps(_req_origin(request))}
+
+    @app.post("/api/plugins/oauth/apps")
+    def plugins_oauth_apps_save(body: dict, request: Request):
+        from . import connectors, plugin_oauth
+        try:
+            apps = plugin_oauth.save_app_creds(
+                str(body.get("provider") or ""),
+                str(body.get("client_id") or ""),
+                str(body.get("client_secret") or ""),
+            )
+            items = connectors.list_connectors(uid_of(request), is_admin=_is_admin_req(request))
+            return {"apps": apps, "plugins": items, "connectors": items}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.delete("/api/plugins/oauth/apps/{provider}")
+    def plugins_oauth_apps_delete(provider: str, request: Request):
+        from . import connectors, plugin_oauth
+        try:
+            apps = plugin_oauth.remove_app_creds(provider)
+            items = connectors.list_connectors(uid_of(request), is_admin=_is_admin_req(request))
+            return {"apps": apps, "plugins": items, "connectors": items}
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/plugins/oauth/start")
+    def plugins_oauth_start(body: dict, request: Request):
+        from . import plugin_oauth
+        try:
+            return plugin_oauth.start_oauth(
+                uid_of(request),
+                str(body.get("id") or body.get("plugin") or ""),
+                origin=_req_origin(request),
+            )
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/plugins/oauth/open-browser")
+    def plugins_oauth_open_browser(body: dict, request: Request):
+        """Open a verified HTTPS OAuth URL in the host PC's default browser so frameless desktop apps are never hijacked."""
+        if not is_local(request.client.host if request.client else None, request.headers):
+            return JSONResponse({"error": "only from this PC"}, status_code=403)
+        url = str(body.get("url") or "").strip()
+        from urllib.parse import urlparse
+        import webbrowser
+        parsed = urlparse(url)
+        allowed_hosts = {
+            "accounts.google.com",
+            "mqmqhfmmpxrzdcaruhor.supabase.co",
+            "github.com",
+            "api.notion.com",
+            "slack.com",
+            "login.microsoftonline.com",
+            "discord.com",
+        }
+        if parsed.scheme != "https" or (parsed.hostname or "").lower() not in allowed_hosts:
+            return JSONResponse({"error": "Unsupported OAuth host."}, status_code=400)
+        webbrowser.open(url, new=2)
+        return {"ok": True}
+
+    @app.get("/api/plugins/oauth/callback")
+    def plugins_oauth_callback(state: str = "", code: str = "", error: str = ""):
+        from fastapi.responses import HTMLResponse
+        from . import plugin_oauth
+        res = plugin_oauth.complete_oauth(state=state, code=code, error=error)
+        return HTMLResponse(plugin_oauth.callback_html(res), status_code=200 if res.get("ok") else 400)
+
+    @app.post("/api/connectors/test")
+    @app.post("/api/plugins/test")
+    def connectors_test(body: dict, request: Request):
+        from . import connectors
+        try:
+            return connectors.test_connector(uid_of(request), str(body.get("id") or ""))
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/plugins/action")
+    def plugins_action(body: dict, request: Request):
+        from . import connectors
+        try:
+            params = body.get("params") if isinstance(body.get("params"), dict) else {}
+            return connectors.execute_action(
+                uid_of(request), str(body.get("id") or ""), str(body.get("action") or ""), params
+            )
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/connectors/disconnect")
+    @app.post("/api/plugins/disconnect")
+    def connectors_disconnect(body: dict, request: Request):
+        from . import connectors
+        try:
+            connectors.disconnect(uid_of(request), str(body.get("id") or ""))
+            items = connectors.list_connectors(uid_of(request), is_admin=_is_admin_req(request))
+            return {"connectors": items, "plugins": items}
+        except ValueError as e:
+            return wsfail(e)
+
+    # Cloud starter credits, Pro entitlement & verified billing webhook (Task T10)
+    @app.get("/api/billing/status")
+    def billing_status(request: Request):
+        from . import billing
+        return billing.get_entitlement(uid_of(request))
+
+    @app.post("/api/billing/webhook")
+    async def billing_webhook(request: Request):
+        from . import billing
+        secret = os.environ.get("FULATO_BILLING_WEBHOOK_SECRET", "").strip()
+        if not secret:
+            return JSONResponse({"error": "Billing webhook is not configured."}, status_code=503)
+        raw = await request.body()
+        sig = request.headers.get("X-Fulato-Signature", "")
+        if not billing.verify_webhook_signature(raw, sig, secret):
+            return JSONResponse({"error": "Invalid webhook signature."}, status_code=401)
+        try:
+            ev = json.loads(raw.decode("utf-8"))
+            return billing.apply_subscription_event(str(ev["uid"]), str(ev["tier"]), str(ev["status"]))
+        except Exception as e:
+            return wsfail(e)
+
+    # Proactive Daily Briefing & Scheduled Routines (Task T8 — strictly per account)
+    @app.get("/api/briefing")
+    def briefing_today(request: Request):
+        from . import briefing
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            return briefing.build_daily_briefing(uid_of(request))
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.get("/api/routines")
+    def routines_list(request: Request):
+        from . import briefing
+        return briefing.get_state(uid_of(request))
+
+    @app.post("/api/routines/toggle")
+    def routines_toggle(body: dict, request: Request):
+        from . import briefing
+        try:
+            return briefing.toggle_routine(
+                uid_of(request),
+                str(body.get("id") or ""),
+                bool(body.get("enabled")),
+                str(body.get("time") or ""),
+                str(body.get("topic") or ""),
+            )
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/routines/prefs")
+    def routines_prefs(body: dict, request: Request):
+        from . import briefing
+        try:
+            return briefing.update_prefs(
+                uid_of(request),
+                int(body.get("quiet_start", 22)),
+                int(body.get("quiet_end", 7)),
+                bool(body.get("voice_briefing", False)),
+            )
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.post("/api/routines/run")
+    def routines_run(body: dict, request: Request):
+        from . import briefing
+        rid = str(body.get("id") or "").strip()
+        uid = uid_of(request)
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            if rid == "morning_digest":
+                b = briefing.build_daily_briefing(uid)
+                st = briefing.record_run(uid, rid, "done", b["summary_text"])
+                return {"briefing": b, "state": st}
+            st = briefing.record_run(uid, rid, "done", "Routine started")
+            return {"state": st}
+        except ValueError as e:
+            return wsfail(e)
         finally:
             tools._WHO.reset(tok)
 
@@ -1836,7 +2626,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         adm = user.get("role") == "admin"
         await sock.send_text(json.dumps({"type": "hello", "name": hub.name, "local": local,
                                          "state": hub.state if adm or hub.state in ("starting", "error") else "idle",
-                                         "halted": safety.halted(), **({"work": studio_more.work.state()} if adm else {}),
+                                         "halted": safety.halted(), "sos": safety.sos_active(), **({"work": studio_more.work.state()} if adm else {}),
                                          "status": hub.status if adm else "Ready", "recent": hub.recent_for(user)},
                                         ensure_ascii=False))
         try:

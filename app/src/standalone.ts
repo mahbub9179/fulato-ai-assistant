@@ -182,6 +182,8 @@ type VaultData = {
   history: Msg[]
   defaultModel: string
   replyLanguage?: string
+  memories?: string[]
+  memoryPaused?: boolean
   accounts: StandaloneAccount[]
   activeSession: string
   activeUserId: string
@@ -202,7 +204,7 @@ async function hashPassword(password: string, saltB64: string): Promise<string> 
 }
 
 function emptyVault(): VaultData {
-  return { providers: [], history: [], defaultModel: '', replyLanguage: 'auto', accounts: [], activeSession: '', activeUserId: '', cloudSession: null }
+  return { providers: [], history: [], defaultModel: '', replyLanguage: 'auto', memories: [], memoryPaused: false, accounts: [], activeSession: '', activeUserId: '', cloudSession: null }
 }
 
 function secureId(): string {
@@ -369,18 +371,91 @@ async function saveStandaloneProviders(list: StandaloneProvider[]): Promise<void
   await persistVault()
 }
 
+type StandaloneThread = {
+  id: string
+  title: string
+  pinned: boolean
+  created_at: number
+  updated_at: number
+  messages: Msg[]
+}
+type StandaloneChatStore = { active_id: string; threads: StandaloneThread[] }
+
+function standaloneChatKey(): string {
+  const uid = _vault?.activeUserId || 'default'
+  return `fulato.standalone.chats.v1.${uid}`
+}
+
+function loadStandaloneChatStore(): StandaloneChatStore {
+  try {
+    const raw = JSON.parse(localStorage.getItem(standaloneChatKey()) || '{}')
+    const threads: StandaloneThread[] = Array.isArray(raw?.threads) ? raw.threads.filter((t: any) => t && t.id) : []
+    return { active_id: String(raw?.active_id || ''), threads }
+  } catch {
+    return { active_id: '', threads: [] }
+  }
+}
+
+function saveStandaloneChatStore(store: StandaloneChatStore): void {
+  try {
+    let threads = store.threads
+    if (threads.length > 80) {
+      const pinned = threads.filter((t) => t.pinned)
+      const unpinned = threads.filter((t) => !t.pinned).sort((a, b) => b.updated_at - a.updated_at)
+      threads = [...pinned, ...unpinned.slice(0, Math.max(0, 80 - pinned.length))]
+    }
+    localStorage.setItem(standaloneChatKey(), JSON.stringify({ active_id: store.active_id, threads }))
+  } catch {}
+}
+
+function autoThreadTitle(text: string): string {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim()
+  if (!clean) return 'New chat'
+  if (clean.length <= 48) return clean
+  const cut = clean.slice(0, 48)
+  const sp = cut.lastIndexOf(' ')
+  return (sp >= 18 ? cut.slice(0, sp) : cut).replace(/[\s,.;:-]+$/, '') + '…'
+}
+
+function syncStandaloneThread(msgs: Msg[]): void {
+  if (!msgs.length) return
+  const store = loadStandaloneChatStore()
+  const now = Date.now() / 1000
+  const firstUser = msgs.find((m) => m.type === 'user')?.text || ''
+  let found = store.threads.find((t) => t.id === store.active_id)
+  if (!found) {
+    found = {
+      id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4),
+      title: autoThreadTitle(firstUser),
+      pinned: false,
+      created_at: now,
+      updated_at: now,
+      messages: [],
+    }
+    store.threads.push(found)
+    store.active_id = found.id
+  } else if ((!found.messages.length || found.title === 'New chat') && firstUser) {
+    found.title = autoThreadTitle(firstUser)
+  }
+  found.messages = msgs.slice(-80)
+  found.updated_at = now
+  saveStandaloneChatStore(store)
+}
+
 export function loadStandaloneHistory(): Msg[] {
   return _vault ? [..._vault.history] : []
 }
 
 async function saveStandaloneHistory(msgs: Msg[]): Promise<void> {
   _vault ??= emptyVault()
-  _vault.history = msgs.slice(-80).map((m) => ({
-    type: m.type === 'user' ? 'user' : 'reply',
+  const clean = msgs.slice(-80).map((m) => ({
+    type: (m.type === 'user' ? 'user' : 'reply') as 'user' | 'reply',
     text: String(m.text || ''),
     t: Number(m.t || 0),
     ...(m.model ? { model: String(m.model) } : {}),
   }))
+  _vault.history = clean
+  if (clean.length) syncStandaloneThread(clean)
   await persistVault()
 }
 
@@ -499,6 +574,119 @@ function languageInstruction(): string {
     return 'Always reply in the exact same language and script as the user message. Never switch to a different language unexpectedly.'
   }
   return `IMPORTANT: You MUST reply strictly in ${lang}, regardless of what language the user writes or speaks in.`
+}
+
+const SECRET_FACT_RE = /(?:BEGIN\s+[A-Z0-9 ]*PRIVATE\s+KEY)|(?:\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,})|(?:\bAIza[0-9A-Za-z_-]{25,})|(?:\bgsk_[A-Za-z0-9]{20,})|(?:\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,})|(?:\bxox[baprs]-[A-Za-z0-9-]{16,})|(?:\bAKIA[0-9A-Z]{16})|(?:\bhf_[A-Za-z0-9]{20,})|(?:\br8_[A-Za-z0-9]{20,})|(?:\bBearer\s+[A-Za-z0-9._-]{20,})|(?:\b(?:password|passwd|passcode|otp|cvv|pin)\s*(?:is|=|:)\s*\S{3,})|(?:\bmy\s+(?:password|passcode|pin|otp|cvv)\s+(?:is\s+)?\S{3,})|(?<!\d)(?:\d[ -]?){13,19}(?!\d)/i
+
+function isSecretFact(text: string): boolean {
+  return SECRET_FACT_RE.test(text || '')
+}
+
+function getStandaloneMemories(): string[] {
+  const raw = _vault?.memories
+  return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string' && x.trim()) : []
+}
+
+function isStandaloneMemoryPaused(): boolean {
+  return Boolean(_vault?.memoryPaused)
+}
+
+function cleanMemoryFact(raw: string): string {
+  const clean = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 500)
+  if (!clean) throw new Error('Please write something to remember.')
+  if (isSecretFact(clean)) {
+    throw new Error('For your safety, passwords, API keys, tokens, OTPs, and card numbers cannot be saved in memory.')
+  }
+  return clean
+}
+
+async function addStandaloneMemory(raw: string): Promise<string[]> {
+  _vault ??= emptyVault()
+  const clean = cleanMemoryFact(raw)
+  const items = getStandaloneMemories()
+  if (items.some((m) => m.trim().toLowerCase() === clean.toLowerCase())) return items
+  _vault.memories = [...items, clean].slice(-200)
+  await persistVault()
+  return _vault.memories
+}
+
+async function editStandaloneMemory(index: number, oldText: string, newText: string): Promise<string[]> {
+  _vault ??= emptyVault()
+  const items = [...getStandaloneMemories()]
+  if (index < 0 || index >= items.length || items[index] !== oldText) {
+    throw new Error('That memory changed; reload and try again.')
+  }
+  const clean = cleanMemoryFact(newText)
+  if (items.some((m, i) => i !== index && m.trim().toLowerCase() === clean.toLowerCase())) {
+    items.splice(index, 1)
+  } else {
+    items[index] = clean
+  }
+  _vault.memories = items.slice(-200)
+  await persistVault()
+  return _vault.memories
+}
+
+async function forgetStandaloneMemory(index: number, text: string): Promise<string[]> {
+  _vault ??= emptyVault()
+  const items = [...getStandaloneMemories()]
+  if (index < 0 || index >= items.length || items[index] !== text) {
+    throw new Error('That memory changed; reload and try again.')
+  }
+  items.splice(index, 1)
+  _vault.memories = items
+  await persistVault()
+  return _vault.memories
+}
+
+async function clearStandaloneMemories(): Promise<string[]> {
+  _vault ??= emptyVault()
+  _vault.memories = []
+  await persistVault()
+  return []
+}
+
+async function setStandaloneMemoryPaused(paused: boolean): Promise<boolean> {
+  _vault ??= emptyVault()
+  _vault.memoryPaused = Boolean(paused)
+  await persistVault()
+  return _vault.memoryPaused
+}
+
+function memoryInstruction(): string {
+  if (isStandaloneMemoryPaused()) return ''
+  const items = getStandaloneMemories().slice(-30)
+  if (!items.length) return ''
+  return `\nRemembered facts about this user (personal context only):\n${items.map((m) => `- ${m}`).join('\n')}`
+}
+
+async function tryStandaloneMemoryCommand(text: string): Promise<string | null> {
+  const rem = text.match(/^(?:please\s+)?(?:remember(?:\s+that|\s*[:,-])|মনে\s+(?:রাখো|রেখো|রাখবে))\s+(.+)$/i)
+  if (rem && rem[1]) {
+    const fact = rem[1].trim()
+    try {
+      const before = getStandaloneMemories().length
+      const after = await addStandaloneMemory(fact)
+      return after.length > before
+        ? 'Got it — I saved that to your personal memory.'
+        : 'That is already saved in your memory.'
+    } catch (e: any) {
+      return String(e?.message || 'Could not save that to memory.')
+    }
+  }
+  const fgt = text.match(/^(?:please\s+)?(?:forget(?:\s+that|\s*[:,-])?|ভুলে\s+(?:যাও|যেও))\s+(.+)$/i)
+  if (fgt && fgt[1]) {
+    const needle = fgt[1].trim().toLowerCase()
+    const items = getStandaloneMemories()
+    const idx = items.findIndex((m) => m.toLowerCase().includes(needle) || needle.includes(m.toLowerCase()))
+    if (idx >= 0) {
+      const removed = items[idx]
+      await forgetStandaloneMemory(idx, removed)
+      return `Forgotten: "${removed}"`
+    }
+    return 'I had nothing matching that saved in your memory.'
+  }
+  return null
 }
 
 const failedModels = new Set<string>()
@@ -846,9 +1034,19 @@ async function callProviderChat(
   signal?: AbortSignal,
   skipLangInstruction = false,
 ): Promise<string> {
+  const customInstr = (() => {
+    try {
+      const uid = _vault?.activeUserId || 'default'
+      const ci = JSON.parse(localStorage.getItem(`fulato.custom_instructions.v1.${uid}`) || '{}')
+      const parts: string[] = []
+      if (ci?.about_me) parts.push(`About the user: ${String(ci.about_me).trim()}`)
+      if (ci?.reply_style) parts.push(`Preferred response style: ${String(ci.reply_style).trim()}`)
+      return parts.length ? `\nUSER CUSTOM INSTRUCTIONS:\n${parts.join('\n')}` : ''
+    } catch { return '' }
+  })()
   const effectiveSystem = skipLangInstruction
     ? (systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.')
-    : `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'} ${languageInstruction()}`
+    : `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'}${memoryInstruction()}${customInstr} ${languageInstruction()}`
   const recent = history.slice(-16).filter((m) => m.text && !m.text.startsWith('Error:'))
   const normImages = images.filter(Boolean).map(stripDataUrl)
   if (p.kind === 'gemini' && p.api_key) {
@@ -1201,7 +1399,54 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       recent: loadStandaloneHistory(),
     } as T
   }
-  if (path === '/api/memory') return { items: [] } as T
+  if (path === '/api/plugins' || path === '/api/connectors') {
+    const items = [
+      { id: 'gmail', name: 'Gmail', tagline: 'Draft-only Inbox Access', category: 'google', description: 'Search your inbox, read emails, and draft replies — never auto-sends.', access_badge: 'Draft-only', actions: ['search_emails', 'read_email', 'create_draft'], connected: false },
+      { id: 'google_calendar', name: 'Google Calendar', tagline: 'Live Schedule & Events', category: 'google', description: 'Read upcoming events and create calendar entries from chat or Pilot.', access_badge: 'Read & Write', actions: ['list_events', 'create_event'], connected: false },
+      { id: 'google_drive', name: 'Google Drive & Docs', tagline: 'Files, Docs & Sheets', category: 'google', description: 'Search Drive files and read Docs or Sheets directly into AI context.', access_badge: 'Read-only', actions: ['search_files', 'read_file'], connected: false },
+      { id: 'github', name: 'GitHub', tagline: 'Repos, Issues & PRs', category: 'developer', description: 'Browse repositories, inspect open issues, and file issues from chat.', access_badge: 'Read & Write', actions: ['list_repos', 'list_issues', 'create_issue'], connected: false },
+      { id: 'notion', name: 'Notion', tagline: 'Pages, Wikis & Notes', category: 'developer', description: 'Search pages, read notes, and append fresh ideas to Notion.', access_badge: 'Read & Append', actions: ['search_pages', 'read_page', 'append_note'], connected: false },
+      { id: 'slack', name: 'Slack', tagline: 'Channels & Team Updates', category: 'messaging', description: 'Read channel updates and post team messages directly from FULATO.', access_badge: 'Read & Post', actions: ['list_channels', 'read_channel', 'send_message'], connected: false },
+      { id: 'telegram_bot', name: 'Telegram Bot', tagline: 'Alerts & Remote Messages', category: 'messaging', description: 'Read incoming bot messages and send alerts through your private bot.', access_badge: 'Read & Send', actions: ['get_updates', 'send_message'], connected: false },
+    ]
+    return { connectors: items, plugins: items } as T
+  }
+  if (path === '/api/billing/status') {
+    return {
+      tier: 'free',
+      tier_name: '100% Free · Unlimited',
+      access_label: '100% Free · Unlimited',
+      price_label: '$0 Forever',
+      status: 'active',
+      month: new Date().toISOString().slice(0, 7),
+      credits_used: 0,
+      credits_limit: 0,
+      credits_remaining: 0,
+      byok_unlimited: true,
+      billing_enabled: false,
+      free_forever: true,
+    } as T
+  }
+  if (path === '/api/memory') return { items: getStandaloneMemories(), paused: isStandaloneMemoryPaused() } as T
+  if (path === '/api/memory/add' && method === 'POST') {
+    const items = await addStandaloneMemory(String(body.text || ''))
+    return { items, paused: isStandaloneMemoryPaused() } as T
+  }
+  if (path === '/api/memory/edit' && method === 'POST') {
+    const items = await editStandaloneMemory(Number(body.index ?? -1), String(body.old_text || ''), String(body.text || ''))
+    return { items, paused: isStandaloneMemoryPaused() } as T
+  }
+  if (path === '/api/memory/forget' && method === 'POST') {
+    const items = await forgetStandaloneMemory(Number(body.index ?? -1), String(body.text || ''))
+    return { items, paused: isStandaloneMemoryPaused() } as T
+  }
+  if (path === '/api/memory/clear' && method === 'POST') {
+    return { items: await clearStandaloneMemories(), paused: isStandaloneMemoryPaused() } as T
+  }
+  if (path === '/api/memory/toggle' && method === 'POST') {
+    const paused = await setStandaloneMemoryPaused(Boolean(body.paused))
+    return { items: getStandaloneMemories(), paused } as T
+  }
   if (path === '/api/settings') {
     if (method === 'POST' && typeof body.reply_language === 'string') {
       await setReplyLanguage(body.reply_language)
@@ -1420,6 +1665,13 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       return { ok: true } as T
     }
   }
+  if (path === '/api/ws/compare' && method === 'POST') {
+    const t0 = Date.now()
+    const q = String(body.question || '').trim()
+    const { provider, model } = resolveModel(body.model)
+    const text = await callProviderChat(provider, model, [], q, [], 'You are FULATO, a helpful, concise private AI assistant.')
+    return { text, model: `${provider.name} / ${model}`, ms: Date.now() - t0 } as T
+  }
   if (path === '/api/ws/research' && method === 'POST') {
     const q = String(body.question || '').trim()
     const depth = String(body.depth || 'standard')
@@ -1484,6 +1736,16 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     st.set({ state: 'thinking', status: 'Thinking…' })
     const afterUser = [...hist, userMsg]
     await saveStandaloneHistory(afterUser)
+    if (!images.length) {
+      const memReply = await tryStandaloneMemoryCommand(text)
+      if (memReply) {
+        const replyMsg: Msg = { type: 'reply', text: memReply, t: Date.now() / 1000, model: 'Memory' }
+        st.add(replyMsg)
+        await saveStandaloneHistory([...afterUser, replyMsg])
+        st.set({ state: 'idle', status: 'Ready' })
+        return { ok: true, reply: memReply } as T
+      }
+    }
     const cut = images.length ? backgroundAsk(text) : null
     if (cut) {  // done on this phone with a free model, with or without an API key
       let replyText = '', thumbs: string[] = []
@@ -1524,7 +1786,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
           st.set({ state: 'idle', status: 'Ready (Offline AI)' })
           return { ok: true, reply: replyText } as T
         }
-        const sys = `You are FULATO, a helpful, concise private offline AI assistant. ${languageInstruction()}`
+        const sys = `You are FULATO, a helpful, concise private offline AI assistant.${memoryInstruction()} ${languageInstruction()}`
         const localRes = await runLocalOfflineInference(text, hist, sys, requestedLocalId || undefined)
         const cleanLocal = isDegenerateReply(localRes.text)
           ? 'The on-device model returned an unreadable response. Please try rephrasing your message, or switch to another model in the picker.'
@@ -1617,9 +1879,127 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
   }
   if (path === '/api/clear' && method === 'POST') {
+    const store = loadStandaloneChatStore()
+    store.active_id = ''
+    saveStandaloneChatStore(store)
     await saveStandaloneHistory([])
     st.set({ msgs: [] })
     return { ok: true } as T
+  }
+  if (pathname === '/api/chats' && method === 'GET') {
+    const q = (reqUrl.searchParams.get('q') || '').trim().toLowerCase()
+    const store = loadStandaloneChatStore()
+    const threads = store.threads
+      .filter((t) => !q || t.title.toLowerCase().includes(q) || t.messages.slice(-12).some((m) => m.text.toLowerCase().includes(q)))
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        pinned: Boolean(t.pinned),
+        updated_at: t.updated_at,
+        count: t.messages.length,
+        preview: (t.messages[t.messages.length - 1]?.text || '').replace(/\s+/g, ' ').slice(0, 90),
+      }))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at)
+    return { active_id: store.active_id, threads } as T
+  }
+  if (pathname === '/api/chats/new' && method === 'POST') {
+    const store = loadStandaloneChatStore()
+    const now = Date.now() / 1000
+    const thread: StandaloneThread = {
+      id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4),
+      title: 'New chat',
+      pinned: false,
+      created_at: now,
+      updated_at: now,
+      messages: [],
+    }
+    store.threads.push(thread)
+    store.active_id = thread.id
+    saveStandaloneChatStore(store)
+    await saveStandaloneHistory([])
+    st.set({ msgs: [] })
+    return { thread, messages: [] } as T
+  }
+  if (pathname.startsWith('/api/chats/')) {
+    const parts = pathname.split('/').filter(Boolean) // ['api', 'chats', tid, action?]
+    const tid = parts[2] || ''
+    const action = parts[3] || ''
+    const store = loadStandaloneChatStore()
+    const idx = store.threads.findIndex((t) => t.id === tid)
+    if (idx === -1) throw new Error('Conversation not found.')
+    const found = store.threads[idx]
+    if (method === 'GET' && !action) return { thread: found, messages: found.messages } as T
+    if (method === 'POST' && action === 'activate') {
+      store.active_id = tid
+      saveStandaloneChatStore(store)
+      _vault ??= emptyVault()
+      _vault.history = [...found.messages]
+      await persistVault()
+      st.set({ msgs: [...found.messages] })
+      return { thread: found, messages: found.messages } as T
+    }
+    if (method === 'POST' && action === 'rename') {
+      found.title = String(body.title || '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'New chat'
+      found.updated_at = Date.now() / 1000
+      saveStandaloneChatStore(store)
+      return { id: found.id, title: found.title, pinned: found.pinned, updated_at: found.updated_at, count: found.messages.length } as T
+    }
+    if (method === 'POST' && action === 'pin') {
+      found.pinned = Boolean(body.pinned)
+      saveStandaloneChatStore(store)
+      return { id: found.id, title: found.title, pinned: found.pinned, updated_at: found.updated_at, count: found.messages.length } as T
+    }
+    if (method === 'DELETE' && !action) {
+      const wasActive = store.active_id === tid
+      store.threads.splice(idx, 1)
+      if (wasActive) {
+        store.active_id = ''
+        await saveStandaloneHistory([])
+        st.set({ msgs: [] })
+      }
+      saveStandaloneChatStore(store)
+      return { ok: true, deleted: tid, was_active: wasActive, active_id: store.active_id } as T
+    }
+  }
+  if (pathname === '/api/custom-instructions') {
+    const uid = _vault?.activeUserId || 'default'
+    const key = `fulato.custom_instructions.v1.${uid}`
+    if (method === 'POST') {
+      const next = {
+        about_me: String(body?.about_me || '').trim().slice(0, 1500),
+        reply_style: String(body?.reply_style || '').trim().slice(0, 1500),
+      }
+      try { localStorage.setItem(key, JSON.stringify(next)) } catch {}
+      return { ok: true, ...next } as T
+    }
+    try {
+      const cur = JSON.parse(localStorage.getItem(key) || '{}')
+      return { about_me: String(cur?.about_me || ''), reply_style: String(cur?.reply_style || '') } as T
+    } catch {
+      return { about_me: '', reply_style: '' } as T
+    }
+  }
+  if (pathname === '/api/prompts' || pathname.startsWith('/api/prompts/')) {
+    const uid = _vault?.activeUserId || 'default'
+    const key = `fulato.saved_prompts.v1.${uid}`
+    const loadList = (): any[] => { try { const a = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(a) ? a : [] } catch { return [] } }
+    const saveList = (a: any[]) => { try { localStorage.setItem(key, JSON.stringify(a.slice(0, 60))) } catch {} }
+    if (pathname === '/api/prompts' && method === 'GET') return { prompts: loadList() } as T
+    if (pathname === '/api/prompts' && method === 'POST') {
+      const title = String(body?.title || '').trim().slice(0, 80)
+      const pbody = String(body?.body || '').trim().slice(0, 4000)
+      if (!title || !pbody) throw new Error('Title and prompt text are required.')
+      const rawSlash = String(body?.slash || title).trim().toLowerCase().replace(/^\/+/, '').replace(/[^a-z0-9_-]+/g, '').slice(0, 24)
+      const entry = { id: Math.random().toString(36).slice(2, 12), title, slash: '/' + (rawSlash || 'prompt'), body: pbody, created_at: Math.floor(Date.now() / 1000) }
+      const list = [entry, ...loadList().filter((x) => x.id !== body?.id)]
+      saveList(list)
+      return { ok: true, prompt: entry } as T
+    }
+    if (method === 'DELETE') {
+      const pid = pathname.slice('/api/prompts/'.length)
+      saveList(loadList().filter((x) => x.id !== pid))
+      return { ok: true, deleted: pid } as T
+    }
   }
   if (pathname === '/api/translate/prefs') {
     const uid = _vault?.activeUserId || 'default'

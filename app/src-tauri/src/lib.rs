@@ -131,7 +131,7 @@ fn toggle_quick_window(app: &AppHandle) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
-        thread::spawn(|| post_engine("/api/listen"));
+        let _ = win.eval("window.dispatchEvent(new CustomEvent('fulato:quick-open'));");
         return;
     }
     // Built on its own thread: on Windows, creating a window inside an event handler can lock up.
@@ -145,9 +145,9 @@ fn toggle_quick_window(app: &AppHandle) {
             return;
         };
         let built = WebviewWindowBuilder::new(&app, "quick", WebviewUrl::External(target))
-            .title("FULATO quick window")
-            .inner_size(460.0, 420.0)
-            .min_inner_size(340.0, 260.0)
+            .title("FULATO quick bar")
+            .inner_size(540.0, 460.0)
+            .min_inner_size(360.0, 280.0)
             .center()
             .decorations(false)
             .always_on_top(true)
@@ -168,7 +168,7 @@ fn toggle_quick_window(app: &AppHandle) {
                 }
             });
             let _ = win.set_focus();
-            post_engine("/api/listen");
+            let _ = win.eval("window.dispatchEvent(new CustomEvent('fulato:quick-open'));");
         }
     });
 }
@@ -301,6 +301,7 @@ fn ping_engine() -> bool {
     }
 }
 
+#[allow(dead_code)]
 fn post_engine(path: &str) {
     let addr: SocketAddr = ([127, 0, 0, 1], PORT).into();
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(1500)) else {
@@ -518,6 +519,7 @@ try {
     app.exit(0);
 }
 
+#[allow(dead_code)]
 fn setup_tray(app: &AppHandle, state: Arc<EngineState>) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
     let listen_item =
@@ -605,10 +607,12 @@ pub fn run() {
             })
             .build()?;
 
-            // Works while FULATO is open, also when it is minimized. Another program may own the keys: then
-            // everything else still works.
-            let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyJ);
-            let _ = app.global_shortcut().register(shortcut);
+            // Works while FULATO is open, also when it is minimized. Another program may own one of the keys:
+            // ignore individual conflicts so the other shortcut and everything else still work.
+            let alt_space = Shortcut::new(Some(Modifiers::ALT), Code::Space);
+            let ctrl_alt_j = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyJ);
+            let _ = app.global_shortcut().register(alt_space);
+            let _ = app.global_shortcut().register(ctrl_alt_j);
 
             let close_app = handle.clone();
             let close_state = Arc::clone(&state_for_setup);

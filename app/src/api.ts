@@ -164,6 +164,7 @@ type Store = {
   about: '' | 'about' | 'profile'
   studioEvt: { project: string; export: any; t: number } | null
   halted: boolean
+  sos: boolean
   approvals: Approval[]
   set: (p: Partial<Store>) => void
   add: (m: Msg) => void
@@ -203,6 +204,7 @@ export const useStore = create<Store>((set) => ({
   about: '',
   studioEvt: null,
   halted: false,
+  sos: false,
   approvals: [],
   set: (p) => set(p),
   add: (m) => set((s) => ({ msgs: [...s.msgs.slice(-100), m] })),
@@ -337,7 +339,7 @@ export function connectLive(): () => void {
       st.set({ user: me.user, needSignin: false })
       const s = await api('/api/status')
       st.set({ name: s.name, state: s.state, status: s.status, online: s.online, mode: s.mode,
-               local: s.local, mic: s.mic, micOn: s.mic_on ?? true, pcAccess: s.pc_access ?? true, pcLocked: !!s.pc_locked, msgs: s.recent })
+               local: s.local, mic: s.mic, micOn: s.mic_on ?? true, pcAccess: s.pc_access ?? true, pcLocked: !!s.pc_locked, sos: !!s.sos, msgs: s.recent })
     } catch {
       st.set({ connected: false })
       if (!useStore.getState().needSignin && !useStore.getState().needPair) timer = window.setTimeout(open, 2500)
@@ -368,8 +370,9 @@ export function connectLive(): () => void {
       }
       else if (m.type === 'video') st.set({ video: m.job })
       else if (m.type === 'video_done') st.set({ video: m.job, studio: true })
-      else if (m.type === 'hello') { st.set({ halted: !!m.halted }); if ('work' in m) window.dispatchEvent(new CustomEvent('fulato-live', { detail: { type: 'studio_hello' } })) }
+      else if (m.type === 'hello') { st.set({ halted: !!m.halted, sos: !!m.sos }); if ('work' in m) window.dispatchEvent(new CustomEvent('fulato-live', { detail: { type: 'studio_hello' } })) }
       else if (m.type === 'halt') st.set({ halted: !!m.on, ...(m.on ? { approvals: [] } : {}) })
+      else if (m.type === 'sos') st.set({ sos: !!m.active, ...(m.active ? { halted: true, approvals: [] } : { halted: false }) })
       else if (m.type === 'approval') st.set({ approvals: [...useStore.getState().approvals, { ...m, t: Date.now() }] })
       else if (m.type === 'approval_done') st.set({ approvals: useStore.getState().approvals.filter((a) => a.id !== m.id) })
       else if (/^(studio_|ai_)/.test(m.type)) window.dispatchEvent(new CustomEvent('fulato-live', { detail: m }))  // an AI app at work: studio/together.tsx

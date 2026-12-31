@@ -4,6 +4,23 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-31
+
+### Added
+- **Universal Chat File Attachments:** Drag-and-drop or attach PDF, DOCX, PPTX, XLSX, CSV, TXT, and code files directly in chat (`/api/extract-file` on PC + offline text extraction on Android standalone) with clean filename pills in user messages.
+- **Rich Markdown, Tables, Syntax Highlighting & Live Artifact Preview:** Full XSS-safe Markdown rendering (headings, lists, blockquotes, responsive GFM tables, inline code pills, color-coded code syntax highlighting with stateful Copy buttons) plus a 1-click sandboxed Live Preview modal for HTML and SVG artifacts with Desktop/Mobile viewport switching and download.
+- **Real-Time SSE Token-by-Token Streaming & Universal 16+ Provider Compatibility:** Live SSE token streaming across OpenAI-compatible API providers, reasoning-model parameter adaptation (`o1`/`o3`/`o4`/`gpt-5`), automatic HTTP 400/422 recovery, and `reasoning_content` fallback on both PC and Android.
+- **Multi-Thread Chat History, `/` Slash Command Palette, Reply Actions & Quick Starters:** Persistent per-account chat threads (auto-title, pin, search, delete), 12+ keyboard-navigable `/` commands, Copy/Retry/Speak/Save/Export `.md` reply actions, and 1-tap starter pills.
+- **Custom Instructions & Saved Prompt Library:** Per-account *"About you"* and *"How FULATO should respond"* instructions injected across PC and Android standalone, plus custom `/slash` prompt templates.
+- **Encrypted Device Sync & Hard SOS Lockdown:** AES-256-GCM PBKDF2-SHA256 encrypted export/import sync across devices (`assistant/sync.py`), plus Hard SOS Lockdown (`Ctrl+Shift+Backspace`), tamper-evident HMAC-SHA256 audit log, and CSRF hardening.
+- **Hands-Free Live Voice Conversation Mode:** Full-screen luminous Voice Orb (`VoiceLive`) with continuous listen → reply → speak → listen loop and tap-to-interrupt barge-in across desktop and mobile.
+- **Live Plugins Hub, Daily Briefing, Compare Models, Live Meeting Copilot & Local Folder Brain:** 1-click OAuth 2.0 + PKCE Plugins Hub (opening cleanly in the system browser with a centered Cancel modal), Daily Briefing & Routines, multi-model Compare Best Answer synthesis, Live Meeting Copilot, Local Folder Brain, E2EE Phone-to-PC remote relay, global `Alt+Space` Quick Bar, Android Share receiver, and editable personal long-term memory.
+- **100% Free & Unlimited Default Mode:** Full unlimited access for BYOK (16+ API providers) and offline local AI with optional feature-flagged billing (`FULATO_BILLING_ENABLED=0` by default).
+
+### Improved
+- **Flagship Desktop & Mobile UI/UX:** Redesigned Top Bar (`Chat | Pro` segmented switcher, top-bar Settings button, Light/Dark circular ripple View Transition), ChatGPT/Claude-style Left Sidebar (`New chat`, inline search, full-height `Recent chats`, single-row footer, zero duplicate tools with Right Rail), full Light/Dark theme parity on mobile and Pro split-chat, silky spring animations for Settings, and studio-grade layered harmonic Web Audio UI sounds.
+- **Assistant & Pilot Accuracy:** Expanded conversation context (`history[-20:]`), first-try multilingual/phonetic comprehension, improved Gemini Live & Android VAD thresholds with audio gain/normalization, 4-turn rolling Android Pilot context, and automatic first-owner localhost admin claim on fresh installs.
+
 ## [1.8.0] - 2026-12-28
 
 ### Added

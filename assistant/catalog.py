@@ -94,8 +94,11 @@ def _slug(s: str) -> str:
 
 
 def _first_para(text: str) -> str:
-    text = re.split(r"<example>|\n\n", str(text or ""), maxsplit=1)[0]
-    return re.sub(r"\s+", " ", text).strip()
+    t = str(text or "").replace("\\r\\n", "\n").replace("\\n", "\n")
+    t = re.split(r"<example>|\n\n", t, maxsplit=1)[0]
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"(?:\s*(?:Specifically|Examples?|For example|When to use)\s*:)+\s*$", "", t, flags=re.I).strip()
+    return t
 
 
 class Catalog:

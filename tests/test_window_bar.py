@@ -48,7 +48,7 @@ class WindowBar(PageTest):
         pg = self.home()
         self.look(pg, "home")
         self.assertEqual(pg.run(FREE), "")
-        for name, press in (("studio", "Video Studio"), ("translate", "Translate"), ("autopilot", "Autopilot"), ("settings", "Settings"), ("admin", "Admin"), ("writing", "Write anything"), ("code", "Write code"), ("agents", "Agents"), ("tasks", "Tasks"), ("skills", "Skills"), ("models", "Local Models")):
+        for name, press in (("studio", "Video Studio"), ("translate", "Translate"), ("autopilot", "Autopilot"), ("settings", "Settings"), ("admin", "Admin"), ("writing", "Write anything"), ("code", "Write code"), ("agents", "Agents"), ("plugins", "Plugins"), ("apis", "API Keys")):
             pg.open(f"http://127.0.0.1:{self.port}/")
             self.until(pg, "!!document.querySelector('header.win-pad')")
             got = pg.run(f"(()=>{{const x=[...document.querySelectorAll('button')].filter(x=>x.checkVisibility()&&(x.textContent.trim().startsWith({json.dumps(press)})||x.title.startsWith({json.dumps(press)})||x.getAttribute('aria-label')==={json.dumps(press)}))[0];x&&x.click();return !!x}})()")

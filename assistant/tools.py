@@ -501,11 +501,107 @@ def _memory_file() -> Path:
     return DATA / "memory" / f"{w['uid']}.json"
 
 
+def _memory_meta_file() -> Path:
+    """Per-account metadata (e.g. pause toggle) kept beside the account's memory file."""
+    base = _memory_file()
+    return base.with_name(base.stem + ".meta.json")
+
+
+_SECRET_FACT_RE = re.compile(
+    r"(?:BEGIN\s+[A-Z0-9 ]*PRIVATE\s+KEY)"
+    r"|(?:\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,})"
+    r"|(?:\bAIza[0-9A-Za-z_-]{25,})"
+    r"|(?:\bgsk_[A-Za-z0-9]{20,})"
+    r"|(?:\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,})"
+    r"|(?:\bxox[baprs]-[A-Za-z0-9-]{16,})"
+    r"|(?:\bAKIA[0-9A-Z]{16})"
+    r"|(?:\bhf_[A-Za-z0-9]{20,})"
+    r"|(?:\br8_[A-Za-z0-9]{20,})"
+    r"|(?:\bBearer\s+[A-Za-z0-9._-]{20,})"
+    r"|(?:\b(?:password|passwd|passcode|otp|cvv|pin)\s*(?:is|=|:)\s*\S{3,})"
+    r"|(?:\bmy\s+(?:password|passcode|pin|otp|cvv)\s+(?:is\s+)?\S{3,})"
+    r"|(?<!\d)(?:\d[ -]?){13,19}(?!\d)",
+    re.I,
+)
+
+
+def is_secret_fact(text: str) -> bool:
+    """Return True if text appears to contain an API key, token, password, OTP, PIN, or card number."""
+    return bool(_SECRET_FACT_RE.search(text or ""))
+
+
+def memory_paused() -> bool:
+    try:
+        meta = json.loads(_memory_meta_file().read_text(encoding="utf-8"))
+        return bool(meta.get("paused", False))
+    except Exception:
+        return False
+
+
+def set_memory_paused(paused: bool) -> bool:
+    val = bool(paused)
+    f = _memory_meta_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"paused": val}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return val
+
+
 def memories() -> list[str]:
     try:
-        return json.loads(_memory_file().read_text(encoding="utf-8"))
+        raw = json.loads(_memory_file().read_text(encoding="utf-8"))
+        return [str(x) for x in raw if isinstance(x, str) and x.strip()] if isinstance(raw, list) else []
     except Exception:
         return []
+
+
+def active_memories() -> list[str]:
+    """Memories injected into prompts; empty when the signed-in account has paused memory."""
+    return [] if memory_paused() else memories()
+
+
+def _save_memories(items: list[str]) -> list[str]:
+    f = _memory_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    trimmed = [x.strip()[:500] for x in items if isinstance(x, str) and x.strip()][-200:]
+    f.write_text(json.dumps(trimmed, ensure_ascii=False, indent=1), encoding="utf-8")
+    return trimmed
+
+
+def _clean_fact(fact: str) -> str:
+    clean = " ".join(str(fact or "").split()).strip()[:500]
+    if not clean:
+        raise ValueError("Please write something to remember.")
+    if is_secret_fact(clean):
+        raise ValueError("For your safety, passwords, API keys, tokens, OTPs, and card numbers cannot be saved in memory.")
+    return clean
+
+
+def add_memory(fact: str) -> list[str]:
+    """Validate, deduplicate, and append a memory for the signed-in account."""
+    clean = _clean_fact(fact)
+    items = memories()
+    if any(m.strip().lower() == clean.lower() for m in items):
+        return items
+    return _save_memories(items + [clean])
+
+
+def edit_memory(index: int, old_text: str, new_text: str) -> list[str]:
+    """Update an existing memory item if index and old_text still match."""
+    items = memories()
+    if not 0 <= index < len(items) or items[index] != old_text:
+        raise ValueError("That memory changed; reload and try again.")
+    clean = _clean_fact(new_text)
+    dup = any(i != index and m.strip().lower() == clean.lower() for i, m in enumerate(items))
+    if dup:
+        items.pop(index)
+        return _save_memories(items)
+    items[index] = clean
+    return _save_memories(items)
+
+
+def clear_memories() -> list[str]:
+    """Remove every saved memory for the signed-in account only."""
+    return _save_memories([])
 
 
 def remember(fact: str) -> str:
@@ -514,10 +610,15 @@ def remember(fact: str) -> str:
     Args:
         fact: The fact to remember, written as a short sentence.
     """
-    f = _memory_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    items = memories() + [fact]
-    f.write_text(json.dumps(items[-200:], ensure_ascii=False, indent=1), encoding="utf-8")
+    clean = " ".join(str(fact or "").split()).strip()[:500]
+    if not clean:
+        return "Nothing to remember."
+    if is_secret_fact(clean):
+        return "For your safety, I do not save passwords, API keys, or private tokens in memory."
+    items = memories()
+    if any(m.strip().lower() == clean.lower() for m in items):
+        return "I already remember that."
+    _save_memories(items + [clean])
     return "I'll remember that."
 
 
@@ -1101,14 +1202,48 @@ REGISTRY.update({f.__name__: f for f in _PLAN + [telegram_send]})
 SAFE |= set(_PLAN)
 ONLINE_ONLY |= {telegram_send}
 
+def list_connected_plugins() -> str:
+    """List this user's connected live app plugins (Gmail, Google Calendar, Google Drive, GitHub, Notion, Slack, Telegram) and their available actions."""
+    from . import connectors
+    uid = who()["uid"] or "owner"
+    items = connectors.list_connectors(uid)
+    connected = [c for c in items if c.get("connected")]
+    if not connected:
+        return "No app plugins are connected yet. Connect Gmail, Google Calendar, Google Drive, GitHub, Notion, Slack, or Telegram in Settings -> Plugins."
+    return "\n".join(f"- {c['id']} ({c['name']}): actions = {', '.join(c['actions'])}" for c in connected)
+
+
+def use_plugin(plugin: str, action: str, params_json: str = "{}") -> str:
+    """Run a live action on one of this user's connected plugins (gmail, google_calendar, google_drive, github, notion, slack, telegram_bot).
+
+    Args:
+        plugin: Plugin id (gmail, google_calendar, google_drive, github, notion, slack, telegram_bot).
+        action: Action name (e.g. search_emails, read_email, create_draft, list_events, create_event, search_files, read_file, list_repos, list_issues, create_issue, search_pages, read_page, append_note, list_channels, read_channel, send_message, get_updates).
+        params_json: Optional JSON object string of parameters for the action.
+    """
+    from . import connectors
+    uid = who()["uid"] or "owner"
+    try:
+        params = json.loads(params_json) if isinstance(params_json, str) and params_json.strip() else (params_json if isinstance(params_json, dict) else {})
+    except Exception:
+        return "Error: params_json must be a valid JSON object."
+    try:
+        res = connectors.execute_action(uid, plugin, action, params if isinstance(params, dict) else {})
+        return json.dumps(res, ensure_ascii=False)[:7000]
+    except ValueError as e:
+        return f"Plugin error: {e}"
+
+
 from .video import change_video_edit, edit_video, video_jobs_status  # noqa: E402
 from .office import create_document  # noqa: E402
 from .knowledge import search_my_documents  # noqa: E402
 from .mcp_client import mcp_call, mcp_tools  # noqa: E402
 
-TOOLS += [create_document, search_my_documents]
-REGISTRY.update(create_document=create_document, search_my_documents=search_my_documents)
-SAFE |= {create_document, search_my_documents}
+TOOLS += [create_document, search_my_documents, list_connected_plugins, use_plugin]
+REGISTRY.update(create_document=create_document, search_my_documents=search_my_documents,
+                list_connected_plugins=list_connected_plugins, use_plugin=use_plugin)
+SAFE |= {create_document, search_my_documents, list_connected_plugins, use_plugin}
+ONLINE_ONLY |= {use_plugin}
 TOOLS += [mcp_tools, mcp_call]  # owner only: never in CUSTOMER
 REGISTRY.update(mcp_tools=mcp_tools, mcp_call=mcp_call)
 SAFE.add(mcp_tools)  # writes only into the account's own Documents workspace, never the PC
@@ -1169,7 +1304,7 @@ def video_on() -> bool:
 # commands, power, PC speakers), the owner's credentials (call_api, Telegram) or the shared skill library.
 CUSTOMER = {get_datetime, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
             find_skill, search_build_guides, get_build_blueprint, ask_agent, set_reminder, list_schedule, cancel_schedule, add_note, list_notes, delete_note,
-            video_jobs_status, create_document, search_my_documents}
+            video_jobs_status, create_document, search_my_documents, list_connected_plugins, use_plugin}
 
 
 def tools_for(online: bool, pc_access: bool = True, commands: bool = True) -> list:

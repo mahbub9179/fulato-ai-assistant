@@ -131,6 +131,7 @@ Expert tools available via `tool <name> <json_args>` (single-line valid JSON):
   snap_window {"title":"...","layout":"left|right|maximize|minimize|restore"}
   schedule_and_notes {"action":"remind|alarm|schedule_task|add_note|list","text":"...","when":"..."}
   search_knowledge {"query":"..."} — search the user's saved personal documents/notes
+  use_plugin {"plugin":"gmail|google_calendar|google_drive|github|notion|slack|telegram_bot","action":"...","params_json":"{}"} — run live connected app plugins
   build_blueprint {"topic":"...","language":"","query":"","mode":"blueprint|search|categories"} — 31 build-your-own-x blueprints & 383 curated guides
   pc_diagnostics {} — CPU, RAM, Disk, Battery, GPU & top processes
   close_app {"app":"..."} | focus_window {"title":"...","action":"focus|maximize|minimize"}
@@ -142,6 +143,7 @@ Expert tools available via `tool <name> <json_args>` (single-line valid JSON):
 
 Rules:
 - ALWAYS reply in `say` and `done` using the EXACT same language the user spoke (Bengali -> natural Bengali; English -> English; etc.).
+- FIRST-TRY COMPREHENSION: Understand casual phrasing, slight speech-to-text slips, phonetic spellings, and mixed-language code-switching across ALL languages on the very first try. Execute clear intent immediately without asking the user to repeat.
 - Keep spoken `say` / `done` VERY short and conversational (1 brief sentence, 8-16 words max) so voice playback starts almost instantly.
 - NEVER output both `say` and `done` in the same turn. If answering a question or completing in 1 step, output ONLY `done "..."`.
 - NEVER end `done` with repetitive filler questions like "What should I do next?" — confirm completion briefly and naturally, then stay quiet and ready.
@@ -184,6 +186,78 @@ class PilotCommand:
     op: str
     args: dict[str, Any] = field(default_factory=dict)
     raw: str = ""
+
+
+_APP_ALIASES: dict[str, str] = {
+    "google": "google",
+    "গুগল": "google",
+    "ক্রোম": "chrome",
+    "গুগল ক্রোম": "chrome",
+    "ব্রাউজার": "chrome",
+    "क्रोम": "chrome",
+    "টেলিগ্রাম": "telegram",
+    "टेलीग्राम": "telegram",
+    "হোয়াটসঅ্যাপ": "whatsapp",
+    "হোয়াটসঅ্যাপ": "whatsapp",
+    "ওয়াটসঅ্যাপ": "whatsapp",
+    "व्हाट्सएप": "whatsapp",
+    "ইউটিউব": "youtube",
+    "यूट्यूब": "youtube",
+    "ফেসবুক": "facebook",
+    "জিমেইল": "gmail",
+    "গিটহাব": "github",
+    "নোটপ্যাড": "notepad",
+    "ক্যালকুলেটর": "calculator",
+    "পাওয়ারশেল": "powershell",
+    "পাওয়ারশেল": "powershell",
+    "টার্মিনাল": "terminal",
+    "ফাইল এক্সপ্লোরার": "explorer",
+    "এক্সপ্লোরার": "explorer",
+    "মাই কম্পিউটার": "explorer",
+    "সেটিংস": "settings",
+    "পেইন্ট": "paint",
+    "ভিএস কোড": "vs code",
+    "স্পটিফাই": "spotify",
+    "ডিসকর্ড": "discord",
+    "জুম": "zoom",
+    "স্ল্যাক": "slack",
+    "ওয়ার্ড": "word",
+    "ওয়ার্ড": "word",
+    "এক্সেল": "excel",
+    "পাওয়ারপয়েন্ট": "powerpoint",
+    "পাওয়ারপয়েন্ট": "powerpoint",
+    "চ্যাটজিপিটি": "chatgpt",
+    "ক্যালেন্ডার": "calendar",
+    "chrome browser": "chrome",
+    "web browser": "chrome",
+    "file manager": "explorer",
+    "my computer": "explorer",
+    "this pc": "explorer",
+    "power shell": "powershell",
+    "code editor": "vs code",
+    "visual studio": "vs code",
+    "win settings": "settings",
+    "windows settings": "settings",
+    "tg": "telegram",
+    "wa": "whatsapp",
+    "yt": "youtube",
+    "fb": "facebook",
+}
+
+
+def normalize_app_name(raw: str) -> str:
+    """Resolve multilingual, colloquial, or phonetic app/site names to canonical Windows names."""
+    clean = re.sub(r"\s+", " ", (raw or "").strip().lower()).strip(" .!?,।\"'")
+    if not clean:
+        return ""
+    if clean in _APP_ALIASES:
+        return _APP_ALIASES[clean]
+    if clean in _SAFE_APPS or clean in _QUICK_URLS:
+        return clean
+    for alias, canon in _APP_ALIASES.items():
+        if alias == clean or (len(alias) >= 3 and alias in clean and len(clean) <= len(alias) + 12):
+            return canon
+    return clean
 
 
 # ── Instant 1 ms local command matcher ───────────────────────────────────────
@@ -249,9 +323,12 @@ def try_instant_command(text: str) -> list[PilotCommand] | None:
                 q = urllib.parse.quote_plus(q_txt)
                 return [PilotCommand("open_url", {"url": f"https://www.google.com/search?q={q}"}, raw)]
 
-    m_open = re.match(r"^open\s+([a-z0-9 ._-]{2,36})$", low)
+    # Support multilingual/colloquial open verbs (e.g. "open chrome", "ক্রোম ওপেন করো", "টেলিগ্রাম খোলো")
+    m_open = re.match(r"^(?:open|launch|start)\s+(.{2,36})$", low)
+    if not m_open:
+        m_open = re.match(r"^(.{2,36}?)\s*(?:ওপেন করো|ওপেন কর|খোলো|খুলে দাও|চালু করো|খুলো|খুল|खोलो|ओपन करो)$", raw.strip(" .!?।"))
     if m_open:
-        target = m_open.group(1).strip()
+        target = normalize_app_name(m_open.group(1))
         if target in _QUICK_URLS:
             return [PilotCommand("open_url", {"url": _QUICK_URLS[target]}, raw)]
         if target in _SAFE_APPS:
@@ -2104,6 +2181,7 @@ class ScreenPilotManager:
             "run_shell": "Running shell…",
             "schedule_and_notes": "Scheduling…",
             "search_knowledge": "Searching notes…",
+            "use_plugin": "Running plugin…",
             "build_blueprint": "Checking blueprint…",
             "snap_window": "Arranging window…",
             "list_windows": "Checking windows…",
@@ -2194,6 +2272,13 @@ class ScreenPilotManager:
 
         if name == "search_knowledge":
             return pilot_skills.search_knowledge_tool(str(args.get("query") or ""))
+
+        if name == "use_plugin":
+            return pilot_skills.use_plugin_tool(
+                plugin=str(args.get("plugin") or ""),
+                action=str(args.get("action") or "list"),
+                params=args.get("params_json") or args.get("params") or "{}",
+            )
 
         if name == "build_blueprint":
             return pilot_skills.build_x_lookup_tool(

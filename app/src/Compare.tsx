@@ -1,7 +1,7 @@
 /** One question to several models, with the answers next to each other. */
 import { useEffect, useRef, useState } from 'react'
-import { Check, Cloud, Copy, Cpu, Loader2, Send, X } from 'lucide-react'
-import { post, toast } from './api'
+import { Check, Cloud, Copy, Cpu, Loader2, Send, Sparkles, X } from 'lucide-react'
+import { post, toast, useStore } from './api'
 import { modelList, setChatModel, type ModelOpt } from './ModelPicker'
 import { useCompare } from './overlays'
 import { RichCode } from './Workspace'
@@ -18,6 +18,7 @@ export default function Compare() {
   const [q, setQ] = useState('')
   const [asked, setAsked] = useState('')
   const [ans, setAns] = useState<Record<string, Answer>>({})
+  const [synth, setSynth] = useState<{ state: 'idle' | 'busy' | 'done' | 'failed'; text?: string; ms?: number }>({ state: 'idle' })
   const [err, setErr] = useState('')
   const run = useRef(0)
   const close = () => { run.current++; useCompare.setState({ open: false }) }
@@ -40,7 +41,7 @@ export default function Compare() {
     const text = q.trim(), me = ++run.current
     if (!text || picked.length < 2 || busy) return
     localStorage.setItem(KEY, JSON.stringify(picked))
-    setAsked(text); setShown(picked); setAns(Object.fromEntries(picked.map((v) => [v, { state: 'waiting' }])))
+    setAsked(text); setShown(picked); setSynth({ state: 'idle' }); setAns(Object.fromEntries(picked.map((v) => [v, { state: 'waiting' }])))
     const put = (v: string, a: Answer) => { if (run.current === me) setAns((o) => ({ ...o, [v]: a })) }
     const one = async (v: string) => {
       if (run.current !== me) return
@@ -51,6 +52,26 @@ export default function Compare() {
     const isOnline = (v: string) => !!all?.find((m) => m.value === v)?.online
     // models on this PC share one graphics card: one after the other; online ones at the same time
     await Promise.all([...picked.filter(isOnline).map(one), (async () => { for (const v of picked.filter((x) => !isOnline(x))) await one(v) })()])
+  }
+  const doneAnswers = shown.filter((v) => ans[v]?.state === 'done' && ans[v]?.text)
+  const wordCount = (t?: string) => (t ? t.trim().split(/\s+/).filter(Boolean).length : 0)
+  const synthesize = async () => {
+    if (doneAnswers.length < 2 || synth.state === 'busy') return
+    const me = run.current
+    setSynth({ state: 'busy' })
+    const mergePrompt = [
+      `The user asked: "${asked}"`,
+      '',
+      'Multiple AI models answered below. Synthesize ONE accurate, clearest, well-structured Best Answer in the same language as the question, keeping the strongest verified details and dropping fluff or contradictions:',
+      '',
+      ...doneAnswers.map((v, i) => `--- Model ${i + 1} (${name(v)}) ---\n${ans[v].text}`),
+    ].join('\n')
+    try {
+      const r = await post('/api/ws/compare', { question: mergePrompt, model: doneAnswers[0] })
+      if (run.current === me) setSynth({ state: 'done', text: r.text, ms: r.ms })
+    } catch (e: any) {
+      if (run.current === me) setSynth({ state: 'failed', text: String(e?.message || e) })
+    }
   }
   return (
     <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[1px] grid place-items-center sm:p-4" onClick={close}>
@@ -79,12 +100,58 @@ export default function Compare() {
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-4">
           {!shown.length ? <p className="text-[13px] text-[var(--text-3)] text-center py-12">Choose 2 to {MAX} models, then ask. Each one answers on its own.</p> : <>
-            <p dir="auto" className="bn text-[13.5px] font-medium mb-3 break-words">{asked}</p>
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <p dir="auto" className="bn text-[13.5px] font-medium break-words flex-1 min-w-0">{asked}</p>
+              {doneAnswers.length >= 2 && (
+                <button type="button" className="ws-btn !h-8 shrink-0" disabled={synth.state === 'busy'} onClick={synthesize}>
+                  {synth.state === 'busy' ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                  <span>Synthesize Best Answer</span>
+                </button>
+              )}
+            </div>
+            {synth.state !== 'idle' && (
+              <article className="mb-4 rounded-2xl border border-[#2f7cf6]/45 stg-hero-card overflow-hidden min-w-0 flex flex-col">
+                <header className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-[#2f7cf6]/20">
+                  <span className="w-7 h-7 rounded-lg bg-[#2f7cf6]/15 text-[#2f7cf6] grid place-items-center shrink-0">
+                    <Sparkles size={14} />
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <span className="text-[13.5px] font-semibold text-[var(--text-1)]">Synthesized Best Answer</span>
+                    <span className="ml-2 text-[11px] text-[var(--text-3)]">Combined from {doneAnswers.length} models</span>
+                  </div>
+                  {synth.state === 'done' && (
+                    <span className="stg-badge !text-[10.5px] tabular-nums">{wordCount(synth.text)} words</span>
+                  )}
+                  {synth.ms !== undefined && <span className="stg-badge !text-[10.5px] tabular-nums">{(synth.ms / 1000).toFixed(1)} s</span>}
+                  {synth.state === 'done' && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="btn btn-primary !h-7 !px-2.5 text-[11.5px]"
+                        onClick={() => {
+                          useStore.getState().set({ draft: { n: Date.now(), text: synth.text || '' } })
+                          toast('Sent to chat box')
+                          close()
+                        }}
+                      >
+                        Send to Chat
+                      </button>
+                      <button className="ws-icon" aria-label="Copy best answer" onClick={() => { navigator.clipboard.writeText(synth.text || ''); toast('Copied') }}><Copy size={13} /></button>
+                    </div>
+                  )}
+                </header>
+                <div className="p-4 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap select-text bn" dir="auto">
+                  {synth.state === 'busy' ? <span className="text-[var(--text-3)] inline-flex items-center gap-2"><Loader2 size={13} className="animate-spin" />Synthesizing strongest verified points…</span>
+                    : synth.state === 'failed' ? <span className="text-rose-500">{synth.text}</span> : <RichCode text={synth.text || ''} />}
+                </div>
+              </article>
+            )}
             <div className={`grid gap-3 items-start md:grid-cols-2 ${shown.length === 3 ? 'xl:grid-cols-3' : shown.length === 4 ? 'xl:grid-cols-4' : ''}`}>
               {shown.map((v) => { const a = ans[v]; return (
                 <article key={v} aria-busy={a?.state === 'busy'} className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-1)] min-w-0 flex flex-col">
                   <header className="flex items-center gap-2 px-3 h-10 border-b border-[var(--border-1)]">
                     <span className="flex-1 min-w-0 truncate text-[13px] font-semibold" title={name(v)}>{name(v)}</span>
+                    {a?.state === 'done' && <span className="text-[11px] text-[var(--text-3)]">{wordCount(a.text)}w</span>}
                     {a?.ms !== undefined && <span className="text-[11.5px] tabular-nums text-[var(--text-3)]">{(a.ms / 1000).toFixed(1)} s</span>}
                   </header>
                   <div className="p-3 text-[13.5px] leading-relaxed min-h-[84px] break-words whitespace-pre-wrap select-text bn" dir="auto">

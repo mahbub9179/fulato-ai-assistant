@@ -228,27 +228,45 @@ class Brain:
             if not api:
                 fit_context(msgs, weight)
             if api:
-                if stop:
-                    res: list = []
-                    err: list = []
-                    done = threading.Event()
-                    def _run_api():
-                        try:
-                            res.append(providers.chat(model, msgs, mine, timeout=limit))
-                        except BaseException as exc:
-                            err.append(exc)
-                        finally:
-                            done.set()
-                    ctx = contextvars.copy_context()
-                    threading.Thread(target=ctx.run, args=(_run_api,), daemon=True, name="api-chat").start()
-                    while not done.wait(0.1):
+                def _call_api_once():
+                    if stop:
+                        res: list = []
+                        err: list = []
+                        done = threading.Event()
+                        stream_cb = on_text if (on_text and (used or not fresh)) else None
+                        def _run_api():
+                            try:
+                                kw = {"timeout": limit, **({"on_text": stream_cb} if stream_cb is not None else {})}
+                                res.append(providers.chat(model, msgs, mine, **kw))
+                            except BaseException as exc:
+                                err.append(exc)
+                            finally:
+                                done.set()
+                        ctx = contextvars.copy_context()
+                        threading.Thread(target=ctx.run, args=(_run_api,), daemon=True, name="api-chat").start()
+                        while not done.wait(0.1):
+                            stop()
                         stop()
-                    stop()
-                    if err:
-                        raise err[0]
-                    m = res[0].message
-                else:
-                    m = providers.chat(model, msgs, mine, timeout=limit).message
+                        if err:
+                            raise err[0]
+                        return res[0].message
+                    stream_cb = on_text if (on_text and (used or not fresh)) else None
+                    kw = {"timeout": limit, **({"on_text": stream_cb} if stream_cb is not None else {})}
+                    return providers.chat(model, msgs, mine, **kw).message
+
+                try:
+                    m = _call_api_once()
+                except Exception as exc:
+                    err_low = str(exc).lower()
+                    transient = any(tok in err_low for tok in ("429", "500", "502", "503", "504", "timeout", "timed out", "connection reset", "temporarily unavailable"))
+                    if not transient:
+                        raise
+                    if stop:
+                        stop()
+                    time.sleep(0.6)
+                    if stop:
+                        stop()
+                    m = _call_api_once()
                 msgs.append(m.raw)
             elif on_text:
                 import ollama
@@ -351,7 +369,7 @@ class Brain:
     def system_prompt(self, online: bool = False) -> str:
         member = tools.is_member()  # a customer: same powers, but never the owner's name or memories
         name, title = self.cfg["name"], "" if member else self.cfg.get("user_title") or ""
-        facts = tools.memories()  # each account's own memory file; a customer never sees the owner's
+        facts = tools.active_memories()  # each account's own memory file; empty when paused
         mem = "\n".join(f"- {f}" for f in facts[-40:]) or "- (nothing yet)"
         return (
             f"You are {name}" + (f" (written in Bangla as {self.cfg['name_bn']}; in any other language write your name "
@@ -404,6 +422,8 @@ class Brain:
                if self.cfg.get("pc_access", True) else
                "- Computer access is OFF in Settings: you cannot open or control anything on the PC. If asked, say "
                "the user can turn on Computer access in Settings.\n")
+            + "- FIRST-TRY COMPREHENSION: Understand casual phrasing, typos, phonetic transcriptions, voice recognition slips, and mixed-language sentences (code-switching in any language) on the very first try. When intent is reasonably clear, infer the best action and execute immediately instead of asking the user to repeat or clarify. If a tool fails or finds nothing, retry once with a normalized name or alternative tool before reporting failure.\n"
+            + (lambda: __import__("assistant.prompts", fromlist=["instructions_prompt_block"]).instructions_prompt_block(tools.who()))()
             + "- Never say you are doing or checking something without calling the tool in the same turn; "
             "call it, then report the actual result.\n"
             "- Never call power with confirmed=true unless the user clearly said yes to it.\n"
@@ -418,6 +438,8 @@ class Brain:
             "- For long jobs (editing a video, building something) work step by step with the tools and give a short "
             "summary at the end.\n"
             + self._skill_text()
+            + (__import__("assistant.connectors", fromlist=["x"]).connected_prompt_line(tools.who()["uid"] or "owner")
+               if online else "")
             + (f"APIs you can call with call_api (only when online):\n{providers.apis_prompt()}\n"
                if online and providers.apis_prompt() else "")
             + f"Things the user asked you to remember:\n{mem}"
@@ -500,13 +522,46 @@ class Brain:
             self._members[uid] = self.history[-24:]
             self.history = owner
 
+    def load_account_history(self, uid: str, hist: list[dict]) -> None:
+        """Load saved thread messages into the isolated history slot for one account."""
+        clean = list(hist or [])[-24:]
+        if not uid or uid == self._owner_uid():
+            self.history = clean
+        else:
+            self._members[uid] = clean
+
+    def clear_account_history(self, uid: str) -> None:
+        """Clear active conversational context for one account without touching others."""
+        if not uid or uid == self._owner_uid():
+            self.history = []
+        else:
+            self._members[uid] = []
+
     def _agent_model(self, a: dict) -> str:
-        """An agent's own model, unless it is an online model on the owner's keys and someone else is asking:
-        then this PC's main model (nobody runs on another account's keys)."""
-        m = a.get("model") or self.model
-        if providers.account() and (providers.is_api_model(m) or m.endswith(":cloud") or "-cloud" in m):
-            return self.model
-        return m
+        """Pick the agent's model cleanly: respect API-first mode when no model is pinned,
+        and never run a member account on the owner's keys."""
+        pinned = str(a.get("model") or "").strip()
+        if pinned:
+            if providers.account() and (providers.is_api_model(pinned) or pinned.endswith(":cloud") or "-cloud" in pinned):
+                pass  # fall through to member's own API model or local fallback
+            else:
+                return pinned
+        # In API-first mode (online + configured API keys + mode != offline), use the active API model
+        # instead of forcing local Ollama to boot up.
+        if self.cfg.get("mode", "auto") != "offline":
+            try:
+                api_models = providers.all_models()
+            except Exception:
+                api_models = []
+            if api_models:
+                if not providers.account():
+                    chosen = str(self.cfg.get("online", {}).get("llm") or "").strip()
+                    if chosen and providers.is_api_model(chosen):
+                        return chosen
+                first_val = api_models[0].get("value") if isinstance(api_models[0], dict) else ""
+                if first_val:
+                    return first_val
+        return self.model
 
     @staticmethod
     def _owner_uid() -> str:
@@ -530,7 +585,7 @@ class Brain:
                 and (not images or providers.is_api_model(chosen))):
             model = chosen  # an Ollama cloud model or an API model (api:<id>/<model>) chosen in Settings
         now = f"Now: {dt.datetime.now():%A %d %B %Y, %I:%M %p}."
-        msgs = [{"role": "system", "content": self.system_prompt(online)}, *self.history[-12:],
+        msgs = [{"role": "system", "content": self.system_prompt(online)}, *self.history[-20:],
                 {"role": "system", "content": f"{now} " + (f"The user is speaking {LANG_NAMES.get(lang, lang)}. Reply ONLY in "
                  f"{LANG_NAMES.get(lang, lang)}, in its own script." if lang and lang != "en" or (lang == "en" and text.isascii())
                  else "Reply in exactly the same language as the user's next message, in its own script "

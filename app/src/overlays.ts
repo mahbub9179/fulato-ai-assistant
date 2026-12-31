@@ -33,3 +33,6 @@ export const openTranslate = () => useTranslate.setState({ open: true })
 
 export const useCompare = create<{ open: boolean }>(() => ({ open: false }))
 export const openCompare = () => useCompare.setState({ open: true })
+
+export const useMeetings = create<{ open: boolean }>(() => ({ open: false }))
+export const openMeetings = () => useMeetings.setState({ open: true })

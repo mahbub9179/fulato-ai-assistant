@@ -9,9 +9,11 @@ The index follows the files by itself: new and changed files are added and remov
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -23,6 +25,21 @@ from . import workspace as ws
 log = logging.getLogger(__name__)
 EMBED_MODEL = "qwen3-embedding:0.6b"
 CHUNK, OVERLAP, MAX_CHUNKS = 900, 150, 6000
+MAX_FOLDER_FILES = 250
+MAX_FILE_BYTES = 10 * 1024 * 1024
+_EXCLUDED_DIRS = {
+    ".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", "target", "appdata",
+}
+_ALLOWED_EXTS = {
+    ".txt", ".md", ".csv", ".json", ".py", ".ts", ".tsx", ".js", ".jsx", ".html", ".css",
+    ".java", ".rs", ".go", ".sql", ".yaml", ".yml", ".pdf", ".docx",
+}
+_SECRET_NAME_RE = re.compile(
+    r"(?:^\.env(?:\.|$))|(?:\.(?:pem|key|p12|pfx|jks)$)|(?:^id_(?:rsa|ed25519|ecdsa|dsa))|"
+    r"(?:^keys\.json$)|(?:^credentials.*\.json$)|(?:secret.*\.json$)|(?:token.*\.json$)",
+    re.I,
+)
+_SYSTEM_ROOTS = ("c:\\windows", "c:\\program files", "c:\\program files (x86)", "c:\\programdata", "/etc", "/proc", "/sys")
 _locks: dict[str, threading.Lock] = {}
 _cache: dict[str, dict] = {}
 
@@ -59,6 +76,107 @@ def chunks(text: str) -> list[str]:
     return [c for c in out if c]
 
 
+def _folders_file(uid: str) -> Path:
+    return _dir(uid) / "folders.json"
+
+
+def _is_excluded_path(path: Path, root: Path | None = None) -> bool:
+    name = path.name.lower()
+    check_parts = path.relative_to(root).parts[:-1] if (root and path.is_relative_to(root)) else path.parts[:-1]
+    if any(part.lower() in _EXCLUDED_DIRS for part in check_parts):
+        return True
+    if _SECRET_NAME_RE.search(name):
+        return True
+    if path.suffix.lower() not in _ALLOWED_EXTS:
+        return True
+    return False
+
+
+def _is_blocked_root(target: Path) -> bool:
+    resolved = str(target.resolve()).lower().rstrip("\\/")
+    for root in _SYSTEM_ROOTS:
+        r = root.rstrip("\\/")
+        if resolved == r or resolved.startswith(r + os.sep.lower()):
+            return True
+    try:
+        from .config import DATA
+        data_root = str(DATA.resolve()).lower().rstrip("\\/")
+        if resolved == data_root or resolved.startswith(data_root + os.sep.lower()):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def list_folders(uid: str) -> list[str]:
+    try:
+        raw = json.loads(_folders_file(uid).read_text(encoding="utf-8"))
+        return [str(p) for p in raw if isinstance(p, str) and p.strip()] if isinstance(raw, list) else []
+    except Exception:
+        return []
+
+
+def add_folder(uid: str, folder: str) -> list[str]:
+    raw = str(folder or "").strip().strip('"').strip("'")
+    if not raw:
+        raise ValueError("Enter a folder path to index.")
+    p = Path(raw).expanduser().resolve()
+    if not p.exists() or not p.is_dir():
+        raise ValueError("That folder does not exist.")
+    if _is_blocked_root(p):
+        raise ValueError("For safety, system folders and FULATO's data folder cannot be indexed.")
+    folders = list_folders(uid)
+    norm = str(p)
+    if any(Path(existing).resolve() == p for existing in folders):
+        return folders
+    folders.append(norm)
+    _folders_file(uid).write_text(json.dumps(folders, ensure_ascii=False, indent=1), encoding="utf-8")
+    return folders
+
+
+def remove_folder(uid: str, folder: str) -> list[str]:
+    raw = str(folder or "").strip().strip('"').strip("'")
+    try:
+        target_res = str(Path(raw).expanduser().resolve()).lower()
+    except Exception:
+        target_res = raw.lower()
+    folders = list_folders(uid)
+    kept = []
+    for f in folders:
+        try:
+            f_res = str(Path(f).expanduser().resolve()).lower()
+        except Exception:
+            f_res = f.lower()
+        if f.lower() != raw.lower() and f_res != target_res:
+            kept.append(f)
+    _folders_file(uid).write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
+    return kept
+
+
+def stats(uid: str) -> dict:
+    with _lock(uid):
+        idx = _load(uid)
+        return {
+            "files": len(idx.get("sources", {})),
+            "pieces": len(idx.get("chunks", [])),
+            "folders": len(list_folders(uid)),
+            "meaning": _meaning(idx),
+        }
+
+
+def _read_local_pages(path: Path) -> list[str]:
+    ext = path.suffix.lower()
+    if ext == ".pdf":
+        from pypdf import PdfReader
+        reader = PdfReader(str(path))
+        return [(page.extract_text() or "") for page in reader.pages[:120]]
+    if ext == ".docx":
+        import docx
+        d = docx.Document(str(path))
+        return ["\n".join(p.text for p in d.paragraphs)]
+    return [path.read_text(encoding="utf-8", errors="ignore")]
+
+
 def _sources(uid: str) -> dict[str, dict]:
     """Everything this account can search: {key: {"kind", "id", "name", "stamp"}}."""
     out = {}
@@ -69,12 +187,45 @@ def _sources(uid: str) -> dict[str, dict]:
         for d in ws.list_docs(uid, kind):
             out["d:" + d["id"]] = {"kind": kind, "id": d["id"], "name": d.get("title") or "Untitled",
                                    "stamp": str(d.get("updated"))}
+    for folder in list_folders(uid):
+        root = Path(folder)
+        if not root.exists() or not root.is_dir():
+            continue
+        count = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in sorted(dirnames) if d.lower() not in _EXCLUDED_DIRS]
+            for fn in sorted(filenames):
+                if count >= MAX_FOLDER_FILES:
+                    break
+                fp = Path(dirpath) / fn
+                if _is_excluded_path(fp, root):
+                    continue
+                try:
+                    st = fp.stat()
+                except OSError:
+                    continue
+                if st.st_size == 0 or st.st_size > MAX_FILE_BYTES:
+                    continue
+                key = "l:" + hashlib.sha1(str(fp.resolve()).encode("utf-8")).hexdigest()[:16]
+                rel = str(fp.relative_to(root)) if fp.is_relative_to(root) else fp.name
+                out[key] = {
+                    "kind": "local",
+                    "id": key,
+                    "path": str(fp.resolve()),
+                    "name": f"{root.name}/{rel.replace(os.sep, '/')}",
+                    "stamp": f"{st.st_size}:{int(st.st_mtime)}",
+                }
+                count += 1
+            if count >= MAX_FOLDER_FILES:
+                break
     return out
 
 
 def _pages(uid: str, src: dict) -> list[str]:
     if src["kind"] == "file":
         return ws.doc_text(uid, src["id"], 10 ** 7)[1]
+    if src["kind"] == "local":
+        return _read_local_pages(Path(src["path"]))
     d = ws.get_doc(uid, src["id"])
     body = d.get("html") or d.get("text") or d.get("content") or ""
     return [ws.html_to_text(body) if "<" in body else body]

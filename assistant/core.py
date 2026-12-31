@@ -260,7 +260,15 @@ class Assistant:
             if settle:
                 self.hub.emit("state", state="listening" if self.mic_live() else "idle")
             return ""
-        self.hub.emit("reply", text=reply, source=source, model=getattr(self.brain, "last_model", ""))
+        used_model = getattr(self.brain, "last_model", "")
+        self.hub.emit("reply", text=reply, source=source, model=used_model)
+        try:
+            from . import chats
+            persist_uid = tools.who()["uid"] or (self.brain._owner_uid() if self.brain else "owner")
+            if persist_uid and reply and (text or "").strip():
+                chats.append_turn(persist_uid, text, reply, model=used_model)
+        except Exception:
+            log.debug("could not persist chat turn", exc_info=True)
         if settle:
             self.hub.emit("state", state="listening" if self.mic_live() else "idle")
         return reply

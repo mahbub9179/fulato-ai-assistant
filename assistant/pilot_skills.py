@@ -1014,3 +1014,27 @@ def build_x_lookup_tool(
     if m == "search" or (q and not t):
         return build_x.format_search(query=q, language=lang, category=cat, limit=12)
     return build_x.format_blueprint(topic=t or q or cat, language=lang, max_refs=10)
+
+
+# ── 13. Live User App Plugins (Google Workspace, GitHub, Notion, Slack, Telegram) ─
+def use_plugin_tool(plugin: str, action: str, params: dict | str | None = None) -> str:
+    """Execute a live plugin action under the active signed-in user's sealed credentials."""
+    from . import connectors, tools as _tools
+    uid = _tools.who()["uid"] or "owner"
+    if not str(plugin or "").strip() or str(action or "").strip().lower() == "list":
+        return _tools.list_connected_plugins()
+    p: dict = {}
+    if isinstance(params, dict):
+        p = params
+    elif isinstance(params, str) and params.strip():
+        try:
+            loaded = json.loads(params)
+            if isinstance(loaded, dict):
+                p = loaded
+        except Exception:
+            return "Error: params must be a valid JSON object."
+    try:
+        res = connectors.execute_action(uid, str(plugin), str(action), p)
+        return json.dumps(res, ensure_ascii=False)[:4000]
+    except ValueError as exc:
+        return f"Plugin error: {exc}"
