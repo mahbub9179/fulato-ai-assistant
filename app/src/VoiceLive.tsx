@@ -119,16 +119,57 @@ export default function VoiceLive({ open, onClose }: { open: boolean; onClose: (
     if (!aliveRef.current) return
     setPhase('thinking')
     setReply('')
+    const prevCount = useStore.getState().msgs.length
     try {
       const r = await post('/api/command', { text: prompt, speak: true, images: [], model: chatModel() })
       if (!aliveRef.current) return
       window.dispatchEvent(new Event('fulato:chats-changed'))
-      let ans = String(r?.reply || '').trim()
-      if (!ans) {
-        // Admin local PC mode queues via WebSocket; grab latest reply briefly if already arrived
-        const last = [...useStore.getState().msgs].reverse().find((m) => m.type === 'reply')
-        ans = last?.text || ''
+
+      if (r?.queued) {
+        // Host PC admin mode streams the reply over WebSocket & may speak it natively on PC.
+        const ans = await new Promise<string>((resolve) => {
+          let settled = false
+          const finish = (txt: string) => {
+            if (settled) return
+            settled = true
+            unsub()
+            window.clearTimeout(timer)
+            resolve(txt)
+          }
+          const timer = window.setTimeout(() => finish(useStore.getState().partial || ''), 45000)
+          const unsub = useStore.subscribe((st) => {
+            if (!aliveRef.current) { finish(''); return }
+            if (st.partial) setReply(st.partial)
+            if (st.msgs.length > prevCount) {
+              const latest = [...st.msgs.slice(prevCount)].reverse().find((m) => m.type === 'reply')
+              if (latest?.text) finish(latest.text)
+            }
+          })
+        })
+        if (!aliveRef.current) return
+        setReply(ans)
+        // If PC engine is already speaking aloud, wait for it to finish instead of double-speaking.
+        if (useStore.getState().state === 'speaking') {
+          setPhase('speaking')
+          await new Promise<void>((resolve) => {
+            const timer = window.setTimeout(() => { unsub(); resolve() }, 30000)
+            const unsub = useStore.subscribe((st) => {
+              if (!aliveRef.current || st.state !== 'speaking') {
+                unsub()
+                window.clearTimeout(timer)
+                resolve()
+              }
+            })
+          })
+          if (aliveRef.current && !mutedRef.current) listen()
+          return
+        }
+        if (ans) speakAndResume(ans, null)
+        else listen()
+        return
       }
+
+      const ans = String(r?.reply || '').trim()
       setReply(ans)
       if (ans || r?.audio) {
         speakAndResume(ans, r?.audio)

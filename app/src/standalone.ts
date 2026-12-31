@@ -1034,9 +1034,19 @@ async function callProviderChat(
   signal?: AbortSignal,
   skipLangInstruction = false,
 ): Promise<string> {
+  const customInstr = (() => {
+    try {
+      const uid = _vault?.activeUserId || 'default'
+      const ci = JSON.parse(localStorage.getItem(`fulato.custom_instructions.v1.${uid}`) || '{}')
+      const parts: string[] = []
+      if (ci?.about_me) parts.push(`About the user: ${String(ci.about_me).trim()}`)
+      if (ci?.reply_style) parts.push(`Preferred response style: ${String(ci.reply_style).trim()}`)
+      return parts.length ? `\nUSER CUSTOM INSTRUCTIONS:\n${parts.join('\n')}` : ''
+    } catch { return '' }
+  })()
   const effectiveSystem = skipLangInstruction
     ? (systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.')
-    : `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'}${memoryInstruction()} ${languageInstruction()}`
+    : `${systemPrompt || 'You are FULATO, a helpful, concise private AI assistant.'}${memoryInstruction()}${customInstr} ${languageInstruction()}`
   const recent = history.slice(-16).filter((m) => m.text && !m.text.startsWith('Error:'))
   const normImages = images.filter(Boolean).map(stripDataUrl)
   if (p.kind === 'gemini' && p.api_key) {

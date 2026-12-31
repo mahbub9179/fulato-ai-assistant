@@ -380,6 +380,11 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
           <span className="inline-flex items-center gap-1.5"><ShieldCheck size={13} className="text-emerald-500" />PKCE OAuth 2.0 + encrypted refresh tokens</span>
           <span className="inline-flex items-center gap-1.5"><Check size={13} className="text-[#2f7cf6]" />Gmail is strictly draft-only (never auto-sends)</span>
         </div>
+        {waitingOauth && (
+          <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11.5px] text-[var(--text-2)] leading-relaxed">
+            If Google shows <b className="text-[var(--text-1)]">“Google hasn’t verified this app”</b> while Google verification is pending, click <b className="text-[var(--text-1)]">Advanced → Continue</b> to finish connecting, or add your own verified Client ID under <b className="text-[var(--text-1)]">OAuth Apps</b>.
+          </div>
+        )}
 
         {/* Admin One-Time OAuth App Setup Drawer */}
         {showOauthSetup && isAdmin && !standalone && (

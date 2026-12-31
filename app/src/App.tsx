@@ -445,6 +445,12 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [mobileView, setMobileView] = useState(false)
+  useEffect(() => {
+    if (!previewOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPreviewOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [previewOpen])
   const lowLang = (lang || '').toLowerCase()
   const trimmed = code.trim()
   const isSvg = lowLang === 'svg' || /^<svg[\s>]/i.test(trimmed)
@@ -703,16 +709,37 @@ function LinkedText({ text }: { text: string }) {
   return <div className="md-body">{blocks}</div>
 }
 
-/** Rich AI & user message renderer: fenced code blocks, headings, lists, inline formatting & clickable links. */
+/** Rich AI & user message renderer: attached-file pills, fenced code blocks, headings, lists, tables, inline formatting & clickable links. */
 function Linked({ text }: { text: string }) {
-  const bits = text.split(/(```[\w+#-]*\n[\s\S]*?(?:```|$))/g)
-  if (bits.length > 1) return <div className="md-body">{bits.map((b, i) => {
-    if (i % 2 === 0) return b.trim() ? <LinkedText key={i} text={b.trim()} /> : null
-    const lang = b.match(/^```([\w+#-]*)/)?.[1] || 'code'
-    const code = b.replace(/^```[^\n]*\n/, '').replace(/\n?```$/, '')
-    return <CodeBlock key={i} lang={lang} code={code} />
-  })}</div>
-  return <LinkedText text={text} />
+  const attached: string[] = []
+  const cleaned = text.replace(/\[Attached file:\s*([^\]]+)\]\n[\s\S]*?\[\/Attached file\]\s*/g, (_m, name) => {
+    attached.push(String(name || 'file').trim())
+    return ''
+  }).trim()
+  const renderBody = (body: string) => {
+    const bits = body.split(/(```[\w+#-]*\n[\s\S]*?(?:```|$))/g)
+    if (bits.length > 1) return <div className="md-body">{bits.map((b, i) => {
+      if (i % 2 === 0) return b.trim() ? <LinkedText key={i} text={b.trim()} /> : null
+      const lang = b.match(/^```([\w+#-]*)/)?.[1] || 'code'
+      const code = b.replace(/^```[^\n]*\n/, '').replace(/\n?```$/, '')
+      return <CodeBlock key={i} lang={lang} code={code} />
+    })}</div>
+    return <LinkedText text={body} />
+  }
+  if (!attached.length) return renderBody(text)
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap gap-1.5">
+        {attached.map((name, i) => (
+          <span key={i} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/15 dark:bg-white/10 border border-current/15 text-[11.5px] font-medium">
+            <FileText size={12.5} className="shrink-0 opacity-80" />
+            <span className="truncate max-w-[200px]">{name}</span>
+          </span>
+        ))}
+      </div>
+      {cleaned && renderBody(cleaned)}
+    </div>
+  )
 }
 
 // ── a video edit in progress or just finished (in the chat) ──────────────────
@@ -2759,7 +2786,7 @@ function Composer({ big = false }: { big?: boolean }) {
   const active = rec || speechRec || listening
   const h = 'h-8 w-8'
   return (
-    <div className={`rounded-[18px] ${drag ? 'bg-[#2f8cff]/10' : ''}`}
+    <div className={`rounded-[18px] transition-all ${drag ? 'bg-[#2f8cff]/10 ring-2 ring-[#2f7cf6]/60 ring-inset' : ''}`}
       onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
       {canPilot && (
