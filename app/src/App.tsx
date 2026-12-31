@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { link } from './edition'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, Rocket, Bot, Brain, Check, Clapperboard, Copy, Download, GitCompare, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MemoryStick, MessageSquare, Mic, MicOff,
+  AlarmClock, ArrowDown, Rocket, Bot, Brain, Check, Clapperboard, Copy, Download, GitCompare, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MemoryStick, MessageSquare, Mic, MicOff,
   Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Pin, Play, Plug, Plus, RefreshCw, Search, Send, Settings, SkipForward,
   Sparkles, Square, SquarePen, Trash2, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
@@ -80,8 +80,8 @@ function Announcement() {
   const text = useStore((s) => s.site.announcement)
   if (!text) return null
   return (
-    <div dir="auto" className="bn flex items-start gap-2.5 rounded-xl border border-amber-300/30 bg-amber-300/10 px-3.5 py-2.5 text-[14px] text-amber-100">
-      <Megaphone size={16} className="shrink-0 mt-0.5 text-amber-300" /><span className="min-w-0 break-words">{text}</span>
+    <div dir="auto" className="announcement-banner bn flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-[13.5px]">
+      <Megaphone size={16} className="shrink-0 mt-0.5 text-amber-500 dark:text-amber-300" /><span className="min-w-0 break-words">{text}</span>
     </div>
   )
 }
@@ -418,31 +418,186 @@ function AlertModal() {
   )
 }
 
-/** Message text with web addresses turned into short, clickable links (the source's site name). */
+/** Code block with language tag and stateful 1-click Copy feedback. */
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = () => {
+    navigator.clipboard?.writeText(code)
+    setCopied(true)
+    toast('Copied')
+    window.setTimeout(() => setCopied(false), 1500)
+  }
+  return (
+    <div dir="ltr" className="chat-code">
+      <div className="chat-code-top">
+        <span className="font-mono text-[11.5px] uppercase tracking-wider opacity-85">{lang || 'code'}</span>
+        <button type="button" onClick={copy} className={copied ? 'is-copied' : ''}>
+          {copied ? <Check size={12.5} /> : <Copy size={12.5} />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      <code>{code}</code>
+    </div>
+  )
+}
+
+/** Inline markdown: `code`, **bold**, *italic*, [label](url), and bare URLs. XSS-safe React nodes. */
+function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
+  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>()"']+)/g
+  const out: React.ReactNode[] = []
+  let last = 0
+  let m: RegExpExecArray | null
+  let idx = 0
+  while ((m = pattern.exec(line)) !== null) {
+    if (m.index > last) out.push(line.slice(last, m.index))
+    const tok = m[0]
+    const k = `${keyPrefix}-${idx++}`
+    if (tok.startsWith('`') && tok.endsWith('`')) {
+      out.push(<code key={k} className="md-inline-code">{tok.slice(1, -1)}</code>)
+    } else if (tok.startsWith('**') && tok.endsWith('**')) {
+      out.push(<strong key={k} className="font-semibold">{tok.slice(2, -2)}</strong>)
+    } else if (tok.startsWith('*') && tok.endsWith('*')) {
+      out.push(<em key={k} className="italic">{tok.slice(1, -1)}</em>)
+    } else if (tok.startsWith('[')) {
+      const lm = tok.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/)
+      if (lm) {
+        out.push(
+          <a key={k} href={lm[2]} target="_blank" rel="noopener noreferrer" title={lm[2]} className="chat-link">
+            {lm[1]} ↗
+          </a>,
+        )
+      } else {
+        out.push(tok)
+      }
+    } else {
+      const url = tok.replace(/[.,;:!?]+$/, '')
+      const tail = tok.slice(url.length)
+      let host = url
+      try { host = new URL(url).hostname.replace(/^www\./, '') } catch {}
+      out.push(
+        <span key={k}>
+          <a href={url} target="_blank" rel="noopener noreferrer" title={url} className="chat-link">{host} ↗</a>
+          {tail}
+        </span>,
+      )
+    }
+    last = m.index + tok.length
+  }
+  if (last < line.length) out.push(line.slice(last))
+  return out
+}
+
+/** Structured markdown blocks (headings, bullet/numbered lists, quotes, rules, paragraphs). */
+function LinkedText({ text }: { text: string }) {
+  const lines = text.split('\n')
+  const blocks: React.ReactNode[] = []
+  let i = 0
+  while (i < lines.length) {
+    const raw = lines[i]
+    const trimmed = raw.trim()
+    if (!trimmed) { i++; continue }
+
+    // Horizontal rule
+    if (/^[-*_]{3,}$/.test(trimmed)) {
+      blocks.push(<hr key={`hr-${i}`} className="md-hr" />)
+      i++
+      continue
+    }
+
+    // Headings (# / ## / ###)
+    const hm = trimmed.match(/^(#{1,3})\s+(.+)$/)
+    if (hm) {
+      const lvl = hm[1].length
+      const cls = lvl === 1 ? 'md-h1' : lvl === 2 ? 'md-h2' : 'md-h3'
+      blocks.push(<div key={`h-${i}`} className={cls}>{renderInline(hm[2], `h-${i}`)}</div>)
+      i++
+      continue
+    }
+
+    // Blockquote (> ...)
+    if (/^>\s?/.test(trimmed)) {
+      const qLines: string[] = []
+      const start = i
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        qLines.push(lines[i].trim().replace(/^>\s?/, ''))
+        i++
+      }
+      blocks.push(
+        <blockquote key={`q-${start}`} className="md-quote">
+          {qLines.map((ql, qi) => <div key={qi}>{renderInline(ql, `q-${start}-${qi}`)}</div>)}
+        </blockquote>,
+      )
+      continue
+    }
+
+    // Unordered list (- / * / •)
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items: string[] = []
+      const start = i
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[-*•]\s+/, ''))
+        i++
+      }
+      blocks.push(
+        <ul key={`ul-${start}`} className="md-ul">
+          {items.map((it, ii) => <li key={ii}>{renderInline(it, `ul-${start}-${ii}`)}</li>)}
+        </ul>,
+      )
+      continue
+    }
+
+    // Ordered list (1. ...)
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = []
+      const start = i
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''))
+        i++
+      }
+      blocks.push(
+        <ol key={`ol-${start}`} className="md-ol">
+          {items.map((it, ii) => <li key={ii}>{renderInline(it, `ol-${start}-${ii}`)}</li>)}
+        </ol>,
+      )
+      continue
+    }
+
+    // Regular paragraph (group contiguous non-structural lines)
+    const pLines: string[] = []
+    const start = i
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(#{1,3}\s+|[-*•]\s+|\d+\.\s+|>\s?|[-*_]{3,}$)/.test(lines[i].trim())
+    ) {
+      pLines.push(lines[i])
+      i++
+    }
+    blocks.push(
+      <p key={`p-${start}`} className="md-p">
+        {pLines.map((pl, pi) => (
+          <span key={pi}>
+            {pi > 0 && <br />}
+            {renderInline(pl, `p-${start}-${pi}`)}
+          </span>
+        ))}
+      </p>,
+    )
+  }
+  if (!blocks.length) return <>{text}</>
+  return <div className="md-body">{blocks}</div>
+}
+
+/** Rich AI & user message renderer: fenced code blocks, headings, lists, inline formatting & clickable links. */
 function Linked({ text }: { text: string }) {
   const bits = text.split(/(```[\w+#-]*\n[\s\S]*?(?:```|$))/g)
-  if (bits.length > 1) return <>{bits.map((b, i) => {
+  if (bits.length > 1) return <div className="md-body">{bits.map((b, i) => {
     if (i % 2 === 0) return b.trim() ? <LinkedText key={i} text={b.trim()} /> : null
+    const lang = b.match(/^```([\w+#-]*)/)?.[1] || 'code'
     const code = b.replace(/^```[^\n]*\n/, '').replace(/\n?```$/, '')
-    return (
-      <span key={i} dir="ltr" className="chat-code">
-        <span className="chat-code-top"><span>{b.match(/^```([\w+#-]*)/)?.[1] || 'code'}</span>
-          <button type="button" onClick={() => { navigator.clipboard?.writeText(code); toast('Copied') }}><Copy size={13} />Copy code</button></span>
-        <code>{code}</code>
-      </span>)
-  })}</>
+    return <CodeBlock key={i} lang={lang} code={code} />
+  })}</div>
   return <LinkedText text={text} />
-}
-function LinkedText({ text }: { text: string }) {
-  const parts = text.split(/(https?:\/\/[^\s<>()"']+)/g)
-  return <>{parts.map((p, i) => {
-    if (i % 2 === 0) return p
-    const url = p.replace(/[.,;:!?]+$/, ''), tail = p.slice(url.length)
-    let host = url
-    try { host = new URL(url).hostname.replace(/^www\./, '') } catch {}
-    return <span key={i}><a href={url} target="_blank" rel="noopener noreferrer" title={url}
-      className="underline decoration-sky-300/60 underline-offset-2 text-sky-200 hover:text-white break-all">{host} ↗</a>{tail}</span>
-  })}</>
 }
 
 // ── a video edit in progress or just finished (in the chat) ──────────────────
@@ -453,11 +608,11 @@ function VideoNotice() {
   const running = video.status === 'running' || video.status === 'queued'
   return (
     <button onClick={() => set({ studio: true })}
-      className="w-full flex items-center gap-3 rounded-xl border border-cyan-400/30 bg-cyan-400/5 px-3.5 py-2.5 text-left hover:bg-cyan-400/10">
-      {running ? <Loader2 size={18} className="animate-spin text-cyan-300 shrink-0" /> : <Clapperboard size={18} className="text-cyan-300 shrink-0" />}
+      className="video-notice-card w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors">
+      {running ? <Loader2 size={18} className="animate-spin text-sky-500 dark:text-cyan-300 shrink-0" /> : <Clapperboard size={18} className="text-sky-500 dark:text-cyan-300 shrink-0" />}
       <div className="min-w-0 flex-1">
-        <div className="text-sm text-white truncate">{running ? `Editing ${video.name} (${video.style})…` : video.status === 'done' ? `${video.name}: ${video.style} edit is ready` : `Video edit failed: ${video.error || ''}`}</div>
-        <div className="text-[11px] text-slate-400 truncate">{running ? video.step : 'Open Video Studio to watch and change it'}</div>
+        <div className="text-sm font-medium text-[var(--text-1)] truncate">{running ? `Editing ${video.name} (${video.style})…` : video.status === 'done' ? `${video.name}: ${video.style} edit is ready` : `Video edit failed: ${video.error || ''}`}</div>
+        <div className="text-[11.5px] text-[var(--text-3)] truncate">{running ? video.step : 'Open Video Studio to watch and change it'}</div>
       </div>
     </button>
   )
@@ -577,7 +732,7 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
         onClick={onSettings}
         title="Settings & About"
         aria-label="Settings"
-        className="topbar-settings-btn no-drag w-8 h-8 rounded-full grid place-items-center shrink-0 transition-all"
+        className="topbar-settings-btn no-drag hidden md:grid w-8 h-8 rounded-full place-items-center shrink-0 transition-all"
       >
         <Settings size={15} strokeWidth={1.8} />
       </button>
@@ -1867,8 +2022,23 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
   const user = useStore((s) => s.user)
   const now = useClock(60_000)
   const phase = phaseOf(now.getHours() + now.getMinutes() / 60)
+  const scroller = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
-  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs.length, partial.length > 0, state === 'thinking'])
+  const [showJump, setShowJump] = useState(false)
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: 'smooth' })
+    setShowJump(false)
+  }, [msgs.length, partial.length > 0, state === 'thinking'])
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el) return
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+    setShowJump(gap > 140 && msgs.length > 0)
+  }
+  const jumpBottom = () => {
+    end.current?.scrollIntoView({ behavior: 'smooth' })
+    setShowJump(false)
+  }
   void onApps
   const newChat = async () => {
     try { await post('/api/clear', {}) } catch {}
@@ -1888,15 +2058,15 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
             return (
               <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
                 {me ? (
-                  <div dir="auto" className="bn max-w-[84%] rounded-[20px] rounded-br-md bg-[#1b2332] border border-white/[.08] px-3.5 py-2.5 text-[14.5px] leading-relaxed text-slate-100 whitespace-pre-wrap break-words select-text">
+                  <div dir="auto" className="chat-mobile-user bn max-w-[85%] rounded-[20px] rounded-br-md px-3.5 py-2.5 text-[14.5px] leading-relaxed break-words select-text">
                     {!!m.thumbs?.length && <ChatPictures list={m.thumbs} />}
-                    {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-200/80 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
+                    {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-500 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
                     <Linked text={m.text} />
                   </div>
                 ) : (
                   <div className="w-full max-w-full">
                     {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made />}
-                    <div dir="auto" className="bn text-[15px] leading-[1.62] text-slate-100 whitespace-pre-wrap break-words select-text">
+                    <div dir="auto" className="bn text-[15px] leading-[1.66] text-[var(--text-1)] break-words select-text">
                       <Linked text={m.text} />
                     </div>
                     <ReplyActions text={m.text} model={m.model} t={m.t} prevUserText={prevUserText} />
@@ -1910,7 +2080,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
               <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
                 {me ? (
                   <>
-                    <div dir="auto" className="chat-focus-user bn max-w-[78%] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words select-text">
+                    <div dir="auto" className="chat-focus-user bn max-w-[78%] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed break-words select-text">
                       {!!m.thumbs?.length && <ChatPictures list={m.thumbs} />}
                       {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-500 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
                       <Linked text={m.text} />
@@ -1922,7 +2092,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
                     <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>
                     <div className="min-w-0 flex-1">
                       {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made />}
-                      <div dir="auto" className="bn text-[15.5px] leading-[1.7] text-[var(--text-1)] whitespace-pre-wrap break-words select-text">
+                      <div dir="auto" className="bn text-[15.5px] leading-[1.7] text-[var(--text-1)] break-words select-text">
                         <Linked text={m.text} />
                       </div>
                       <ReplyActions text={m.text} model={m.model} t={m.t} prevUserText={prevUserText} />
@@ -1935,28 +2105,28 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
           return (
             <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex gap-2.5 ${me ? 'flex-row-reverse' : ''}`}>
               {me ? <Avatar className="w-8 h-8 text-[11px] shrink-0 mt-0.5" />
-                : <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>}
-              <div className={`min-w-0 max-w-[82%] flex flex-col ${me ? 'items-end' : 'items-start'}`}>
-                <div dir="auto" className={`bn rounded-2xl px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words select-text ${
-                  me ? 'bg-[#1a2436] border border-white/10 text-slate-100 rounded-tr-md' : 'bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white rounded-tl-md'}`}>
+                : <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>}
+              <div className={`min-w-0 max-w-[84%] flex flex-col ${me ? 'items-end' : 'items-start'}`}>
+                <div dir="auto" className={`bn rounded-2xl px-3.5 py-2.5 text-[14.5px] leading-relaxed break-words select-text ${
+                  me ? 'chat-split-user rounded-tr-md' : 'chat-split-ai rounded-tl-md'}`}>
                   {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made={!me} />}
-                  {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-200/80 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
+                  {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-500 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
                   <Linked text={m.text} />
                 </div>
-                {me ? <span className="text-[10px] text-slate-500 mt-1 px-1">{when(m.t)}</span>
+                {me ? <span className="text-[10.5px] text-[var(--text-4)] mt-1 px-1">{when(m.t)}</span>
                   : <ReplyActions text={m.text} model={m.model} t={m.t} prevUserText={prevUserText} />}
               </div>
             </motion.div>
           )
         }), [msgs, wide, full])
   return (
-    <section className={wide ? 'glass flex flex-col flex-1 min-h-0 overflow-hidden' : 'flex flex-col flex-1 min-h-0 bg-[#090d14]'}>
+    <section className={wide ? 'glass relative flex flex-col flex-1 min-h-0 overflow-hidden' : 'chat-mobile-root relative flex flex-col flex-1 min-h-0'}>
       {wide && !full && (
-        <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--color-line)] shrink-0">
-          <MessageSquare size={17} className="text-slate-300" />
-          <span className="font-semibold text-white text-[15px]">Conversation</span>
+        <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--border-1)] shrink-0">
+          <MessageSquare size={16} className="text-[var(--text-3)]" />
+          <span className="font-semibold text-[var(--text-1)] text-[14.5px]">Conversation</span>
           <div className="flex-1" />
-          {msgs.length > 0 && <span className="text-[11px] text-slate-500">{msgs.length} messages</span>}
+          {msgs.length > 0 && <span className="text-[11.5px] text-[var(--text-4)]">{msgs.length} {msgs.length === 1 ? 'message' : 'messages'}</span>}
         </div>
       )}
       {wide && full && msgs.length > 0 && (
@@ -1976,7 +2146,11 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
           </button>
         </div>
       )}
-      <div className={`flex-1 min-h-0 overflow-y-auto scroll-thin ${wide && full ? 'flex flex-col px-4 sm:px-6 py-5' : wide ? 'p-3 sm:p-4 space-y-4' : 'px-4 py-3 space-y-5'}`}>
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        className={`flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-thin ${wide && full ? 'flex flex-col px-4 sm:px-6 py-5' : wide ? 'p-3 sm:p-4 space-y-4' : 'px-4 py-3 space-y-5'}`}
+      >
         <div className={wide && full ? `w-full max-w-[820px] mx-auto ${msgs.length === 0 ? 'flex-1 flex flex-col' : 'space-y-6'}` : 'contents'}>
           {msgs.length === 0 && (wide && full ? (
             <div className="flex-1 flex flex-col">
@@ -2000,20 +2174,23 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
               </motion.div>
             </div>
           ) : wide ? (
-            <div className="h-full grid place-items-center text-center text-sm text-slate-500 px-6">
-              <div><Logo size={40} className="mx-auto mb-3 opacity-80" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
+            <div className="h-full grid place-items-center text-center text-sm text-[var(--text-3)] px-6">
+              <div><Logo size={40} className="mx-auto mb-3 opacity-85" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
             </div>
           ) : (
-            <div className="h-full flex flex-col items-center justify-center text-center px-6 pb-8">
+            <div className="h-full flex flex-col items-center justify-center text-center px-4 pb-6">
               <Announcement />
-              <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.25 }}
-                className="flex flex-col items-center gap-3.5">
-                <div className="w-14 h-14 rounded-2xl bg-[#111928] ring-1 ring-white/10 grid place-items-center shadow-[0_12px_36px_-12px_rgba(47,140,255,0.45)]">
-                  <Logo size={34} />
+              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.24 }}
+                className="flex flex-col items-center">
+                <div className="chat-focus-logo-ring w-15 h-15 rounded-2xl grid place-items-center mb-4">
+                  <Logo size={36} mood="calm" />
                 </div>
-                <h1 className="text-[24px] font-semibold tracking-tight text-slate-100 leading-snug">
-                  Hey there{user?.first ? `, ${user.first}` : ''}
+                <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-1)] leading-snug">
+                  {greeting(now)}{user?.first ? `, ${user.first}` : ''}
                 </h1>
+                <p dir="auto" className="bn text-[14px] text-[var(--text-3)] mt-1.5 max-w-[300px]">
+                  {phaseSubtitle(phase)}
+                </p>
                 <QuickStarterRow />
               </motion.div>
             </div>
@@ -2021,17 +2198,17 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
           <VideoNotice />
           {rows}
           {state === 'thinking' && !partial && (msgs[msgs.length - 1]?.type === 'user' || !wide) && (
-            <div className={`flex items-center gap-2.5 text-[13.5px] ${wide && full ? 'text-[var(--text-3)] pl-11' : 'text-slate-400'}`}>
-              <Loader2 size={14} className="animate-spin text-[#5b9dff]" />
+            <div className={`flex items-center gap-2.5 text-[13.5px] text-[var(--text-3)] ${wide && full ? 'pl-11' : ''}`}>
+              <span className="thinking-dots" aria-hidden="true"><span /><span /><span /></span>
               <span>Thinking…</span>
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new Event('fulato:cancel'))}
-                className="thinking-cancel-btn inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11.5px] font-medium transition-colors"
+                className="thinking-cancel-btn inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-[11.5px] font-medium transition-colors"
                 title="Cancel response (Esc)"
               >
                 <Square size={9} fill="currentColor" strokeWidth={0} />
-                <span>Cancel</span>
+                <span>Stop</span>
               </button>
             </div>
           )}
@@ -2039,15 +2216,15 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
             wide && full ? (
               <div className="flex items-start gap-3.5 w-full">
                 <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>
-                <div dir="auto" className="bn min-w-0 flex-1 whitespace-pre-wrap break-words text-[15.5px] leading-[1.7] text-[var(--text-1)]">
+                <div dir="auto" className="bn min-w-0 flex-1 break-words text-[15.5px] leading-[1.7] text-[var(--text-1)]">
                   <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#2f8cff] animate-pulse" />
                 </div>
               </div>
             ) : (
               <div className="flex gap-2.5">
-                {wide && <span className="w-8 h-8 rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-[#2f8cff]/40 shrink-0 mt-0.5"><Logo size={18} /></span>}
-                <div dir="auto" className={`bn whitespace-pre-wrap break-words ${wide ? 'max-w-[82%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[15px] leading-relaxed bg-gradient-to-b from-[#123a72] to-[#0e2c58] border border-[#2f8cff]/40 text-white' : 'text-[15px] leading-[1.62] text-slate-100'}`}>
-                  <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-cyan-300 animate-pulse" />
+                {wide && <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>}
+                <div dir="auto" className={`bn break-words ${wide ? 'chat-split-ai max-w-[84%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[14.5px] leading-relaxed' : 'text-[15px] leading-[1.66] text-[var(--text-1)]'}`}>
+                  <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#2f8cff] animate-pulse" />
                 </div>
               </div>
             )
@@ -2055,15 +2232,32 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
           <div ref={end} />
         </div>
       </div>
+      <AnimatePresence>
+        {showJump && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 8, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.92 }}
+            transition={{ duration: 0.16 }}
+            onClick={jumpBottom}
+            title="Scroll to latest message"
+            aria-label="Scroll to latest message"
+            className="chat-scroll-bottom absolute left-1/2 -translate-x-1/2 bottom-[88px] z-20 w-9 h-9 rounded-full grid place-items-center transition-colors"
+          >
+            <ArrowDown size={16} strokeWidth={2} />
+          </motion.button>
+        )}
+      </AnimatePresence>
       {wide && full && (
         <div className="shrink-0 px-4 sm:px-6 pb-4 pt-2 flex flex-col items-center">
           <div className="composer-shell w-full max-w-[780px]"><Composer big /></div>
         </div>
       )}
       {!wide && (
-        <div className="shrink-0 px-3 pb-3 pt-1.5 bg-[#090d14]">
+        <div className="chat-mobile-composer-bar shrink-0 px-3 pb-3 pt-1.5 pb-safe">
           <ActionStrip />
-          <div className="rounded-[24px] bg-[#121824] ring-1 ring-white/12 focus-within:ring-[#5b9dff]/60 transition-shadow shadow-[0_8px_24px_-12px_rgba(0,0,0,0.8)]">
+          <div className="chat-mobile-composer-box rounded-[24px] transition-shadow">
             <Composer />
           </div>
         </div>
