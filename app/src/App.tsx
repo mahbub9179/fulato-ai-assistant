@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlarmClock, Rocket, Bot, Brain, Check, Clapperboard, Copy, Download, GitCompare, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MemoryStick, MessageSquare, Mic, MicOff,
   Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Pin, Play, Plug, Plus, RefreshCw, Search, Send, Settings, SkipForward,
-  Sparkles, Square, SquarePen, Trash2, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone, Info,
+  Sparkles, Square, SquarePen, Trash2, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
 import Scenery, { phaseOf, weatherConditionOf, type WeatherCondition } from './Scenery'
@@ -512,7 +512,6 @@ function ThemeQuickSwitch() {
 }
 
 function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: () => void; onMenu: () => void; proMode: boolean; onTogglePro: () => void }) {
-  void onSettings
   const { connected, online, mode, pcAccess, pcLocked, hasMsgs, set } = useStore(useShallow((s) => ({
     connected: s.connected, online: s.online, mode: s.mode, pcAccess: s.pcAccess,
     pcLocked: s.pcLocked, hasMsgs: s.msgs.length > 0, set: s.set,
@@ -573,6 +572,15 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
           <span>Pro</span>
         </button>
       </div>
+      <button
+        type="button"
+        onClick={onSettings}
+        title="Settings & About"
+        aria-label="Settings"
+        className="topbar-settings-btn no-drag w-8 h-8 rounded-full grid place-items-center shrink-0 transition-all"
+      >
+        <Settings size={15} strokeWidth={1.8} />
+      </button>
       {hasMsgs && (
         <motion.button
           type="button"
@@ -625,40 +633,15 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
 
 // ── sidebar (laptops and larger) ─────────────────────────────────────────────
 type NavProps = { onOpen: (t: string) => void; onApps: () => void; onAdmin: () => void }
-type NavGroup = 'workspace' | 'configure' | 'help'
-type NavEntry = { icon: any; label: string; fn: () => void; active?: boolean; group: NavGroup }
-
-const NAV_GROUP_LABELS: { id: NavGroup; label: string }[] = [
-  { id: 'workspace', label: 'Workspace' },
-  { id: 'configure', label: 'Configure' },
-  { id: 'help', label: 'Help' },
-]
-
-function useNav({ onOpen, onApps, onAdmin }: NavProps): NavEntry[] {
-  const isAdmin = useStore((s) => s.user?.role === 'admin')
-  const onlineAdmin = useStore((s) => !!s.user?.online_admin)
-  const canVideo = useStore((s) => videoOn(s.site, s.user))
-  return [
-    { icon: MessageSquare, label: 'Chat', fn: () => {}, active: true, group: 'workspace' },
-    { icon: Languages, label: 'Translate', fn: openTranslate, group: 'workspace' },
-    { icon: FileText, label: 'Meetings', fn: openMeetings, group: 'workspace' },
-    ...(isAdmin ? [{ icon: LayoutGrid, label: 'Apps', fn: onApps, group: 'workspace' as const }] : []),
-    { icon: Bot, label: 'Agents', fn: () => onOpen('agents'), group: 'workspace' },
-    { icon: Rocket, label: 'Autopilot', fn: openAutopilot, group: 'workspace' },
-    { icon: AlarmClock, label: 'Tasks', fn: () => onOpen('tasks'), group: 'workspace' },
-    { icon: Sparkles, label: 'Skills', fn: () => onOpen('skills'), group: 'workspace' },
-    ...(canVideo ? [{ icon: Clapperboard, label: 'Video Studio', fn: () => useStore.getState().set({ studio: true }), group: 'workspace' as const }] : []),
-    { icon: KeyRound, label: 'API Keys', fn: () => onOpen('apis'), group: 'configure' },
-    { icon: Plug, label: 'Plugins', fn: () => onOpen('plugins'), group: 'configure' },
-    { icon: Cpu, label: 'Local Models', fn: () => onOpen('local'), group: 'configure' },
-    { icon: Settings, label: 'Settings', fn: () => onOpen('general'), group: 'configure' },
-    ...(isAdmin ? [{ icon: Shield, label: 'Admin', fn: onAdmin, group: 'configure' as const }] : []),
-    ...(onlineAdmin && !isAdmin ? [{ icon: Shield, label: 'Online admin', fn: onAdmin, group: 'configure' as const }] : []),
-    { icon: Info, label: 'About', fn: () => useStore.getState().set({ about: 'about' }), group: 'help' },
-  ]
-}
 
 const SIDEBAR_KEY = 'fulato.sidebar.collapsed'
+
+async function startNewChat(onPick?: () => void) {
+  try { await post('/api/clear', {}) } catch {}
+  useStore.getState().set({ msgs: [] })
+  window.dispatchEvent(new Event('fulato:chats-changed'))
+  onPick?.()
+}
 
 type ChatThreadSummary = {
   id: string
@@ -669,13 +652,15 @@ type ChatThreadSummary = {
   preview?: string
 }
 
-function RecentChats({ onPick }: { onPick?: () => void }) {
+function RecentChats({ query, onPick, fill = false }: { query?: string; onPick?: () => void; fill?: boolean }) {
   const uid = useStore((s) => s.user?.id || '')
   const msgCount = useStore((s) => s.msgs.length)
   const [threads, setThreads] = useState<ChatThreadSummary[]>([])
   const [activeId, setActiveId] = useState('')
-  const [q, setQ] = useState('')
+  const [localQ, setLocalQ] = useState('')
   const [showSearch, setShowSearch] = useState(false)
+  const controlled = query !== undefined
+  const q = controlled ? query : localQ
 
   const load = (needle = q) => {
     if (!uid) return
@@ -714,14 +699,6 @@ function RecentChats({ onPick }: { onPick?: () => void }) {
     return () => window.clearTimeout(t)
   }, [q])
 
-  const startNew = async () => {
-    try { await post('/api/clear', {}) } catch {}
-    useStore.getState().set({ msgs: [] })
-    setActiveId('')
-    load(q)
-    onPick?.()
-  }
-
   const openThread = async (tid: string) => {
     try {
       const r = await post(`/api/chats/${tid}/activate`, {})
@@ -754,75 +731,100 @@ function RecentChats({ onPick }: { onPick?: () => void }) {
     }
   }
 
+  const pinned = threads.filter((t) => t.pinned)
+  const recent = threads.filter((t) => !t.pinned)
+
+  const renderRow = (t: ChatThreadSummary) => (
+    <div
+      key={t.id}
+      role="button"
+      tabIndex={0}
+      onClick={() => openThread(t.id)}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openThread(t.id) } }}
+      title={t.preview || t.title}
+      className={`chat-thread-row group ${activeId === t.id ? 'is-active' : ''}`}
+    >
+      {t.pinned ? (
+        <Pin size={11.5} className="shrink-0 text-[#2f7cf6]" />
+      ) : (
+        <MessageSquare size={12} className="shrink-0 opacity-60" />
+      )}
+      <span className="flex-1 min-w-0 truncate" dir="auto">{t.title}</span>
+      <span className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        <button type="button" onClick={(e) => togglePin(e, t)} title={t.pinned ? 'Unpin' : 'Pin'} aria-label={t.pinned ? 'Unpin chat' : 'Pin chat'} className="chat-thread-act">
+          <Pin size={11} />
+        </button>
+        <button type="button" onClick={(e) => removeThread(e, t)} title="Delete chat" aria-label="Delete chat" className="chat-thread-act is-danger">
+          <Trash2 size={11} />
+        </button>
+      </span>
+    </div>
+  )
+
   return (
-    <div className="mt-4 pt-3 border-t border-[var(--border-1)] flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-1.5 px-1">
-        <span className="nav-section-label !px-1">Recent chats</span>
-        <div className="flex items-center gap-1">
-          {threads.length > 4 && (
+    <div className={`${fill ? 'flex-1 min-h-0' : 'mt-3 pt-3 border-t border-[var(--border-1)]'} flex flex-col gap-1.5`}>
+      {!controlled && (
+        <div className="flex items-center justify-between gap-1.5 px-1 shrink-0">
+          <span className="chat-group-label !px-1">Recent chats</span>
+          <div className="flex items-center gap-1">
+            {threads.length > 4 && (
+              <button
+                type="button"
+                onClick={() => setShowSearch((v) => !v)}
+                title="Search chats"
+                aria-label="Search chats"
+                className="chat-thread-act"
+              >
+                <Search size={12.5} />
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setShowSearch((v) => !v)}
-              title="Search chats"
-              aria-label="Search chats"
-              className="chat-thread-act"
+              onClick={() => startNewChat(onPick)}
+              title="New chat"
+              className="chat-new-pill inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] font-semibold transition-colors"
             >
-              <Search size={12.5} />
+              <Plus size={11.5} />New
             </button>
-          )}
-          <button
-            type="button"
-            onClick={startNew}
-            title="New chat"
-            className="chat-new-pill inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] font-semibold transition-colors"
-          >
-            <Plus size={11.5} />New
-          </button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {showSearch && (
+      {!controlled && showSearch && (
         <input
           type="search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
+          value={localQ}
+          onChange={(e) => setLocalQ(e.target.value)}
           placeholder="Search conversations…"
-          className="field !min-h-8 !h-8 !px-2.5 !text-[12px] mx-1"
+          className="field !min-h-8 !h-8 !px-2.5 !text-[12px] mx-1 shrink-0"
         />
       )}
 
       {threads.length === 0 ? (
-        <p className="px-2 py-1 text-[11.5px] text-[var(--text-4)]">
-          {q ? 'No matching chats.' : 'Your conversations save here automatically.'}
-        </p>
+        <div className={`${fill ? 'flex-1 flex flex-col items-center justify-center py-6 px-3 text-center' : 'px-2 py-3 text-center'}`}>
+          <div className="w-8 h-8 rounded-xl bg-[var(--surface-2)] border border-[var(--border-1)] grid place-items-center text-[var(--text-3)] mb-2 mx-auto">
+            <MessageSquare size={14} strokeWidth={1.6} />
+          </div>
+          <p className="text-[12px] font-medium text-[var(--text-2)]">
+            {q.trim() ? 'No matching chats' : 'No conversations yet'}
+          </p>
+          <p className="text-[11px] text-[var(--text-4)] mt-0.5 leading-relaxed">
+            {q.trim() ? 'Try a different keyword.' : 'Your chats appear here automatically.'}
+          </p>
+        </div>
       ) : (
-        <div className="flex flex-col gap-0.5 max-h-[210px] overflow-y-auto scroll-thin pr-0.5">
-          {threads.slice(0, 20).map((t) => (
-            <div
-              key={t.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => openThread(t.id)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openThread(t.id) } }}
-              title={t.preview || t.title}
-              className={`chat-thread-row group ${activeId === t.id ? 'is-active' : ''}`}
-            >
-              {t.pinned ? (
-                <Pin size={11.5} className="shrink-0 text-[#2f7cf6]" />
-              ) : (
-                <MessageSquare size={12} className="shrink-0 opacity-65" />
-              )}
-              <span className="flex-1 min-w-0 truncate" dir="auto">{t.title}</span>
-              <span className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                <button type="button" onClick={(e) => togglePin(e, t)} title={t.pinned ? 'Unpin' : 'Pin'} aria-label={t.pinned ? 'Unpin chat' : 'Pin chat'} className="chat-thread-act">
-                  <Pin size={11} />
-                </button>
-                <button type="button" onClick={(e) => removeThread(e, t)} title="Delete chat" aria-label="Delete chat" className="chat-thread-act is-danger">
-                  <Trash2 size={11} />
-                </button>
-              </span>
-            </div>
-          ))}
+        <div className={`flex flex-col gap-0.5 overflow-y-auto scroll-thin pr-0.5 ${fill ? 'flex-1 min-h-0' : 'max-h-[260px]'}`}>
+          {pinned.length > 0 && (
+            <>
+              <div className="chat-group-label px-2 pt-0.5 pb-1">Pinned</div>
+              {pinned.map(renderRow)}
+              {recent.length > 0 && <div className="chat-group-label px-2 pt-3 pb-1">Recent</div>}
+            </>
+          )}
+          {pinned.length === 0 && controlled && (
+            <div className="chat-group-label px-2 pt-0.5 pb-1">Recent</div>
+          )}
+          {recent.map(renderRow)}
         </div>
       )}
     </div>
@@ -831,8 +833,9 @@ function RecentChats({ onPick }: { onPick?: () => void }) {
 
 function Sidebar(p: NavProps) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const onlineAdmin = useStore((s) => !!s.user?.online_admin)
   const brand = useStore((s) => s.site.brand)
-  const items = useNav(p)
+  const [chatQuery, setChatQuery] = useState('')
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(SIDEBAR_KEY)
@@ -860,16 +863,22 @@ function Sidebar(p: NavProps) {
     try { localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0') } catch {}
   }
 
+  const coreLinks = [
+    { icon: Plug, label: 'Plugins', fn: () => p.onOpen('plugins') },
+    { icon: Bot, label: 'Agents', fn: () => p.onOpen('agents') },
+    { icon: KeyRound, label: 'API Keys', fn: () => p.onOpen('apis') },
+    ...(isAdmin ? [{ icon: LayoutGrid, label: 'Apps', fn: p.onApps }] : []),
+    ...(isAdmin ? [{ icon: Shield, label: 'Admin', fn: p.onAdmin }] : []),
+    ...(onlineAdmin && !isAdmin ? [{ icon: Shield, label: 'Online admin', fn: p.onAdmin }] : []),
+  ]
+
   return (
     <aside className={`hidden lg:flex flex-col shrink-0 surface-glass rounded-2xl p-3 overflow-hidden ${collapsed ? 'w-[72px]' : 'w-[256px]'}`}>
-      <div className={`flex items-center gap-3 pb-3 mb-2 border-b border-[var(--border-1)] ${collapsed ? 'justify-center' : 'justify-between'}`}>
+      <div className={`flex items-center gap-2.5 pb-3 mb-2.5 border-b border-[var(--border-1)] shrink-0 ${collapsed ? 'justify-center' : 'justify-between'}`}>
         {!collapsed && (
-          <div className="flex items-center gap-3 min-w-0">
-            <Logo size={26} />
-            <div className="min-w-0 leading-tight">
-              <div className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</div>
-              <div className="text-[12px] text-[var(--text-3)] truncate">Personal AI assistant</div>
-            </div>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Logo size={25} />
+            <span className="font-semibold tracking-[0.08em] text-[14.5px] text-[var(--text-1)] truncate">{brand}</span>
           </div>
         )}
         <button
@@ -884,113 +893,208 @@ function Sidebar(p: NavProps) {
         </button>
       </div>
 
-      <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-thin flex flex-col py-1" aria-label="Main navigation">
-        {NAV_GROUP_LABELS.map((grp, gi) => {
-          const groupItems = items.filter((i) => i.group === grp.id)
-          if (!groupItems.length) return null
-          return (
-            <div key={grp.id} className={gi > 0 ? 'mt-5' : ''}>
-              {!collapsed ? (
-                <div className="nav-section-label px-3 mb-2">{grp.label}</div>
-              ) : gi > 0 ? (
-                <div className="my-2 border-t border-[var(--border-1)]" />
-              ) : null}
-              <div className="flex flex-col gap-1">
-                {groupItems.map((it) => (
-                  <button
-                    key={it.label}
-                    type="button"
-                    onClick={it.fn}
-                    title={it.label}
-                    aria-label={it.label}
-                    aria-current={it.active ? 'page' : undefined}
-                    className={`nav-item w-full ${collapsed ? 'justify-center !px-0' : ''}`}
-                  >
-                    <it.icon size={16} strokeWidth={1.5} />
-                    {!collapsed && <span className="flex-1 truncate">{it.label}</span>}
-                  </button>
-                ))}
-              </div>
+      {/* Primary New chat action + inline search */}
+      <div className="flex flex-col gap-2 shrink-0">
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={() => startNewChat()}
+            title="New chat"
+            aria-label="New chat"
+            className="sidebar-newchat-btn w-full h-9 rounded-xl grid place-items-center transition-all"
+          >
+            <SquarePen size={16} strokeWidth={1.8} />
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => startNewChat()}
+              className="sidebar-newchat-btn w-full h-9 px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium transition-all"
+            >
+              <SquarePen size={15} strokeWidth={1.8} />
+              <span className="flex-1 text-left truncate">New chat</span>
+            </button>
+            <div className="sidebar-search-wrap relative flex items-center h-8 rounded-lg px-2.5 gap-2">
+              <Search size={13.5} className="shrink-0 text-[var(--text-3)]" />
+              <input
+                type="text"
+                value={chatQuery}
+                onChange={(e) => setChatQuery(e.target.value)}
+                placeholder="Search chats…"
+                aria-label="Search chats"
+                className="sidebar-search-input flex-1 min-w-0 bg-transparent text-[12.5px] outline-none"
+              />
+              {chatQuery && (
+                <button
+                  type="button"
+                  onClick={() => setChatQuery('')}
+                  aria-label="Clear search"
+                  className="text-[var(--text-3)] hover:text-[var(--text-1)] p-0.5 rounded"
+                >
+                  <X size={12} />
+                </button>
+              )}
             </div>
-          )
-        })}
-        {!collapsed && <RecentChats />}
+          </>
+        )}
+      </div>
+
+      {/* Compact non-duplicate core utilities */}
+      <nav className="flex flex-col gap-0.5 mt-3 shrink-0" aria-label="Core workspace">
+        {coreLinks.map((it) => (
+          <button
+            key={it.label}
+            type="button"
+            onClick={it.fn}
+            title={it.label}
+            aria-label={it.label}
+            className={`sidebar-util-btn w-full ${collapsed ? 'justify-center !px-0' : ''}`}
+          >
+            <it.icon size={15} strokeWidth={1.6} />
+            {!collapsed && <span className="flex-1 truncate text-left">{it.label}</span>}
+          </button>
+        ))}
       </nav>
 
-      <div className="pt-3 mt-2 border-t border-[var(--border-1)] flex flex-col gap-1 shrink-0">
-        {isAdmin ? <OwnerCard compact={collapsed} /> : <AccountCard onOpen={p.onOpen} compact={collapsed} />}
-        <button
-          type="button"
-          onClick={async () => { if (await askSignOut()) signOut() }}
-          title="Sign out"
-          aria-label="Sign out"
-          className={`nav-item w-full ${collapsed ? 'justify-center !px-0' : ''}`}
-        >
-          <LogOut size={16} strokeWidth={1.5} />
-          {!collapsed && <span className="truncate">Sign out</span>}
-        </button>
+      {/* Main scrollable chat history */}
+      {!collapsed ? (
+        <div className="flex-1 min-h-0 flex flex-col mt-3 pt-3 border-t border-[var(--border-1)]">
+          <RecentChats query={chatQuery} fill />
+        </div>
+      ) : (
+        <div className="flex-1" />
+      )}
+
+      {/* Single-row compact footer */}
+      <div className="pt-2.5 mt-2 border-t border-[var(--border-1)] shrink-0">
+        {collapsed ? (
+          <div className="flex flex-col items-center gap-1.5">
+            {isAdmin ? <OwnerCard compact /> : <AccountCard onOpen={p.onOpen} compact />}
+            <button
+              type="button"
+              onClick={async () => { if (await askSignOut()) signOut() }}
+              title="Sign out"
+              aria-label="Sign out"
+              className="sidebar-signout-btn w-8 h-8 rounded-lg grid place-items-center transition-colors"
+            >
+              <LogOut size={15} strokeWidth={1.7} />
+            </button>
+          </div>
+        ) : (
+          <div className="sidebar-footer-row flex items-center gap-1.5 p-1 rounded-xl">
+            <div className="flex-1 min-w-0">
+              {isAdmin ? <OwnerCard inline /> : <AccountCard onOpen={p.onOpen} inline />}
+            </div>
+            <button
+              type="button"
+              onClick={async () => { if (await askSignOut()) signOut() }}
+              title="Sign out"
+              aria-label="Sign out"
+              className="sidebar-signout-btn w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-colors"
+            >
+              <LogOut size={15} strokeWidth={1.7} />
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   )
 }
 
-/** Phones and small windows: essential destinations in a clean drawer (no duplicate tools). */
+/** Phones and small windows: clean drawer with New chat, search, essential tools, recent chats & footer. */
 function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
-  const items = useNav(p)
+  const onlineAdmin = useStore((s) => !!s.user?.online_admin)
+  const canVideo = useStore((s) => videoOn(s.site, s.user))
+  const [chatQuery, setChatQuery] = useState('')
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   }, [onClose])
+  const quickItems = [
+    { icon: Languages, label: 'Translate', fn: openTranslate },
+    { icon: FileText, label: 'Meetings', fn: openMeetings },
+    { icon: Rocket, label: 'Autopilot', fn: openAutopilot },
+    ...(canVideo ? [{ icon: Clapperboard, label: 'Video Studio', fn: () => useStore.getState().set({ studio: true }) }] : []),
+    { icon: Plug, label: 'Plugins', fn: () => p.onOpen('plugins') },
+    { icon: Bot, label: 'Agents', fn: () => p.onOpen('agents') },
+    { icon: KeyRound, label: 'API Keys', fn: () => p.onOpen('apis') },
+    { icon: Settings, label: 'Settings', fn: () => p.onOpen('general') },
+    ...(isAdmin ? [{ icon: LayoutGrid, label: 'Apps', fn: p.onApps }] : []),
+    ...(isAdmin ? [{ icon: Shield, label: 'Admin', fn: p.onAdmin }] : []),
+    ...(onlineAdmin && !isAdmin ? [{ icon: Shield, label: 'Online admin', fn: p.onAdmin }] : []),
+  ]
   return (
     <motion.div className="fixed inset-0 z-[60] bg-black/50 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }} onClick={onClose}>
       <motion.nav role="dialog" aria-label="Menu" onClick={(e) => e.stopPropagation()}
         className="absolute inset-y-0 left-0 w-[min(86vw,320px)] surface-solid !border-y-0 !border-l-0 border-r border-[var(--border-1)] flex flex-col pt-safe pb-safe"
         initial={{ x: -320 }} animate={{ x: 0 }} exit={{ x: -320 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
-        <div className="flex items-center gap-3 px-4 h-14 border-b border-[var(--border-1)] shrink-0">
+        <div className="flex items-center gap-2.5 px-4 h-14 border-b border-[var(--border-1)] shrink-0">
           <Logo size={24} />
-          <div className="min-w-0 flex-1 leading-tight">
-            <div className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{useStore.getState().site.brand}</div>
-            <div className="text-[12px] text-[var(--text-3)] truncate">Personal AI assistant</div>
-          </div>
+          <span className="min-w-0 flex-1 font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{useStore.getState().site.brand}</span>
           <button className="w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-3)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onClose} aria-label="Close menu"><X size={18} strokeWidth={1.5} /></button>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-thin p-4 flex flex-col">
-          {NAV_GROUP_LABELS.map((grp, gi) => {
-            const groupItems = items.filter((i) => i.group === grp.id)
-            if (!groupItems.length) return null
-            return (
-              <div key={grp.id} className={gi > 0 ? 'mt-5' : ''}>
-                <div className="nav-section-label px-3 mb-2">{grp.label}</div>
-                <div className="flex flex-col gap-1">
-                  {groupItems.map((it) => (
-                    <button
-                      key={it.label}
-                      type="button"
-                      onClick={() => { onClose(); it.fn() }}
-                      aria-current={it.active ? 'page' : undefined}
-                      className="nav-item w-full"
-                    >
-                      <it.icon size={16} strokeWidth={1.5} />
-                      <span className="flex-1 truncate">{it.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )
-          })}
-          <RecentChats onPick={onClose} />
+        <div className="flex-1 min-h-0 flex flex-col p-3.5 gap-3 overflow-y-auto overscroll-contain scroll-thin">
+          <div className="flex flex-col gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => startNewChat(onClose)}
+              className="sidebar-newchat-btn w-full h-9 px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium transition-all"
+            >
+              <SquarePen size={15} strokeWidth={1.8} />
+              <span className="flex-1 text-left">New chat</span>
+            </button>
+            <div className="sidebar-search-wrap relative flex items-center h-8 rounded-lg px-2.5 gap-2">
+              <Search size={13.5} className="shrink-0 text-[var(--text-3)]" />
+              <input
+                type="text"
+                value={chatQuery}
+                onChange={(e) => setChatQuery(e.target.value)}
+                placeholder="Search chats…"
+                aria-label="Search chats"
+                className="sidebar-search-input flex-1 min-w-0 bg-transparent text-[12.5px] outline-none"
+              />
+              {chatQuery && (
+                <button type="button" onClick={() => setChatQuery('')} aria-label="Clear search" className="text-[var(--text-3)] hover:text-[var(--text-1)] p-0.5 rounded">
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1 shrink-0">
+            {quickItems.map((it) => (
+              <button
+                key={it.label}
+                type="button"
+                onClick={() => { onClose(); it.fn() }}
+                className="sidebar-util-btn w-full"
+              >
+                <it.icon size={14.5} strokeWidth={1.6} />
+                <span className="flex-1 truncate text-left">{it.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex-1 min-h-[140px] flex flex-col pt-3 border-t border-[var(--border-1)]">
+            <RecentChats query={chatQuery} onPick={onClose} fill />
+          </div>
         </div>
-        <div className="p-3 border-t border-[var(--border-1)] grid gap-2 shrink-0">
-          {isAdmin ? <OwnerCard wide /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide />}
-          <button
-            type="button"
-            onClick={async () => { if (await askSignOut()) signOut() }}
-            className="nav-item w-full"
-          >
-            <LogOut size={16} strokeWidth={1.5} /><span>Sign out</span>
-          </button>
+        <div className="p-2.5 border-t border-[var(--border-1)] shrink-0">
+          <div className="sidebar-footer-row flex items-center gap-1.5 p-1 rounded-xl">
+            <div className="flex-1 min-w-0">
+              {isAdmin ? <OwnerCard wide inline /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide inline />}
+            </div>
+            <button
+              type="button"
+              onClick={async () => { if (await askSignOut()) signOut() }}
+              title="Sign out"
+              aria-label="Sign out"
+              className="sidebar-signout-btn w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-colors"
+            >
+              <LogOut size={15} strokeWidth={1.7} />
+            </button>
+          </div>
         </div>
       </motion.nav>
     </motion.div>
@@ -998,22 +1102,28 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
 }
 
 /** A member's own account: their name, photo and role. Opens their profile settings. */
-function AccountCard({ onOpen, wide = false, compact = false }: { onOpen: (t: string) => void; wide?: boolean; compact?: boolean }) {
+function AccountCard({ onOpen, wide = false, compact = false, inline = false }: { onOpen: (t: string) => void; wide?: boolean; compact?: boolean; inline?: boolean }) {
   const user = useStore((s) => s.user)
   if (!user) return null
   const name = `${user.first} ${user.last}`.trim()
   const showDetails = wide || !compact
+  const avatarSize = inline ? 'w-8 h-8' : 'w-9 h-9'
+  const wrapClass = inline
+    ? 'p-1.5 hover:bg-[var(--surface-2)]'
+    : showDetails
+      ? 'p-2.5 bg-[var(--surface-2)] border border-[var(--border-1)] hover:border-[var(--accent)]/50'
+      : 'p-1.5 justify-center'
   return (
     <button onClick={() => onOpen('general')} title={`${name}: your profile`}
-      className={`${showDetails ? 'p-2.5 bg-[var(--surface-2)] border border-[var(--border-1)]' : 'p-1.5 justify-center'} flex items-center gap-3 text-left w-full hover:border-[var(--accent)]/50 transition rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]`}>
+      className={`${wrapClass} flex items-center gap-2.5 text-left w-full transition rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]`}>
       {user.photo_v
-        ? <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className="w-9 h-9 rounded-full object-cover ring-2 ring-[#2f8cff]/60 shrink-0" />
-        : <span className="w-9 h-9 rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-xs font-semibold shrink-0">
+        ? <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className={`${avatarSize} rounded-full object-cover ring-2 ring-[#2f8cff]/50 shrink-0`} />
+        : <span className={`${avatarSize} rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-[11px] font-semibold shrink-0`}>
             {((user.first[0] || '') + (user.last[0] || '')).toUpperCase() || '?'}</span>}
       {showDetails && (
-        <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] font-semibold text-[var(--text-1)] truncate">{name}</div>
-          <div className="text-[11px] text-[var(--text-3)]">{user.online_admin ? 'Online admin' : 'Member'}</div>
+        <div className="min-w-0 flex-1 leading-tight">
+          <div className={`${inline ? 'text-[13px]' : 'text-[13.5px]'} font-semibold text-[var(--text-1)] truncate`}>{name}</div>
+          <div className="text-[11px] text-[var(--text-3)] truncate">{user.online_admin ? 'Online admin' : 'Member'}</div>
         </div>
       )}
     </button>
@@ -1021,20 +1131,26 @@ function AccountCard({ onOpen, wide = false, compact = false }: { onOpen: (t: st
 }
 
 /** The owner's card. Locked: only an admin can change it (Admin > Content). Tap it for the owner's profile. */
-function OwnerCard({ wide = false, compact = false }: { wide?: boolean; compact?: boolean }) {
+function OwnerCard({ wide = false, compact = false, inline = false }: { wide?: boolean; compact?: boolean; inline?: boolean }) {
   const { site, photo } = useBrand()
   const showDetails = wide || !compact
+  const avatarSize = inline ? 'w-8 h-8' : 'w-9 h-9'
+  const wrapClass = inline
+    ? 'p-1.5 hover:bg-[var(--surface-2)]'
+    : showDetails
+      ? 'p-2.5 bg-[var(--surface-2)] border border-[var(--border-1)] hover:border-amber-400/40'
+      : 'p-1.5 justify-center'
   return (
     <button onClick={() => useStore.getState().set({ about: 'profile' })} title={`${site.owner_name} (${site.owner_role}): view profile`}
-      className={`${showDetails ? 'p-2.5 bg-[var(--surface-2)] border border-[var(--border-1)]' : 'p-1.5 justify-center'} flex items-center gap-3 text-left w-full hover:border-amber-400/40 transition rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]`}>
-      <img src={photo} alt="" draggable={false} className="w-9 h-9 rounded-full object-cover ring-2 ring-[#2f8cff]/60 shrink-0" />
+      className={`${wrapClass} flex items-center gap-2.5 text-left w-full transition rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]`}>
+      <img src={photo} alt="" draggable={false} className={`${avatarSize} rounded-full object-cover ring-2 ring-[#2f8cff]/50 shrink-0`} />
       {showDetails && (
         <>
-          <div className="min-w-0 flex-1">
-            <div className="text-[13.5px] font-semibold text-[var(--text-1)] truncate">{site.owner_name}</div>
-            <div className="text-[11px] text-[var(--text-3)] flex items-center gap-1"><ShieldCheck size={11} className="text-emerald-400" />{site.owner_role}</div>
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className={`${inline ? 'text-[13px]' : 'text-[13.5px]'} font-semibold text-[var(--text-1)] truncate`}>{site.owner_name}</div>
+            <div className="text-[11px] text-[var(--text-3)] flex items-center gap-1 truncate"><ShieldCheck size={11} className="text-emerald-400 shrink-0" />{site.owner_role}</div>
           </div>
-          <Lock size={13} className="text-[var(--text-4)] shrink-0" />
+          {!inline && <Lock size={13} className="text-[var(--text-4)] shrink-0" />}
         </>
       )}
     </button>
@@ -1494,6 +1610,14 @@ function useQuickTools(): QuickTool[] {
         icon: Languages,
         color: '#2f8cff',
         run: () => openTranslate(),
+      },
+      {
+        label: 'Meetings',
+        short: 'Meetings',
+        desc: 'Notes, transcripts & actions',
+        icon: FileText,
+        color: '#10b981',
+        run: () => openMeetings(),
       },
       {
         label: 'Autopilot',
