@@ -136,8 +136,19 @@ def add_folder(uid: str, folder: str) -> list[str]:
 
 def remove_folder(uid: str, folder: str) -> list[str]:
     raw = str(folder or "").strip().strip('"').strip("'")
+    try:
+        target_res = str(Path(raw).expanduser().resolve()).lower()
+    except Exception:
+        target_res = raw.lower()
     folders = list_folders(uid)
-    kept = [f for f in folders if f.lower() != raw.lower() and str(Path(f)) != str(Path(raw))]
+    kept = []
+    for f in folders:
+        try:
+            f_res = str(Path(f).expanduser().resolve()).lower()
+        except Exception:
+            f_res = f.lower()
+        if f.lower() != raw.lower() and f_res != target_res:
+            kept.append(f)
     _folders_file(uid).write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
     return kept
 
