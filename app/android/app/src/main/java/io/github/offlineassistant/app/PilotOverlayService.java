@@ -45,7 +45,6 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
-import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -61,30 +60,22 @@ import androidx.core.app.NotificationCompat;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.net.URLEncoder;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
@@ -107,8 +98,10 @@ public class PilotOverlayService extends Service {
     private static final int FRAME_BYTES = FRAME_SAMPLES * 2;
     private static final int PRE_ROLL_FRAMES = 15; // 300 ms
     private static final int SPEECH_START_FRAMES = 4; // 80 ms
-    private static final int SPEECH_END_SILENCE_FRAMES = 45; // 900 ms
-    private static final int MIN_VOICED_FRAMES = 16; // 320 ms
+    /** After this little pause the question is already sent; the person may still go on, then it is taken back. */
+    private static final int EARLY_SILENCE_FRAMES = 15; // 300 ms
+    private static final int SPEECH_END_SILENCE_FRAMES = 34; // 680 ms
+    private static final int MIN_VOICED_FRAMES = 10; // 200 ms
     private static final int MAX_SPEECH_FRAMES = 600; // 12 s
     private static final int CALIBRATION_FRAMES = 15; // 300 ms
 
@@ -172,11 +165,11 @@ public class PilotOverlayService extends Service {
     private volatile boolean destroyed = false;
 
     // Kept strictly in memory — never logged or persisted to disk.
-    private volatile String providerKind = "";
-    private volatile String apiKey = "";
-    private volatile String baseUrl = "";
-    private volatile String modelName = "";
+    private final PilotBrain brain = new PilotBrain();
     private volatile String wakeName = "";
+    private final ExecutorService thinking = Executors.newCachedThreadPool();
+    private volatile boolean contactsRefused = false;
+    private volatile List<AppEntry> apps;
     private final ArrayDeque<String> recentTurns = new ArrayDeque<>(8);
 
     private synchronized void rememberTurn(String userText, String assistantReply) {
@@ -199,37 +192,25 @@ public class PilotOverlayService extends Service {
     }
 
     private static final String SYSTEM_PROMPT =
-            "You are FULATO Mobile Pilot running on an Android phone. " +
-            "Reply ONLY with a single compact JSON object (no markdown fences): " +
-            "{\"action\":\"...\",\"reply\":\"<1 concise natural spoken sentence in the user's exact language>\", ...}. " +
-            "FIRST-TRY COMPREHENSION: Understand accented speech, casual phrasing, phonetic spellings, and mixed-language code-switching across ALL languages on the very first try. Infer clear intent and act immediately instead of asking the user to repeat. " +
-            "Supported actions: " +
-            "open_app (app), " +
-            "open_url (url), " +
-            "youtube_search (query), " +
-            "google_search (query), " +
-            "maps_search (query), " +
-            "maps_navigate (destination), " +
-            "whatsapp_send (phone, message), " +
-            "sms_send (phone, message), " +
-            "email_send (to, subject, body), " +
+            "You are FULATO Pilot on an Android phone. You hear or read one request and answer ONLY with one compact JSON object: " +
+            "{\"action\":\"...\", <its fields>, \"reply\":\"...\"}. " +
+            "Understand every language, accent, mixed language and phonetic spelling the first time, and act on the clear intent without asking back. " +
+            "A request with several steps that one action covers is ONE action ('go to WhatsApp, then open Rahim' is open_chat). " +
+            "Only for truly separate things use {\"actions\":[{...},{...}],\"reply\":\"...\"}. " +
+            "Actions: " +
+            "open_app (app: its usual English name), " +
+            "open_chat (app: whatsapp|telegram|messages, contact: the name as it was said, contact_latin: the same name in Latin letters, phone: only if digits were said, message: only if a text was given) = opens the chat with a person, also to write or send a message, " +
+            "call_contact (contact, contact_latin), " +
             "call_dial (number), " +
-            "open_camera (mode: photo|video), " +
-            "set_alarm (hour, minute, label), " +
-            "set_timer (seconds, label), " +
-            "add_calendar_event (title, description), " +
-            "volume (direction: up|down|mute|max), " +
-            "media_control (command: play_pause|next|previous), " +
-            "flashlight (on: true|false), " +
+            "open_url (url), youtube_search (query), google_search (query), maps_search (query), maps_navigate (destination), " +
+            "email_send (to, subject, body), open_camera (mode: photo|video), " +
+            "set_alarm (hour 0-23, minute, label), set_timer (seconds, label), add_calendar_event (title, description), " +
+            "volume (direction: up|down|mute|max), media_control (command: play_pause|next|previous), flashlight (on: true|false), " +
             "open_settings (section: wifi|bluetooth|display|sound|battery|location|airplane|apps|home), " +
-            "copy_text (text), " +
-            "share_text (text), " +
-            "tell_time, " +
-            "tell_battery, " +
-            "reply (general Q&A), " +
-            "ignore (when audio is silence, noise, unintelligible, or missing wake word). " +
-            "ALWAYS match the user's spoken language (Bengali->Bengali, English->English, Hindi->Hindi, Arabic->Arabic, etc.) in reply. " +
-            "Do NOT ask repetitive questions like 'What would you like to do next?'. Only give a brief suggestion if something fails.";
+            "copy_text (text), share_text (text), tell_time, tell_battery, " +
+            "reply (answer a question), ignore (silence, noise, other people talking, or the wake word is missing). " +
+            "For open_chat and call_contact also give not_found: one short sentence that this person is not in the contacts. " +
+            "reply and not_found are in the language the person spoke. After an action, reply is at most 6 words; for a question it is one or two short sentences. Never ask what to do next.";
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -259,16 +240,12 @@ public class PilotOverlayService extends Service {
             return START_NOT_STICKY;
         }
         if (intent != null) {
-            String pk = intent.getStringExtra("providerKind");
-            String ak = intent.getStringExtra("apiKey");
-            String bu = intent.getStringExtra("baseUrl");
-            String md = intent.getStringExtra("model");
             String wn = intent.getStringExtra("wakeName");
-            if (pk != null) providerKind = pk.trim().toLowerCase(Locale.US);
-            if (ak != null) apiKey = ak.trim();
-            if (bu != null) baseUrl = bu.trim();
-            if (md != null) modelName = md.trim();
+            brain.configure(intent.getStringExtra("providerKind"), intent.getStringExtra("apiKey"),
+                    intent.getStringExtra("baseUrl"), intent.getStringExtra("model"), intent.getStringArrayListExtra("models"));
             if (wn != null) wakeName = wn.trim();
+            thinking.execute(this::loadApps);
+            brain.warmUp();
         }
         if (supportsDirectAudio()) {
             setIdleStatus();
@@ -279,20 +256,8 @@ public class PilotOverlayService extends Service {
         return START_NOT_STICKY;
     }
 
-    private boolean isGeminiProvider() {
-        return "gemini".equals(providerKind) || baseUrl.contains("generativelanguage.googleapis.com");
-    }
-
-    private boolean isGroqProvider() {
-        return "groq".equals(providerKind) || baseUrl.contains("api.groq.com");
-    }
-
-    private boolean isOpenAiProvider() {
-        return "openai".equals(providerKind) || baseUrl.contains("api.openai.com");
-    }
-
     private boolean supportsDirectAudio() {
-        return !apiKey.isEmpty() && (isGeminiProvider() || isGroqProvider() || isOpenAiProvider());
+        return brain.hears();
     }
 
     private void initNotificationChannel() {
@@ -614,6 +579,8 @@ public class PilotOverlayService extends Service {
         });
     }
 
+    private Locale spokenLocale;
+
     private void speak(String text) {
         String msg = text == null ? "" : text.trim();
         if (msg.isEmpty() || destroyed) {
@@ -626,9 +593,10 @@ public class PilotOverlayService extends Service {
             setIdleStatus();
             return;
         }
+        speaking = true;  // from now on, so the microphone does not take Pilot's own voice for a request
         mainHandler.post(() -> {
             try {
-                Locale loc = Locale.US;
+                Locale loc = Locale.getDefault().getLanguage().isEmpty() || msg.matches("\\p{ASCII}*") ? Locale.US : Locale.getDefault();
                 if (Pattern.compile("[\\u0980-\\u09FF]").matcher(msg).find()) {
                     loc = new Locale("bn", "BD");
                 } else if (Pattern.compile("[\\u0900-\\u097F]").matcher(msg).find()) {
@@ -638,14 +606,17 @@ public class PilotOverlayService extends Service {
                 } else if (Pattern.compile("[\\u4E00-\\u9FFF]").matcher(msg).find()) {
                     loc = Locale.SIMPLIFIED_CHINESE;
                 }
-                int res = tts.setLanguage(loc);
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(Locale.getDefault());
+                if (!loc.equals(spokenLocale)) {  // loading a voice takes a moment: only when the language changes
+                    int res = tts.setLanguage(loc);
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) tts.setLanguage(Locale.getDefault());
+                    spokenLocale = loc;
                 }
-                speaking = true;
                 setStatus("Speaking…", true);
                 Bundle b = new Bundle();
-                tts.speak(msg, TextToSpeech.QUEUE_FLUSH, b, "pilot_" + System.currentTimeMillis());
+                if (tts.speak(msg, TextToSpeech.QUEUE_FLUSH, b, "pilot_" + System.currentTimeMillis()) != TextToSpeech.SUCCESS) {
+                    speaking = false;
+                    setIdleStatus();
+                }
             } catch (Exception e) {
                 speaking = false;
                 setIdleStatus();
@@ -715,10 +686,13 @@ public class PilotOverlayService extends Service {
         int silenceCount = 0;
         int totalFrames = 0;
         int voicedFrames = 0;
+        int loud = 0;
+        Early early = null;
 
         try {
             while (!destroyed) {
                 if (speaking || busy) {
+                    if (early != null) { early.turn.cancel(); early = null; }
                     if (capturing) {
                         capturing = false;
                         inSpeech = false;
@@ -797,6 +771,8 @@ public class PilotOverlayService extends Service {
                                 totalFrames++;
                             }
                             preRoll.clear();
+                            loud = 0;
+                            brain.warmUp();
                             setStatus("Hearing…", true);
                         }
                     } else {
@@ -807,10 +783,17 @@ public class PilotOverlayService extends Service {
                     speechBuf.write(frameBytes, 0, byteLen);
                     totalFrames++;
                     if (rms > endThresh) {
-                        silenceCount = 0;
                         voicedFrames++;
+                        if (++loud >= 2) {  // one loud click is not speech
+                            silenceCount = 0;
+                            if (early != null) { early.turn.cancel(); early = null; }
+                        }
                     } else {
+                        loud = 0;
                         silenceCount++;
+                    }
+                    if (early == null && silenceCount == EARLY_SILENCE_FRAMES && voicedFrames >= MIN_VOICED_FRAMES) {
+                        early = askEarly(speechBuf.toByteArray());
                     }
 
                     boolean endReached = forceSendSpeech
@@ -831,9 +814,10 @@ public class PilotOverlayService extends Service {
                         if (flowerView != null) flowerView.setAudioLevel(0f);
 
                         if (capturedVoiced >= MIN_VOICED_FRAMES && pcm.length > FRAME_BYTES * 8) {
-                            byte[] wav = pcmToWav(pcm, SAMPLE_RATE);
-                            handleCapturedAudio(wav);
+                            finishTurn(early != null ? early : askEarly(pcm));
+                            early = null;
                         } else {
+                            if (early != null) { early.turn.cancel(); early = null; }
                             setIdleStatus();
                         }
                     }
@@ -847,109 +831,94 @@ public class PilotOverlayService extends Service {
         }
     }
 
-    private static byte[] pcmToWav(byte[] pcm, int sampleRate) {
-        // Gentle peak normalization so soft/quiet phone speech is heard clearly on the first try
-        byte[] norm = pcm;
-        int maxAbs = 0;
-        for (int i = 0; i + 1 < pcm.length; i += 2) {
-            int s = (short) ((pcm[i] & 0xFF) | (pcm[i + 1] << 8));
-            int a = s < 0 ? -s : s;
-            if (a > maxAbs) maxAbs = a;
-        }
-        if (maxAbs > 180 && maxAbs < 18000) {
-            double gain = Math.min(3.0, 21000.0 / maxAbs);
-            if (gain > 1.15) {
-                norm = new byte[pcm.length];
-                for (int i = 0; i + 1 < pcm.length; i += 2) {
-                    int s = (short) ((pcm[i] & 0xFF) | (pcm[i + 1] << 8));
-                    int v = (int) Math.round(s * gain);
-                    if (v > Short.MAX_VALUE) v = Short.MAX_VALUE;
-                    else if (v < Short.MIN_VALUE) v = Short.MIN_VALUE;
-                    norm[i] = (byte) (v & 0xFF);
-                    norm[i + 1] = (byte) ((v >> 8) & 0xFF);
-                }
-            }
-        }
-        int channels = 1;
-        int bitsPerSample = 16;
-        int byteRate = sampleRate * channels * bitsPerSample / 8;
-        int blockAlign = channels * bitsPerSample / 8;
-        int totalDataLen = norm.length + 36;
-        ByteBuffer buf = ByteBuffer.allocate(44 + norm.length).order(ByteOrder.LITTLE_ENDIAN);
-        buf.put("RIFF".getBytes(StandardCharsets.US_ASCII));
-        buf.putInt(totalDataLen);
-        buf.put("WAVE".getBytes(StandardCharsets.US_ASCII));
-        buf.put("fmt ".getBytes(StandardCharsets.US_ASCII));
-        buf.putInt(16); // PCM chunk size
-        buf.putShort((short) 1); // PCM format
-        buf.putShort((short) channels);
-        buf.putInt(sampleRate);
-        buf.putInt(byteRate);
-        buf.putShort((short) blockAlign);
-        buf.putShort((short) bitsPerSample);
-        buf.put("data".getBytes(StandardCharsets.US_ASCII));
-        buf.putInt(norm.length);
-        buf.put(norm);
-        return buf.array();
+    /** What was understood, before anything is done. */
+    private static final class Heard {
+        String words = "", raw = "";
+        Runnable instant;
+        boolean ignore, stop, onlyName;
     }
 
-    private void handleCapturedAudio(byte[] wav) {
-        if (destroyed || busy) return;
-        if (apiKey.isEmpty()) {
-            setIdleStatus();
-            return;
-        }
+    private static final class Early {
+        final PilotBrain.Turn turn = new PilotBrain.Turn();
+        Future<Heard> heard;
+    }
+
+    /** Asks while the pause after the words is still running. Nothing is done on the phone before finishTurn. */
+    private Early askEarly(byte[] pcm) {
+        Early e = new Early();
+        e.heard = thinking.submit(() -> {
+            byte[] clear = PilotAudio.louder(pcm);
+            if (brain.isGemini()) {
+                Heard h = new Heard();
+                h.raw = brain.hear(e.turn, systemPromptWithContext(), hearingInstruction(), PilotAudio.small(clear, SAMPLE_RATE));
+                return h;
+            }
+            return understand(e.turn, brain.transcribe(e.turn, PilotAudio.wav(clear, SAMPLE_RATE)));
+        });
+        return e;
+    }
+
+    private void finishTurn(Early e) {
+        if (destroyed || busy) { e.turn.cancel(); return; }
         busy = true;
         setStatus("Thinking…", true);
         executor.execute(() -> {
-            int maxAttempts = 2;
-            for (int attempt = 0; attempt < maxAttempts; attempt++) {
-                try {
-                    if (isGeminiProvider()) {
-                        String rawReply = callGeminiAudio(wav);
-                        dispatchAiResponse(rawReply);
-                        return;
-                    } else if (isGroqProvider() || isOpenAiProvider()) {
-                        String transcript = transcribeWhisper(wav);
-                        String clean = transcript == null ? "" : transcript.trim();
-                        if (clean.length() < 2) {
-                            busy = false;
-                            setIdleStatus();
-                            return;
-                        }
-                        processSpokenText(clean);
-                        return;
-                    } else {
-                        busy = false;
-                        setIdleStatus();
-                        return;
-                    }
-                } catch (HttpStatusException hse) {
-                    boolean transientCode = (hse.code == 429 || hse.code == 500 || hse.code == 502 || hse.code == 503 || hse.code == 504);
-                    if (transientCode && attempt == 0 && !destroyed) {
-                        try { Thread.sleep(550L); } catch (InterruptedException ignored) {}
-                        continue;
-                    }
-                    busy = false;
-                    if (hse.code == 401 || hse.code == 403) {
-                        showBriefError("Invalid API key");
-                    } else if (hse.code == 429) {
-                        showBriefError("Rate limited");
-                    } else {
-                        showBriefError("API error " + hse.code);
-                    }
-                    return;
-                } catch (Exception e) {
-                    if (attempt == 0 && !destroyed) {
-                        try { Thread.sleep(550L); } catch (InterruptedException ignored) {}
-                        continue;
-                    }
-                    busy = false;
-                    showBriefError("Connection error");
-                    return;
-                }
+            try {
+                carryOut(e.heard.get(20, TimeUnit.SECONDS));
+            } catch (Exception err) {
+                e.turn.cancel();
+                busy = false;
+                Throwable why = err instanceof ExecutionException && err.getCause() != null ? err.getCause() : err;
+                int code = why instanceof PilotBrain.HttpError ? ((PilotBrain.HttpError) why).code : 0;
+                showBriefError(code == 401 || code == 403 ? "Invalid API key" : code == 429 ? "Rate limited"
+                        : code > 0 ? "API error " + code : "Connection error");
             }
         });
+    }
+
+    private String hearingInstruction() {
+        return "Listen to the request. " + (wakeName.isEmpty()
+                ? "If it is only silence, background noise, TV, music or cannot be understood, return {\"action\":\"ignore\"}. "
+                : "The wake word is \"" + wakeName + "\". Act only if the speaker addresses \"" + wakeName + "\"; otherwise, or for noise, return {\"action\":\"ignore\"}. ")
+                + "If the person asks to stop or close Pilot itself, return {\"action\":\"stop_pilot\",\"reply\":\"\"}.";
+    }
+
+    /** From words to an answer: a plain command needs no AI at all. */
+    private Heard understand(PilotBrain.Turn turn, String spoken) throws Exception {
+        Heard h = new Heard();
+        String text = spoken == null ? "" : spoken.trim();
+        String low = text.toLowerCase(Locale.ROOT).replaceAll("[.!?।]+$", "");
+        if (text.length() < 2) { h.ignore = true; return h; }
+        if (low.equals("stop") || low.equals("cancel") || low.equals("close pilot") || low.equals("stop pilot") || low.equals("থামো")) { h.stop = true; return h; }
+        if (!wakeName.isEmpty()) {
+            if (!low.contains(wakeName.toLowerCase(Locale.ROOT))) { h.ignore = true; return h; }
+            text = text.replaceAll("(?iu)" + Pattern.quote(wakeName), "").replaceAll("^[\\s,.!?।]+", "").trim();
+            if (text.isEmpty()) { h.onlyName = true; return h; }
+        }
+        h.words = text;
+        h.instant = instantAction(text);
+        if (h.instant == null) h.raw = brain.ask(turn, systemPromptWithContext(), text);
+        return h;
+    }
+
+    private void carryOut(Heard h) {
+        if (destroyed) return;
+        if (h.ignore) {
+            busy = false;
+            setIdleStatus();
+        } else if (h.stop) {
+            busy = false;
+            mainHandler.post(this::stopSelf);
+        } else if (h.onlyName) {
+            busy = false;
+            speak("Yes, I am listening.");
+        } else if (h.instant != null) {
+            h.instant.run();
+            busy = false;
+        } else {
+            rememberTurn(h.words, "");
+            dispatchAiResponse(h.raw);
+        }
     }
 
     /** Single tap-triggered SpeechRecognizer fallback only for providers without direct audio APIs. */
@@ -991,7 +960,10 @@ public class PilotOverlayService extends Service {
                         }
                         busy = true;
                         setStatus("Thinking…", true);
-                        executor.execute(() -> processSpokenText(spoken));
+                        Early e = new Early();
+                        e.heard = thinking.submit(() -> understand(e.turn, spoken));
+                        busy = false;
+                        finishTurn(e);
                     }
                     @Override public void onPartialResults(Bundle partialResults) {}
                     @Override public void onEvent(int eventType, Bundle params) {}
@@ -1009,406 +981,32 @@ public class PilotOverlayService extends Service {
         });
     }
 
-    private void processSpokenText(String raw) {
-        String text = raw == null ? "" : raw.trim();
-        String low = text.toLowerCase(Locale.US);
+    private static final Pattern OPEN_WORDS = Pattern.compile("(?iu)^(?:please\\s+)?(?:open|launch|start|go to|abre|abrir|ouvre|ouvrir|öffne|starte|apri|abra|buka|aç|открой|запусти|افتح|खोलो|打开|開いて)\\s*(?:the\\s+|up\\s+)?"
+            + "|\\s*(?:খোলো|খোল|খুলো|ওপেন করো|ওপেন কর|চালু করো|এ যাও|তে যাও|খুলে দাও|खोलो|खोल दो|ओपन करो|aç|을 열어|열어줘|を開いて)$");
 
-        if (low.equals("stop") || low.equals("cancel") || low.equals("close pilot") || text.equals("থামো")) {
-            busy = false;
-            mainHandler.post(this::stopSelf);
-            return;
-        }
-        if (!wakeName.isEmpty()) {
-            String wl = wakeName.toLowerCase(Locale.US);
-            if (!low.contains(wl)) {
-                busy = false;
-                setIdleStatus();
-                return;
+    /** A plain command that is understood without AI, or null. */
+    private Runnable instantAction(String text) {
+        String t = text.replaceAll("[.!?।]+$", "").trim(), low = t.toLowerCase(Locale.ROOT);
+        String target = OPEN_WORDS.matcher(t).replaceAll("").trim();
+        if (!target.isEmpty() && !target.equals(t)) {
+            switch (target.toLowerCase(Locale.ROOT)) {
+                case "wifi": case "wi-fi": return () -> { openSettingsSection("wifi"); speak("Wi-Fi settings."); };
+                case "bluetooth": return () -> { openSettingsSection("bluetooth"); speak("Bluetooth settings."); };
+                case "settings": return () -> { openSettingsSection("home"); speak("Settings."); };
+                case "camera": return () -> { openCamera("photo"); speak("Camera."); };
+                default:
             }
-            text = text.replaceAll("(?i)" + Pattern.quote(wakeName), "").trim();
-            if (text.isEmpty()) {
-                busy = false;
-                speak("Yes, I am listening.");
-                return;
-            }
-            low = text.toLowerCase(Locale.US);
+            AppEntry app = findApp(target, true);
+            if (app != null) return () -> { start(app); speak(app.label); };
         }
-
-        if (tryInstantPhoneAction(text, low)) {
-            busy = false;
-            return;
-        }
-
-        if (apiKey.isEmpty()) {
-            busy = false;
-            speak("Please add an API key in FULATO Settings to use voice AI.");
-            return;
-        }
-
-        try {
-            String rawReply = callTextAiApi(text);
-            rememberTurn(text, "");
-            dispatchAiResponse(rawReply);
-        } catch (HttpStatusException hse) {
-            busy = false;
-            if (hse.code == 401 || hse.code == 403) {
-                showBriefError("Invalid API key");
-            } else if (hse.code == 429) {
-                showBriefError("Rate limited");
-            } else {
-                showBriefError("API error " + hse.code);
-            }
-        } catch (Exception e) {
-            busy = false;
-            showBriefError("Connection error");
-        }
-    }
-
-    private String callGeminiAudio(byte[] wav) throws Exception {
-        String b64 = Base64.encodeToString(wav, Base64.NO_WRAP);
-        String wakeRule = wakeName.isEmpty()
-                ? "If the audio is just silence, background noise, TV/music, or unintelligible, return {\"action\":\"ignore\"}."
-                : "The user's wake word is \"" + wakeName + "\". Only act if the speaker addresses \"" + wakeName
-                        + "\". Otherwise, or if the audio is noise/silence, return {\"action\":\"ignore\"}.";
-
-        String instruction = "Listen carefully to the user's voice command in any language (including Bengali, English, Hindi, Arabic, etc.). "
-                + wakeRule + " "
-                + "If the user asks to stop or close pilot (e.g. 'stop pilot', 'close pilot', 'থামো'), return {\"action\":\"stop_pilot\",\"reply\":\"\"}.";
-
-        JSONObject body = new JSONObject();
-        JSONObject sys = new JSONObject();
-        sys.put("parts", new JSONArray().put(new JSONObject().put("text", systemPromptWithContext())));
-        body.put("systemInstruction", sys);
-
-        JSONArray userParts = new JSONArray();
-        userParts.put(new JSONObject().put("text", instruction));
-        JSONObject inline = new JSONObject();
-        inline.put("mimeType", "audio/wav");
-        inline.put("data", b64);
-        userParts.put(new JSONObject().put("inlineData", inline));
-
-        JSONObject userMsg = new JSONObject();
-        userMsg.put("role", "user");
-        userMsg.put("parts", userParts);
-        body.put("contents", new JSONArray().put(userMsg));
-
-        JSONObject cfg = new JSONObject();
-        cfg.put("temperature", 0.2);
-        cfg.put("maxOutputTokens", 300);
-        body.put("generationConfig", cfg);
-
-        String payload = body.toString();
-        Set<String> models = new LinkedHashSet<>();
-        String cleanModel = modelName == null ? "" : modelName.trim().replaceFirst("^models/", "");
-        if (!cleanModel.isEmpty() && !"auto".equalsIgnoreCase(cleanModel)) {
-            models.add(cleanModel);
-        }
-        models.add("gemini-2.5-flash");
-        models.add("gemini-2.0-flash");
-        models.add("gemini-2.0-flash-lite");
-
-        Exception lastErr = null;
-        for (String m : models) {
-            try {
-                String urlStr = "https://generativelanguage.googleapis.com/v1beta/models/"
-                        + URLEncoder.encode(m, "UTF-8")
-                        + ":generateContent";
-                String resp = httpPostJson(urlStr, payload, "x-goog-api-key", apiKey);
-                JSONObject j = new JSONObject(resp);
-                JSONArray parts = j.getJSONArray("candidates").getJSONObject(0)
-                        .getJSONObject("content").getJSONArray("parts");
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < parts.length(); i++) {
-                    String t = parts.getJSONObject(i).optString("text", "");
-                    if (!t.isEmpty()) sb.append(t);
-                }
-                return sb.toString().trim();
-            } catch (HttpStatusException hse) {
-                lastErr = hse;
-                if (hse.code == 400 || hse.code == 404 || hse.code == 429 || hse.code == 503) {
-                    continue;
-                }
-                throw hse;
-            } catch (Exception e) {
-                lastErr = e;
-            }
-        }
-        if (lastErr != null) throw lastErr;
-        throw new RuntimeException("Gemini request failed");
-    }
-
-    private String transcribeWhisper(byte[] wav) throws Exception {
-        boolean isGroq = isGroqProvider();
-        String defaultRoot = isGroq ? "https://api.groq.com/openai/v1" : "https://api.openai.com/v1";
-        String root = baseUrl.isEmpty() ? defaultRoot : baseUrl.replaceAll("/+$", "");
-        String urlStr = root + "/audio/transcriptions";
-        String whisperModel = isGroq ? "whisper-large-v3-turbo" : "whisper-1";
-        String boundary = "----FulatoPilot" + System.currentTimeMillis();
-
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(18000);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Authorization", "Bearer " + apiKey);
-        conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
-
-        try (DataOutputStream dos = new DataOutputStream(conn.getOutputStream())) {
-            dos.writeBytes("--" + boundary + "\r\n");
-            dos.writeBytes("Content-Disposition: form-data; name=\"model\"\r\n\r\n");
-            dos.writeBytes(whisperModel + "\r\n");
-
-            dos.writeBytes("--" + boundary + "\r\n");
-            dos.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n");
-            dos.writeBytes("Content-Type: audio/wav\r\n\r\n");
-            dos.write(wav);
-            dos.writeBytes("\r\n--" + boundary + "--\r\n");
-            dos.flush();
-        }
-
-        int code = conn.getResponseCode();
-        InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
-        String resp = readAll(is);
-        if (code < 200 || code >= 300) {
-            throw new HttpStatusException(code);
-        }
-        JSONObject j = new JSONObject(resp);
-        return j.optString("text", "").trim();
-    }
-
-    private String callTextAiApi(String userText) throws Exception {
-        if (isGeminiProvider()) {
-            JSONObject body = new JSONObject();
-            JSONObject sys = new JSONObject();
-            sys.put("parts", new JSONArray().put(new JSONObject().put("text", systemPromptWithContext())));
-            body.put("systemInstruction", sys);
-            JSONObject userMsg = new JSONObject();
-            userMsg.put("role", "user");
-            userMsg.put("parts", new JSONArray().put(new JSONObject().put("text", userText)));
-            body.put("contents", new JSONArray().put(userMsg));
-            JSONObject cfg = new JSONObject();
-            cfg.put("temperature", 0.2);
-            cfg.put("maxOutputTokens", 300);
-            body.put("generationConfig", cfg);
-
-            String cleanModel = modelName == null || modelName.isEmpty() || "auto".equalsIgnoreCase(modelName)
-                    ? "gemini-2.5-flash" : modelName.replaceFirst("^models/", "");
-            String urlStr = "https://generativelanguage.googleapis.com/v1beta/models/"
-                    + URLEncoder.encode(cleanModel, "UTF-8")
-                    + ":generateContent";
-            String resp = httpPostJson(urlStr, body.toString(), "x-goog-api-key", apiKey);
-            JSONObject j = new JSONObject(resp);
-            JSONArray parts = j.getJSONArray("candidates").getJSONObject(0)
-                    .getJSONObject("content").getJSONArray("parts");
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < parts.length(); i++) {
-                String t = parts.getJSONObject(i).optString("text", "");
-                if (!t.isEmpty()) sb.append(t);
-            }
-            return sb.toString().trim();
-        }
-
-        if ("anthropic".equals(providerKind)) {
-            String urlStr = (baseUrl.isEmpty() ? "https://api.anthropic.com/v1" : baseUrl.replaceAll("/+$", "")) + "/messages";
-            JSONObject body = new JSONObject();
-            body.put("model", modelName.isEmpty() || "auto".equalsIgnoreCase(modelName) ? "claude-3-5-haiku-latest" : modelName);
-            body.put("max_tokens", 300);
-            body.put("system", systemPromptWithContext());
-            body.put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", userText)));
-            String resp = httpPostJson(urlStr, body.toString(), "x-api-key", apiKey, "anthropic-version", "2023-06-01");
-            JSONObject j = new JSONObject(resp);
-            JSONArray content = j.getJSONArray("content");
-            return content.length() > 0 ? content.getJSONObject(0).optString("text", "").trim() : "";
-        }
-
-        // Universal OpenAI-compatible routing for ALL 16+ providers
-        String kind = providerKind == null ? "" : providerKind.trim().toLowerCase(Locale.US);
-        String defaultRoot = defaultBaseUrlFor(kind);
-        String root = baseUrl.isEmpty() ? defaultRoot : baseUrl.replaceAll("/+$", "");
-        String urlStr = root + "/chat/completions";
-        String resolvedModel = (modelName == null || modelName.isEmpty() || "auto".equalsIgnoreCase(modelName))
-                ? defaultModelFor(kind) : modelName;
-        String mLow = resolvedModel.toLowerCase(Locale.US);
-        boolean strictReasoning = mLow.startsWith("o1") || mLow.startsWith("o3") || mLow.startsWith("o4")
-                || mLow.startsWith("gpt-5") || mLow.contains("/o1") || mLow.contains("/o3") || mLow.contains("/gpt-5");
-        JSONObject body = new JSONObject();
-        body.put("model", resolvedModel);
-        if (strictReasoning) {
-            body.put("max_completion_tokens", 300);
-        } else {
-            body.put("temperature", 0.2);
-            body.put("max_tokens", 300);
-        }
-        JSONArray msgs = new JSONArray();
-        msgs.put(new JSONObject().put("role", "system").put("content", systemPromptWithContext()));
-        msgs.put(new JSONObject().put("role", "user").put("content", userText));
-        body.put("messages", msgs);
-
-        String resp;
-        if ("openrouter".equals(kind) || root.contains("openrouter.ai")) {
-            resp = httpPostJson(urlStr, body.toString(),
-                    "Authorization", "Bearer " + apiKey,
-                    "HTTP-Referer", "https://fulato.com",
-                    "X-Title", "FULATO");
-        } else {
-            resp = httpPostJson(urlStr, body.toString(), "Authorization", "Bearer " + apiKey);
-        }
-        JSONObject j = new JSONObject(resp);
-        JSONObject msgObj = j.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
-        String content = msgObj.optString("content", "").trim();
-        if (content.isEmpty()) {
-            content = msgObj.optString("reasoning_content", "").trim();
-        }
-        return content;
-    }
-
-    private static String defaultBaseUrlFor(String kind) {
-        switch (kind) {
-            case "groq": return "https://api.groq.com/openai/v1";
-            case "openrouter": return "https://openrouter.ai/api/v1";
-            case "github": return "https://models.inference.ai.azure.com";
-            case "cerebras": return "https://api.cerebras.ai/v1";
-            case "deepseek": return "https://api.deepseek.com/v1";
-            case "mistral": return "https://api.mistral.ai/v1";
-            case "grok": return "https://api.x.ai/v1";
-            case "perplexity": return "https://api.perplexity.ai";
-            case "nvidia": return "https://integrate.api.nvidia.com/v1";
-            case "sambanova": return "https://api.sambanova.ai/v1";
-            case "together": return "https://api.together.xyz/v1";
-            case "fireworks": return "https://api.fireworks.ai/inference/v1";
-            case "huggingface": return "https://router.huggingface.co/v1";
-            case "openai":
-            default: return "https://api.openai.com/v1";
-        }
-    }
-
-    private static String defaultModelFor(String kind) {
-        switch (kind) {
-            case "groq": return "llama-3.3-70b-versatile";
-            case "openrouter": return "meta-llama/llama-3.3-70b-instruct:free";
-            case "github": return "gpt-4o-mini";
-            case "cerebras": return "llama-3.3-70b";
-            case "deepseek": return "deepseek-chat";
-            case "mistral": return "mistral-small-latest";
-            case "grok": return "grok-3-mini";
-            case "perplexity": return "sonar";
-            case "nvidia": return "meta/llama-3.3-70b-instruct";
-            case "sambanova": return "Meta-Llama-3.3-70B-Instruct";
-            case "together": return "meta-llama/Llama-3.3-70B-Instruct-Turbo";
-            case "fireworks": return "accounts/fireworks/models/llama-v3p3-70b-instruct";
-            case "huggingface": return "Qwen/Qwen2.5-72B-Instruct";
-            case "openai":
-            default: return "gpt-4o-mini";
-        }
-    }
-
-    private static class HttpStatusException extends Exception {
-        final int code;
-        HttpStatusException(int code) {
-            super("HTTP " + code);
-            this.code = code;
-        }
-    }
-
-    private String readAll(InputStream is) throws Exception {
-        StringBuilder sb = new StringBuilder();
-        if (is != null) {
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-            }
-        }
-        return sb.toString();
-    }
-
-    private String httpPostJson(String urlStr, String jsonBody, String... headers) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(18000);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json");
-        if (headers != null) {
-            for (int i = 0; i + 1 < headers.length; i += 2) {
-                if (headers[i] != null && headers[i + 1] != null) {
-                    conn.setRequestProperty(headers[i], headers[i + 1]);
-                }
-            }
-        }
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
-        }
-        int code = conn.getResponseCode();
-        InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
-        String resp = readAll(is);
-        if (code < 200 || code >= 300) {
-            throw new HttpStatusException(code);
-        }
-        return resp;
-    }
-
-    private boolean tryInstantPhoneAction(String text, String low) {
-        if (low.startsWith("open ")) {
-            String target = text.substring(5).trim();
-            if (target.equalsIgnoreCase("wifi") || target.equalsIgnoreCase("wi-fi")) {
-                openSettingsSection("wifi");
-                speak("Opened Wi-Fi settings.");
-                return true;
-            }
-            if (target.equalsIgnoreCase("bluetooth")) {
-                openSettingsSection("bluetooth");
-                speak("Opened Bluetooth settings.");
-                return true;
-            }
-            if (target.equalsIgnoreCase("settings")) {
-                openSettingsSection("home");
-                speak("Opened Settings.");
-                return true;
-            }
-            if (target.equalsIgnoreCase("camera")) {
-                openCamera("photo");
-                speak("Opened camera.");
-                return true;
-            }
-            if (launchInstalledApp(target)) {
-                speak("Opened " + target + ".");
-                return true;
-            }
-        }
-        if (low.contains("flashlight on") || low.contains("torch on")) {
-            setFlashlight(true);
-            speak("Flashlight is on.");
-            return true;
-        }
-        if (low.contains("flashlight off") || low.contains("torch off")) {
-            setFlashlight(false);
-            speak("Flashlight is off.");
-            return true;
-        }
-        if (low.equals("volume up") || low.equals("increase volume")) {
-            adjustVolume("up");
-            speak("Volume increased.");
-            return true;
-        }
-        if (low.equals("volume down") || low.equals("decrease volume")) {
-            adjustVolume("down");
-            speak("Volume decreased.");
-            return true;
-        }
-        if (low.equals("mute") || low.equals("unmute")) {
-            adjustVolume("mute");
-            speak("Toggled mute.");
-            return true;
-        }
-        if (low.equals("what time is it") || low.equals("time")) {
-            speak(getCurrentTimeReply());
-            return true;
-        }
-        if (low.contains("battery percentage") || low.equals("battery")) {
-            speak(getBatteryReply());
-            return true;
-        }
-        return false;
+        if (low.matches("(turn on |switch on )?(the )?(flashlight|torch)( on)?")) return () -> { setFlashlight(true); speak("Flashlight on."); };
+        if (low.matches("(turn off |switch off )(the )?(flashlight|torch)|(flashlight|torch) off")) return () -> { setFlashlight(false); speak("Flashlight off."); };
+        if (low.matches("(turn |increase )?(the )?volume( up)?|louder")) return low.equals("volume") ? null : () -> { adjustVolume("up"); speak("Volume up."); };
+        if (low.matches("(turn |decrease )(the )?volume( down)?|volume down|quieter")) return () -> { adjustVolume("down"); speak("Volume down."); };
+        if (low.equals("mute") || low.equals("unmute")) return () -> { adjustVolume("mute"); speak("Done."); };
+        if (low.equals("what time is it") || low.equals("time")) return () -> speak(getCurrentTimeReply());
+        if (low.equals("battery percentage") || low.equals("battery")) return () -> speak(getBatteryReply());
+        return null;
     }
 
     private void dispatchAiResponse(String raw) {
@@ -1419,197 +1017,281 @@ public class PilotOverlayService extends Service {
         if (s >= 0 && e > s) {
             try {
                 JSONObject obj = new JSONObject(cleaned.substring(s, e + 1));
-                String act = obj.optString("action", "reply").trim().toLowerCase(Locale.US);
                 reply = obj.optString("reply", "").trim();
-
-                if ("ignore".equals(act)) {
-                    busy = false;
-                    setIdleStatus();
-                    return;
+                JSONArray list = obj.optJSONArray("actions");
+                if (list == null) list = new JSONArray().put(obj);
+                for (int i = 0; i < list.length() && i < 4; i++) {
+                    JSONObject one = list.optJSONObject(i);
+                    if (one == null) continue;
+                    String act = one.optString("action", "reply").trim().toLowerCase(Locale.US);
+                    if ("ignore".equals(act) && list.length() == 1) {
+                        busy = false;
+                        setIdleStatus();
+                        return;
+                    }
+                    if ("stop_pilot".equals(act)) {
+                        busy = false;
+                        mainHandler.post(this::stopSelf);
+                        return;
+                    }
+                    if (!"reply".equals(act)) setStatus("Working…", true);
+                    if (i > 0) Thread.sleep(700);  // the screen of the step before appears first
+                    reply = act(act, one, reply);
                 }
-                if ("stop_pilot".equals(act)) {
-                    busy = false;
-                    mainHandler.post(this::stopSelf);
-                    return;
-                }
-
-                setStatus("Working…", true);
-                switch (act) {
-                    case "open_app": {
-                        String app = obj.optString("app", "").trim();
-                        if (!launchInstalledApp(app)) {
-                            reply = "Could not find " + app + " on this phone.";
-                        } else if (reply.isEmpty()) {
-                            reply = "Opened " + app + ".";
-                        }
-                        break;
-                    }
-                    case "open_url": {
-                        String u = obj.optString("url", "").trim();
-                        if (!u.isEmpty()) {
-                            if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://" + u;
-                            openUri(u);
-                        }
-                        break;
-                    }
-                    case "youtube_search": {
-                        String q = obj.optString("query", "").trim();
-                        if (!q.isEmpty()) {
-                            openUri("https://www.youtube.com/results?search_query=" + URLEncoder.encode(q, "UTF-8"));
-                        }
-                        break;
-                    }
-                    case "google_search": {
-                        String q = obj.optString("query", "").trim();
-                        if (!q.isEmpty()) {
-                            openUri("https://www.google.com/search?q=" + URLEncoder.encode(q, "UTF-8"));
-                        }
-                        break;
-                    }
-                    case "maps_search": {
-                        String q = obj.optString("query", "").trim();
-                        if (!q.isEmpty()) {
-                            openUri("geo:0,0?q=" + URLEncoder.encode(q, "UTF-8"));
-                        }
-                        break;
-                    }
-                    case "maps_navigate": {
-                        String dest = obj.optString("destination", "").trim();
-                        if (!dest.isEmpty()) {
-                            openUri("google.navigation:q=" + URLEncoder.encode(dest, "UTF-8"));
-                        }
-                        break;
-                    }
-                    case "whatsapp_send": {
-                        String phone = obj.optString("phone", "").replaceAll("[^0-9]", "");
-                        String msg = obj.optString("message", "").trim();
-                        sendWhatsApp(phone, msg);
-                        break;
-                    }
-                    case "sms_send": {
-                        String phone = obj.optString("phone", "").replaceAll("[^0-9+#*]", "");
-                        String msg = obj.optString("message", "").trim();
-                        try {
-                            Intent si = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + phone))
-                                    .putExtra("sms_body", msg)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(si);
-                        } catch (Exception ignored) {}
-                        break;
-                    }
-                    case "email_send": {
-                        String to = obj.optString("to", "").trim();
-                        String subj = obj.optString("subject", "").trim();
-                        String bodyTxt = obj.optString("body", "").trim();
-                        try {
-                            Intent ei = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + to))
-                                    .putExtra(Intent.EXTRA_SUBJECT, subj)
-                                    .putExtra(Intent.EXTRA_TEXT, bodyTxt)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(ei);
-                        } catch (Exception ignored) {}
-                        break;
-                    }
-                    case "call_dial": {
-                        String num = obj.optString("number", "").replaceAll("[^0-9+#*]", "");
-                        if (!num.isEmpty()) {
-                            try {
-                                Intent di = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + num))
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                startActivity(di);
-                            } catch (Exception ignored) {}
-                        }
-                        break;
-                    }
-                    case "open_camera":
-                        openCamera(obj.optString("mode", "photo"));
-                        break;
-                    case "set_alarm": {
-                        try {
-                            Intent ai = new Intent(AlarmClock.ACTION_SET_ALARM)
-                                    .putExtra(AlarmClock.EXTRA_HOUR, obj.optInt("hour", 7))
-                                    .putExtra(AlarmClock.EXTRA_MINUTES, obj.optInt("minute", 0))
-                                    .putExtra(AlarmClock.EXTRA_MESSAGE, obj.optString("label", "FULATO Alarm"))
-                                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(ai);
-                        } catch (Exception ignored) {}
-                        break;
-                    }
-                    case "set_timer": {
-                        try {
-                            Intent ti = new Intent(AlarmClock.ACTION_SET_TIMER)
-                                    .putExtra(AlarmClock.EXTRA_LENGTH, Math.max(1, obj.optInt("seconds", 60)))
-                                    .putExtra(AlarmClock.EXTRA_MESSAGE, obj.optString("label", "FULATO Timer"))
-                                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(ti);
-                        } catch (Exception ignored) {}
-                        break;
-                    }
-                    case "add_calendar_event": {
-                        try {
-                            Intent ci = new Intent(Intent.ACTION_INSERT)
-                                    .setData(CalendarContract.Events.CONTENT_URI)
-                                    .putExtra(CalendarContract.Events.TITLE, obj.optString("title", "FULATO Event"))
-                                    .putExtra(CalendarContract.Events.DESCRIPTION, obj.optString("description", ""))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(ci);
-                        } catch (Exception ignored) {}
-                        break;
-                    }
-                    case "volume":
-                        adjustVolume(obj.optString("direction", "up"));
-                        break;
-                    case "media_control":
-                        sendMediaCommand(obj.optString("command", "play_pause"));
-                        break;
-                    case "flashlight":
-                        setFlashlight(obj.optBoolean("on", true));
-                        break;
-                    case "open_settings":
-                        openSettingsSection(obj.optString("section", "home"));
-                        break;
-                    case "copy_text": {
-                        final String txt = obj.optString("text", "").trim();
-                        if (!txt.isEmpty()) {
-                            mainHandler.post(() -> {
-                                try {
-                                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("FULATO", txt));
-                                } catch (Exception ignored) {}
-                            });
-                        }
-                        break;
-                    }
-                    case "share_text": {
-                        String txt = obj.optString("text", "").trim();
-                        if (!txt.isEmpty()) {
-                            try {
-                                Intent si = new Intent(Intent.ACTION_SEND);
-                                si.setType("text/plain");
-                                si.putExtra(Intent.EXTRA_TEXT, txt);
-                                Intent ch = Intent.createChooser(si, "Share with FULATO")
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                startActivity(ch);
-                            } catch (Exception ignored) {}
-                        }
-                        break;
-                    }
-                    case "tell_time":
-                        if (reply.isEmpty()) reply = getCurrentTimeReply();
-                        break;
-                    case "tell_battery":
-                        reply = getBatteryReply();
-                        break;
-                    default:
-                        break;
-                }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                reply = "";  // a broken answer is not read aloud
+            }
         }
         busy = false;
         rememberTurn("", reply);
         speak(reply);
+    }
+
+    /** Does one thing on the phone at once and returns what to say about it. */
+    private String act(String act, JSONObject obj, String reply) throws Exception {
+        switch (act) {
+            case "open_app": {
+                String app = obj.optString("app", "").trim();
+                if (!app.isEmpty() && !launchInstalledApp(app)) {
+                    reply = "Could not find " + app + " on this phone.";
+                } else if (reply.isEmpty()) {
+                    reply = "Opened " + app + ".";
+                }
+                break;
+            }
+            case "open_url": {
+                String u = obj.optString("url", "").trim();
+                if (!u.isEmpty()) {
+                    if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://" + u;
+                    openUri(u);
+                }
+                break;
+            }
+            case "youtube_search": {
+                String q = obj.optString("query", "").trim();
+                if (!q.isEmpty()) {
+                    openUri("https://www.youtube.com/results?search_query=" + URLEncoder.encode(q, "UTF-8"));
+                }
+                break;
+            }
+            case "google_search": {
+                String q = obj.optString("query", "").trim();
+                if (!q.isEmpty()) {
+                    openUri("https://www.google.com/search?q=" + URLEncoder.encode(q, "UTF-8"));
+                }
+                break;
+            }
+            case "maps_search": {
+                String q = obj.optString("query", "").trim();
+                if (!q.isEmpty()) {
+                    openUri("geo:0,0?q=" + URLEncoder.encode(q, "UTF-8"));
+                }
+                break;
+            }
+            case "maps_navigate": {
+                String dest = obj.optString("destination", "").trim();
+                if (!dest.isEmpty()) {
+                    openUri("google.navigation:q=" + URLEncoder.encode(dest, "UTF-8"));
+                }
+                break;
+            }
+            case "open_chat":
+            case "whatsapp_send":
+            case "sms_send": {
+                String app = act.equals("sms_send") ? "messages" : obj.optString("app", "whatsapp");
+                return openChat(obj, app, reply);
+            }
+            case "call_contact":
+                return callContact(obj, reply);
+            case "email_send": {
+                String to = obj.optString("to", "").trim();
+                String subj = obj.optString("subject", "").trim();
+                String bodyTxt = obj.optString("body", "").trim();
+                try {
+                    Intent ei = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + to))
+                            .putExtra(Intent.EXTRA_SUBJECT, subj)
+                            .putExtra(Intent.EXTRA_TEXT, bodyTxt)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(ei);
+                } catch (Exception ignored) {}
+                break;
+            }
+            case "call_dial": {
+                String num = obj.optString("number", "").replaceAll("[^0-9+#*]", "");
+                if (!num.isEmpty()) {
+                    try {
+                        Intent di = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + num))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(di);
+                    } catch (Exception ignored) {}
+                }
+                break;
+            }
+            case "open_camera":
+                openCamera(obj.optString("mode", "photo"));
+                break;
+            case "set_alarm": {
+                try {
+                    Intent ai = new Intent(AlarmClock.ACTION_SET_ALARM)
+                            .putExtra(AlarmClock.EXTRA_HOUR, obj.optInt("hour", 7))
+                            .putExtra(AlarmClock.EXTRA_MINUTES, obj.optInt("minute", 0))
+                            .putExtra(AlarmClock.EXTRA_MESSAGE, obj.optString("label", "FULATO Alarm"))
+                            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(ai);
+                } catch (Exception ignored) {}
+                break;
+            }
+            case "set_timer": {
+                try {
+                    Intent ti = new Intent(AlarmClock.ACTION_SET_TIMER)
+                            .putExtra(AlarmClock.EXTRA_LENGTH, Math.max(1, obj.optInt("seconds", 60)))
+                            .putExtra(AlarmClock.EXTRA_MESSAGE, obj.optString("label", "FULATO Timer"))
+                            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(ti);
+                } catch (Exception ignored) {}
+                break;
+            }
+            case "add_calendar_event": {
+                try {
+                    Intent ci = new Intent(Intent.ACTION_INSERT)
+                            .setData(CalendarContract.Events.CONTENT_URI)
+                            .putExtra(CalendarContract.Events.TITLE, obj.optString("title", "FULATO Event"))
+                            .putExtra(CalendarContract.Events.DESCRIPTION, obj.optString("description", ""))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(ci);
+                } catch (Exception ignored) {}
+                break;
+            }
+            case "volume":
+                adjustVolume(obj.optString("direction", "up"));
+                break;
+            case "media_control":
+                sendMediaCommand(obj.optString("command", "play_pause"));
+                break;
+            case "flashlight":
+                setFlashlight(obj.optBoolean("on", true));
+                break;
+            case "open_settings":
+                openSettingsSection(obj.optString("section", "home"));
+                break;
+            case "copy_text": {
+                final String txt = obj.optString("text", "").trim();
+                if (!txt.isEmpty()) {
+                    mainHandler.post(() -> {
+                        try {
+                            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("FULATO", txt));
+                        } catch (Exception ignored) {}
+                    });
+                }
+                break;
+            }
+            case "share_text": {
+                String txt = obj.optString("text", "").trim();
+                if (!txt.isEmpty()) {
+                    try {
+                        Intent si = new Intent(Intent.ACTION_SEND);
+                        si.setType("text/plain");
+                        si.putExtra(Intent.EXTRA_TEXT, txt);
+                        Intent ch = Intent.createChooser(si, "Share with FULATO")
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(ch);
+                    } catch (Exception ignored) {}
+                }
+                break;
+            }
+            case "tell_time":
+                if (reply.isEmpty()) reply = getCurrentTimeReply();
+                break;
+            case "tell_battery":
+                reply = getBatteryReply();
+                break;
+            default:
+                break;
+        }
+        return reply;
+    }
+
+    /** The chat with one person, by name or number, with a text ready to send if there is one. The person sends it. */
+    private String openChat(JSONObject obj, String appName, String reply) {
+        String app = appName.toLowerCase(Locale.US);
+        String name = obj.optString("contact", "").trim(), latin = obj.optString("contact_latin", "").trim();
+        String digits = obj.optString("phone", "").replaceAll("[^0-9+]", ""), text = obj.optString("message", "").trim();
+        boolean sms = app.contains("message") || app.contains("sms"), telegram = app.contains("telegram");
+        String shown = sms ? "messages" : telegram ? "telegram" : "whatsapp";
+        if (digits.isEmpty() && !(name + latin).isEmpty()) {
+            if (!contactsReady(() -> openChat(obj, appName, reply))) return contactsRefused ? noContacts(shown) : "";
+            if (!sms && !telegram) {
+                PilotContacts.Person p = PilotContacts.find(this, name, latin, PilotContacts.WHATSAPP, PilotContacts.WHATSAPP_BUSINESS);
+                if (p != null && text.isEmpty() && show(PilotContacts.chat(p))) return reply;
+                if (p != null && p.number != null) digits = "+" + p.number.replaceAll("@.*|[^0-9]", "");
+            } else if (telegram) {
+                PilotContacts.Person p = PilotContacts.find(this, name, latin, PilotContacts.TELEGRAM);
+                if (p != null && show(PilotContacts.chat(p))) return reply;
+            }
+            if (digits.isEmpty()) {
+                PilotContacts.Person p = PilotContacts.phone(this, name, latin);
+                if (p != null && p.number != null) digits = p.number;
+            }
+            if (digits.isEmpty()) {
+                launchInstalledApp(shown);
+                String no = obj.optString("not_found", "").trim();
+                return no.isEmpty() ? "I could not find " + (name.isEmpty() ? latin : name) + " in your contacts." : no;
+            }
+        }
+        if (sms) {
+            show(new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + digits)).putExtra("sms_body", text));
+        } else if (telegram) {
+            if (digits.isEmpty() || !show(new Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?phone=" + PilotContacts.international(this, digits))))) launchInstalledApp("telegram");
+        } else if (digits.isEmpty()) {
+            if (text.isEmpty()) launchInstalledApp("whatsapp"); else sendWhatsApp(text);
+        } else {
+            Uri chat = PilotContacts.whatsapp(PilotContacts.international(this, digits), text);
+            if (!show(new Intent(Intent.ACTION_VIEW, chat).setPackage("com.whatsapp"))
+                    && !show(new Intent(Intent.ACTION_VIEW, chat).setPackage("com.whatsapp.w4b"))) openUri(chat.toString());
+        }
+        return reply;
+    }
+
+    private String callContact(JSONObject obj, String reply) {
+        String name = obj.optString("contact", "").trim(), latin = obj.optString("contact_latin", "").trim();
+        if (!contactsReady(() -> callContact(obj, reply))) return contactsRefused ? noContacts("phone") : "";
+        PilotContacts.Person p = PilotContacts.phone(this, name, latin);
+        if (p == null || p.number == null) {
+            String no = obj.optString("not_found", "").trim();
+            return no.isEmpty() ? "I could not find " + (name.isEmpty() ? latin : name) + " in your contacts." : no;
+        }
+        show(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", p.number, null)));
+        return reply;
+    }
+
+    /** Names need the address book. The phone asks once; after a "yes" the same request goes on by itself. */
+    private boolean contactsReady(Callable<String> again) {
+        if (PilotContacts.allowed(this)) return true;
+        if (contactsRefused) return false;
+        PilotPermissionActivity.next = () -> {
+            if (destroyed) return;
+            contactsRefused = !PilotContacts.allowed(this);
+            executor.execute(() -> { try { speak(again.call()); } catch (Exception ignored) {} });
+        };
+        if (!show(new Intent(this, PilotPermissionActivity.class))) contactsRefused = true;
+        return false;
+    }
+
+    private String noContacts(String app) {
+        launchInstalledApp(app);
+        return "Allow contacts for FULATO in the phone's settings, then I can find people by name.";
+    }
+
+    private boolean show(Intent i) {
+        try {
+            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private String getCurrentTimeReply() {
@@ -1639,13 +1321,8 @@ public class PilotOverlayService extends Service {
         } catch (Exception ignored) {}
     }
 
-    private void sendWhatsApp(String phone, String message) {
+    private void sendWhatsApp(String message) {
         try {
-            if (!phone.isEmpty()) {
-                String url = "https://wa.me/" + phone + (message.isEmpty() ? "" : "?text=" + URLEncoder.encode(message, "UTF-8"));
-                openUri(url);
-                return;
-            }
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_TEXT, message);
@@ -1674,44 +1351,52 @@ public class PilotOverlayService extends Service {
         am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0));
     }
 
-    private boolean launchInstalledApp(String query) {
-        String raw = query == null ? "" : query.trim().toLowerCase(Locale.US);
-        if (raw.isEmpty()) return false;
-        String q = APP_ALIASES.containsKey(raw) ? APP_ALIASES.get(raw) : raw;
+    private static final class AppEntry {
+        final String label, low, pkg;
+        AppEntry(String label, String pkg) { this.label = label; this.low = label.toLowerCase(Locale.ROOT); this.pkg = pkg; }
+    }
+
+    /** Reading every app's name takes up to a second on a full phone, so it is done once, ahead of time. */
+    private synchronized List<AppEntry> loadApps() {
         PackageManager pm = getPackageManager();
-        Intent main = new Intent(Intent.ACTION_MAIN, null);
-        main.addCategory(Intent.CATEGORY_LAUNCHER);
-        List<ResolveInfo> apps = pm.queryIntentActivities(main, 0);
-        String bestPkg = null;
-        int bestScore = 999;
-        for (ResolveInfo ri : apps) {
-            CharSequence cs = ri.loadLabel(pm);
-            String label = cs == null ? "" : cs.toString().trim().toLowerCase(Locale.US);
-            String pkg = ri.activityInfo != null ? ri.activityInfo.packageName : "";
-            if (label.equals(q) || label.equals(raw)) {
-                bestPkg = pkg;
-                bestScore = 0;
-                break;
-            } else if ((label.startsWith(q) || label.startsWith(raw)) && bestScore > 1) {
-                bestPkg = pkg;
-                bestScore = 1;
-            } else if ((label.contains(q) || label.contains(raw)) && bestScore > 2) {
-                bestPkg = pkg;
-                bestScore = 2;
-            } else if (pkg.toLowerCase(Locale.US).contains(q) && bestScore > 3) {
-                bestPkg = pkg;
-                bestScore = 3;
-            }
+        List<AppEntry> list = new ArrayList<>();
+        for (ResolveInfo ri : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+            CharSequence label = ri.loadLabel(pm);
+            if (label != null && ri.activityInfo != null) list.add(new AppEntry(label.toString().trim(), ri.activityInfo.packageName));
         }
-        if (bestPkg != null) {
-            Intent launch = pm.getLaunchIntentForPackage(bestPkg);
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(launch);
-                return true;
-            }
+        apps = list;
+        return list;
+    }
+
+    private AppEntry findApp(String query, boolean exact) {
+        String raw = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        if (raw.isEmpty()) return null;
+        String q = APP_ALIASES.containsKey(raw) ? APP_ALIASES.get(raw) : raw;
+        List<AppEntry> list = apps != null ? apps : loadApps();
+        AppEntry best = null;
+        int bestScore = exact ? 1 : 9;
+        for (AppEntry a : list) {
+            int score = a.low.equals(q) || a.low.equals(raw) ? 0
+                    : a.low.startsWith(q) || a.low.startsWith(raw) ? 1
+                    : a.low.contains(q) || a.low.contains(raw) ? 2
+                    : a.pkg.toLowerCase(Locale.ROOT).contains(q.replace(" ", "")) ? 3
+                    : q.length() >= 5 && PilotNames.distance(a.low, q) <= 1 ? 4 : 9;
+            if (score < bestScore) { best = a; bestScore = score; }
         }
-        return false;
+        return best;
+    }
+
+    private boolean start(AppEntry a) {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(a.pkg);
+        return launch != null && show(launch);
+    }
+
+    private boolean launchInstalledApp(String query) {
+        AppEntry a = findApp(query, false);
+        if (a != null && start(a)) return true;
+        loadApps();  // perhaps installed a moment ago
+        a = findApp(query, false);
+        return a != null && start(a);
     }
 
     private void openUri(String url) {
@@ -1807,6 +1492,9 @@ public class PilotOverlayService extends Service {
             }
         } catch (Exception ignored) {}
         executor.shutdownNow();
+        thinking.shutdownNow();
+        brain.close();
+        PilotPermissionActivity.next = null;
         super.onDestroy();
     }
 
@@ -1837,6 +1525,7 @@ public class PilotOverlayService extends Service {
         private float targetLevel = 0f;
         private float smoothedLevel = 0f;
         private boolean active = false;
+        private long drawn = 0;
 
         FlowerOrbView(Context ctx) {
             super(ctx);
@@ -1858,6 +1547,10 @@ public class PilotOverlayService extends Service {
             anim.addUpdateListener(a -> {
                 phase = (float) a.getAnimatedValue();
                 smoothedLevel = smoothedLevel * 0.78f + targetLevel * 0.22f;
+                // resting: a few pictures a second are enough, so the phone stays quick and cool
+                long now = SystemClock.uptimeMillis();
+                if (!active && targetLevel < 0.08f && phase < 0.9f && now - drawn < 90) return;
+                drawn = now;
                 invalidate();
             });
             anim.start();

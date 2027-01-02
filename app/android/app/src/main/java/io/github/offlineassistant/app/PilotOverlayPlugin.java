@@ -8,6 +8,7 @@ import android.provider.Settings;
 
 import androidx.core.content.ContextCompat;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -17,9 +18,11 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
+import java.util.ArrayList;
+
 /**
  * Capacitor bridge for FULATO's always-on-top Android Floating Flower Pilot.
- * Methods: PilotOverlay.start({ providerKind, apiKey, baseUrl, model, wakeName }),
+ * Methods: PilotOverlay.start({ providerKind, apiKey, baseUrl, model, models, wakeName }),
  *          PilotOverlay.stop(), PilotOverlay.status().
  */
 @CapacitorPlugin(name = "PilotOverlay", permissions = {
@@ -73,6 +76,11 @@ public class PilotOverlayPlugin extends Plugin {
                 .putExtra("baseUrl", call.getString("baseUrl", ""))
                 .putExtra("model", call.getString("model", ""))
                 .putExtra("wakeName", call.getString("wakeName", ""));
+        try {
+            ArrayList<String> models = new ArrayList<>();
+            for (Object m : call.getArray("models", new JSArray()).toList()) models.add(String.valueOf(m));
+            svc.putStringArrayListExtra("models", models);
+        } catch (Exception ignored) {}
         try {
             ContextCompat.startForegroundService(getContext(), svc);
         } catch (Exception e) {
