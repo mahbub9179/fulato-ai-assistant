@@ -10,6 +10,7 @@ import base64
 import ctypes
 import html as html_mod
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -271,22 +272,21 @@ def web_research(query: str = "", url: str = "") -> str:
         if not _is_safe_public_url(u):
             return f"Blocked unsafe or private URL: {u}"
         try:
-            r = requests.get(
-                u,
-                timeout=12,
-                headers={"User-Agent": "FULATO/1.7 (Research Assistant)"},
-            )
+            from . import bloom_web
+            r = bloom_web.get(u)
             if not r.ok:
                 return f"URL fetch failed with HTTP {r.status_code}: {u}"
             ctype = (r.headers.get("content-type") or "").lower()
             if "html" in ctype or "<html" in r.text[:400].lower():
                 title, text = _extract_html_text(r.text)
+                if len(text) < 200 and (whole := bloom_web.rendered(u)):  # empty until its scripts have run
+                    title, text = _extract_html_text(whole)
                 out = (f"Title: {title}\nURL: {u}\n\n{text}" if title else f"URL: {u}\n\n{text}")
             else:
                 out = f"URL: {u}\n\n{r.text}"
             memory.note_url(u)
             memory.note_action(f"Researched URL {u}")
-            return out[:3200]
+            return out[:9000]
         except Exception as exc:
             return f"Could not fetch URL {u}: {exc}"
 
@@ -407,7 +407,7 @@ def read_document_tool(path: str, max_chars: int = 4500) -> str:
     memory.note_file(str(p))
     memory.note_action(f"Read {p.name}")
     if len(out) > cap:
-        return out[:cap] + f"\n\n[truncated at {cap} chars; total {len(out)}]"
+        return out[:cap] + f"\n\n[truncated at {cap} chars; total {len(out)}; find_in_files(question, where={p.name}) finds what stands in the rest]"
     return out
 
 
@@ -598,7 +598,31 @@ def process_media_tool(
 ) -> str:
     act = (action or "").strip().lower()
     opts = params if isinstance(params, dict) else {}
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    from . import bloom_data, bloom_jobs, bloom_media
+    act = bloom_media._NAMES.get(act, act)
+    if act in bloom_media.ACTIONS:
+        names = [str(x) for x in opts.get("paths") or []] if isinstance(opts.get("paths"), list) else []
+        names = names or [x.strip() for x in re.split(r"[|\n]", str(path or "")) if x.strip()]
+        if len(names) == 1 and not _find_existing_file(names[0]) and "," in names[0]:
+            names = [x.strip() for x in names[0].split(",") if x.strip()]
+        files = [_find_existing_file(x) for x in names]
+        if not files or None in files:
+            return f"Input file not found: {names[files.index(None)] if files else path}"
+        if _is_protected_path(files[0].parent) and act != "info":
+            return f"Blocked modifying protected Windows system directory: {files[0].parent}"
+        job = bloom_jobs.here()
+        try:
+            told, made = bloom_media.work(act, files, opts, output_name, job.stop if job else None, job.note if job else lambda s: None)
+        except (ValueError, RuntimeError, OSError) as exc:
+            return f"That did not work: {exc}"
+        for m in made:
+            memory.note_file(str(m))
+            if job:
+                job.undo.append({"kind": "made", "path": str(m)})
+        memory.note_action(f"{act} {files[0].name}")
+        if len(made) == 1:
+            _open_if_wanted(made[0], open_file)
+        return told
 
     if act == "merge_pdf":
         raw_list = opts.get("paths")
@@ -617,7 +641,7 @@ def process_media_tool(
         out_dir = resolved[0].parent
         if _is_protected_path(out_dir):
             return f"Blocked writing to protected Windows system directory: {out_dir}"
-        out_path = out_dir / _safe_filename(output_name or "merged", "merged", ".pdf")
+        out_path = bloom_data.free(out_dir / _safe_filename(output_name or "merged", "merged", ".pdf"))
         from pypdf import PdfWriter
         writer = PdfWriter()
         for pdf_p in resolved:
@@ -647,7 +671,7 @@ def process_media_tool(
         writer = PdfWriter()
         for idx in range(start_p - 1, end_p):
             writer.add_page(reader.pages[idx])
-        out_path = src.parent / _safe_filename(output_name or f"{src.stem}_p{start_p}-{end_p}", f"{src.stem}_split", ".pdf")
+        out_path = bloom_data.free(src.parent / _safe_filename(output_name or f"{src.stem}_p{start_p}-{end_p}", f"{src.stem}_split", ".pdf"))
         with open(out_path, "wb") as f:
             writer.write(f)
         writer.close()
@@ -660,88 +684,14 @@ def process_media_tool(
         from . import picture_ask
         b64 = base64.b64encode(src.read_bytes()).decode("ascii")
         out_b64 = picture_ask.cut(b64, color=str(opts.get("bg_color") or ""))
-        out_path = src.parent / _safe_filename(output_name or f"{src.stem}_nobg", f"{src.stem}_nobg", ".png")
+        out_path = bloom_data.free(src.parent / _safe_filename(output_name or f"{src.stem}_nobg", f"{src.stem}_nobg", ".png"))
         out_path.write_bytes(base64.b64decode(out_b64.split(",", 1)[-1]))
         memory.note_file(str(out_path))
         memory.note_action(f"Removed background -> {out_path.name}")
         _open_if_wanted(out_path, open_file)
         return f"Saved background-removed image: {out_path}"
 
-    if act in ("convert", "resize", "compress"):
-        from PIL import Image
-        img = Image.open(str(src))
-        if act == "resize":
-            w = int(opts.get("width") or 0)
-            h = int(opts.get("height") or 0)
-            if w <= 0 and h <= 0:
-                return "resize needs width and/or height in params."
-            ow, oh = img.size
-            if w > 0 and h <= 0:
-                h = max(1, int(round(oh * (w / ow))))
-            elif h > 0 and w <= 0:
-                w = max(1, int(round(ow * (h / oh))))
-            img = img.resize((w, h), Image.Resampling.LANCZOS)
-            fmt_ext = src.suffix.lower() or ".png"
-            out_path = src.parent / _safe_filename(output_name or f"{src.stem}_{w}x{h}", f"{src.stem}_resized", fmt_ext)
-            save_kw: dict[str, Any] = {}
-        elif act == "convert":
-            target_fmt = str(opts.get("format") or "webp").strip().lower().lstrip(".")
-            if target_fmt == "jpg":
-                target_fmt = "jpeg"
-            fmt_ext = ".jpg" if target_fmt == "jpeg" else f".{target_fmt}"
-            out_path = src.parent / _safe_filename(output_name or src.stem, src.stem, fmt_ext)
-            if target_fmt in ("jpeg", "jpg") and img.mode in ("RGBA", "P"):
-                img = img.convert("RGB")
-            save_kw = {"format": target_fmt.upper(), "quality": int(opts.get("quality") or 88)} if target_fmt in ("jpeg", "webp") else {"format": target_fmt.upper()}
-        else:  # compress
-            q = max(15, min(95, int(opts.get("quality") or 78)))
-            target_fmt = "webp" if src.suffix.lower() == ".webp" else "jpeg"
-            fmt_ext = ".webp" if target_fmt == "webp" else ".jpg"
-            if target_fmt == "jpeg" and img.mode in ("RGBA", "P"):
-                img = img.convert("RGB")
-            out_path = src.parent / _safe_filename(output_name or f"{src.stem}_compressed", f"{src.stem}_compressed", fmt_ext)
-            save_kw = {"format": target_fmt.upper(), "quality": q, "optimize": True}
-        img.save(str(out_path), **save_kw)
-        img.close()
-        memory.note_file(str(out_path))
-        memory.note_action(f"{act} image -> {out_path.name}")
-        _open_if_wanted(out_path, open_file)
-        return f"Saved processed image: {out_path} ({out_path.stat().st_size // 1024} KB)"
-
-    if act in ("extract_audio", "trim_video", "compress_video", "video_to_gif"):
-        ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
-            return "ffmpeg is not installed or not on PATH."
-        if act == "extract_audio":
-            out_path = src.parent / _safe_filename(output_name or f"{src.stem}_audio", f"{src.stem}_audio", ".mp3")
-            cmd = [ffmpeg, "-y", "-i", str(src), "-vn", "-q:a", "2", str(out_path)]
-        elif act == "trim_video":
-            start = str(opts.get("start") or "0")
-            dur = opts.get("duration")
-            end = opts.get("end")
-            out_path = src.parent / _safe_filename(output_name or f"{src.stem}_trim", f"{src.stem}_trim", src.suffix or ".mp4")
-            cmd = [ffmpeg, "-y", "-ss", start, "-i", str(src)]
-            if dur:
-                cmd += ["-t", str(dur)]
-            elif end:
-                cmd += ["-to", str(end)]
-            cmd += ["-c", "copy", str(out_path)]
-        elif act == "compress_video":
-            out_path = src.parent / _safe_filename(output_name or f"{src.stem}_small", f"{src.stem}_small", ".mp4")
-            cmd = [ffmpeg, "-y", "-i", str(src), "-vcodec", "libx264", "-crf", "28", "-preset", "fast", "-acodec", "aac", str(out_path)]
-        else:  # video_to_gif
-            dur = str(opts.get("duration") or "10")
-            out_path = src.parent / _safe_filename(output_name or src.stem, src.stem, ".gif")
-            cmd = [ffmpeg, "-y", "-i", str(src), "-t", dur, "-vf", "fps=12,scale=480:-1:flags=lanczos", str(out_path)]
-        r = subprocess.run(cmd, capture_output=True, text=True, creationflags=flags, timeout=120)
-        if r.returncode != 0 or not out_path.is_file():
-            return f"ffmpeg {act} failed: {(r.stderr or '')[-240:]}"
-        memory.note_file(str(out_path))
-        memory.note_action(f"{act} -> {out_path.name}")
-        _open_if_wanted(out_path, open_file)
-        return f"Saved {out_path} ({out_path.stat().st_size // 1024} KB)"
-
-    return f"Unknown media action: {action}"
+    return f"Unknown media action: {action}. Possible: {', '.join(bloom_media.ACTIONS)}, remove_bg, merge_pdf, split_pdf."
 
 
 # ── 9. Reminders, Alarms, Scheduled Tasks & Notes ────────────────────────────

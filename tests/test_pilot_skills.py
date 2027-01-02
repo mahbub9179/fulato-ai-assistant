@@ -82,6 +82,9 @@ class PilotSkillsTests(unittest.TestCase):
             p_txt = pilot_skills.read_document_tool(str(pdf_p))
             self.assertIn("no extractable text", p_txt)
 
+    def _new_file(self, told: str, folder: str) -> Path:
+        return next(p for p in Path(folder).iterdir() if str(p) in told and p.name != "pic.png")
+
     def test_process_media_image_and_pdf_and_safety(self):
         with tempfile.TemporaryDirectory() as td:
             src_png = Path(td) / "pic.png"
@@ -90,7 +93,7 @@ class PilotSkillsTests(unittest.TestCase):
             # Resize preserving aspect ratio
             r_res = pilot_skills.process_media_tool("resize", str(src_png), params={"width": 100}, open_file=False)
             self.assertIn("Saved processed image", r_res)
-            resized = Path(td) / "pic_100x50.png"
+            resized = self._new_file(r_res, td)
             self.assertTrue(resized.is_file())
             with Image.open(resized) as im_chk:
                 self.assertEqual(im_chk.size, (100, 50))
@@ -98,12 +101,12 @@ class PilotSkillsTests(unittest.TestCase):
             # Convert PNG -> WEBP
             c_res = pilot_skills.process_media_tool("convert", str(src_png), params={"format": "webp"}, open_file=False)
             self.assertIn("Saved processed image", c_res)
-            self.assertTrue((Path(td) / "pic.webp").is_file())
+            self.assertTrue(self._new_file(c_res, td).suffix == ".webp")
 
             # Compress -> JPEG
             k_res = pilot_skills.process_media_tool("compress", str(src_png), params={"quality": 70}, open_file=False)
             self.assertIn("Saved processed image", k_res)
-            self.assertTrue((Path(td) / "pic_compressed.jpg").is_file())
+            self.assertTrue(self._new_file(k_res, td).is_file())
 
             # Merge & split PDFs
             p1, p2 = Path(td) / "a.pdf", Path(td) / "b.pdf"
@@ -151,10 +154,10 @@ class PilotSkillsTests(unittest.TestCase):
             ok=True,
             status_code=200,
             headers={"content-type": "text/html; charset=utf-8"},
-            text="<html><head><title>Example</title><script>alert(1)</script></head><body><h1>Hello World</h1><p>Clean summary.</p></body></html>",
+            text="<html><head><title>Example</title><script>alert(1)</script></head><body><h1>Hello World</h1><p>Clean summary.</p><p>" + "More of it. " * 30 + "</p></body></html>",
         )
         with mock.patch.object(pilot_skills, "_is_safe_public_url", return_value=True), \
-             mock.patch.object(pilot_skills.requests, "get", return_value=fake_resp):
+             mock.patch("assistant.bloom_web.get", return_value=fake_resp):
             out = pilot_skills.web_research(url="https://example.com/article")
         self.assertIn("Title: Example", out)
         self.assertIn("Hello World", out)
@@ -213,7 +216,7 @@ class PilotSkillsTests(unittest.TestCase):
         decls = gemini_live_pilot.LIVE_TOOLS[0]["functionDeclarations"]
         names = [d["name"] for d in decls]
         self.assertEqual(len(names), len(set(names)), "duplicate tool names in LIVE_TOOLS")
-        self.assertEqual(len(names), 54, f"expected 54 tools, got {len(names)}: {names}")
+        self.assertEqual(len(names), 60, f"expected 60 tools, got {len(names)}: {names}")
         self.assertIn("use_plugin", names)
         for expected in (
             "web_research", "clipboard", "list_windows", "snap_window", "read_document",

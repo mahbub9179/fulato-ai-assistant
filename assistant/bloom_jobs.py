@@ -15,7 +15,7 @@ log = logging.getLogger("assistant.bloom_jobs")
 
 ANSWER_WAIT = 45.0
 BACKGROUND = {"coding_agent", "web_research", "create_document", "create_presentation", "create_spreadsheet", "process_media",
-              "most_viewed_videos", "video_seo", "download_file", "install_app", "analyze_media"}
+              "most_viewed_videos", "video_seo", "analyze_data", "find_in_files", "collect_from_web", "download_file", "install_app", "analyze_media"}
 SCREEN = {"do_on_screen", "search_in", "do_steps", "click_on", "open_chat", "message_person", "type_text", "press_key", "scroll_screen", "run_lesson", "upload_file_dialog"}
 
 

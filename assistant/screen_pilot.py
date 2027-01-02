@@ -126,17 +126,20 @@ Expert tools available via `tool <name> <json_args>` (single-line valid JSON):
   create_document {"title":"...","content":"...","format":"pdf"} — create PDF/DOCX/MD/HTML/TXT on Desktop
   create_spreadsheet {"title":"...","headers":[...],"rows":[[...]],"sheet_name":"Sheet1"} — styled Excel .xlsx
   create_presentation {"title":"...","slides":[{"title":"...","bullets":[...]}],"theme":"dark"} — 16:9 .pptx
-  process_media {"action":"remove_bg|convert|resize|compress|extract_audio|trim_video|compress_video|video_to_gif|merge_pdf|split_pdf","path":"...","params":{}}
+  process_media {"action":"info|convert|resize|crop|rotate|compress|watermark|remove_bg|extract_audio|trim_video|compress_video|join|speed|normalize|remove_silence|subtitles|merge_pdf|split_pdf","path":"...","params":{}}
   clipboard {"action":"read|write|paste","text":"..."}
   list_windows {}
   snap_window {"title":"...","layout":"left|right|maximize|minimize|restore"}
   schedule_and_notes {"action":"remind|alarm|schedule_task|add_note|list","text":"...","when":"..."}
   search_knowledge {"query":"..."} — search the user's saved personal documents/notes
   use_plugin {"plugin":"gmail|google_calendar|google_drive|github|notion|slack|telegram_bot","action":"...","params_json":"{}"} — run live connected app plugins
-  pc_diagnostics {} — CPU, RAM, Disk, Battery, GPU & top processes
+  pc_diagnostics {"area":"health|security|network|errors|startup|all"} — checks the PC, changes nothing
   close_app {"app":"..."} | focus_window {"title":"...","action":"focus|maximize|minimize"}
   system_control {"action":"volume_up|volume_down|mute|play_pause|next_track|prev_track|show_desktop|brightness_up|brightness_down|dark_mode|light_mode"}
-  run_shell {"command":"..."} | manage_file {"action":"read|write|append|list|mkdir|move|search","path":"...","content":"..."}
+  run_shell {"command":"..."} | manage_file {"action":"read|write|append|list|mkdir|move|copy|rename|search|recent|large|duplicates|organize|zip|unzip|recycle|info","path":"...","content":"..."}
+  find_in_files {"question":"...","where":"file or folder"} | analyze_data {"files":"...","question":"...","output":"chart|xlsx|csv|clipboard"}
+  collect_from_web {"url":"...","pages":1,"output":"xlsx"} | live_data {"kind":"currency|crypto|weather|time|earthquakes|holidays","what":"...","to":"..."}
+  remember {"action":"save|forget|recall","text":"..."} | project {"action":"open|save|list","name":"..."}
   download_file {"url":"...","filename":"","folder":""} | upload_file_dialog {"path":"..."}
   install_app {"query":"...","install":false} | open_settings {"section":"wifi|display|sound|apps|updates|..."}
   play_youtube {"query":"..."} | analyze_media {"path":"...","question":"..."}
@@ -419,7 +422,7 @@ def parse_commands(text: str) -> list[PilotCommand]:
 
 _READ_ONLY_TOOLS = {
     "web_research", "list_windows", "read_document", "search_knowledge",
-    "pc_diagnostics", "analyze_media", "read_screen",
+    "pc_diagnostics", "analyze_media", "read_screen", "live_data", "find_in_files",
 }
 
 
@@ -1784,8 +1787,11 @@ def _manage_file_tool(action: str, path: str, content: str = "") -> str:
     if act == "read":
         if not p.is_file():
             return f"File not found: {p}"
+        from . import bloom_code
+        if bloom_code.secret_file(p):
+            return f"{p.name} holds keys or passwords, so it is not read aloud or sent to a model."
         txt = p.read_text(encoding="utf-8", errors="replace")
-        return txt[:2400] if txt else "(empty file)"
+        return txt[:6000] + (f"\n[the first 6000 of {len(txt)} letters; find_in_files finds the rest]" if len(txt) > 6000 else "") if txt else "(empty file)"
     if act == "list":
         if not p.is_dir():
             return f"Folder not found: {p}"
@@ -1826,6 +1832,10 @@ def _manage_file_tool(action: str, path: str, content: str = "") -> str:
         dst = _resolve_user_path(content)
         if _is_protected_system_path(dst):
             return "Blocked moving into protected Windows system directory."
+        if dst.is_dir():
+            dst = dst / p.name
+        if dst.exists():
+            return f"NOT moved: {dst} is there already."
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(p), str(dst))
         return f"Moved {p.name} to {dst}"
@@ -2149,7 +2159,8 @@ class ScreenPilotManager(BloomCore):
             )
 
         if name == "pc_diagnostics":
-            return pilot_skills.pc_diagnostics_tool()
+            from . import bloom_pc
+            return bloom_pc.report(str(args.get("area") or ""))
 
         if name == "read_screen":
             question = str(args.get("question") or "Describe what is currently on the screen.").strip()
@@ -2264,11 +2275,14 @@ class ScreenPilotManager(BloomCore):
             if safety.halted():
                 return "Blocked by safety gate: Emergency Stop is active"
             act, where, what = (str(args.get(k) or "") for k in ("action", "path", "content"))
+            if (more := self._files(act.strip().lower(), where, what, job)) is not None:
+                return more
             p, back = _resolve_user_path(where), None
             if act in ("write", "append") and not _is_protected_system_path(p):
                 back = bloom_store.before_write(p)
             elif act == "move":
-                back = {"kind": "moved", "src": str(p), "dst": str(_resolve_user_path(what))}
+                to = _resolve_user_path(what)
+                back = {"kind": "moved", "src": str(p), "dst": str(to / p.name if to.is_dir() else to)}
             out = _manage_file_tool(act, where, what)
             if out.startswith(("Saved", "Appended", "Moved")):
                 self._can_undo(back)
@@ -2299,6 +2313,10 @@ class ScreenPilotManager(BloomCore):
                 open_preview=bool(args.get("open_preview", True)),
                 emit=self._emit,
                 stop_ev=job.stop,
+                explain=bool(args.get("explain_only", False)),
+                allow=lambda question: self._ok("command", question),
+                keep=self._can_undo,
+                notes=job.take_notes,
             )
 
         if name == "install_app":

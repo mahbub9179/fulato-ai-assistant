@@ -26,7 +26,7 @@ TOOLS = [
        "Finds it by its name in the window in front, at once.", ("name",), name=("s", "The name, as it stands on the screen if you know it."),
        also=("s", "The same name in other spellings and scripts, with | between them, e.g. Ivan|Iwan|Иван."), how=("s", "single, double or right.")),
     _t("open_chat", "Opens the chat with a person in Telegram, WhatsApp, Messenger, Discord, Instagram or another chat program, and starts "
-       "that program first when needed.", ("app", "person"), app=("s", "The chat program. Empty for the one in front."),
+       "that program first when needed. You get the last messages with it. To send words they already gave you: message_person, not this.", ("app", "person"), app=("s", "The chat program. Empty for the one in front."),
        person=("s", "Name of the contact or group."), also=("s", "Other spellings and scripts of the name, with | between them.")),
     _t("message_person", "Writes a message to a person in a chat program, from start to end: opens the program, the chat, types the text and "
        "asks before it is sent. Call it at once when the person says 'tell Sam that ...'.", ("app", "person", "text"),
@@ -67,4 +67,25 @@ TOOLS = [
        path=("s", "The file: a full path, or its name in Desktop, Documents or Downloads.")),
     _t("phone_task", "Has Bloom on the person's phone do something there. The phone must be on with FULATO running.", ("task",),
        task=("s", "The task, in full.")),
+    _t("remember", "What is kept about the person for all later talks. Save on your own, without being asked, when they tell something lasting: names of "
+       "people, how they like things, their work, their channel, a correction ('not like that, always ...'). Recall before you say that you do not know.",
+       ("action",), action=("s", "save, forget or recall."), text=("s", "save: one short full sentence. forget and recall: the words it is about; empty recall gives everything."),
+       instead_of=("s", "save: what it replaces, when something changed.")),
+    _t("project", "Notes about work that goes on for days: folder, goal, what was done, what is next, what was decided. For 'where were we', 'go on with my site', "
+       "'remember where we stopped'. The coding agent keeps its own notes there.", ("action",), action=("s", "open, save, list or forget."),
+       name=("s", "Name of the project as they said it. Empty: the last one."), folder=("s", "Its folder."), goal=("s", "What it is to become."), done=("s", "What was done now."),
+       next=("s", "What comes next."), decided=("s", "A decision that stays.")),
+    _t("find_in_files", "Finds the answer INSIDE files: one long PDF, or many PDF, Word, PowerPoint, Excel and text files at once. Gives the passages with file and page. "
+       "For 'what does the contract say about ...', 'in which file is ...', comparing several files. Sums and charts of a table: analyze_data.", ("question",), question=("s", "What is looked for, in full."),
+       where=("s", "File or folder names, several with |. Empty: Desktop, Documents and Downloads.")),
+    _t("analyze_data", "Works with tables exactly, never by guessing: totals, averages, shares, growth, comparing, joining, finding mistakes, charts, and carrying data from one "
+       "program to another. Reads Excel, CSV, JSON, SQLite, HTML and the clipboard. Without a question it tells what stands out. Use it for every sum over a table.", (),
+       files=("s", "File or folder names, several with |. Empty: the table that was copied (clipboard)."), question=("s", "The question, in full. Empty for an overview."),
+       output=("s", "Empty to only tell it; chart; xlsx, csv, json, md, html, sqlite for a new file; clipboard to paste it into another program.")),
+    _t("collect_from_web", "Collects tables and lists from a web page, also over several pages: products with prices, rankings, jobs, results. The page in front: take its "
+       "address from it first.", ("url",), url=("s", "Full address."), pages=("i", "How many following pages, up to 40."), question=("s", "A question about it, e.g. the cheapest five."),
+       output=("s", "Empty to only tell it; chart, xlsx, csv, json or clipboard."), table=("s", "A word from the wanted table when there are several.")),
+    _t("live_data", "Figures of this moment from open sources, with time and source: exchange rates, coins, weather, the time in a city, earthquakes, public holidays. "
+       "Never say such figures from memory. Not for general knowledge; that you answer yourself.", ("kind",), kind=("s", "currency, crypto, weather, time, earthquakes or holidays."),
+       what=("s", "currency: three letters, e.g. EUR. crypto: the coin. The others: city or country."), to=("s", "currency and crypto: into which currency."), amount=("i", "currency: how much.")),
 ]

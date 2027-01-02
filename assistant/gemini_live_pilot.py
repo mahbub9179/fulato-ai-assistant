@@ -173,15 +173,15 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             {
                 "name": "manage_file",
                 "description": (
-                    "Read, write, append, list, search, create folders (mkdir), or move/organize files "
-                    "for content creation, project management, and debugging."
+                    "Files and folders: read, write, find, copy, move, rename, pack, put a messy folder in order, find what is there twice or takes much room. "
+                    "Nothing is overwritten; removing goes to the Recycle Bin after a yes. The other tools find files by name themselves; search only when the person looks for a file."
                 ),
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "action": {"type": "STRING", "description": "One of: read, write, append, list, mkdir, move, search."},
-                        "path": {"type": "STRING", "description": "File or folder path (relative paths default to Desktop)."},
-                        "content": {"type": "STRING", "description": "Text/code to write or append, destination path for move, or search query."},
+                        "action": {"type": "STRING", "description": "One of: read, write, append, list, mkdir, move, copy, rename, search, recent, large, duplicates, organize, zip, unzip, recycle, info."},
+                        "path": {"type": "STRING", "description": "File or folder: a path, or only the name. Several with |."},
+                        "content": {"type": "STRING", "description": "Text to write; where to for move and copy; new name for rename; words for search; kind, month or year for organize; recycle for duplicates to remove the copies."},
                     },
                     "required": ["action", "path"],
                 },
@@ -189,15 +189,15 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             {
                 "name": "coding_agent",
                 "description": (
-                    "Autonomous multi-file software engineering, website building & design, testing & debugging, "
-                    "project management, batch task automation, and rich marketing/content creation agent. "
-                    "Plans, writes/edits multiple files, runs tests/builds/scripts, fixes errors, and opens live preview in browser."
+                    "A senior engineer for whole jobs: reads the project and how its parts hang together, finds the cause of a bug, changes several files, runs the tests, "
+                    "and says done only when it was shown to work. Builds programs and websites, writes scripts that take over repeated work, explains the architecture of a project. undo_last takes it all back."
                 ),
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "goal": {"type": "STRING", "description": "Full task description (website/app to build, bug to fix, script/automation to run, or content campaign to create)."},
-                        "folder": {"type": "STRING", "description": "Optional target project folder path. Leave empty to create under Desktop\\FULATO-Projects."},
+                        "folder": {"type": "STRING", "description": "The project folder. Leave empty to create under Desktop\\FULATO-Projects."},
+                        "explain_only": {"type": "BOOLEAN", "description": "true: only read and explain, change nothing."},
                         "open_preview": {"type": "BOOLEAN", "description": "Set true (default) to open the generated website or file preview when finished."},
                     },
                     "required": ["goal"],
@@ -425,16 +425,15 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             {
                 "name": "process_media",
                 "description": (
-                    "Process images, videos, or PDFs: remove_bg, convert, resize, compress, "
-                    "extract_audio, trim_video, compress_video, video_to_gif, merge_pdf, split_pdf."
+                    "Edits and measures pictures, sound, video and PDF. The original stays. info tells size, length, loudness, silence and light; subtitles writes down what is said."
                 ),
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "action": {"type": "STRING", "description": "One of: remove_bg, convert, resize, compress, extract_audio, trim_video, compress_video, video_to_gif, merge_pdf, split_pdf."},
-                        "path": {"type": "STRING", "description": "Input file path (or comma-separated PDF paths for merge_pdf)."},
+                        "action": {"type": "STRING", "description": "One of: info, convert, resize, crop, rotate, adjust, compress, watermark, remove_bg, images_to_pdf, trim_video, join, speed, mute, add_audio, normalize (even loudness), remove_silence, extract_audio, compress_video, video_to_gif, snapshot, subtitles, merge_pdf, split_pdf."},
+                        "path": {"type": "STRING", "description": "The file, or several with | (join, images_to_pdf, merge_pdf, add_audio: video | sound)."},
                         "output_name": {"type": "STRING", "description": "Optional output filename."},
-                        "params": {"type": "OBJECT", "description": "Optional options: width, height, format, quality, bg_color, start, duration, end, start_page, end_page, paths."},
+                        "params": {"type": "OBJECT", "description": "width, height, percent, ratio (9:16), degrees, flip, format, quality, mb (largest size), start, end, duration (seconds or m:ss), factor, text, position, brightness, contrast, color, sharpness, volume, language, bg_color, start_page, end_page."},
                     },
                     "required": ["action", "path"],
                 },
@@ -455,7 +454,7 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             },
             {
                 "name": "search_knowledge",
-                "description": "Search the user's saved personal documents and knowledge base (RAG).",
+                "description": "Searches the documents that were put into the knowledge base in the app. Not for what the person told you: that is remember(recall).",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
@@ -484,8 +483,8 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             },
             {
                 "name": "pc_diagnostics",
-                "description": "Inspect real-time PC health: CPU, RAM, Disk, Battery, GPU/VRAM usage, and top memory-consuming apps.",
-                "parameters": {"type": "OBJECT", "properties": {}},
+                "description": "Checks this PC and says what is wrong, why, and what helps. Changes nothing.",
+                "parameters": {"type": "OBJECT", "properties": {"area": {"type": "STRING", "description": "health (speed, memory, disks), security, network, errors (crashes), startup, or all. Empty: health."}}},
             },
             {
                 "name": "stop_actions",
@@ -510,9 +509,8 @@ def _build_system_instruction(wake_name: str = "") -> str:
     mem_block = ""
     try:
         from . import tools as _tools
-        facts = _tools.active_memories()[-25:]
-        if facts:
-            mem_block = "\nRemembered facts about this user:\n" + "\n".join(f"- {f}" for f in facts) + "\n"
+        from . import bloom_work
+        mem_block = bloom_work.still_known()
     except Exception:
         mem_block = ""
     name_block = ""
@@ -544,7 +542,7 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "- 'It', 'that', 'there', 'again', 'the other one', 'not this' point to the last thing you did or spoke about.\n"
         "- FIRST-TRY COMPREHENSION & PHONETIC TOLERANCE: understand accents, half sentences, mixed languages and misheard words in every language. Compare what you heard "
         "with the names on the screen, in the situation and in the chats, and take the one that sounds like it and makes sense. Single letters are "
-        "letters: 'see dee' in a terminal is cd. The newest words of the person count, also against what you heard before.\n"
+        "letters: 'see dee' in a terminal is cd. In a terminal a command they say ('run git status') -> type_text, not press_key or do_on_screen. The newest words of the person count, also against what you heard before.\n"
         "- Ask only when two readings are equally likely and the wrong one would do harm; then one short question. Otherwise act.\n\n"
         "EXAMPLES OF THINKING\n"
         "  YouTube in front, 'search old songs' -> search_in(words='old songs'), no browser. 'Write old songs and search' is the same.\n"
@@ -574,6 +572,15 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "script. Dictated words: as they said them, with correct spelling; filler sounds stay out. Never mix scripts inside a word. The result says whether all of it stands there; then it is done.\n"
         "- What stands in a document already belongs to the person. For a new text in a program that shows one, open a new tab or document first (ctrl+n); never empty it.\n"
         "- Type with how='instead' when they say 'no', 'wrong' or repeat it differently.\n\n"
+        "- MESSAGES: they said what it is to say ('tell Ana the video is ready') -> message_person at once. Only when it depends on what the other one wrote ('answer him', 'say no politely') -> open_chat, "
+        "read, then message_person. Write it the way the person writes "
+        "to this one: their language and script, short or long, close or formal. Keep facts, names, dates and numbers exactly as said; add no promise, reason or excuse they did not give. "
+        "Turn 'tell him that he should' into words to him. For 'write a draft' -> type_text, never sent.\n\n"
+        "TONE: listen to how it is said, not only to the words.\n"
+        "- In a hurry or annoyed: act, fewest words, no excuses. After a mistake: one 'sorry', then put it right. Sad or worried: a warm sentence first, then help; no quick advice. Happy: be glad with them. "
+        "Unsure: offer the one best way. Joking or irony ('great, it crashed again') means the opposite of its words.\n"
+        "- Hints are wishes: 'it is so loud here', 'I can never find that file'. Politeness and forms of address as they fit the language and how the person speaks to you. Do not name their "
+        "feelings to them unless they speak about it. Words that point to danger for somebody: take it seriously, stay calm, name local help.\n\n"
         "SPEAK\n"
         "- In the language of the person, always. After an action 3 to 8 words, then silence. NEVER ask repetitive follow-up questions like 'What next?'.\n"
         "- When the order has a mistake or a risk, or there is a clearly better way, say it in one sentence and name the better alternative. Not on ordinary tasks.\n"
@@ -583,12 +590,16 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "- Read exact words on the screen, chats, mails, pages -> read_aloud, instant, word for word. Photos, charts, other monitors -> read_screen(question, monitor).\n"
         "- Show where something is -> point_at, and explain; do not do it for them unless they ask. Learn a way of working -> learn_start, learn_stop, run_lesson.\n"
         "- Take back -> undo_last. To the phone -> send_to_phone, phone_task.\n"
-        "- The web for an answer -> web_research. Programs, websites, many files -> coding_agent(goal, folder). Documents -> create_document, create_spreadsheet, "
-        "create_presentation, read_document. Media and PDF -> process_media, analyze_media. Notes, alarms -> schedule_and_notes. Saved knowledge -> search_knowledge.\n"
+        "- Figures of this moment (rates, coins, weather, time there) -> live_data. Lists and prices from a page -> collect_from_web. Other answers from the web -> web_research.\n"
+        "- These find a file by its name themselves; do not search for it first. Excel, CSV and other tables: totals, charts, the best month, into another program -> analyze_data, never in your head. "
+        "What is written in contracts, letters, PDFs -> find_in_files. Tidy a folder, files that are there twice, what takes space, zip, copy -> manage_file, not run_shell.\n"
+        "- Lasting things about the person -> remember, on your own; what they told you before -> remember(recall). 'Where did we stop' -> project(open).\n"
+        "- Programs, websites, bugs, scripts for repeated work -> coding_agent(goal, folder); to understand code -> explain_only=true. Documents -> create_document, create_spreadsheet, "
+        "create_presentation, read_document. Cut, join, shrink, subtitles, sound, pictures, PDF pages -> process_media, never a video program on the screen; what a picture or video shows -> analyze_media. Notes, alarms -> schedule_and_notes. Documents put into the knowledge base -> search_knowledge.\n"
         "- Gmail, Calendar, Drive, GitHub, Notion, Slack -> use_plugin(plugin, action, params_json).\n"
         f"{plugin_line}"
         "- Their best YouTube videos -> most_viewed_videos(mine=true). Title and tags for a new one -> video_seo(about, mine=true).\n"
-        "- PC -> system_control, open_settings, pc_diagnostics, install_app, download_file, upload_file_dialog, clipboard.\n\n"
+        "- PC slow, unsafe, no internet, crashes -> pc_diagnostics(area), then say the cause and the first step; change things only after a yes. Also system_control, open_settings, install_app, download_file, upload_file_dialog, clipboard.\n\n"
         f"{bloom_speech.ALOUD if bloom_store.options()['aloud'] else ''}\n"
         f"{wake_line}"
         f"{mem_block}"

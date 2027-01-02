@@ -25,6 +25,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - **Bloom knows your desk:** which programs are open, on which monitor, which one you are using and what was done a moment ago. "Search old songs" searches in the program in front instead of opening a new page, and "put it on monitor 1" moves the window at once.
 - **Bloom writes letter for letter** in every script, also lists and program code. A text goes in as one piece, is compared with the field afterwards, and what you had copied before stays in your clipboard.
 - **Your own text is safe:** Bloom asks before it removes or writes over marked text that it did not write itself.
+- **Bloom works with tables exactly:** it answers questions about Excel, CSV, JSON and SQLite files with a real query instead of guessing, draws charts, finds odd values, and carries results into another program.
+- **Bloom finds the answer inside your files,** many PDF, Word, PowerPoint and text files at once, and names the file and the place.
+- **Bloom puts folders in order** after a yes, finds files that are there twice, packs and unpacks. Nothing is overwritten, and removing goes to the Recycle Bin.
+- **Lists from web pages** become a table or an Excel file, also over several pages. Exchange rates, coins, weather, time, earthquakes and holidays come live from open sources.
+- **Bloom remembers** what you tell it about you, and where a project stopped and what comes next. You can ask for it, change it and have it forgotten.
+- **Bloom reads the chat before it answers,** writes the way you write there, and hears how something is said.
+- **Better coding:** Bloom reads how a project hangs together, repairs the cause, runs the tests and does not say "done" before it is shown. It can also only explain a project, and it works with a model on your PC when there is no online one.
+- **More for pictures, sound and video:** cut, join, even loudness, remove silence, subtitles, a size limit in MB, crop, watermark and more. The original always stays.
+- **Bloom checks the PC:** speed, security, network, crashes and autostart, with what helps. It changes nothing.
 - **Bloom plans larger orders** in steps, works by names and looks at the screen again before it says that something is done.
 - **Bloom listens while it works.** Say "stop", or "no, the blue one", and it does that at once. Esc twice stops everything.
 - **Bloom writes to people:** "tell Sam in Telegram that I am coming later" opens the chat, types the text and asks before it is sent. It knows the name also when it is written in another script.
