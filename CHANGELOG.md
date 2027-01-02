@@ -45,6 +45,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - On a phone with more than one account, chats and memory are kept apart.
 
 ### Fixed
+- FULATO and Autopilot can answer about tomorrow's weather and the next days. Before, they only got today's.
 - The phone forgot its personal memory and the reply language when the app was closed.
 - Autopilot on a phone scrolls as one page.
 - Replaced Google voice and picture models that are switched off in January and March 2027.

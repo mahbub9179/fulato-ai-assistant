@@ -782,7 +782,7 @@ _NEWSY = re.compile(r"(?i)news|headline|today|latest|breaking|খবর|সং�
 
 
 def get_weather(city: str) -> str:
-    """Current weather and today's forecast for a city (needs internet). If the user did not say where, ask
+    """Current weather and the forecast for today and the next days for a city (needs internet). If the user did not say where, ask
     which city first; never guess a city.
 
     Args:
@@ -802,7 +802,7 @@ def get_weather(city: str) -> str:
         p = g["results"][0]
         w = get(f"https://api.open-meteo.com/v1/forecast?latitude={p['latitude']}&longitude={p['longitude']}"
                 "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m"
-                "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1")
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=4")
     except Exception as e:
         log.warning("weather failed: %s", e)
         return f"WEATHER SERVICE FAILED ({e}). Tell the user you could not get the weather right now."
@@ -811,7 +811,10 @@ def get_weather(city: str) -> str:
     return (f"Weather in {p['name']}, {p.get('country', '')} at {c['time'].replace('T', ' ')} local time (Open-Meteo): "
             f"{sky}, {c['temperature_2m']}°C (feels {c['apparent_temperature']}°C), humidity {c['relative_humidity_2m']}%, "
             f"wind {c['wind_speed_10m']} km/h, rain now {c['precipitation']} mm. Today: {d['temperature_2m_min'][0]}–"
-            f"{d['temperature_2m_max'][0]}°C, chance of rain {d['precipitation_probability_max'][0]}%.")
+            f"{d['temperature_2m_max'][0]}°C, chance of rain {d['precipitation_probability_max'][0]}%."
+            + "".join(f" {'Tomorrow' if i == 1 else 'Then'} ({d['time'][i]}): {_WMO.get(d['weather_code'][i], 'unknown sky')}, "
+                      f"{d['temperature_2m_min'][i]}–{d['temperature_2m_max'][i]}°C, chance of rain "
+                      f"{d['precipitation_probability_max'][i]}%." for i in range(1, len(d["time"]))))
 
 
 _WX_CACHE: dict = {}
