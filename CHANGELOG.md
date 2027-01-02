@@ -24,7 +24,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 - **Bloom listens while it works.** Say "stop", or "no, the blue one", and it does that at once. Esc twice stops everything.
 - **Bloom checks every step.** It looks whether the click did something, tries another way when it did not, and says so when a task is not done. It finds buttons by their name, on every monitor.
-- **Bloom asks first** before it sends, deletes or pays, by voice and with Yes and No on the screen. It never types into password fields.
+- **Bloom asks first** before it sends, deletes or pays, by voice and with Yes and No on the screen. Every message and every payment is asked about by itself. It never types into password fields.
 - **Your mouse comes first:** move it and Bloom waits until you stop.
 - **Bloom shows you where:** it draws circles and arrows on the screen when you ask how something works.
 - **Teach it a task:** do it once while Bloom watches, later one sentence is enough. Passwords and card numbers are never kept.

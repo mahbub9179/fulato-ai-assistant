@@ -69,6 +69,7 @@ class ScreenWork:
         self.n = 0
         self.typed = ""
         self.sent = self.asked_unsent = False
+        self.sent_texts: list[str] = []  # what has gone out in this task
         self.turns = TURNS
 
     # ── looking ─────────────────────────────────────────────────────────────
@@ -95,12 +96,14 @@ class ScreenWork:
 
     # ── the loop ────────────────────────────────────────────────────────────
     def run(self) -> str:
+        waits = 0
         for _ in range(self.turns):
             self.job.check()
             for extra in self.job.take_notes():
                 self.task += f"\nThe person now says: {extra}"
                 self.history.append(f'The person said: "{extra}". Follow that from here on.')
                 self.idle = 0
+            self._front()
             self.frame = self.w.capture()
             found = self.w.smap.items()
             text, self.items = self.w.smap.listing(found, *self._area())
@@ -111,6 +114,9 @@ class ScreenWork:
             cmds = self.w.parse(reply)
             if not cmds:
                 return " ".join(reply.split())[:240] or "I could not find the next step."
+            waits = waits + 1 if all(c.op == "wait" for c in cmds) else 0
+            if waits >= 2:
+                self.history.append("You have waited long enough, nothing more is coming. If the goal is reached answer done, else do the next step.")
             try:
                 done = self._turn(cmds)
             except TookOver:
@@ -122,11 +128,21 @@ class ScreenWork:
                 return "I tried several ways, but the screen did not react. It is not done."
         return "This took more steps than I allow myself. It is not finished."
 
+    def _front(self) -> None:
+        """For a moment between two windows none is in front. Looking then would show the wrong monitor and an empty list."""
+        end = time.monotonic() + 1.5
+        while not self.w.smap.window_title(self.w.smap.foreground()) and time.monotonic() < end:
+            self.job.check()
+            time.sleep(0.05)
+
     def _turn(self, cmds: list) -> str | None:
         moved = acted = False
+        went_out = len(self.sent_texts)
         for c in cmds:
             self.job.check()
             if c.op == "done":
+                if acted and went_out < len(self.sent_texts) and not self.idle:
+                    return str(c.args.get("text") or "Sent.")  # sent, and the screen reacted: another look only tempts it to start again
                 if acted or self._left_unsent():
                     return None  # said before it could see the result: look once more
                 return str(c.args.get("text") or "Done.")
@@ -186,7 +202,21 @@ class ScreenWork:
             return *close.center, close, close.name or said
         return x, y, None, said
 
+    def _went_out(self) -> None:
+        self.sent = True
+        self.sent_texts.append(self.typed)
+
+    def _say_sent(self) -> None:
+        what = f'"{self.typed[:60]}"' if self.typed else "It"
+        self.history.append(f"SENT: {what} has gone out. An empty field now is normal. Never write or send it again. "
+                            "If nothing else of the goal is left, answer done.")
+
     def _allowed(self, kind: str, name: str, question: str) -> bool:
+        if kind in ("send", "pay"):  # every message and every payment is asked about by itself
+            again = kind == "send" and self.typed in self.sent_texts
+            if again:
+                question = f'This was already sent: "{self.typed[:60]}". Send it again?'
+            return not (self.w.ask_first or again) or self.job.ask(question)
         return not self.w.ask_first or not kind or self.job.ask(question, f"{kind}:{name.lower()}")
 
     def _do(self, c) -> str | None:
@@ -248,9 +278,10 @@ class ScreenWork:
                 under = self.w.smap.at(x, y)
                 name = name or (under.name if under else "")
             kind = bloom_gate.risk(name) or bloom_gate.risk(stated) if not it or it.kind not in ("ListItem", "TreeItem", "DataItem", "Edit", "TabItem") else ""
-            if not self._allowed(kind, name or stated, f'Press "{(name or stated)[:60]}"? It will {bloom_gate.SAYS.get(kind, "")}.'):
+            if not self._allowed(kind, name or stated, f'Press "{(name or stated)[:60]}"? It will {bloom_gate.SAYS.get(kind, "")}' + (f': "{self.typed[:80]}"' if kind == "send" and self.typed else "") + "."):
                 return f'I did not press "{(name or stated)[:60]}". It is ready for you.'
-            self.sent = self.sent or kind == "send"
+            if kind == "send":
+                self._went_out()
         before = self.w.look(*self._area())
         self.w.hands.click(x, y, "right" if c.op == "right_click" else "left", 2 if c.op == "double_click" else 1)
         result = self._outcome(before)
@@ -267,6 +298,8 @@ class ScreenWork:
                 else:
                     self.idle -= 1  # one try, two ways
         self._note(c, label, result, x, y)
+        if c.op != "right_click" and kind == "send" and not self.idle:
+            self._say_sent()
         return None
 
     def _type(self, c) -> str | None:
@@ -301,6 +334,7 @@ class ScreenWork:
     def _key(self, c) -> str | None:
         keys = str(c.args.get("keys") or "").lower()
         self.w.hands.check()
+        sends = False
         if keys in ("enter", "return", "ctrl+enter"):
             f = self.w.smap.focused()
             h = self.w.smap.foreground()
@@ -309,11 +343,11 @@ class ScreenWork:
             if sends and f and bloom_gate.SEARCHY.search(f[0].name or ""):
                 sends = False
             if sends:
-                self.sent = True
                 short = " ".join(text.split())[:80]
                 q = (f'Send "{short}"' if short else "Send the message") + (f" in {title[:50]}?" if title else "?")
                 if not self._allowed("send", short or title, q):
                     return "I did not send it. The text is still there for you."
+                self._went_out()
             elif self.w.smap.window_program(h) in bloom_gate.TERMINALS and bloom_gate.shell_risk(self.typed):
                 if not self._allowed("command", self.typed, f'Run "{self.typed[:80]}"?'):
                     return "I did not run that command. It is still there for you."
@@ -330,4 +364,6 @@ class ScreenWork:
             self._note(c, f"Pressed {keys}", "done")
             return None
         self._note(c, f"Pressed {keys}", self._outcome(before))
+        if sends and not self.idle:
+            self._say_sent()
         return None

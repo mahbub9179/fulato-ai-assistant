@@ -117,6 +117,15 @@ public class BloomWorkTest {
         assertTrue(f.log.contains("tap Send"));
     }
 
+    @Test public void asksAgainBeforeTheSameMessageGoesOutTwice() throws Exception {
+        Fake f = new Fake("type #1 \"hi\"", "tap #2 \"Send\"", "type #1 \"hi\"", "tap #2 \"Send\"", "done \"Sent.\"");
+        f.screen.add(field("Message", "", false));
+        f.screen.add(button("Send"));
+        f.yes = true;
+        f.run();
+        assertTrue(f.questions.toString().contains("already sent"));
+    }
+
     @Test public void strangeAnswersDoNothing() throws Exception {
         Fake f = new Fake("I think you should buy it", "delete everything", "{}");
         assertEquals("I did not find a way to do that.", f.run());

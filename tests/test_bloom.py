@@ -144,6 +144,37 @@ class OnScreen(unittest.TestCase):
         _, _, out = self.asked(['type "hi"\ndone "Sent"', 'done "Sent"', 'click #1 "Send"', 'done "Sent"'], s, True)
         self.assertEqual((out, s.pressed), ("Sent", ["Send"]))
 
+    def test_sends_a_message_once(self):
+        """Seen on a real window: after Send the field was empty again and the model wrote and sent the same text eight times."""
+        s = Screen(button("Send", -700, 100))
+        s.live = {"Send"}
+        _, q, out = self.asked(['type "hi"\npress tab', 'click #1 "Send"\ndone "Sent"', 'type "hi"', 'click #1 "Send"'], s, True)
+        self.assertIn('"hi"', q)
+        self.assertEqual((out, s.pressed), ("Sent", ["Send"]))
+
+    def test_a_yes_to_one_message_is_no_yes_to_the_next(self):
+        s = Screen(button("Send", -700, 100))
+        s.live = {"Send"}
+        w = ['type "hi"', 'click #1 "Send"', 'type "hi"', 'click #1 "Send"', 'done "Sent"']
+        job = self.board.start("do_on_screen", "x", lambda j: work(s, w, j).run())
+        self.assertEqual(job.news(5)[0], "ask")
+        self.board.answer(True)
+        kind, q = job.news(5)
+        self.assertEqual(kind, "ask")
+        self.assertIn("already sent", q)
+        self.board.answer(False)
+        job.news(5)
+        self.assertEqual(s.pressed, ["Send"])
+
+    def test_waits_for_a_window_in_front(self):
+        s = Screen(button("Save", -700, 100))
+        s.live = {"Save"}
+        late = iter(["", "", "Mail"])
+        s.window_title = lambda h=0: next(late, "Mail")
+        job = self.board.start("do_on_screen", "x", lambda j: work(s, ['click #1 "Save"', 'done "Saved"'], j).run())
+        self.assertEqual(job.news(5), ("end", "Saved"))
+        self.assertIsNone(next(late, None))
+
     def test_gives_up_honestly_when_nothing_ever_changes(self):
         s = Screen()
         saw = []
