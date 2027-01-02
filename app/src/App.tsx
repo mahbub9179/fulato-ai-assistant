@@ -27,6 +27,8 @@ import FloatingAssistant from './FloatingAssistant'
 import { PilotIsland, type PilotEngine, type PilotMode } from './FlowerPilot'
 import { playCancelSound, playSendSound, playToggleSound } from './sounds'
 import { applyThemeAnimated } from './theme'
+import { missedRoutine, RoutineResult } from './Routines'
+import { keepInStep, rememberPc } from './pcsync'
 
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
@@ -222,6 +224,8 @@ export default function App() {
   }, [])
 
   useEffect(() => { if (conn) loadSite() }, [conn])
+  useEffect(() => { if (user?.id && conn) { missedRoutine(); rememberPc().catch(() => {}) } }, [user?.id, conn])
+  useEffect(() => keepInStep(), [])
   useEffect(() => {  // an account without any AI yet: the one-minute start, once
     if (!user?.id || !conn) return
     const t = setTimeout(() => { import('./SetupWizard').then((m) => m.needsStart(user.id)).then((yes) => { if (yes) setWizard(true) }).catch(() => {}) }, 700)
@@ -327,6 +331,7 @@ function AlertModal() {
   const { alert, set } = useStore(useShallow((s) => ({ alert: s.alert, set: s.set })))
   if (!alert) return null
   const close = () => { set({ alert: nextAlerts.shift() || null }); post('/api/stop', {}).catch(() => {}) }
+  if (alert.kind === 'routine') return <RoutineResult key={alert.id} alert={alert} onClose={() => { set({ alert: nextAlerts.shift() || null }); post('/api/routines/seen', {}).catch(() => {}) }} />
   const snooze = async () => {
     close()
     try {

@@ -189,6 +189,8 @@ type VaultData = {
   activeSession: string
   activeUserId: string
   cloudSession: CloudSession | null
+  pcKnown?: Record<string, number>  // chat id -> its time when phone and PC were last the same
+  pcMemory?: string[]  // the memory both had then
 }
 
 let _vault: VaultData | null = null
@@ -293,6 +295,11 @@ export async function initStandaloneVault(): Promise<void> {
           activeSession: typeof parsed?.activeSession === 'string' ? parsed.activeSession : '',
           activeUserId: typeof parsed?.activeUserId === 'string' ? parsed.activeUserId : '',
           cloudSession: parsed?.cloudSession && parsed.cloudSession.access_token ? parsed.cloudSession : null,
+          replyLanguage: typeof parsed?.replyLanguage === 'string' ? parsed.replyLanguage : 'auto',
+          memories: Array.isArray(parsed?.memories) ? parsed.memories : [],
+          memoryPaused: parsed?.memoryPaused === true,
+          pcKnown: parsed?.pcKnown && typeof parsed.pcKnown === 'object' ? parsed.pcKnown : {},
+          pcMemory: Array.isArray(parsed?.pcMemory) ? parsed.pcMemory : [],
         }
       }
       if (needsKeystoreMigration) {
@@ -386,7 +393,7 @@ type StandaloneThread = {
   updated_at: number
   messages: Msg[]
 }
-type StandaloneChatStore = { active_id: string; threads: StandaloneThread[] }
+type StandaloneChatStore = { active_id: string; threads: StandaloneThread[]; deleted?: Record<string, number> }
 
 function standaloneChatKey(): string {
   const uid = _vault?.activeUserId || 'default'
@@ -397,7 +404,7 @@ function loadStandaloneChatStore(): StandaloneChatStore {
   try {
     const raw = JSON.parse(localStorage.getItem(standaloneChatKey()) || '{}')
     const threads: StandaloneThread[] = Array.isArray(raw?.threads) ? raw.threads.filter((t: any) => t && t.id) : []
-    return { active_id: String(raw?.active_id || ''), threads }
+    return { active_id: String(raw?.active_id || ''), threads, deleted: raw?.deleted && typeof raw.deleted === 'object' ? raw.deleted : {} }
   } catch {
     return { active_id: '', threads: [] }
   }
@@ -411,7 +418,16 @@ function saveStandaloneChatStore(store: StandaloneChatStore): void {
       const unpinned = threads.filter((t) => !t.pinned).sort((a, b) => b.updated_at - a.updated_at)
       threads = [...pinned, ...unpinned.slice(0, Math.max(0, 80 - pinned.length))]
     }
-    localStorage.setItem(standaloneChatKey(), JSON.stringify({ active_id: store.active_id, threads }))
+    for (;;) {
+      try {
+        localStorage.setItem(standaloneChatKey(), JSON.stringify({ active_id: store.active_id, threads, deleted: store.deleted || {} }))
+        return
+      } catch (e) {  // the phone's storage is full: the oldest chat makes room, the newest is never lost
+        const oldest = threads.filter((t) => t.id !== store.active_id).sort((a, b) => Number(a.pinned) - Number(b.pinned) || a.updated_at - b.updated_at)[0]
+        if (!oldest) return
+        threads = threads.filter((t) => t !== oldest)
+      }
+    }
   } catch {}
 }
 
@@ -448,6 +464,68 @@ function syncStandaloneThread(msgs: Msg[]): void {
   found.updated_at = now
   saveStandaloneChatStore(store)
 }
+
+// ── kept the same as the PC (pcsync.ts carries it there and back) ──
+export type PcParts = { threads: StandaloneThread[]; index: Record<string, number>; deleted: Record<string, number>; memory: string[]; memory_base: string[] }
+
+export async function pcParts(): Promise<{ owner: string; parts: PcParts }> {
+  await initStandaloneVault()
+  const store = loadStandaloneChatStore(), known = _vault?.pcKnown || {}
+  const full = store.threads.filter((t) => t.messages?.length)
+  return {
+    owner: _vault?.activeUserId || 'default',
+    parts: {
+      threads: full.filter((t) => known[t.id] !== t.updated_at).map((t) => ({ ...t, messages: t.messages.map((m) => ({ type: m.type, text: m.text, t: m.t, ...(m.model ? { model: m.model } : {}) })) as Msg[] })),
+      index: Object.fromEntries(full.map((t) => [t.id, t.updated_at])),
+      deleted: store.deleted || {},
+      memory: getStandaloneMemories(),
+      memory_base: _vault?.pcMemory || [],
+    },
+  }
+}
+
+/** What both have, once, in the order it was written. Something may have been said on the phone while the PC answered. */
+function joinMessages(a: Msg[], b: Msg[]): Msg[] {
+  const seen = new Set<string>()
+  return [...a, ...b].sort((x, y) => x.t - y.t).filter((m) => { const k = `${m.type}|${m.t.toFixed(2)}|${m.text}`; return !seen.has(k) && !!seen.add(k) }).slice(-80)
+}
+
+export async function takeFromPc(sent: PcParts, got: { threads: StandaloneThread[]; deleted: Record<string, number>; memory: string[] }): Promise<void> {
+  _vault ??= emptyVault()
+  const store = loadStandaloneChatStore(), known: Record<string, number> = { ..._vault.pcKnown, ...sent.index }
+  let open = false
+  for (const t of got.threads || []) {
+    const mine = store.threads.find((x) => x.id === t.id)
+    known[t.id] = t.updated_at
+    if (!mine) { if (!(t.id in (store.deleted || {}))) store.threads.push({ ...t, messages: t.messages.slice(-80) }); continue }
+    const busy = mine.updated_at !== sent.index[t.id]  // changed here meanwhile: goes to the PC next time
+    const messages = joinMessages(mine.messages, t.messages)
+    if (t.id === store.active_id && messages.length !== mine.messages.length) open = true
+    Object.assign(mine, { messages, title: busy ? mine.title : t.title, updated_at: Math.max(mine.updated_at, t.updated_at) })
+  }
+  for (const [id, at] of Object.entries(got.deleted || {})) {
+    const mine = store.threads.find((t) => t.id === id)
+    if (mine && mine.updated_at <= at) { store.threads = store.threads.filter((t) => t !== mine); if (store.active_id === id) { store.active_id = ''; open = true } }
+  }
+  const old = Date.now() / 1000 - 180 * 86400
+  store.deleted = Object.fromEntries(Object.entries(store.deleted || {}).filter(([, at]) => at > old))
+  saveStandaloneChatStore(store)
+  _vault.pcKnown = Object.fromEntries(Object.entries(known).filter(([id]) => store.threads.some((t) => t.id === id)))
+  if (Array.isArray(got.memory)) {
+    const was = new Set(sent.memory.map((m) => m.toLowerCase()))
+    const since = getStandaloneMemories().filter((m) => !was.has(m.toLowerCase()))  // remembered while the PC answered
+    _vault.memories = [...new Set([...got.memory, ...since])].slice(-200)
+    _vault.pcMemory = got.memory
+  }
+  if (open) {
+    const now = store.threads.find((t) => t.id === store.active_id)?.messages || []
+    _vault.history = [...now]
+    if (isStandaloneOpen()) useStore.getState().set({ msgs: [...now] })
+  }
+  await persistVault()
+}
+
+const isStandaloneOpen = () => useStore.getState().conn?.base === STANDALONE_BASE && useStore.getState().state !== 'thinking'
 
 export function loadStandaloneHistory(): Msg[] {
   return _vault ? [..._vault.history] : []
@@ -1962,6 +2040,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     if (method === 'DELETE' && !action) {
       const wasActive = store.active_id === tid
       store.threads.splice(idx, 1)
+      store.deleted = { ...(store.deleted || {}), [tid]: Date.now() / 1000 }  // the PC deletes it too
       if (wasActive) {
         store.active_id = ''
         await saveStandaloneHistory([])

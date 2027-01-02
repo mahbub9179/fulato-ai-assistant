@@ -897,25 +897,49 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     @app.post("/api/sync/export")
     def sync_export(body: dict, request: Request):
+        """Everything of this account in one encrypted file; with include_memory/include_prefs only those, as a small envelope."""
         from . import sync as sync_mod
+        uid, secret = uid_of(request), str(body.get("passphrase") or "")
+        tok = tools.set_who(request.state.user, not request.state.local)  # whose memory it is
         try:
-            bundle = sync_mod.export_account_sync(uid_of(request), str(body.get("passphrase") or ""))
-            return {"ok": True, "bundle": bundle}
+            if "include_memory" in body or "include_prefs" in body:
+                part = sync_mod.build_account_payload(uid, include_memory=bool(body.get("include_memory", True)), include_prefs=bool(body.get("include_prefs", True)))
+                return {"envelope": sync_mod.encrypt_envelope(part, secret)}
+            return {"ok": True, "bundle": sync_mod.export_account_sync(uid, secret)}
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
+        finally:
+            tools._WHO.reset(tok)
 
     @app.post("/api/sync/import")
     def sync_import(body: dict, request: Request):
         from . import sync as sync_mod
+        uid, secret = uid_of(request), str(body.get("passphrase") or "")
+        tok = tools.set_who(request.state.user, not request.state.local)  # whose memory it is
         try:
-            counts = sync_mod.import_account_sync(
-                uid_of(request),
-                body.get("bundle") or {},
-                str(body.get("passphrase") or ""),
-            )
-            return {"ok": True, "imported": counts}
+            if body.get("envelope"):
+                return sync_mod.merge_account_payload(uid, sync_mod.decrypt_envelope(body["envelope"], secret))
+            return {"ok": True, "imported": sync_mod.import_account_sync(uid, body.get("bundle") or {}, secret)}
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/sync/device")
+    def sync_device(body: dict, request: Request):
+        """A phone with this account brings its chats and memory, and takes what it is missing."""
+        from . import chats, sync as sync_mod
+        uid = uid_of(request)
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            out = sync_mod.merge_device(uid, body)
+        finally:
+            tools._WHO.reset(tok)
+        if out["active_changed"] and asst.brain:
+            asst.brain.load_account_history(uid, chats.to_brain_history(chats.get_active_messages(uid)))
+        if body.get("threads") or body.get("deleted") or out["memory_changed"]:
+            hub.emit("chats", to=uid, active=out["active_changed"])
+        return out
 
     @app.get("/api/weather")
     async def weather(city: str = "", lat: float | None = None, lon: float | None = None):
@@ -1103,11 +1127,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
     from . import planner
 
     @app.get("/api/schedule")
-    def schedule_list():
+    def schedule_list(request: Request):
         now = time.time()
         its = planner.mine()
         return {"items": sorted(its, key=lambda i: (i["status"] != "waiting", i["at"] if i["status"] == "waiting" else -i["at"])),
-                "runs": planner.runs(), "notes": planner.notes()[::-1], "telegram": planner.tg_public(),
+                "runs": planner.runs(), "notes": planner.notes()[::-1], "telegram": planner.tg_public() if is_admin(request) else {"ready": False, "bot": "", "chats": [], "default": ""},
                 "now": now, "tz_offset": int(datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60),
                 "tz_name": time.strftime("%Z")}
 
@@ -1915,37 +1939,6 @@ def create_app(hub: Hub, asst) -> FastAPI:
         finally:
             tools._WHO.reset(tok)
 
-    @app.post("/api/sync/export")
-    def sync_export(body: dict, request: Request):
-        from . import sync as sync_mod
-        tok = tools.set_who(request.state.user, not request.state.local)
-        try:
-            uid = uid_of(request)
-            payload = sync_mod.build_account_payload(
-                uid,
-                include_memory=bool(body.get("include_memory", True)),
-                include_prefs=bool(body.get("include_prefs", True)),
-            )
-            envelope = sync_mod.encrypt_envelope(payload, str(body.get("passphrase") or ""))
-            return {"envelope": envelope}
-        except ValueError as e:
-            return wsfail(e)
-        finally:
-            tools._WHO.reset(tok)
-
-    @app.post("/api/sync/import")
-    def sync_import(body: dict, request: Request):
-        from . import sync as sync_mod
-        tok = tools.set_who(request.state.user, not request.state.local)
-        try:
-            uid = uid_of(request)
-            payload = sync_mod.decrypt_envelope(body.get("envelope") or {}, str(body.get("passphrase") or ""))
-            return sync_mod.merge_account_payload(uid, payload)
-        except ValueError as e:
-            return wsfail(e)
-        finally:
-            tools._WHO.reset(tok)
-
     # Live Meeting & Lecture Copilot (Task T6 — strictly per account)
     @app.get("/api/meetings")
     def meetings_list(request: Request):
@@ -2263,9 +2256,28 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 bool(body.get("enabled")),
                 str(body.get("time") or ""),
                 str(body.get("topic") or ""),
+                body.get("day"),
             )
         except ValueError as e:
             return wsfail(e)
+
+    @app.post("/api/routines/own")
+    def routines_own(body: dict, request: Request):
+        from . import briefing
+        try:
+            return briefing.save_own(uid_of(request), body)
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.delete("/api/routines/own/{rid}")
+    def routines_own_delete(rid: str, request: Request):
+        from . import briefing
+        return briefing.delete_own(uid_of(request), rid)
+
+    @app.post("/api/routines/seen")
+    def routines_seen(request: Request):
+        from . import briefing
+        return briefing.seen(uid_of(request))
 
     @app.post("/api/routines/prefs")
     def routines_prefs(body: dict, request: Request):
@@ -2283,20 +2295,13 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.post("/api/routines/run")
     def routines_run(body: dict, request: Request):
         from . import briefing
-        rid = str(body.get("id") or "").strip()
-        uid = uid_of(request)
-        tok = tools.set_who(request.state.user, not request.state.local)
-        try:
-            if rid == "morning_digest":
-                b = briefing.build_daily_briefing(uid)
-                st = briefing.record_run(uid, rid, "done", b["summary_text"])
-                return {"briefing": b, "state": st}
-            st = briefing.record_run(uid, rid, "done", "Routine started")
-            return {"state": st}
+        if (r := limited(request)):
+            return r
+        try:  # made in the background; the result comes as an alert and into the history
+            started = briefing.start(asst, request.state.user, str(body.get("id") or "").strip(), not request.state.local)
+            return {"started": started, **briefing.get_state(uid_of(request))}
         except ValueError as e:
             return wsfail(e)
-        finally:
-            tools._WHO.reset(tok)
 
     @app.post("/api/ws/research")
     def ws_research(body: dict, request: Request):

@@ -63,7 +63,7 @@ export type Msg = { type: 'user' | 'reply'; text: string; source?: string; t: nu
 export type Conn = { base: string; token: string; fingerprint?: string }
 export type User = { id: string; first: string; last: string; email: string; role: 'admin' | 'user'; provider?: string; photo_v?: number; online_admin?: boolean }
 export const nextAlerts: Alert[] = []
-export type Alert = { kind: string; text: string; id: string; t: number; failed?: string }
+export type Alert = { kind: string; text: string; id: string; t: number; failed?: string; title?: string }
 export type Task = { label: string; short: string; prompt: string }
 export type Site = {
   brand: string; tagline: string; headline: string; subline: string; owner_name: string; owner_role: string
@@ -367,8 +367,13 @@ export function connectLive(): () => void {
         st.set({ partial: '', state: cur.mic && cur.micOn ? 'listening' : 'idle' })
       }
       else if (m.type === 'schedule') st.set({ scheduleTick: Date.now() })
+      else if (m.type === 'chats') {  // the phone brought something
+        window.dispatchEvent(new Event('fulato:chats-changed'))
+        window.dispatchEvent(new Event('fulato:memory-changed'))
+        if (m.active) api('/api/chats').then((r) => r.active_id ? api(`/api/chats/${r.active_id}`) : { messages: [] }).then((r) => { if (useStore.getState().state !== 'thinking') st.set({ msgs: r.messages }) }).catch(() => {})
+      }
       else if (m.type === 'alert') {
-        const a: Alert = { kind: m.kind, text: m.text, id: m.id, t: Date.now(), failed: m.failed }
+        const a: Alert = { kind: m.kind, text: m.text, id: m.id, t: Date.now(), failed: m.failed, title: m.title }
         if (st.alert && st.alert.id !== a.id) { nextAlerts.push(a); st.set({ scheduleTick: Date.now() }) } // two at the same time: one after the other
         else st.set({ alert: a, scheduleTick: Date.now() })
       }

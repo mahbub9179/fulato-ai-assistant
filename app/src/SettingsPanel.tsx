@@ -17,6 +17,7 @@ import AppsPanel from './AppsPanel'
 import { ProviderLogo } from './ProviderLogos'
 import { getPilotWakeName, setPilotWakeName, getPilotModel, setPilotModel } from './FlowerPilot'
 import { exportSyncEnvelope, importSyncEnvelope } from './sync'
+import { forgetPc, pcLink, setPcSync, syncWithPc } from './pcsync'
 import { sendRemoteCommand } from './remoteClient'
 import { PluginsPanel } from './PluginsPanel'
 import { PluginLogo } from './PluginLogos'
@@ -1736,6 +1737,29 @@ function OfflineModelsCard({ goKeys, say }: { goKeys: () => void; say: (t: strin
   )
 }
 
+/** The PC this phone stays in step with. */
+function PcLinkCard({ say }: { say: (t: string) => void }) {
+  const [l, setL] = useState(pcLink)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { const h = () => setL(pcLink()); window.addEventListener('fulato:pc-link', h); return () => window.removeEventListener('fulato:pc-link', h) }, [])
+  const now = async () => {
+    setBusy(true)
+    try { await syncWithPc(true); say('Phone and PC are the same now') } catch (e: any) { toast(String(e?.message || e), false) } finally { setBusy(false) }
+  }
+  if (!l) return null
+  return (
+    <Section icon={RefreshCw} title="Phone and PC" subtitle="Chats and memory stay the same on both, over your own Wi-Fi. Nothing goes through a cloud.">
+      <div className="stg-card p-4 space-y-3">
+        <SwitchRow title="Keep both the same" desc={l.last ? `Last done ${new Date(l.last).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : 'Starts as soon as the PC answers.'} on={l.on} set={setPcSync} label="Keep phone and PC the same" />
+        <div className="flex gap-2">
+          <button type="button" className="btn flex-1 !h-10" disabled={busy} onClick={now}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} />Do it now</button>
+          <button type="button" className="btn !h-10" onClick={() => { if (confirm('Forget this PC? Chats and memory already on the phone stay.')) forgetPc() }}>Forget PC</button>
+        </div>
+      </div>
+    </Section>
+  )
+}
+
 function PersonalizationAndSync({ say }: { say: (t: string) => void }) {
   const [aboutMe, setAboutMe] = useState('')
   const [replyStyle, setReplyStyle] = useState('')
@@ -2433,10 +2457,16 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
       <PersonalizationAndSync say={say} />
       <SoftwareUpdateCard say={say} />
       {isNative && <PhoneWake />}
-      {isNative && (
-        <button type="button" className="btn w-full" onClick={() => { Wake.stop().catch(() => {}); clearTlsPin().catch(() => {}); localStorage.removeItem('conn'); location.reload() }}>
-          Disconnect from PC
-        </button>
+      {isNative && <PcLinkCard say={say} />}
+      {isNative && !isStandaloneConn(useStore.getState().conn) && (
+        <div className="grid gap-2">
+          <button type="button" className="btn w-full" onClick={() => { Wake.stop().catch(() => {}); localStorage.removeItem('conn'); location.reload() }}>
+            Use the phone on its own
+          </button>
+          <button type="button" className="btn w-full" onClick={() => { Wake.stop().catch(() => {}); clearTlsPin().catch(() => {}); forgetPc(); localStorage.removeItem('conn'); location.reload() }}>
+            Disconnect from PC
+          </button>
+        </div>
       )}
 
       <button
