@@ -2,13 +2,13 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { link } from './edition'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, ArrowDown, AudioLines, Rocket, Bot, Brain, Check, Clapperboard, Copy, Download, Eye, GitCompare, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MemoryStick, MessageSquare, Mic, MicOff,
+  AlarmClock, ArrowDown, AudioLines, Rocket, Bot, Brain, Check, Clapperboard, Copy, Download, Eye, GitCompare, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MemoryStick, MessageSquare, Mic, MicOff, MoreHorizontal,
   Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Pin, Play, Plug, Plus, RefreshCw, Search, Send, Settings, SkipForward,
   Sparkles, Square, SquarePen, Trash2, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone,
   CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
 } from 'lucide-react'
 import Scenery, { phaseOf, weatherConditionOf, type WeatherCondition } from './Scenery'
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, Suspense, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { nextAlerts, api, connectLive, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
 import { Logo, greeting, phaseSubtitle } from './brand'
@@ -42,6 +42,8 @@ const Translate = lazy(() => import('./Translate').then((m) => ({ default: m.Tra
 const Compare = lazy(() => import('./Compare'))
 const Meetings = lazy(() => import('./Meetings'))
 const VoiceLive = lazy(() => import('./VoiceLive'))
+// The pages opened most are fetched once the first screen stands still, so the first tap on them does not wait
+window.setTimeout(() => { for (const load of [() => import('./SettingsPanel'), () => import('./Translate'), () => import('./Meetings')]) load().catch(() => {}) }, 4000)
 
 type SharedPayload = { mimeType?: string; subject?: string; text?: string; fileName?: string; fileKind?: string; imageDataUrl?: string; imageDataUrls?: string[] }
 const ShareReceiver = registerPlugin<{
@@ -222,6 +224,8 @@ export default function App() {
       if (document.querySelector('[data-phone-editor]')) { window.dispatchEvent(new Event('fulato-studio-back')); return true }
       if (st.studio) { st.set({ studio: false }); return true }
       // 3. Full-screen secondary views (Translate, Workspace & Autopilot)
+      const meetingBack = document.querySelector<HTMLElement>('[data-meeting-back] button')
+      if (meetingBack?.offsetParent) { meetingBack.click(); return true }  // phone: from the open meeting to the list
       if (useMeetings.getState().open) { useMeetings.setState({ open: false }); return true }
       if (useCompare.getState().open) { useCompare.setState({ open: false }); return true }
       if (tr.open) { useTranslate.setState({ open: false }); return true }
@@ -710,7 +714,8 @@ function LinkedText({ text }: { text: string }) {
 }
 
 /** Rich AI & user message renderer: attached-file pills, fenced code blocks, headings, lists, tables, inline formatting & clickable links. */
-function Linked({ text }: { text: string }) {
+/** A message's text. Drawn again only when the text itself changes. */
+const Linked = memo(function Linked({ text }: { text: string }) {
   const attached: string[] = []
   const cleaned = text.replace(/\[Attached file:\s*([^\]]+)\]\n[\s\S]*?\[\/Attached file\]\s*/g, (_m, name) => {
     attached.push(String(name || 'file').trim())
@@ -740,7 +745,7 @@ function Linked({ text }: { text: string }) {
       {cleaned && renderBody(cleaned)}
     </div>
   )
-}
+})
 
 // ── a video edit in progress or just finished (in the chat) ──────────────────
 function VideoNotice() {
@@ -949,11 +954,27 @@ type ChatThreadSummary = {
   preview?: string
 }
 
-function RecentChats({ query, onPick, fill = false }: { query?: string; onPick?: () => void; fill?: boolean }) {
+/** The list as it was last seen, so the menu opens with the chats already in it. Kept per account, in memory only. */
+let lastThreads: { uid: string; threads: ChatThreadSummary[]; activeId: string } = { uid: '', threads: [], activeId: '' }
+
+/** Today, Yesterday, Previous 7 days, Previous 30 days, Older */
+function chatAge(at: number): string {
+  const day = new Date(); day.setHours(0, 0, 0, 0)
+  const start = day.getTime(), t = (at < 1e12 ? at * 1000 : at)
+  if (t >= start) return 'Today'
+  if (t >= start - 86_400_000) return 'Yesterday'
+  if (t >= start - 7 * 86_400_000) return 'Previous 7 days'
+  if (t >= start - 30 * 86_400_000) return 'Previous 30 days'
+  return 'Older'
+}
+
+/** `touch`: taller rows, grouped by day, and the actions behind a visible button (there is no hover on a phone). */
+function RecentChats({ query, onPick, fill = false, touch = false }: { query?: string; onPick?: () => void; fill?: boolean; touch?: boolean }) {
   const uid = useStore((s) => s.user?.id || '')
   const msgCount = useStore((s) => s.msgs.length)
-  const [threads, setThreads] = useState<ChatThreadSummary[]>([])
-  const [activeId, setActiveId] = useState('')
+  const [threads, setThreads] = useState<ChatThreadSummary[]>(() => (lastThreads.uid === uid ? lastThreads.threads : []))
+  const [activeId, setActiveId] = useState(() => (lastThreads.uid === uid ? lastThreads.activeId : ''))
+  const [actsFor, setActsFor] = useState('')
   const [localQ, setLocalQ] = useState('')
   const [showSearch, setShowSearch] = useState(false)
   const controlled = query !== undefined
@@ -964,8 +985,10 @@ function RecentChats({ query, onPick, fill = false }: { query?: string; onPick?:
     const qs = needle.trim() ? `?q=${encodeURIComponent(needle.trim())}` : ''
     api(`/api/chats${qs}`)
       .then((r: any) => {
+        const rows = Array.isArray(r?.threads) ? r.threads : []
         setActiveId(String(r?.active_id || ''))
-        setThreads(Array.isArray(r?.threads) ? r.threads : [])
+        setThreads(rows)
+        if (!needle.trim()) lastThreads = { uid, threads: rows, activeId: String(r?.active_id || '') }
       })
       .catch(() => {})
   }
@@ -974,6 +997,7 @@ function RecentChats({ query, onPick, fill = false }: { query?: string; onPick?:
     if (!uid) {
       setThreads([])
       setActiveId('')
+      lastThreads = { uid: '', threads: [], activeId: '' }
       return
     }
     load('')
@@ -991,7 +1015,9 @@ function RecentChats({ query, onPick, fill = false }: { query?: string; onPick?:
     return () => window.clearTimeout(t)
   }, [msgCount])
 
+  const firstQ = useRef(true)
   useEffect(() => {
+    if (firstQ.current) { firstQ.current = false; return }  // the list was just asked for above
     const t = window.setTimeout(() => load(q), 180)
     return () => window.clearTimeout(t)
   }, [q])
@@ -1039,22 +1065,30 @@ function RecentChats({ query, onPick, fill = false }: { query?: string; onPick?:
       onClick={() => openThread(t.id)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openThread(t.id) } }}
       title={t.preview || t.title}
-      className={`chat-thread-row group ${activeId === t.id ? 'is-active' : ''}`}
+      className={`chat-thread-row group ${touch ? 'is-touch' : ''} ${activeId === t.id ? 'is-active' : ''}`}
     >
-      {t.pinned ? (
+      {touch ? (t.pinned && <Pin size={13} className="shrink-0 text-[#2f7cf6]" />) : t.pinned ? (
         <Pin size={11.5} className="shrink-0 text-[#2f7cf6]" />
       ) : (
         <MessageSquare size={12} className="shrink-0 opacity-60" />
       )}
       <span className="flex-1 min-w-0 truncate" dir="auto">{t.title}</span>
-      <span className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-        <button type="button" onClick={(e) => togglePin(e, t)} title={t.pinned ? 'Unpin' : 'Pin'} aria-label={t.pinned ? 'Unpin chat' : 'Pin chat'} className="chat-thread-act">
-          <Pin size={11} />
+      {(!touch || actsFor === t.id) && (
+        <span className={`flex items-center gap-0.5 shrink-0 ${touch ? '' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity'}`}>
+          <button type="button" onClick={(e) => { setActsFor(''); togglePin(e, t) }} title={t.pinned ? 'Unpin' : 'Pin'} aria-label={t.pinned ? 'Unpin chat' : 'Pin chat'} className="chat-thread-act">
+            <Pin size={touch ? 16 : 11} />
+          </button>
+          <button type="button" onClick={(e) => { setActsFor(''); removeThread(e, t) }} title="Delete chat" aria-label="Delete chat" className="chat-thread-act is-danger">
+            <Trash2 size={touch ? 16 : 11} />
+          </button>
+        </span>
+      )}
+      {touch && (
+        <button type="button" aria-label={actsFor === t.id ? 'Close chat actions' : 'Chat actions'} aria-expanded={actsFor === t.id}
+          onClick={(e) => { e.stopPropagation(); setActsFor((v) => (v === t.id ? '' : t.id)) }} className="chat-thread-act">
+          {actsFor === t.id ? <X size={16} /> : <MoreHorizontal size={17} />}
         </button>
-        <button type="button" onClick={(e) => removeThread(e, t)} title="Delete chat" aria-label="Delete chat" className="chat-thread-act is-danger">
-          <Trash2 size={11} />
-        </button>
-      </span>
+      )}
     </div>
   )
 
@@ -1110,18 +1144,26 @@ function RecentChats({ query, onPick, fill = false }: { query?: string; onPick?:
           </p>
         </div>
       ) : (
-        <div className={`flex flex-col gap-0.5 overflow-y-auto scroll-thin pr-0.5 ${fill ? 'flex-1 min-h-0' : 'max-h-[260px]'}`}>
+        <div className={touch ? 'flex flex-col' : `flex flex-col gap-0.5 overflow-y-auto scroll-thin pr-0.5 ${fill ? 'flex-1 min-h-0' : 'max-h-[260px]'}`}>
           {pinned.length > 0 && (
             <>
-              <div className="chat-group-label px-2 pt-0.5 pb-1">Pinned</div>
+              <div className={`chat-group-label ${touch ? 'is-touch' : 'px-2 pt-0.5 pb-1'}`}>Pinned</div>
               {pinned.map(renderRow)}
-              {recent.length > 0 && <div className="chat-group-label px-2 pt-3 pb-1">Recent</div>}
+              {!touch && recent.length > 0 && <div className="chat-group-label px-2 pt-3 pb-1">Recent</div>}
             </>
           )}
-          {pinned.length === 0 && controlled && (
+          {!touch && pinned.length === 0 && controlled && (
             <div className="chat-group-label px-2 pt-0.5 pb-1">Recent</div>
           )}
-          {recent.map(renderRow)}
+          {touch ? recent.map((t, i) => {
+            const age = chatAge(t.updated_at)
+            return (
+              <Fragment key={t.id}>
+                {(i === 0 || chatAge(recent[i - 1].updated_at) !== age) && <div className="chat-group-label is-touch">{age}</div>}
+                {renderRow(t)}
+              </Fragment>
+            )
+          }) : recent.map(renderRow)}
         </div>
       )}
     </div>
@@ -1299,99 +1341,82 @@ function Sidebar(p: NavProps) {
   )
 }
 
-/** Phones and small windows: clean drawer with New chat, search, essential tools, recent chats & footer. */
+/** Phones and small windows: search and New chat on top, the main tools in one calm list, chats by day, the account at the bottom. */
 function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const onlineAdmin = useStore((s) => !!s.user?.online_admin)
   const canVideo = useStore((s) => videoOn(s.site, s.user))
+  const brand = useStore((s) => s.site.brand)
   const [chatQuery, setChatQuery] = useState('')
+  const [more, setMore] = useState(false)
+  const touchAt = useRef<{ x: number; y: number } | null>(null)
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   }, [onClose])
-  const quickItems = [
+  const tools = [
     { icon: Languages, label: 'Translate', fn: openTranslate },
     { icon: FileText, label: 'Meetings', fn: openMeetings },
     { icon: Rocket, label: 'Autopilot', fn: openAutopilot },
     ...(canVideo ? [{ icon: Clapperboard, label: 'Video Studio', fn: () => useStore.getState().set({ studio: true }) }] : []),
-    { icon: Plug, label: 'Plugins', fn: () => p.onOpen('plugins') },
+  ]
+  const moreTools = [
+    { icon: KeyRound, label: 'API keys', fn: () => p.onOpen('apis') },
     { icon: Bot, label: 'Agents', fn: () => p.onOpen('agents') },
-    { icon: KeyRound, label: 'API Keys', fn: () => p.onOpen('apis') },
-    { icon: Settings, label: 'Settings', fn: () => p.onOpen('general') },
+    { icon: Plug, label: 'Plugins', fn: () => p.onOpen('plugins') },
     ...(isAdmin ? [{ icon: LayoutGrid, label: 'Apps', fn: p.onApps }] : []),
     ...(isAdmin ? [{ icon: Shield, label: 'Admin', fn: p.onAdmin }] : []),
     ...(onlineAdmin && !isAdmin ? [{ icon: Shield, label: 'Online admin', fn: p.onAdmin }] : []),
   ]
+  const row = (it: { icon: any; label: string; fn: () => void }) => (
+    <button key={it.label} type="button" onClick={() => { onClose(); it.fn() }} className="drawer-row">
+      <it.icon size={20} strokeWidth={1.7} /><span>{it.label}</span>
+    </button>
+  )
   return (
-    <motion.div className="fixed inset-0 z-[60] bg-black/50 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }} onClick={onClose}>
+    <motion.div className="fixed inset-0 z-[60] bg-black/50 lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} onClick={onClose}>
       <motion.nav role="dialog" aria-label="Menu" onClick={(e) => e.stopPropagation()}
-        className="absolute inset-y-0 left-0 w-[min(86vw,320px)] surface-solid !border-y-0 !border-l-0 border-r border-[var(--border-1)] flex flex-col pt-safe pb-safe"
-        initial={{ x: -320 }} animate={{ x: 0 }} exit={{ x: -320 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
-        <div className="flex items-center gap-2.5 px-4 h-14 border-b border-[var(--border-1)] shrink-0">
-          <Logo size={24} />
-          <span className="min-w-0 flex-1 font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{useStore.getState().site.brand}</span>
-          <button className="w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-3)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onClose} aria-label="Close menu"><X size={18} strokeWidth={1.5} /></button>
+        onTouchStart={(e) => { touchAt.current = { x: e.touches[0].clientX, y: e.touches[0].clientY } }}
+        onTouchEnd={(e) => {
+          const from = touchAt.current; touchAt.current = null
+          const to = e.changedTouches[0]
+          if (from && to && from.x - to.clientX > 70 && Math.abs(from.y - to.clientY) < 50) onClose()
+        }}
+        className="drawer absolute inset-y-0 left-0 flex flex-col pt-safe pb-safe"
+        initial={{ transform: 'translateX(-100%)' }} animate={{ transform: 'translateX(0%)' }} exit={{ transform: 'translateX(-100%)' }}
+        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}>
+        <div className="flex items-center gap-2.5 h-14 pl-5 pr-2.5 shrink-0">
+          <Logo size={26} />
+          <span className="min-w-0 flex-1 font-semibold text-[18px] tracking-[-0.01em] text-[var(--text-1)] truncate">{brand}</span>
+          <button type="button" className="drawer-icon" onClick={onClose} aria-label="Close menu"><PanelLeftClose size={20} strokeWidth={1.7} /></button>
         </div>
-        <div className="flex-1 min-h-0 flex flex-col p-3.5 gap-3 overflow-y-auto overscroll-contain scroll-thin">
-          <div className="flex flex-col gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => startNewChat(onClose)}
-              className="sidebar-newchat-btn w-full h-9 px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium transition-all"
-            >
-              <SquarePen size={15} strokeWidth={1.8} />
-              <span className="flex-1 text-left">New chat</span>
-            </button>
-            <div className="sidebar-search-wrap relative flex items-center h-8 rounded-lg px-2.5 gap-2">
-              <Search size={13.5} className="shrink-0 text-[var(--text-3)]" />
-              <input
-                type="text"
-                value={chatQuery}
-                onChange={(e) => setChatQuery(e.target.value)}
-                placeholder="Search chats…"
-                aria-label="Search chats"
-                className="sidebar-search-input flex-1 min-w-0 bg-transparent text-[12.5px] outline-none"
-              />
-              {chatQuery && (
-                <button type="button" onClick={() => setChatQuery('')} aria-label="Clear search" className="text-[var(--text-3)] hover:text-[var(--text-1)] p-0.5 rounded">
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-1 shrink-0">
-            {quickItems.map((it) => (
-              <button
-                key={it.label}
-                type="button"
-                onClick={() => { onClose(); it.fn() }}
-                className="sidebar-util-btn w-full"
-              >
-                <it.icon size={14.5} strokeWidth={1.6} />
-                <span className="flex-1 truncate text-left">{it.label}</span>
+        <div className="flex items-center gap-2 px-3.5 pb-2 shrink-0">
+          <label className="drawer-search">
+            <Search size={17} strokeWidth={1.9} className="shrink-0" />
+            <input type="text" inputMode="search" enterKeyHint="search" value={chatQuery} onChange={(e) => setChatQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" />
+            {chatQuery && <button type="button" onClick={() => setChatQuery('')} aria-label="Clear search"><X size={16} /></button>}
+          </label>
+          <button type="button" className="drawer-new" onClick={() => startNewChat(onClose)} aria-label="New chat" title="New chat"><SquarePen size={19} strokeWidth={1.8} /></button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-thin px-2.5 pb-4">
+          {!chatQuery && (
+            <div className="pt-1 pb-2">
+              {tools.map(row)}
+              {more && moreTools.map(row)}
+              <button type="button" onClick={() => setMore((v) => !v)} aria-expanded={more} className="drawer-row is-more">
+                <ChevronRight size={20} strokeWidth={1.7} className={`transition-transform duration-150 ${more ? '-rotate-90' : 'rotate-90'}`} /><span>{more ? 'Less' : 'More'}</span>
               </button>
-            ))}
-          </div>
-          <div className="flex-1 min-h-[140px] flex flex-col pt-3 border-t border-[var(--border-1)]">
-            <RecentChats query={chatQuery} onPick={onClose} fill />
-          </div>
-        </div>
-        <div className="p-2.5 border-t border-[var(--border-1)] shrink-0">
-          <div className="sidebar-footer-row flex items-center gap-1.5 p-1 rounded-xl">
-            <div className="flex-1 min-w-0">
-              {isAdmin ? <OwnerCard wide inline /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide inline />}
             </div>
-            <button
-              type="button"
-              onClick={async () => { if (await askSignOut()) signOut() }}
-              title="Sign out"
-              aria-label="Sign out"
-              className="sidebar-signout-btn w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-colors"
-            >
-              <LogOut size={15} strokeWidth={1.7} />
-            </button>
+          )}
+          <RecentChats query={chatQuery} onPick={onClose} fill touch />
+        </div>
+        <div className="drawer-foot">
+          <div className="flex-1 min-w-0">
+            {isAdmin ? <OwnerCard wide inline /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide inline />}
           </div>
+          <button type="button" className="drawer-icon" onClick={() => { onClose(); p.onOpen('general') }} aria-label="Settings" title="Settings"><Settings size={20} strokeWidth={1.7} /></button>
+          <button type="button" className="drawer-icon" onClick={async () => { if (await askSignOut()) signOut() }} aria-label="Sign out" title="Sign out"><LogOut size={19} strokeWidth={1.7} /></button>
         </div>
       </motion.nav>
     </motion.div>
@@ -2167,8 +2192,11 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
   const scroller = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
   const [showJump, setShowJump] = useState(false)
+  const shown = useRef(0)
   useEffect(() => {
-    end.current?.scrollIntoView({ behavior: 'smooth' })
+    // a new message glides in; a chat that was just opened is at its end at once
+    end.current?.scrollIntoView({ behavior: Math.abs(msgs.length - shown.current) > 2 ? 'auto' : 'smooth' })
+    shown.current = msgs.length
     setShowJump(false)
   }, [msgs.length, partial.length > 0, state === 'thinking'])
   const onScroll = () => {
@@ -2198,7 +2226,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
           }
           if (!wide) {
             return (
-              <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
+              <motion.div key={i} initial={i >= msgs.length - 2 ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
                 {me ? (
                   <div dir="auto" className="chat-mobile-user bn max-w-[85%] rounded-[20px] rounded-br-md px-3.5 py-2.5 text-[14.5px] leading-relaxed break-words select-text">
                     {!!m.thumbs?.length && <ChatPictures list={m.thumbs} />}
@@ -2219,7 +2247,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
           }
           if (full) {
             return (
-              <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
+              <motion.div key={i} initial={i >= msgs.length - 2 ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
                 {me ? (
                   <>
                     <div dir="auto" className="chat-focus-user bn max-w-[78%] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed break-words select-text">
@@ -2245,7 +2273,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
             )
           }
           return (
-            <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={`flex gap-2.5 ${me ? 'flex-row-reverse' : ''}`}>
+            <motion.div key={i} initial={i >= msgs.length - 2 ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} className={`flex gap-2.5 ${me ? 'flex-row-reverse' : ''}`}>
               {me ? <Avatar className="w-8 h-8 text-[11px] shrink-0 mt-0.5" />
                 : <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>}
               <div className={`min-w-0 max-w-[84%] flex flex-col ${me ? 'items-end' : 'items-start'}`}>
@@ -2441,13 +2469,16 @@ const COMPOSER_PLACEHOLDERS = [
   'Brainstorm, write, code, or research…',
   'Tell FULATO what you need…',
 ]
+/** Phones: one short line that always fits beside the thumb. */
+const COMPOSER_PLACEHOLDERS_PHONE = ['Ask anything…', 'Message FULATO…', 'What can I help with?', 'Ask, write or create…']
 
 function Composer({ big = false }: { big?: boolean }) {
   const { conn, local, state, partial, set, listenUntil, mic: micOn, draft, toolsOpen: storeToolsOpen } = useStore(useShallow((s) => ({
-    conn: s.conn, local: s.local, state: s.state, partial: s.partial, set: s.set, listenUntil: s.listenUntil,
+    conn: s.conn, local: s.local, state: s.state, partial: !!s.partial, set: s.set, listenUntil: s.listenUntil,
     mic: s.mic, draft: s.draft, toolsOpen: s.toolsOpen,
   })))
   const standalone = isStandaloneConn(conn)
+  const phone = useMedia('(max-width: 767px)')
   const [text, setText] = useState('')
   const [pics, setPics] = useState<string[]>([])
   const [docs, setDocs] = useState<{ name: string; ext: string; text: string; chars: number }[]>([])
@@ -2531,7 +2562,7 @@ function Composer({ big = false }: { big?: boolean }) {
   const listening = local && listenUntil > Date.now()
   const setToolsOpen = (v: boolean) => { setLocalToolsOpen(v); set({ toolsOpen: v }) }
 
-  const generating = busy || state === 'thinking' || Boolean(partial)
+  const generating = busy || state === 'thinking' || partial
   const canCancel = generating || state === 'speaking'
 
   useLayoutEffect(() => {
@@ -2893,7 +2924,8 @@ function Composer({ big = false }: { big?: boolean }) {
           rows={1}
           dir="auto"
           className="composer-textarea bn w-full resize-none bg-transparent outline-none text-[14.5px] leading-[1.55] text-[var(--text-1)] placeholder:text-[var(--text-4)] scroll-thin"
-          placeholder={pics.length ? 'Ask about this image…' : docs.length ? 'Ask about the attached file(s)…' : `${COMPOSER_PLACEHOLDERS[hintIdx]} (type / for commands)`}
+          placeholder={pics.length ? 'Ask about this image…' : docs.length ? (phone ? 'Ask about this file…' : 'Ask about the attached file(s)…')
+            : phone ? COMPOSER_PLACEHOLDERS_PHONE[hintIdx % COMPOSER_PLACEHOLDERS_PHONE.length] : `${COMPOSER_PLACEHOLDERS[hintIdx]} (type / for commands)`}
           value={text}
           onChange={(e) => { setText(e.target.value); setSlashHidden(false) }}
           onKeyDown={(e) => {

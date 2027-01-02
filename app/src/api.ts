@@ -300,6 +300,24 @@ export const post = (path: string, body: unknown, signal?: AbortSignal) =>
   api(path, { method: 'POST', body: JSON.stringify(body), ...(signal ? { signal } : {}) })
 
 /** Live events from the assistant over a WebSocket, reconnecting on its own. */
+/** Words of a reply on their way are put on the screen about 16 times a second, however fast they arrive. */
+let waiting = '', partialTimer = 0
+export function addPartial(text: string) {
+  waiting += text
+  if (partialTimer) return
+  partialTimer = window.setTimeout(() => {
+    partialTimer = 0
+    const more = waiting
+    waiting = ''
+    if (more) useStore.getState().set({ partial: useStore.getState().partial + more })
+  }, 60)
+}
+export function dropPartial() {
+  window.clearTimeout(partialTimer)
+  partialTimer = 0
+  waiting = ''
+}
+
 export function connectLive(): () => void {
   let ws: WebSocket | null = null
   let stop = false
@@ -357,8 +375,9 @@ export function connectLive(): () => void {
       else if (m.type === 'site') { localStorage.setItem('site', JSON.stringify(m.site)); st.set({ site: m.site }) }
       else if (m.type === 'users') st.set({ usersTick: Date.now() })
       else if (m.type === 'mic') st.set({ micOn: !!m.on })
-      else if (m.type === 'partial') st.set({ partial: useStore.getState().partial + m.text })
+      else if (m.type === 'partial') addPartial(m.text)
       else if (m.type === 'cancelled') {
+        dropPartial()
         const cur = useStore.getState()
         st.set({ partial: '', state: cur.mic && cur.micOn ? 'listening' : 'idle' })
       }
@@ -387,6 +406,7 @@ export function connectLive(): () => void {
         st.add({ ...m, thumbs })
       } else if (m.type === 'user' || m.type === 'reply') {
         if (m.type === 'reply') {
+          dropPartial()
           st.set({ partial: '' })
           playReceiveSound()
         }

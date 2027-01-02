@@ -2,11 +2,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   CheckCircle2, Clock, Download, FileText, ListChecks, Loader2, MessageSquare,
-  Mic, Plus, Search, Send, Sparkles, Square, Trash2, X,
+  Mic, Plus, Search, Send, Sparkles, Square, Trash2,
 } from 'lucide-react'
 import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { useMeetings } from './overlays'
 import { chatModel } from './ModelPicker'
+import { BackTo, HomeButton } from './HomeButton'
+import { ask } from './ConfirmDialog'
 
 type MeetingSummaryItem = {
   id: string
@@ -65,6 +67,9 @@ export default function Meetings() {
   const [recording, setRecording] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [pane, setPane] = useState<'transcript' | 'notes'>('transcript')  // one at a time below the wide layout
+  const activeRef = useRef<MeetingDoc | null>(null)
+  activeRef.current = active
   const recRef = useRef<any>(null)
   const timerRef = useRef<number | undefined>(undefined)
 
@@ -92,7 +97,9 @@ export default function Meetings() {
     return () => {
       window.removeEventListener('keydown', onEsc)
       if (timerRef.current) window.clearInterval(timerRef.current)
-      try { recRef.current?.abort() } catch {}
+      const sr = recRef.current
+      recRef.current = null
+      try { sr?.abort() } catch {}
     }
   }, [])
 
@@ -102,7 +109,8 @@ export default function Meetings() {
   }, [list, filter])
 
   const openDoc = async (id: string) => {
-    setAskAns(''); setAskQ('')
+    if (id !== activeRef.current?.id) stopRecording()
+    setAskAns(''); setAskQ(''); setPane('transcript')
     if (standalone) {
       setActive(loadLocal().find((d) => d.id === id) || null)
       return
@@ -116,8 +124,9 @@ export default function Meetings() {
 
   const create = async (presetTitle?: string) => {
     const title = (presetTitle ?? newTitle).trim() || `Meeting · ${new Date().toLocaleDateString([], { month: 'short', day: 'numeric' })} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    stopRecording()
     setNewTitle('')
-    setAskAns(''); setAskQ('')
+    setAskAns(''); setAskQ(''); setPane('transcript')
     if (standalone) {
       const now = Date.now() / 1000
       const doc: MeetingDoc = { id: Math.random().toString(16).slice(2, 14).padEnd(12, '0'), title, created_at: now, updated_at: now, segments: [], summary: null }
@@ -138,6 +147,7 @@ export default function Meetings() {
 
   const appendSegment = async (text: string, speaker = 'Speaker') => {
     const clean = text.trim()
+    const active = activeRef.current  // the microphone calls this long after the render that started it
     if (!clean || !active) return
     if (standalone) {
       const docs = loadLocal()
@@ -147,27 +157,30 @@ export default function Meetings() {
       if (idx >= 0) docs[idx] = updated
       else docs.unshift(updated)
       saveLocal(docs)
+      activeRef.current = updated
       setActive(updated)
       refreshList()
       return
     }
     try {
       const updated = await post(`/api/meetings/${active.id}/segment`, { text: clean, speaker })
-      setActive(updated)
+      if (activeRef.current?.id === active.id) setActive(updated)
       refreshList()
     } catch (e: any) {
       toast(String(e?.message || e), false)
     }
   }
 
+  const stopRecording = () => {
+    const sr = recRef.current
+    recRef.current = null
+    setRecording(false)
+    if (timerRef.current) window.clearInterval(timerRef.current)
+    try { sr?.stop() } catch {}
+  }
+
   const toggleRecording = () => {
-    if (recording) {
-      setRecording(false)
-      if (timerRef.current) window.clearInterval(timerRef.current)
-      try { recRef.current?.stop() } catch {}
-      recRef.current = null
-      return
-    }
+    if (recording) { stopRecording(); return }
     if (!active) {
       toast('Create or select a meeting first.', false)
       return
@@ -190,13 +203,18 @@ export default function Meetings() {
           }
         }
       }
-      sr.onerror = () => {
-        setRecording(false)
-        if (timerRef.current) window.clearInterval(timerRef.current)
+      sr.onerror = (ev: any) => {
+        if (ev?.error === 'no-speech' || ev?.error === 'aborted') return  // a pause in the talk, not a failure
+        if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') toast('Allow the microphone to capture the meeting.', false)
+        if (recRef.current === sr) stopRecording()
       }
+      // Phones end recognition at every pause: go on until Stop is pressed
       sr.onend = () => {
-        setRecording(false)
-        if (timerRef.current) window.clearInterval(timerRef.current)
+        if (recRef.current !== sr) return
+        window.setTimeout(() => {
+          if (recRef.current !== sr) return
+          try { sr.start() } catch { stopRecording() }
+        }, 150)
       }
       recRef.current = sr
       setElapsed(0)
@@ -284,7 +302,8 @@ export default function Meetings() {
   }
 
   const drop = async (id: string) => {
-    if (!confirm('Delete this meeting and transcript?')) return
+    if (!(await ask({ title: 'Delete this meeting?', text: 'Its transcript and notes are deleted too.', yes: 'Delete', danger: true }))) return
+    if (active?.id === id) stopRecording()
     if (standalone) {
       saveLocal(loadLocal().filter((d) => d.id !== id))
     } else {
@@ -298,15 +317,16 @@ export default function Meetings() {
   const fmtClock = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
   return (
-    <div className="fixed inset-0 z-[70] bg-[var(--bg)] text-[var(--text-1)] flex flex-col pt-safe pb-safe" role="dialog" aria-label="Meeting Copilot">
-      {/* Studio Top Bar */}
-      <header className="win-pad shrink-0 h-14 px-4 sm:px-5 border-b border-[var(--border-1)] flex items-center gap-3 bg-[var(--surface-solid)]">
-        <span className="w-8 h-8 rounded-xl bg-[#2f7cf6]/12 border border-[#2f7cf6]/25 grid place-items-center text-[#2f7cf6] shrink-0">
-          <FileText size={16} />
+    <div className="ap-shell fixed inset-0 z-[56] flex flex-col pt-safe pb-safe" role="dialog" aria-label="Meetings">
+      <header className="ap-topbar win-pad shrink-0 h-14 flex items-center gap-2 sm:gap-3 px-3 sm:px-5">
+        <HomeButton onClick={close} />
+        {active && <span data-meeting-back className="md:hidden contents"><BackTo label="Meetings" onClick={() => { stopRecording(); setActive(null) }} /></span>}
+        <span className={`w-8 h-8 rounded-xl bg-gradient-to-br from-[#2563eb]/15 to-[#6366f1]/20 border border-[#3b82f6]/25 place-items-center text-[#3b82f6] shrink-0 ${active ? 'hidden sm:grid' : 'grid'}`}>
+          <FileText size={17} />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="text-[15px] font-semibold leading-tight truncate">Meeting &amp; Lecture Copilot</h2>
-          <p className="hidden sm:block text-[11.5px] text-[var(--text-3)] truncate">Live transcription, executive summaries, action items &amp; instant Q&amp;A</p>
+          <h2 className="text-[15px] font-semibold leading-tight truncate">{active ? <><span className="md:hidden">{active.title}</span><span className="hidden md:inline">Meetings</span></> : 'Meetings'}</h2>
+          <p className="hidden md:block text-[12px] text-[var(--text-3)] truncate">Live transcription, executive summaries, action items &amp; instant Q&amp;A</p>
         </div>
         {recording && (
           <span className="inline-flex items-center gap-2 text-[12px] font-semibold text-rose-500 bg-rose-500/12 border border-rose-500/25 px-3 py-1 rounded-full shrink-0">
@@ -315,21 +335,20 @@ export default function Meetings() {
             <span className="pilot-eq" aria-hidden="true"><i /><i /><i /></span>
           </span>
         )}
-        <button className="stg-close shrink-0" aria-label="Close Meetings" onClick={close}><X size={16} /></button>
       </header>
 
       <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[290px_1fr]">
         {/* Left Meeting Library */}
-        <aside className="border-b md:border-b-0 md:border-r border-[var(--border-1)] p-3.5 flex flex-col gap-3 min-h-0 max-h-[34vh] md:max-h-none bg-[var(--surface-1)]">
+        <aside className={`ap-side md:border-r p-3.5 flex-col gap-3 min-h-0 md:flex ${active ? 'hidden' : 'flex'}`}>
           <div className="flex gap-1.5">
             <input
-              className="field !min-h-9 !h-9 flex-1 min-w-0 !text-[12.5px]"
+              className="field !min-h-11 !h-11 md:!min-h-9 md:!h-9 flex-1 min-w-0 md:!text-[12.5px]"
               placeholder="New meeting or lecture…"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') create() }}
             />
-            <button type="button" className="btn btn-primary !h-9 !px-3 shrink-0" onClick={() => create()} aria-label="Create meeting">
+            <button type="button" className="btn btn-primary !h-11 !px-4 md:!h-9 md:!px-3 shrink-0" onClick={() => create()} aria-label="Create meeting">
               <Plus size={15} />
             </button>
           </div>
@@ -349,10 +368,13 @@ export default function Meetings() {
 
           <div className="flex-1 min-h-0 overflow-y-auto scroll-thin space-y-1.5">
             {filteredList.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[var(--border-2)] p-4 text-center space-y-1">
-                <p className="text-[12.5px] font-medium text-[var(--text-2)]">No meetings yet</p>
-                <p className="text-[11.5px] text-[var(--text-3)]">Enter a title above to start capturing notes.</p>
-              </div>
+              filter.trim() ? <p className="text-center text-[13px] text-[var(--text-3)] py-6">No meeting with that name.</p> : (
+                <div className="px-4 py-12 md:py-6 text-center">
+                  <span className="md:hidden w-14 h-14 mb-4 mx-auto rounded-2xl bg-[#2f7cf6]/12 grid place-items-center text-[#2f7cf6]"><Mic size={25} strokeWidth={1.7} /></span>
+                  <p className="text-[15px] md:text-[12.5px] font-semibold md:font-medium text-[var(--text-1)]">No meetings yet</p>
+                  <p className="mt-1 text-[13px] md:text-[11.5px] leading-relaxed text-[var(--text-3)]">Name one above, then record it or type notes. FULATO writes the summary, the decisions and the to-do list.</p>
+                </div>
+              )
             ) : (
               filteredList.map((m) => {
                 const isSel = active?.id === m.id
@@ -382,11 +404,11 @@ export default function Meetings() {
                       </div>
                       <button
                         type="button"
-                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-md text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10 transition"
+                        className="w-10 h-10 -my-1.5 -mr-1.5 md:w-7 md:h-7 md:m-0 grid place-items-center shrink-0 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 rounded-md text-[var(--text-3)] hover:text-rose-500 hover:bg-rose-500/10 transition"
                         aria-label="Delete meeting"
                         onClick={(e) => { e.stopPropagation(); drop(m.id) }}
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={15} className="md:w-[13px] md:h-[13px]" />
                       </button>
                     </div>
                   </div>
@@ -397,7 +419,7 @@ export default function Meetings() {
         </aside>
 
         {/* Main Studio Workspace */}
-        <main className="min-h-0 flex flex-col overflow-hidden bg-[var(--bg)]">
+        <main className={`ap-canvas min-h-0 flex-col overflow-hidden md:flex ${active ? 'flex' : 'hidden'}`}>
           {!active ? (
             <div className="m-auto text-center max-w-md px-6 py-10 space-y-4">
               <div className="w-16 h-16 mx-auto rounded-2xl bg-[#2f7cf6]/12 border border-[#2f7cf6]/25 grid place-items-center text-[#2f7cf6]">
@@ -416,42 +438,49 @@ export default function Meetings() {
           ) : (
             <>
               {/* Active Meeting Action Header */}
-              <div className="shrink-0 px-5 py-3.5 border-b border-[var(--border-1)] bg-[var(--surface-solid)] flex flex-wrap items-center gap-2.5">
-                <div className="min-w-0 flex-1">
+              <div className="shrink-0 px-3.5 sm:px-5 py-3 border-b border-[var(--border-1)] bg-[var(--surface-solid)] flex flex-wrap items-center gap-2.5">
+                <div className="hidden md:block min-w-0 flex-1">
                   <h3 className="text-[16px] font-semibold text-[var(--text-1)] truncate">{active.title}</h3>
                   <div className="text-[11.5px] text-[var(--text-3)] flex items-center gap-2 mt-0.5">
                     <span className="inline-flex items-center gap-1"><Clock size={11} />{new Date(active.created_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
                     <span>· {active.segments.length} transcript {active.segments.length === 1 ? 'segment' : 'segments'}</span>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2 w-full md:w-auto [&>button]:!h-10 md:[&>button]:!h-9">
                   <button
                     type="button"
-                    className={`btn !h-9 !px-3.5 text-[12.5px] ${recording ? '!border-rose-500/50 !bg-rose-500/12 !text-rose-500' : ''}`}
+                    className={`btn flex-1 md:flex-none !px-3.5 text-[12.5px] ${recording ? '!border-rose-500/50 !bg-rose-500/12 !text-rose-500' : ''}`}
                     onClick={toggleRecording}
                   >
                     {recording ? <><Square size={13} />Stop Mic</> : <><Mic size={13} />Live Mic</>}
                   </button>
                   <button
                     type="button"
-                    className="btn btn-primary !h-9 !px-3.5 text-[12.5px]"
+                    className="btn btn-primary flex-1 md:flex-none !px-3.5 text-[12.5px] whitespace-nowrap"
                     disabled={busy || !active.segments.length}
-                    onClick={summarize}
+                    onClick={() => { setPane('notes'); summarize() }}
                   >
                     {busy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                    <span>Generate AI Notes</span>
+                    <span>{active.summary ? 'Update notes' : 'Make notes'}</span>
                   </button>
-                  <button type="button" className="btn !h-9 !px-3 text-[12.5px]" onClick={exportMd}>
+                  <button type="button" className="btn !px-3 text-[12.5px]" onClick={exportMd} aria-label="Save as Markdown" title="Save as Markdown">
                     <Download size={13} /><span>.md</span>
                   </button>
                 </div>
               </div>
 
+              <div className="xl:hidden shrink-0 flex gap-1 px-3.5 sm:px-5 pt-2.5" role="tablist" aria-label="Meeting">
+                {([['transcript', 'Transcript'], ['notes', 'Notes & questions']] as const).map(([id, label]) => (
+                  <button key={id} type="button" role="tab" aria-selected={pane === id} onClick={() => setPane(id)}
+                    className={`h-10 px-3.5 rounded-xl text-[13.5px] font-medium ${pane === id ? 'bg-[#2f7cf6]/12 text-[#2f7cf6]' : 'text-[var(--text-3)]'}`}>{label}</button>
+                ))}
+              </div>
+
               {/* 2-Column Content: Transcript left, AI Intelligence + Q&A right */}
               <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[1.1fr_0.9fr] overflow-hidden">
                 {/* Transcript Column */}
-                <section className="min-h-0 flex flex-col border-b xl:border-b-0 xl:border-r border-[var(--border-1)]">
-                  <div className="shrink-0 px-5 py-2.5 border-b border-[var(--border-1)] flex items-center justify-between text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
+                <section className={`min-h-0 flex-col xl:border-r border-[var(--border-1)] xl:flex ${pane === 'transcript' ? 'flex' : 'hidden'}`}>
+                  <div className="hidden shrink-0 px-5 py-2.5 border-b border-[var(--border-1)] xl:flex items-center justify-between text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
                     <span className="inline-flex items-center gap-1.5"><MessageSquare size={12} />Transcript</span>
                     <span>{active.segments.length} {active.segments.length === 1 ? 'entry' : 'entries'}</span>
                   </div>
@@ -482,7 +511,7 @@ export default function Meetings() {
                     <div className="flex items-center gap-2">
                       <input
                         className="field flex-1 min-w-0 !h-10"
-                        placeholder="Add a note or paste a transcript line… (Enter to save)"
+                        placeholder="Add a note…"
                         value={noteDraft}
                         onChange={(e) => setNoteDraft(e.target.value)}
                         onKeyDown={(e) => {
@@ -505,7 +534,7 @@ export default function Meetings() {
                 </section>
 
                 {/* AI Intelligence & Q&A Column */}
-                <section className="min-h-0 overflow-y-auto scroll-thin p-4 sm:p-5 space-y-4">
+                <section className={`min-h-0 overflow-y-auto scroll-thin p-3.5 sm:p-5 space-y-4 xl:block ${pane === 'notes' ? 'block' : 'hidden'}`}>
                   {/* Executive Summary & Actions */}
                   {active.summary ? (
                     <div className="stg-hero-card p-4 space-y-4">
@@ -563,7 +592,7 @@ export default function Meetings() {
                     <div className="stg-card p-4 text-center space-y-2">
                       <Sparkles size={18} className="mx-auto text-[#2f7cf6]/80" />
                       <div className="text-[13px] font-medium text-[var(--text-1)]">Ready to distill insights</div>
-                      <p className="text-[12px] text-[var(--text-3)]">Add at least one transcript line, then click <b>Generate AI Notes</b> to create an executive brief and action checklist.</p>
+                      <p className="text-[12px] text-[var(--text-3)]">Add at least one transcript line, then press <b>Make notes</b> for a short summary and a to-do list.</p>
                     </div>
                   )}
 

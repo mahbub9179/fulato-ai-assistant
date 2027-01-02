@@ -17,6 +17,7 @@ interface PilotOverlayBridge {
     apiKey: string
     baseUrl: string
     model: string
+    models?: string[]
     wakeName: string
   }): Promise<{ running: boolean; overlay?: boolean; needsOverlayPermission?: boolean }>
   stop(): Promise<{ running: boolean }>
@@ -184,7 +185,8 @@ export function PilotIsland({
   const effectiveEngine: PilotEngine =
     engine === 'android' && androidFallbackClient ? 'client' : engine
 
-  const effectiveModel = pilotModel && pilotModel !== 'auto' ? pilotModel : (modelId || 'auto')
+  // "Auto" is the quickest suitable model of the key, not the heavier one that is chosen for the chat
+  const effectiveModel = pilotModel || 'auto'
   const effectiveModelRef = useRef(effectiveModel)
   effectiveModelRef.current = effectiveModel
 
@@ -213,7 +215,7 @@ export function PilotIsland({
       const next = typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent).detail : getPilotModel()
       setPilotModelState(next)
       if (openRef.current && engine === 'pc') {
-        const m = next && next !== 'auto' ? next : (modelId || 'auto')
+        const m = next || 'auto'
         post('/api/pilot/listen', { on: true, wake_name: getPilotWakeName(), mode, model: m }).catch(() => {})
       }
     }
@@ -299,6 +301,7 @@ export function PilotIsland({
           apiKey: cfg.apiKey || '',
           baseUrl: cfg.baseUrl || '',
           model: cfg.model || '',
+          models: cfg.models,
           wakeName: w,
         })
           .then((res) => {
@@ -394,7 +397,7 @@ export function PilotIsland({
                   clientSpeakingRef.current = false
                   setSpeaking(false)
                   setSt({ running: false, run_id: '', status: 'idle', nx: null, ny: null })
-                  if (!cancelled && openRef.current) restartTimer = window.setTimeout(startClientListen, 400)
+                  if (!cancelled && openRef.current) restartTimer = window.setTimeout(startClientListen, 120)
                 },
               )
             }
@@ -413,7 +416,7 @@ export function PilotIsland({
         sr.onend = () => {
           setHearing(false)
           if (!cancelled && openRef.current && !clientBusyRef.current && !clientSpeakingRef.current) {
-            restartTimer = window.setTimeout(startClientListen, 500)
+            restartTimer = window.setTimeout(startClientListen, 150)
           }
         }
         clientRecRef.current = sr
