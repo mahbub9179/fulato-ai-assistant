@@ -4,6 +4,23 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+- **Pilot on the phone opens a chat with a person by name:** "Go to WhatsApp and open Rahim" is one step now, for WhatsApp, Telegram and Messages, and "call ..." opens the dialer. The phone asks for the contacts permission the first time a name is used; contacts are read on the phone only.
+- Pilot on the phone can do several separate things from one request.
+
+### Improved
+- **Every API answers sooner:** the quickest suitable model of each key is chosen by family and version, so new models are picked up by themselves; models think less before short answers; a model that is over its limit or switched off is not asked first again; connections are kept open.
+- **Pilot on the phone:** it sends the request while the pause after your words is still running, listens with less waiting, sends smaller sound files, knows your apps ahead of time and asks a second model when the first one is slow.
+- **Pilot on the PC:** shorter pause before it acts, Google's current live voice model first, and the quickest model of any key for the other providers.
+- Chat answers in the phone app and from Claude on the PC appear word by word.
+- **Phone design:** a new side menu with search, chats by day and account; short suggestions that stay on one line; Meetings has the same Home and Back buttons as the other pages.
+- Less lag: light and dark switch at once on phones, opening a long chat does not animate every message, and menus no longer blur what is behind them on phones.
+
+### Fixed
+- Replaced Google voice and picture models that are switched off in January and March 2027.
+- The chosen tab on the sign-in page had dark text on blue in light mode.
+- Meetings could write the microphone's words into the meeting opened before.
+
 ## [1.8.1] - 2026-12-31
 
 ### Added
