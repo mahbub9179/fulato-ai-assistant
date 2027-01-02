@@ -108,6 +108,15 @@ public class BloomWorkTest {
         assertTrue(f.log.isEmpty());
     }
 
+    @Test public void doesNotSaySentWhenSendWasNeverTapped() throws Exception {
+        Fake f = new Fake("type #1 \"hi\"", "done \"Sent.\"", "tap #2 \"Send\"", "done \"Sent.\"");
+        f.screen.add(field("Message", "", false));
+        f.screen.add(button("Send"));
+        f.yes = true;
+        assertEquals("Sent.", f.run());
+        assertTrue(f.log.contains("tap Send"));
+    }
+
     @Test public void strangeAnswersDoNothing() throws Exception {
         Fake f = new Fake("I think you should buy it", "delete everything", "{}");
         assertEquals("I did not find a way to do that.", f.run());

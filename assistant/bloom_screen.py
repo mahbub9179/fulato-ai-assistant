@@ -68,6 +68,7 @@ class ScreenWork:
         self.frame: Any = None
         self.n = 0
         self.typed = ""
+        self.sent = self.asked_unsent = False
         self.turns = TURNS
 
     # ── looking ─────────────────────────────────────────────────────────────
@@ -122,10 +123,12 @@ class ScreenWork:
         return "This took more steps than I allow myself. It is not finished."
 
     def _turn(self, cmds: list) -> str | None:
-        moved = False
+        moved = acted = False
         for c in cmds:
             self.job.check()
             if c.op == "done":
+                if acted or self._left_unsent():
+                    return None  # said before it could see the result: look once more
                 return str(c.args.get("text") or "Done.")
             if c.op == "say":
                 continue
@@ -133,10 +136,23 @@ class ScreenWork:
             if needs_place and moved:
                 return None  # the picture these places came from is old
             no = self._do(c)
+            acted = True
             if no:
                 return no
             moved = moved or c.op in ("click", "double_click", "right_click", "press", "open_url", "open_app", "scroll", "drag", "tool")
         return None
+
+    def _left_unsent(self) -> bool:
+        """It wrote something and says it is done, but the Send button was never pressed. Asked about once."""
+        if not self.typed or self.sent or self.asked_unsent:
+            return False
+        b = next((i for i in self.items if i.kind == "Button" and bloom_gate.risk(i.name) == "send"), None)
+        if not b:
+            return False
+        self.asked_unsent = True
+        self.history.append(f'NOT SENT: the text is written, but "{b.name[:40]}" was never pressed. If the task was to send it, press that now. '
+                            "If it was only to write it, answer done and say that it is not sent yet.")
+        return True
 
     def _note(self, c, label: str, result: str, x: int | None = None, y: int | None = None) -> None:
         self.n += 1
@@ -234,6 +250,7 @@ class ScreenWork:
             kind = bloom_gate.risk(name) or bloom_gate.risk(stated) if not it or it.kind not in ("ListItem", "TreeItem", "DataItem", "Edit", "TabItem") else ""
             if not self._allowed(kind, name or stated, f'Press "{(name or stated)[:60]}"? It will {bloom_gate.SAYS.get(kind, "")}.'):
                 return f'I did not press "{(name or stated)[:60]}". It is ready for you.'
+            self.sent = self.sent or kind == "send"
         before = self.w.look(*self._area())
         self.w.hands.click(x, y, "right" if c.op == "right_click" else "left", 2 if c.op == "double_click" else 1)
         result = self._outcome(before)
@@ -292,6 +309,7 @@ class ScreenWork:
             if sends and f and bloom_gate.SEARCHY.search(f[0].name or ""):
                 sends = False
             if sends:
+                self.sent = True
                 short = " ".join(text.split())[:80]
                 q = (f'Send "{short}"' if short else "Send the message") + (f" in {title[:50]}?" if title else "?")
                 if not self._allowed("send", short or title, q):

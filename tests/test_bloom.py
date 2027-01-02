@@ -138,6 +138,12 @@ class OnScreen(unittest.TestCase):
         self.board.run("do_on_screen", "x", lambda j: work(s, ['click #1 "Open"', 'done "ok"'], j).run())
         self.assertEqual(s.pressed, ["Open", "direct Open"])
 
+    def test_does_not_say_sent_when_send_was_never_pressed(self):
+        s = Screen(button("Send", -700, 100))
+        s.live = {"Send"}
+        _, _, out = self.asked(['type "hi"\ndone "Sent"', 'done "Sent"', 'click #1 "Send"', 'done "Sent"'], s, True)
+        self.assertEqual((out, s.pressed), ("Sent", ["Send"]))
+
     def test_gives_up_honestly_when_nothing_ever_changes(self):
         s = Screen()
         saw = []

@@ -95,7 +95,12 @@ final class BloomWork {
             }
             String op = m.group(1).toLowerCase(Locale.ROOT), rest = m.group(3).trim(), said = quoted(rest);
             int n = m.group(2) == null ? 0 : Integer.parseInt(m.group(2).length() > 4 ? "0" : m.group(2));
-            if (op.equals("done")) return said.isEmpty() ? "Done." : said;
+            if (op.equals("done")) {
+                String left = unsent();
+                if (left.isEmpty()) return said.isEmpty() ? "Done." : said;
+                did.add("NOT SENT: the text is written, but \"" + left + "\" was never tapped. If the task was to send it, tap it now. If it was only to write it, answer done and say that it is not sent yet.");
+                continue;
+            }
             if (op.equals("fail")) return said.isEmpty() ? "I could not do that." : said;
             String what;
             try {
@@ -116,6 +121,15 @@ final class BloomWork {
         return "This takes too many steps. I stopped before it was done.";
     }
 
+    private boolean typed, sent, askedUnsent;
+
+    /** The Send button that was never tapped although a text was written. Asked about once. */
+    private String unsent() {
+        if (!typed || sent || askedUnsent) return "";
+        for (Item x : items) if (x.kind.equals("button") && BloomGate.risk(x.name).equals("send")) { askedUnsent = true; return x.name; }
+        return "";
+    }
+
     private static final class Refused extends Exception { Refused(String why) { super(why); } }
 
     private String one(String op, int n, String said, String words) throws Refused {
@@ -126,6 +140,7 @@ final class BloomWork {
                 String risk = BloomGate.risk(it.name);
                 if (risk.isEmpty() && phone.app().matches("(?i).*(permission|installer).*")) risk = "allow";  // rights and new apps are the person's own choice
                 if (!risk.isEmpty()) allow(risk, it.name);
+                sent |= risk.equals("send");
                 person.step("Tapping " + shorten(it.name, 24));
                 return "tapped \"" + shorten(it.name, 60) + "\"" + (phone.tap(it) ? "" : " (the phone refused)");
             }
@@ -135,6 +150,7 @@ final class BloomWork {
                 if (it == null || !it.field()) return "type: there is no field on the screen";
                 if (it.password) throw new Refused("That is a password field. Please fill it in yourself, then tell me to go on.");
                 person.step("Typing");
+                typed = true;
                 return "typed \"" + shorten(said, 80) + "\" into \"" + shorten(it.name, 40) + "\"" + (phone.type(it, said) ? "" : " (the phone refused)");
             }
             case "scroll": {
@@ -148,7 +164,7 @@ final class BloomWork {
                     Item f = null;
                     for (Item x : items) if (x.field() && (f == null || x.focused)) f = x;
                     if (f != null && f.password) throw new Refused("That is a password field. Please do that part yourself, then tell me to go on.");
-                    if (f == null || !BloomGate.search(f.name)) allow("send", "Enter");  // in a chat it is the Send button
+                    if (f == null || !BloomGate.search(f.name)) { allow("send", "Enter"); sent = true; }  // in a chat it is the Send button
                 }
                 return "pressed " + k + (phone.key(k) ? "" : " (the phone refused)");
             }
