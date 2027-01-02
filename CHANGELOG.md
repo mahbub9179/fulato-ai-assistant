@@ -18,7 +18,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - **Pilot is now called Bloom.** The voice assistant that sees the screen and works in other programs has a new name; your wake name, model and settings stay as they were.
 - **One simple look:** the chat is the home page for everybody, with one short side menu.
 - **Plugins, Skills and Agents are in one place:** Settings > Add-ons.
-- **Play, Next, volume, Mute and Lock** appear above the message box only while something plays on the PC or the sound is off.
+- **Play, Next and volume** are a small remote control on the phone, shown only while something plays on the PC or its sound is off. On the PC the row is gone: the keyboard, Windows and Bloom do the same.
+- Bloom's flower on the phone is smaller and fits the size of the screen.
 - The app is much smaller: the phone and desktop screens load less code, and the installer no longer downloads video libraries.
 
 ### Added

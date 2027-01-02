@@ -2,7 +2,7 @@
 <!-- The flower of app/src/brand.tsx, in parts that can move -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="288dp" android:height="288dp" android:viewportWidth="288" android:viewportHeight="288">
-    <group android:name="flower" android:translateX="144" android:translateY="144" android:scaleX="0.88" android:scaleY="0.88">
+    <group android:name="flower" android:translateX="144" android:translateY="144" android:scaleX="0.413" android:scaleY="0.413">
         <group android:rotation="0"><group android:name="petal0"><path android:fillColor="#7eecd8" android:pathData="M-28,-45a28,44 0 1,0 56,0a28,44 0 1,0 -56,0" /></group></group>
         <group android:rotation="72"><group android:name="petal1"><path android:fillColor="#2ccdb2" android:pathData="M-28,-45a28,44 0 1,0 56,0a28,44 0 1,0 -56,0" /></group></group>
         <group android:rotation="144"><group android:name="petal2"><path android:fillColor="#38b6f6" android:pathData="M-28,-45a28,44 0 1,0 56,0a28,44 0 1,0 -56,0" /></group></group>

@@ -1617,6 +1617,15 @@ html[data-theme="light"] .pilot-orb-core {
 .pilot-orb-btn.is-running .pilot-orb-ring {
   animation: orb-ring-pulse 2.2s ease-in-out infinite;
 }
+/* on a phone the flower takes less room; the place to touch stays 44px */
+@media (max-width: 767px) {
+  .pilot-orb-wrap { gap: 5px; }
+  .pilot-orb-btn { width: 46px; height: 46px; }
+  .pilot-orb-core { width: 42px; height: 42px; }
+  .pilot-orb-core > .fl-mark { width: 36px !important; height: 36px !important; }
+  .pilot-orb-aura { inset: -6px; }
+  .pilot-orb-pill { font-size: 12px; padding: 4px 6px 4px 10px; }
+}
 @keyframes orb-ring-pulse {
   0%, 100% { border-color: rgba(45, 212, 191, 0.42); }
   50% { border-color: rgba(56, 189, 248, 0.85); }

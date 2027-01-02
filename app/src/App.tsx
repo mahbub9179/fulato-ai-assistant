@@ -254,7 +254,7 @@ export default function App() {
           animate={{ scale: [1, 1.04, 1], opacity: [0.9, 1, 0.9] }}
           transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
         >
-          <Logo size={96} />
+          <Logo size={76} />
         </motion.div>
         <div className="flex items-center gap-2 text-[14px] text-[var(--text-2)] font-medium">
           <Loader2 size={16} className="animate-spin text-[var(--accent-hi)]" />
@@ -2563,12 +2563,11 @@ function Composer({ big = false }: { big?: boolean }) {
 // ── quick controls ───────────────────────────────────────────────────────────
 type ActionDef = { id: string; icon: any; label: string; name: string; args: Record<string, unknown> }
 const ACTIONS: ActionDef[] = [
-  { id: 'play', icon: <Play size={13} />, label: 'Play', name: 'media_control', args: { action: 'play_pause' } },
-  { id: 'next', icon: <SkipForward size={13} />, label: 'Next', name: 'media_control', args: { action: 'next' } },
-  { id: 'vdown', icon: <Volume1 size={13} />, label: 'Vol −', name: 'change_volume', args: { step: -10 } },
-  { id: 'vup', icon: <Volume2 size={13} />, label: 'Vol +', name: 'change_volume', args: { step: 10 } },
-  { id: 'mute', icon: <VolumeX size={13} />, label: 'Mute', name: 'toggle_mute', args: {} },
-  { id: 'lock', icon: <Lock size={13} />, label: 'Lock', name: 'lock_pc', args: {} },
+  { id: 'play', icon: <Play size={17} />, label: 'Play', name: 'media_control', args: { action: 'play_pause' } },
+  { id: 'next', icon: <SkipForward size={17} />, label: 'Next', name: 'media_control', args: { action: 'next' } },
+  { id: 'vdown', icon: <Volume1 size={17} />, label: 'Vol −', name: 'change_volume', args: { step: -10 } },
+  { id: 'vup', icon: <Volume2 size={17} />, label: 'Vol +', name: 'change_volume', args: { step: 10 } },
+  { id: 'mute', icon: <VolumeX size={17} />, label: 'Mute', name: 'toggle_mute', args: {} },
 ]
 
 function ActionButton({ a }: { a: ActionDef }) {
@@ -2588,13 +2587,12 @@ function ActionButton({ a }: { a: ActionDef }) {
     setTimeout(() => setPhase('idle'), 900)
   }
   const muted = a.id === 'mute' && audio?.muted
-  const label = a.id === 'mute' ? (muted ? 'Unmute' : 'Mute') : a.id === 'vup' && audio && !audio.muted ? `${audio.volume}%` : a.label
-  const icon = a.id === 'mute' ? (muted ? <VolumeX size={13} /> : <Volume2 size={13} />) : a.icon
+  const label = a.id === 'mute' ? (muted ? 'Turn the sound on' : 'Mute') : a.id === 'vup' ? 'Volume up' : a.id === 'vdown' ? 'Volume down' : a.label
   return (
-    <motion.button whileTap={{ scale: 0.94 }} onClick={run} disabled={phase === 'busy'} title={a.id === 'vup' ? 'Volume up' : label} aria-label={a.id === 'vup' ? 'Volume up' : label}
-      className={`action-chip h-7 px-2.5 max-sm:px-2 rounded-full inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition-colors ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
-      {phase === 'busy' ? <Loader2 size={12} className="animate-spin" /> : icon}
-      <span className={['play', 'vup', 'mute'].includes(a.id) ? '' : 'max-sm:hidden'}>{label}</span>
+    <motion.button whileTap={{ scale: 0.94 }} onClick={run} disabled={phase === 'busy'} title={label} aria-label={label}
+      className={`action-chip h-[44px] min-w-[44px] px-2 rounded-full inline-flex items-center justify-center gap-1.5 text-[12px] font-medium whitespace-nowrap transition-colors ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
+      {phase === 'busy' ? <Loader2 size={16} className="animate-spin" /> : a.icon}
+      {a.id === 'vup' && audio && !audio.muted && <span aria-hidden="true">{audio.volume}%</span>}
     </motion.button>
   )
 }
@@ -2602,7 +2600,7 @@ function ActionButton({ a }: { a: ActionDef }) {
 function useAudioState() {
   const { set, connected } = useStore(useShallow((s) => ({ set: s.set, connected: s.connected })))
   useEffect(() => {
-    if (!connected) return
+    if (!connected || !IN_HAND) return
     const tick = () => {
       if (document.hidden) return
       api('/api/audio').then((a) => {
@@ -2618,7 +2616,9 @@ function useAudioState() {
 const KEEP_MS = 5 * 60_000  // after the sound stopped the buttons stay a while, to start it again
 let heardAt = 0
 
-/** Play, next, volume, mute: shown while something plays on the PC (or its sound is off), not all the time. */
+/** A remote control in the hand: on a phone, while something plays on the PC (or its sound is off). The PC itself has its keys,
+ *  Windows and Bloom for this; over loud music a button on the phone works where a spoken word does not. */
+const IN_HAND = isNative || (typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches)
 function ActionStrip() {
   const owner = useStore((s) => s.user?.role === 'admin')  // these buttons control the owner's PC
   const audio = useStore((s) => s.audio)
@@ -2629,7 +2629,7 @@ function ActionStrip() {
     const t = window.setTimeout(() => again((n) => n + 1), Math.max(0, heardAt + KEEP_MS - Date.now()) + 50)
     return () => clearTimeout(t)
   }, [audio])
-  if (!owner || !(audio?.muted || (heardAt && Date.now() - heardAt < KEEP_MS))) return null
+  if (!IN_HAND || !owner || !(audio?.muted || (heardAt && Date.now() - heardAt < KEEP_MS))) return null
   return (
     <div className="flex items-center justify-center flex-wrap gap-1.5 pb-2">
       {ACTIONS.map((a) => <ActionButton key={a.id} a={a} />)}

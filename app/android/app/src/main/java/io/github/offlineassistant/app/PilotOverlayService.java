@@ -333,14 +333,15 @@ public class PilotOverlayService extends Service {
         rootLayout.setPadding(dp(2), dp(2), dp(2), dp(2));
 
         flowerView = new FlowerOrbView(this);
-        LinearLayout.LayoutParams orbLp = new LinearLayout.LayoutParams(dp(66), dp(66));
-        rootLayout.addView(flowerView, orbLp);
+        // as large as the phone allows without covering what the person is doing: 44 on a small phone, 50 on a tablet
+        int orb = dp(Math.max(44f, Math.min(50f, getResources().getConfiguration().smallestScreenWidthDp * 0.115f)));
+        rootLayout.addView(flowerView, new LinearLayout.LayoutParams(orb, orb));
 
         // Sleek minimal status pill + X close button
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(dp(10), dp(4), dp(6), dp(4));
+        pill.setPadding(dp(9), dp(3), dp(5), dp(3));
         GradientDrawable pillBg = new GradientDrawable();
         pillBg.setColor(Color.argb(232, 15, 23, 42));
         pillBg.setCornerRadius(dp(999));
@@ -352,14 +353,14 @@ public class PilotOverlayService extends Service {
         dotBg.setShape(GradientDrawable.OVAL);
         dotBg.setColor(Color.parseColor("#2DD4BF"));
         dotView.setBackground(dotBg);
-        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(7), dp(7));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(6), dp(6));
         dotLp.rightMargin = dp(6);
         pill.addView(dotView, dotLp);
 
         statusText = new TextView(this);
         statusText.setText("Listening");
         statusText.setTextColor(Color.parseColor("#F8FAFC"));
-        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         statusText.setSingleLine(true);
         pill.addView(statusText);
 
@@ -376,6 +377,9 @@ public class PilotOverlayService extends Service {
         xLp.leftMargin = dp(7);
         closeBtn.setOnClickListener(v -> stopSelf());
         pill.addView(closeBtn, xLp);
+        // the cross is small to look at, but the whole end of the pill closes
+        pill.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> pill.setTouchDelegate(
+                new android.view.TouchDelegate(new android.graphics.Rect(closeBtn.getLeft() - dp(8), 0, r - l, b - t), closeBtn)));
 
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,

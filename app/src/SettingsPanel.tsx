@@ -1828,7 +1828,7 @@ function PersonalizationAndSync({ say }: { say: (t: string) => void }) {
             </Row>
           </div>
           <div className="flex justify-end">
-            <button type="button" onClick={saveCi} disabled={savingCi} className="btn-primary h-8 px-3.5 text-[12.5px]">
+            <button type="button" onClick={saveCi} disabled={savingCi} className="btn btn-primary h-8 px-3.5 text-[12.5px]">
               {savingCi ? 'Saving…' : 'Save instructions'}
             </button>
           </div>
@@ -1887,7 +1887,7 @@ function PersonalizationAndSync({ say }: { say: (t: string) => void }) {
               />
             </Row>
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={exportSync} disabled={syncBusy} className="btn-primary h-8 px-3.5 text-[12.5px]">
+              <button type="button" onClick={exportSync} disabled={syncBusy} className="btn btn-primary h-8 px-3.5 text-[12.5px]">
                 <Download size={13} />{syncBusy ? 'Working…' : 'Export encrypted sync'}
               </button>
               <button type="button" onClick={() => syncFileRef.current?.click()} disabled={syncBusy} className="btn h-8 px-3.5 text-[12.5px]">
