@@ -4,6 +4,16 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Removed
+- **Video Studio is no longer inside FULATO.** It lives on as a free program of its own, [Fulato Studio](https://github.com/mahbub9179/fulato-studio), and the menu links to it. Nothing of yours is deleted: old videos and projects stay in `data/studio`.
+- The old Electron desktop app (the desktop app has been Tauri for a while), the "build your own" tutorials and the separate Pro look with its weather and system panels.
+
+### Changed
+- **One simple look:** the chat is the home page for everybody, with one short side menu.
+- **Plugins, Skills, Agents and Apps are in one place:** Settings > Add-ons.
+- **Play, Next, volume, Mute and Lock** appear above the message box only while something plays on the PC or the sound is off.
+- The app is much smaller: the phone and desktop screens load less code, and the installer no longer downloads video libraries.
+
 ### Added
 - **Pilot on the phone opens a chat with a person by name:** "Go to WhatsApp and open Rahim" is one step now, for WhatsApp, Telegram and Messages, and "call ..." opens the dialer. The phone asks for the contacts permission the first time a name is used; contacts are read on the phone only.
 - Pilot on the phone can do several separate things from one request.

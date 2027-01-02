@@ -14,10 +14,12 @@ https://github.com/mahbub9179/fulato-ai-assistant (MIT).
   Main files: `server.py` (routes, auth middleware, WebSocket `Hub`), `accounts.py` (users, sessions, roles,
   sign-up), `router.py` (which model answers in Auto), `sysstats.py` (CPU/GPU load), `tools.py` (assistant tools, per-account tool lists), `providers.py` (AI providers and keys, sealed with
   DPAPI), `workspace.py` (six workspaces and exporters), `knowledge.py` (RAG), `tasks.py` (Autopilot agent),
-  `planner.py` (reminders and schedules), `mcp_client.py`, `studio.py` and `video.py` (Video Studio),
+  `planner.py` (reminders and schedules), `mcp_client.py`, `cutout.py` and `picture_ask.py` (background of a picture),
   `voice_in.py` and `voice_out.py` (speech, all languages and voices), `devices.py` (phone pairing).
-- **UI:** React + TypeScript + Vite in `app/src/`. Desktop app: Electron (`app/electron/`). Android app:
+- **UI:** React + TypeScript + Vite in `app/src/`. Desktop app: Tauri (`app/src-tauri/`). Android app:
   Capacitor (`app/android/`, origin `http://localhost`).
+- **Video editing is not part of FULATO** (removed 2027-01-02). It is the separate program Fulato Studio
+  (https://github.com/mahbub9179/fulato-studio); never bring studio work back in. Old media stays in `data/studio`.
 - **Website:** `website/` (static).
 - **Docs:** `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `SUPPORT.md`,
   `THIRD_PARTY_NOTICES.md`, audits in `docs/`.
@@ -49,7 +51,7 @@ https://github.com/mahbub9179/fulato-ai-assistant (MIT).
 $env:PYTHONPATH="."; .venv\Scripts\python -m unittest discover -s tests -p "test_*.py"
 # UI build and type check
 cd app; npm ci; npm run build
-# npm advisories (one known moderate: glob 7 inside electron-winstaller, unused)
+# npm advisories
 npm audit
 ```
 
@@ -253,6 +255,7 @@ npm audit
 | 2026-12-31 | Antigravity | Added circular-ripple Light/Dark theme View Transition (`applyThemeAnimated` in `app/src/theme.ts`, `app/src/App.tsx`, `app/src/SettingsPanel.tsx`, `app/src/styles.css`) expanding smoothly from the clicked toggle button with CSS cross-fade fallback & `prefers-reduced-motion` support, plus silky spring open/close & tab-switch animations for `SettingsPanel` on both Desktop and Mobile | `tsc --noEmit` + `vite build` PASSED; live browser visual check NOT RUN |
 | 2027-01-02 | Claude Code | Speed and phone design (branch `speed-and-phone-ui`, local, NOT pushed; version set to 1.9.0): one rule set for the quickest model of every key (`assistant/model_speed.py` = `app/src/models.ts`), streamed answers on the phone and from Claude on the PC, kept connections, failed models rest; Android Pilot split into `PilotBrain`, `PilotAudio`, `PilotContacts`, `PilotNames`, `PilotPermissionActivity` (asks while the pause still runs, second model when the first is slow, chats and calls by contact name, optional READ_CONTACTS); new phone side menu, one-line suggestions, Meetings with Home and Back, theme switch without lag. | none yet | PASSED: tsc, UI build, debug APK build, 731 of 738 unit tests. FAILED here for reasons of this PC: 3 in `test_ai_more` (React part not installed), 1 in `test_security_models` (reads the keys stored on this PC; passes without them), 2 in `test_voices_say` (voices of this PC; not touched). `test_updater` passes after the new sum in `native.json`. Android Pilot tried on an emulator with a stand-in AI server: open app, contacts question, dialer, WhatsApp link, slow and failing models. NOT RUN: a real phone, real WhatsApp, a real microphone, real API speed, release APK. Before the Play release: declare contacts in Data safety and the privacy policy. |
 | 2027-01-02 | Claude Code | New icons and opening (branch `speed-and-phone-ui`, local, NOT pushed): `setup/logo_files.py` draws every icon from the flower of `app/src/brand.tsx`; Android opening = animated vector (`drawable-v31/splash_flower.xml`, still picture before Android 12), same flower in `app/index.html` before any script and in the Tauri opening page; old dark splash pictures removed. Measured the engine at rest: 127 MB, 0.6% of one core; it listens only on 127.0.0.1 and ends with the app. | none yet | PASSED: tsc, UI build, debug APK, opening recorded on the emulator (light), icon in the app list, PC opening page light and dark in a browser, `test_updater`, `test_window_bar`. NOT RUN: new FULATO.exe build, real phone, dark opening on Android, Android before 12. |
+| 2027-01-02 | Claude | FULATO made lighter (branch `lighter-app`, local, not pushed). Removed: Video Studio (engine modules, screens, studio skills, docs and 46 test files; a link to Fulato Studio in its place; `data/studio` and `data/models` untouched), the Electron shell and its packages, build-your-own-x, the Pro look. Plugins, Skills, Agents and Apps are one tab, Settings > Add-ons (`AppsPanel.tsx`). The sound buttons show only while something plays (`tools.audio_state` has `playing`). `cutout.py` is for pictures only. Installer, lock file, SBOM, notices, README and website text follow. The Supabase column `video_studio` and the Java comments stay. README pictures retaken. | 331 tests PASSED but one (`test_security_models`, reads the keys stored on this PC: known). `tsc`, `vite build`, SBOM check, Android debug build PASSED. Looked at light and dark, PC and phone width, and the sign-in page on an Android emulator. NOT RUN: a real phone, a new FULATO.exe, CI on GitHub |
 
 ## 6. Verified state (2026-12-14)
 

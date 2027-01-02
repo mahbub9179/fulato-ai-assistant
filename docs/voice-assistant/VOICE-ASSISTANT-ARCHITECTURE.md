@@ -1,7 +1,7 @@
 # FULATO Always-On Voice Assistant — Architecture
 
 ## 1. System Overview
-FULATO extends its existing Python 3.11 FastAPI engine (`assistant/`), React + TypeScript UI (`app/src/`), Windows desktop shell (`app/electron/` & `app/src-tauri/`), and Capacitor Android app (`app/android/`) into a hands-free, always-available personal AI assistant without rewriting the core platform.
+FULATO extends its existing Python 3.11 FastAPI engine (`assistant/`), React + TypeScript UI (`app/src/`), Windows desktop shell (`app/src-tauri/` & `app/src-tauri/`), and Capacitor Android app (`app/android/`) into a hands-free, always-available personal AI assistant without rewriting the core platform.
 
 - **Default Assistant Display Name:** `Mahbub` (configurable; separate from wake phrase)
 - **Default Wake Phrase:** `Hey Mahbub` (presets: `Mahbub`, `Hey Mahbub`, `FULATO`, `Hey FULATO`, or validated custom phrase)

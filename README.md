@@ -31,7 +31,7 @@ It runs on your PC, understands **all languages and voices**, talks back and con
 | 👀 **Screen helper** | Looks at your screen and answers questions about it. |
 | ⏰ **Reminders, alarms, notes** | "Remind me at 6 PM to call Sam." Alerts arrive on the PC and the phone, and can go to Telegram. |
 | 🗂️ **Workspaces** | Writing, documents, research, code and design studios. Create and edit Excel, PowerPoint, Word and PDF files, with a preview before any edit is saved. |
-| 🎬 **Video Studio** | A full video editor on your own PC: timeline, color nodes, sound mixer, captions from speech, voice translation, screen recording, short clips from long videos and export in every common format. Your own AI app can edit in it while you watch. No watermark, no paid service. [Guide](docs/video-studio.md) |
+| 🎬 **Editing videos** | That is a free program of its own: [Fulato Studio](https://github.com/mahbub9179/fulato-studio). |
 | 🔎 **Ask your files** | Searches your own documents by meaning, in any language, and answers with the file it came from, or says when the answer is not there. |
 | 🚀 **Autopilot** | Give it a goal: it plans the steps, works through them and checks each one. Risky steps wait for your approval. |
 | 🌐 **Browser helper** | Opens websites in its own separate browser profile, reads pages and fills simple forms. Risky clicks wait for your approval. |
@@ -51,18 +51,18 @@ It runs on your PC, understands **all languages and voices**, talks back and con
     <td width="34%"><img src="docs/images/mobile.png" alt="Phone app"></td>
   </tr>
   <tr>
-    <td align="center"><b>Home</b>: greeting, quick actions, system status and the conversation</td>
+    <td align="center"><b>Home</b>: greeting, quick actions and the conversation</td>
     <td align="center"><b>Phone</b>: the same assistant in your pocket</td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/agents.png" alt="AI agents"></td>
+    <td width="50%"><img src="docs/images/agents.png" alt="Plugins, skills, agents and apps"></td>
     <td width="50%"><img src="docs/images/models.png" alt="Optional AI providers"></td>
   </tr>
   <tr>
-    <td align="center"><b>Agents</b>: specialists for code, data, business and more</td>
+    <td align="center"><b>Add-ons</b>: plugins, skills, agents and apps in one place</td>
     <td align="center"><b>Models</b>: offline by default, online providers optional</td>
   </tr>
   <tr>
@@ -160,7 +160,7 @@ While FULATO is open, press **Ctrl+Alt+J** in any program: a small window opens 
 **Step 2B. Or pair with your Windows PC (encrypted Wi-Fi)**
 1. On your PC, open **Settings → Phone** and turn on **Allow phones on my Wi-Fi**. You will see the **HTTPS address (`:8766`)**, a **6-digit pair code**, a **SHA-256 certificate fingerprint**, and a QR code.
 2. On your phone, switch to the **Connect to PC** tab, enter the PC address, pair code, and certificate fingerprint (or paste/scan the pairing link), then sign in with your account.
-3. Pairing gives your phone access to PC control, local offline models, and Video Studio. You can revoke any device anytime in **Admin → Devices** on the PC.
+3. Pairing gives your phone access to PC control and local offline models. You can revoke any device anytime in **Admin → Devices** on the PC.
 
 ---
 
@@ -231,7 +231,7 @@ Found a security problem? See [SECURITY.md](SECURITY.md) and report it privately
 |---|---|
 | `assistant/` | The engine: voice in and out, the AI brain, tools, accounts, security and the local API |
 | `app/src/` | The shared UI (React), used by the desktop app, the browser and the phone |
-| `app/electron/` | Desktop app shell (window, tray, hotkey, starts the engine) |
+| `app/src-tauri/` | Desktop app (Tauri: window, tray, hotkey, starts the engine) |
 | `app/android/` | Android app project (Capacitor) |
 | `setup/` | The installer with live progress |
 | `skills/` | Built-in skills |
