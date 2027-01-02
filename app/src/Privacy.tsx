@@ -256,7 +256,7 @@ export function PrivacyTab({ say }: { say: (t: string) => void }) {
               onClick={() => setStudio((v) => !v)}
               className="flex items-center justify-between gap-3 w-full text-left py-1 cursor-pointer"
             >
-              <span className="text-[12.5px] text-[var(--text-2)]">Include Video Studio projects and clips (much bigger)</span>
+              <span className="text-[12.5px] text-[var(--text-2)]">Include the files of the former Video Studio (much bigger)</span>
               <span className={`shrink-0 h-6 w-11 rounded-full relative transition-colors ${studio ? 'bg-[#2563eb]' : 'bg-slate-500/35'}`}>
                 <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all flex items-center justify-center ${studio ? 'left-[22px]' : 'left-0.5'}`}>
                   {studio && <Check size={11} className="text-[#2563eb]" />}

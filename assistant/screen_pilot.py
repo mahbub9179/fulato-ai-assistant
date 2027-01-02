@@ -133,7 +133,6 @@ Expert tools available via `tool <name> <json_args>` (single-line valid JSON):
   schedule_and_notes {"action":"remind|alarm|schedule_task|add_note|list","text":"...","when":"..."}
   search_knowledge {"query":"..."} — search the user's saved personal documents/notes
   use_plugin {"plugin":"gmail|google_calendar|google_drive|github|notion|slack|telegram_bot","action":"...","params_json":"{}"} — run live connected app plugins
-  build_blueprint {"topic":"...","language":"","query":"","mode":"blueprint|search|categories"} — 31 build-your-own-x blueprints & 383 curated guides
   pc_diagnostics {} — CPU, RAM, Disk, Battery, GPU & top processes
   close_app {"app":"..."} | focus_window {"title":"...","action":"focus|maximize|minimize"}
   system_control {"action":"volume_up|volume_down|mute|play_pause|next_track|prev_track|show_desktop|brightness_up|brightness_down|dark_mode|light_mode"}
@@ -411,7 +410,7 @@ def parse_commands(text: str) -> list[PilotCommand]:
 
 _READ_ONLY_TOOLS = {
     "web_research", "list_windows", "read_document", "search_knowledge",
-    "build_blueprint", "pc_diagnostics", "analyze_media", "read_screen",
+    "pc_diagnostics", "analyze_media", "read_screen",
 }
 
 
@@ -2156,7 +2155,6 @@ class ScreenPilotManager:
             "schedule_and_notes": "Scheduling…",
             "search_knowledge": "Searching notes…",
             "use_plugin": "Running plugin…",
-            "build_blueprint": "Checking blueprint…",
             "snap_window": "Arranging window…",
             "list_windows": "Checking windows…",
             "clipboard": "Clipboard…",
@@ -2252,15 +2250,6 @@ class ScreenPilotManager:
                 plugin=str(args.get("plugin") or ""),
                 action=str(args.get("action") or "list"),
                 params=args.get("params_json") or args.get("params") or "{}",
-            )
-
-        if name == "build_blueprint":
-            return pilot_skills.build_x_lookup_tool(
-                query=str(args.get("query") or ""),
-                topic=str(args.get("topic") or ""),
-                language=str(args.get("language") or ""),
-                category=str(args.get("category") or ""),
-                mode=str(args.get("mode") or "blueprint"),
             )
 
         if name == "pc_diagnostics":

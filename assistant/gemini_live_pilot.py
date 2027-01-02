@@ -474,26 +474,6 @@ LIVE_TOOLS: list[dict[str, Any]] = [
                 },
             },
             {
-                "name": "build_blueprint",
-                "description": (
-                    "Access the bundled build-your-own-x knowledge base (31 engineering systems & 383 curated tutorials "
-                    "across 42 languages: 3D renderer, AI/LLM, AR, BitTorrent, blockchain, bot, CLI, database, distributed "
-                    "systems, Docker, emulator/VM, frontend framework, game, Git, memory allocator, network stack, neural "
-                    "network, OS, physics engine, processor, programming language/compiler, regex, search engine, shell, "
-                    "template engine, text editor, visual recognition, voxel engine, web browser, web server, DNS, etc.)."
-                ),
-                "parameters": {
-                    "type": "OBJECT",
-                    "properties": {
-                        "topic": {"type": "STRING", "description": "System or concept (e.g. 'database', 'llm', 'compiler', 'git', 'dns')."},
-                        "language": {"type": "STRING", "description": "Optional preferred language (e.g. 'Python', 'Rust', 'Go', 'TypeScript')."},
-                        "query": {"type": "STRING", "description": "Optional search keywords across all 383 guides."},
-                        "category": {"type": "STRING", "description": "Optional category slug or title to filter."},
-                        "mode": {"type": "STRING", "description": "One of: blueprint (default), search, categories."},
-                    },
-                },
-            },
-            {
                 "name": "use_plugin",
                 "description": (
                     "Access the user's connected live app plugins: Gmail (search_emails, read_email, create_draft), "
@@ -577,7 +557,6 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "   - Personal documents / saved knowledge base -> search_knowledge(query='...').\n"
         "   - Connected app plugins (Gmail, Google Calendar, Google Drive, GitHub, Notion, Slack, Telegram) -> use_plugin(plugin='...', action='...', params_json='{...}').\n"
         f"{plugin_line}"
-        "   - Build-your-own-X / from-scratch system architectures & curated tutorials (31 systems, 383 guides: 3D renderer, AI/LLM, AR, BitTorrent, blockchain, bot, CLI, database, distributed systems, Docker, emulator/VM, frontend framework, game, Git, memory allocator, network stack, neural network, OS, physics engine, processor, compiler/interpreter, regex, search engine, shell, template engine, text editor, visual recognition, voxel engine, web browser, web server, DNS/etc.) -> build_blueprint(topic='...', language='...', mode='blueprint|search|categories'), and call coding_agent(goal='...') to build and test it.\n"
         "   - Clipboard -> clipboard(action='read|write|paste', text='...').\n"
         "   - Window management & side-by-side snapping -> list_windows(), snap_window(title='...', layout='left|right|maximize|minimize|restore'), focus_window(...).\n"
         "   - PC performance & health check -> pc_diagnostics().\n"

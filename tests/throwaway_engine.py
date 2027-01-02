@@ -1,5 +1,5 @@
 """An engine for tests with its own empty data folder, settings file and port. It never reads or changes data/, so the
-owner's accounts, keys, projects and emergency stop stay as they are.
+owner's accounts, keys and emergency stop stay as they are.
 
     python -m tests.throwaway_engine FOLDER [PORT] [MODEL]
 
@@ -33,11 +33,7 @@ def main(folder: str, port: str = "8775", model: str = "") -> None:
     config.CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
 
     # from here on: every module takes the folders above
-    from assistant import accounts, core, server, studio, studio_ai, studio_fix, studio_flow, updater, video
-    for m in (studio, studio_ai, studio_fix, studio_flow, video):  # these build their folder from ROOT
-        for k, v in list(vars(m).items()):
-            if isinstance(v, Path) and real / "studio" in (v, *v.parents):
-                setattr(m, k, data / "studio" / v.relative_to(real / "studio"))
+    from assistant import accounts, core, server, updater
     for name, m in list(sys.modules.items()):
         for k, v in list(vars(m).items()) if name.startswith("assistant") and m else []:
             if isinstance(v, Path) and real in (v, *v.parents) and k != "DATA_DIR" and real / "models" not in v.parents:

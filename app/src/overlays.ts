@@ -36,3 +36,6 @@ export const openCompare = () => useCompare.setState({ open: true })
 
 export const useMeetings = create<{ open: boolean }>(() => ({ open: false }))
 export const openMeetings = () => useMeetings.setState({ open: true })
+
+/** Editing videos is a program of its own, Fulato Studio: this opens its page. */
+export const openStudio = () => { window.open('https://fulato.com/studio', '_blank', 'noopener') }

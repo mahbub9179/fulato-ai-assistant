@@ -15,9 +15,9 @@ export function WindowButtons() {
   </div>
 }
 
-const BARS = 'header, .fm-bar, .stg-header, .win-bar'
+const BARS = 'header, .stg-header, .win-bar'
 /** These keep the mouse for themselves: typing, sliding, choosing in a menu, and things that are dragged on their own. */
-const OWN = 'input, textarea, select, [contenteditable="true"], [draggable="true"], [role="slider"], [role="menuitem"], [role="option"], [role="separator"], .fm-win, .fm-list, .win-corner'
+const OWN = 'input, textarea, select, [contenteditable="true"], [draggable="true"], [role="slider"], [role="menuitem"], [role="option"], [role="separator"], .win-corner'
 const PRESS = 'button, a, summary, [role="button"], [role="tab"], [role="switch"], [role="checkbox"]'
 
 /**
@@ -28,7 +28,7 @@ export function moveWindow() {
   const tauri = (window as any).__TAURI_INTERNALS__
   if (!desktop) return
   document.documentElement.classList.add('has-win')
-  if (!tauri) { document.documentElement.classList.add('is-electron'); return }
+  if (!tauri) return
   const label = tauri.metadata?.currentWindow?.label || 'main'
   const call = (cmd: string) => Promise.resolve(tauri.invoke(`plugin:window|${cmd}`, { label })).catch(() => {})
   let from: { x: number; y: number; id: number; far: number } | null = null, moved = false

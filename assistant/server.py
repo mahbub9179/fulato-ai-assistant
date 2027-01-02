@@ -53,7 +53,7 @@ class Hub:
 
     # Events that belong to one conversation. They only ever go to the account that is talking, never to everyone:
     # streamed answer pieces ("partial") and the thinking/speaking state used to reach every signed-in account.
-    PRIVATE = {"user", "reply", "partial", "state", "video", "video_done", "studio"}
+    PRIVATE = {"user", "reply", "partial", "state"}
 
     @staticmethod
     def talker() -> str:
@@ -263,8 +263,6 @@ def create_app(hub: Hub, asst) -> FastAPI:
             or path == "/api/pair"
         ):
             return True
-        if any(path == p or path.startswith(p + "/") for p in studio_more.ADMIN_ONLY):
-            return True
         if any(path == p or path.startswith(p + "/") for p in OWNER_PATHS):
             return method != "GET" or path in ("/api/apps", "/api/apis")
         return method != "GET" and any(path == p or path.startswith(p + "/") for p in OWNER_WRITES)
@@ -320,8 +318,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
             if path == "/api/listen" and local and not request.headers.get("x-session"):
                 pass  # the desktop app's hotkey on this PC (no account): start listening
             elif not is_public(path):
-                sess = request.headers.get("x-session") or (  # a <video> tag can't send headers
-                    request.query_params.get("session") if (path.startswith(("/api/video/", "/api/ws/apps/icon/")) or path == "/api/auth/photo" or (path.startswith("/api/ws/files/") and path.endswith("/raw"))) and request.method == "GET"
+                sess = request.headers.get("x-session") or (  # an <img> tag can't send headers
+                    request.query_params.get("session") if (path.startswith("/api/ws/apps/icon/") or path == "/api/auth/photo" or (path.startswith("/api/ws/files/") and path.endswith("/raw"))) and request.method == "GET"
                     else None)
                 user = await asyncio.to_thread(accounts.session_user, sess)
                 if not user:
@@ -331,9 +329,6 @@ def create_app(hub: Hub, asst) -> FastAPI:
                                                   "with an admin account."}, status_code=403)
                 if path.startswith("/api/pilot") and not local and user.get("role") != "admin":
                     return JSONResponse({"error": "Only an admin can use Screen Pilot remotely."}, status_code=403)
-                if (path.startswith("/api/video/") and user.get("role") != "admin"
-                        and not await asyncio.to_thread(accounts.feature, "video_studio")):
-                    return JSONResponse({"error": "Video Studio is not available yet."}, status_code=403)
                 request.state.user = user
                 tools.set_who(user, remote=not local)
         return await call_next(request)
@@ -746,13 +741,6 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.on_event("startup")
     async def _startup():
         hub.loop = asyncio.get_running_loop()
-
-        def later():  # folders somebody asked to be watched, once the rest is up
-            from . import studio_kit
-            studio_kit.watch_run()
-        t = threading.Timer(6, later)
-        t.daemon = True
-        t.start()
 
     @app.get("/api/ping")
     def ping():
@@ -1177,12 +1165,6 @@ def create_app(hub: Hub, asst) -> FastAPI:
         except Exception as e:
             return fail(Problem(wsp.safe_error(e)))
         return planner.tg_public()
-
-    # ── Video Studio and video edits ──────────────────────────────────────────
-    from . import studio_more, studio_routes
-    srv = asst.cfg.get("server") or {}
-    studio_more.attach(app, asst, hub, int(srv.get("port", 8765)), tls_port_for(asst.cfg), is_local, lan_ips, lambda e: wsfail(e))
-    studio_routes.attach(app, asst, fail, lambda e: wsfail(e), lambda request: need_admin(request))
 
     @app.post("/api/mic")
     def mic(body: dict):
@@ -2626,7 +2608,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         adm = user.get("role") == "admin"
         await sock.send_text(json.dumps({"type": "hello", "name": hub.name, "local": local,
                                          "state": hub.state if adm or hub.state in ("starting", "error") else "idle",
-                                         "halted": safety.halted(), "sos": safety.sos_active(), **({"work": studio_more.work.state()} if adm else {}),
+                                         "halted": safety.halted(), "sos": safety.sos_active(),
                                          "status": hub.status if adm else "Ready", "recent": hub.recent_for(user)},
                                         ensure_ascii=False))
         try:

@@ -1,17 +1,15 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
-import { link } from './edition'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, ArrowDown, AudioLines, Rocket, Bot, Brain, Check, Clapperboard, Copy, Download, Eye, GitCompare, KeyRound, Languages, LayoutDashboard, Menu, Code2, Cpu, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MemoryStick, MessageSquare, Mic, MicOff, MoreHorizontal,
-  Maximize2, Minus, MonitorCog, MonitorSmartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Pin, Play, Plug, Plus, RefreshCw, Search, Send, Settings, SkipForward,
-  Sparkles, Square, SquarePen, Trash2, Volume1, Volume2, VolumeX, X, Layers, ShieldCheck, Shield, LogOut, Megaphone,
-  CalendarDays, Clock, Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning, CloudFog, MapPin, ChevronRight, Activity,
+  AlarmClock, ArrowDown, AudioLines, Rocket, Brain, Check, Clapperboard, Copy, Download, Eye, GitCompare, KeyRound, Languages, LayoutDashboard, Menu,
+  Code2, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MessageSquare, Mic, MicOff, MoreHorizontal, MonitorCog, PanelLeftClose,
+  PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Pin, Play, Plug, Plus, RefreshCw, Search, Send, Settings, SkipForward, Sparkles, Square,
+  SquarePen, Trash2, Volume1, Volume2, VolumeX, X, ShieldCheck, Shield, LogOut, Megaphone, Sun, Moon, ChevronRight,
 } from 'lucide-react'
-import Scenery, { phaseOf, weatherConditionOf, type WeatherCondition } from './Scenery'
 import { Fragment, Suspense, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { nextAlerts, api, connectLive, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore, videoOn } from './api'
-import { Logo, greeting, phaseSubtitle } from './brand'
+import { DEFAULT_SITE, nextAlerts, api, connectLive, isNative, isStandaloneConn, loadSite, myPhotoUrl, photoUrl, post, signOut, toast, useStore } from './api'
+import { Logo, greeting, phaseOf, phaseSubtitle } from './brand'
 import { useMedia } from './hooks'
 import ToolsMenu from './ToolsMenu'
 import { pickActiveLocalModel } from './localModels'
@@ -19,13 +17,12 @@ import { langOfText, micProblem } from './deviceVoice'
 import ConnectScreen from './Connect'
 import AuthScreen from './Auth'
 import { ModelPicker, chatModel } from './ModelPicker'
-import { openAutopilot, openCompare, openMeetings, openTranslate, openWorkspace, useAutopilot, useCompare, useMeetings, useTranslate, useWs, type WsId } from './overlays'
+import { openAutopilot, openCompare, openMeetings, openStudio, openTranslate, openWorkspace, useAutopilot, useCompare, useMeetings, useTranslate, useWs, type WsId } from './overlays'
 import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
 import ChatPictures from './ChatPictures'
 import { backgroundAsk } from './pictureAsk'
 import { ConfirmHost, askSignOut } from './ConfirmDialog'
-import { isSetupWizardDone } from './SetupWizard'
 import FloatingAssistant from './FloatingAssistant'
 import { PilotIsland, type PilotEngine, type PilotMode } from './FlowerPilot'
 import { playCancelSound, playSendSound, playToggleSound } from './sounds'
@@ -34,7 +31,6 @@ import { applyThemeAnimated } from './theme'
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
 const OnlineAdmin = lazy(() => import('./OnlineAdmin'))
-const Studio = lazy(() => import('./Studio')), Watch = lazy(() => import('./Watch'))
 const SetupWizard = lazy(() => import('./SetupWizard'))
 const Workspace = lazy(() => import('./Workspace').then((m) => ({ default: m.Workspace })))
 const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Autopilot })))
@@ -58,27 +54,6 @@ function useBrand() {
   return { site, photo: photoUrl(site, conn) }
 }
 
-/** The signed-in person's picture: the owner photo for admins, otherwise their initials. */
-function Avatar({ className = '' }: { className?: string }) {
-  const user = useStore((s) => s.user)
-  const { photo } = useBrand()
-  if (user?.photo_v) return <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className={`rounded-full object-cover ${className}`} />
-  if (!user || user.role === 'admin') return <img src={photo} alt="" draggable={false} className={`rounded-full object-cover ${className}`} />
-  return (
-    <span className={`rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white font-semibold ${className}`}>
-      {(user.first[0] || '') + (user.last[0] || '')}
-    </span>
-  )
-}
-
-function Headline({ text, className = '' }: { text: string; className?: string }) {
-  const i = text.toLowerCase().indexOf('help you')
-  const words = text.split(' ')
-  const [a, b, c] = i >= 0 ? [text.slice(0, i), text.slice(i, i + 8), text.slice(i + 8)]
-    : [words.slice(0, -2).join(' ') + ' ', words.slice(-2).join(' '), '']
-  return <h1 className={className}>{a}<span className="grad-text">{b}</span>{c}<span className="caret" /></h1>
-}
-
 function Announcement() {
   const text = useStore((s) => s.site.announcement)
   if (!text) return null
@@ -89,43 +64,24 @@ function Announcement() {
   )
 }
 
-const STATE_LABEL: Record<string, string> = {
-  listening: 'Listening', idle: 'Ready', thinking: 'Thinking', speaking: 'Speaking', starting: 'Starting', error: 'Error', offline: 'Offline',
-}
-
-const PRO_MODE_KEY = 'fulato.pro_mode'
 const RIGHT_RAIL_KEY = 'fulato.right_rail.collapsed'
 
 export default function App() {
-  const { conn, needPair, connected, needSignin, user, studio, about, set } = useStore(useShallow((s) => ({
+  const { conn, needPair, connected, needSignin, user, about } = useStore(useShallow((s) => ({
     conn: s.conn, needPair: s.needPair, connected: s.connected, needSignin: s.needSignin,
-    user: s.user, studio: s.studio, about: s.about, set: s.set,
+    user: s.user, about: s.about,
   })))
-  const canVideo = useStore((s) => videoOn(s.site, s.user))
-  useEffect(() => { if (!canVideo && studio) set({ studio: false }) }, [canVideo, studio])
   const brand = useStore((s) => s.site.brand)
   const [panel, setPanel] = useState<string | null>(null)
-  const [apps, setApps] = useState(false)
   const [admin, setAdmin] = useState(false)
   const [menu, setMenu] = useState(false)
   const [wizard, setWizard] = useState(false)
-  const [proMode, setProMode] = useState<boolean>(() => {
-    try { return localStorage.getItem(PRO_MODE_KEY) === '1' } catch { return false }
-  })
-  const toggleProMode = () => {
-    setProMode((prev) => {
-      const next = !prev
-      try { localStorage.setItem(PRO_MODE_KEY, next ? '1' : '0') } catch {}
-      playToggleSound(next)
-      return next
-    })
-  }
   const wsOpen = useWs((s) => Boolean(s.open))
   const apOpen = useAutopilot((s) => s.open)
   const trOpen = useTranslate((s) => s.open)
   const cmpOpen = useCompare((s) => s.open)
   const mtgOpen = useMeetings((s) => s.open)
-  const overlayOpen = Boolean(wizard || panel || admin || apps || menu || studio || about || wsOpen || apOpen || trOpen || cmpOpen || mtgOpen)
+  const overlayOpen = Boolean(wizard || panel || admin || menu || about || wsOpen || apOpen || trOpen || cmpOpen || mtgOpen)
   const wide = useMedia('(min-width: 768px)')
 
   useEffect(() => {
@@ -173,11 +129,10 @@ export default function App() {
 
   // Native Android hardware/gesture Back button: close active modal/settings/drawer/workspace
   // consistently with X buttons; only exit from Home on double-press confirmation.
-  const navRef = useRef({ wizard, panel, admin, apps, menu, overlayOpen, lastHomeBackMs: 0 })
+  const navRef = useRef({ wizard, panel, admin, menu, overlayOpen, lastHomeBackMs: 0 })
   navRef.current.wizard = wizard
   navRef.current.panel = panel
   navRef.current.admin = admin
-  navRef.current.apps = apps
   navRef.current.menu = menu
   navRef.current.overlayOpen = overlayOpen
 
@@ -218,11 +173,8 @@ export default function App() {
       if (cur.wizard) { setWizard(false); return true }
       if (cur.panel) { setPanel(null); return true }
       if (cur.admin) { setAdmin(false); return true }
-      if (cur.apps) { setApps(false); return true }
       if (cur.menu) { setMenu(false); return true }
       if (st.about) { st.set({ about: '' }); return true }
-      if (document.querySelector('[data-phone-editor]')) { window.dispatchEvent(new Event('fulato-studio-back')); return true }
-      if (st.studio) { st.set({ studio: false }); return true }
       // 3. Full-screen secondary views (Translate, Workspace & Autopilot)
       const meetingBack = document.querySelector<HTMLElement>('[data-meeting-back] button')
       if (meetingBack?.offsetParent) { meetingBack.click(); return true }  // phone: from the open meeting to the list
@@ -273,21 +225,7 @@ export default function App() {
   useEffect(() => { if (isNative) { pickActiveLocalModel() } }, [])
   useEffect(() => (conn && !needSignin ? connectLive() : undefined), [conn, needSignin])
   useEffect(() => { document.title = brand }, [brand])
-  // an AI app shows its work: a link opens the studio, and an open FULATO follows by itself
-  const [watch, setWatch] = useState(link.watch), signed = !!user
-  useEffect(() => {
-    if (!signed || !canVideo) return
-    if (link.project) set({ studio: true })
-    const live = (e: Event) => {
-      const m = (e as CustomEvent).detail
-      if (m.type !== 'studio_open' || !m.project || useStore.getState().studio) return
-      if (m.finished) setWatch(m.project); else { link.project = m.project; set({ studio: true }) }
-    }
-    window.addEventListener('fulato-live', live)
-    return () => window.removeEventListener('fulato-live', live)
-  }, [signed, canVideo])
   useEffect(() => { if (user?.role !== 'admin' && !user?.online_admin) setAdmin(false) }, [user])
-  useStatsPolling()
   useAudioState()
 
   if (!conn || (needPair && !connected)) return <ConnectScreen />
@@ -311,24 +249,13 @@ export default function App() {
 
   return (
     <div className="h-full flex flex-col pt-safe pb-safe">
-      <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} proMode={proMode} onTogglePro={toggleProMode} />
+      <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} />
       <div className="flex-1 min-h-0 flex gap-3 p-0 md:p-3 lg:gap-4 lg:p-4">
-        <Sidebar onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />
-        {wide && proMode ? (
-          <main className="flex-1 min-w-0 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_minmax(265px,36%)] md:gap-3 lg:gap-4 xl:grid-cols-[minmax(0,1fr)_clamp(340px,28vw,470px)]">
-            <Home onApps={() => setApps(true)} onOpen={setPanel} paused={overlayOpen} />
-            <Chat wide={wide} onApps={() => setApps(true)} />
-          </main>
-        ) : wide ? (
-          <main className="flex-1 min-w-0 min-h-0 flex gap-3 lg:gap-4">
-            <Chat wide={wide} full onApps={() => setApps(true)} />
-            <RightToolsRail />
-          </main>
-        ) : (
-          <main className="flex-1 min-w-0 min-h-0 flex flex-col">
-            <Chat wide={false} onApps={() => setApps(true)} />
-          </main>
-        )}
+        <Sidebar onOpen={setPanel} onAdmin={() => setAdmin(true)} />
+        <main className={`flex-1 min-w-0 min-h-0 flex ${wide ? 'gap-3 lg:gap-4' : 'flex-col'}`}>
+          <Chat wide={wide} />
+          {wide && <RightToolsRail />}
+        </main>
       </div>
       <Toast />
       <ApprovalPrompt />
@@ -337,10 +264,7 @@ export default function App() {
         <AnimatePresence>
           {panel && <SettingsPanel key="s" initial={panel} onClose={() => setPanel(null)} onAdmin={() => { setPanel(null); setAdmin(true) }} />}
           {admin && (user?.role === 'admin' ? <AdminPanel key="adm" onClose={() => setAdmin(false)} /> : <OnlineAdmin key="oadm" onClose={() => setAdmin(false)} />)}
-          {apps && <AppsSheet key="a" onClose={() => setApps(false)} />}
-          {studio && canVideo && <Studio key="v" onClose={() => set({ studio: false })} />}
         </AnimatePresence>
-        {watch && user?.role === 'admin' && <Watch id={watch} onEdit={() => { link.project = watch; setWatch(''); set({ studio: true }) }} onClose={() => { setWatch(''); if (location.search) history.replaceState(history.state, '', location.pathname) }} />}
         {wsOpen && <Workspace />}
         {apOpen && <Autopilot />}
         {trOpen && <Translate />}
@@ -348,7 +272,7 @@ export default function App() {
         {mtgOpen && <Meetings />}
       </Suspense>
       <AnimatePresence>
-        {menu && <MobileNav key="nav" onClose={() => setMenu(false)} onOpen={setPanel} onApps={() => setApps(true)} onAdmin={() => setAdmin(true)} />}
+        {menu && <MobileNav key="nav" onClose={() => setMenu(false)} onOpen={setPanel} onAdmin={() => setAdmin(true)} />}
       </AnimatePresence>
       <AlertModal />
       <AboutLayer />
@@ -747,24 +671,6 @@ const Linked = memo(function Linked({ text }: { text: string }) {
   )
 })
 
-// ── a video edit in progress or just finished (in the chat) ──────────────────
-function VideoNotice() {
-  const { video, studio, set } = useStore(useShallow((s) => ({ video: s.video, studio: s.studio, set: s.set })))
-  const canVideo = useStore((s) => videoOn(s.site, s.user))
-  if (!canVideo || !video || studio || video.status === 'cancelled' || (video.finished && Date.now() / 1000 - video.finished > 600)) return null
-  const running = video.status === 'running' || video.status === 'queued'
-  return (
-    <button onClick={() => set({ studio: true })}
-      className="video-notice-card w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors">
-      {running ? <Loader2 size={18} className="animate-spin text-sky-500 dark:text-cyan-300 shrink-0" /> : <Clapperboard size={18} className="text-sky-500 dark:text-cyan-300 shrink-0" />}
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium text-[var(--text-1)] truncate">{running ? `Editing ${video.name} (${video.style})…` : video.status === 'done' ? `${video.name}: ${video.style} edit is ready` : `Video edit failed: ${video.error || ''}`}</div>
-        <div className="text-[11.5px] text-[var(--text-3)] truncate">{running ? video.step : 'Open Video Studio to watch and change it'}</div>
-      </div>
-    </button>
-  )
-}
-
 // ── title bar ────────────────────────────────────────────────────────────────
 function ThemeQuickSwitch() {
   const [dark, setDark] = useState<boolean>(() =>
@@ -813,7 +719,7 @@ function ThemeQuickSwitch() {
   )
 }
 
-function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: () => void; onMenu: () => void; proMode: boolean; onTogglePro: () => void }) {
+function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () => void }) {
   const { connected, online, mode, pcAccess, pcLocked, hasMsgs, set } = useStore(useShallow((s) => ({
     connected: s.connected, online: s.online, mode: s.mode, pcAccess: s.pcAccess,
     pcLocked: s.pcLocked, hasMsgs: s.msgs.length > 0, set: s.set,
@@ -850,30 +756,6 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
         <Logo size={24} />
         <span className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
       </div>
-      <div className="topbar-view-seg no-drag hidden md:inline-flex items-center p-0.5 h-8 rounded-full shrink-0" role="radiogroup" aria-label="Workspace layout">
-        <button
-          type="button"
-          role="radio"
-          aria-checked={!proMode}
-          onClick={() => { if (proMode) onTogglePro() }}
-          title="Chat mode: full-screen conversation with quick tools rail"
-          className={`topbar-view-btn h-7 px-3 rounded-full inline-flex items-center gap-1.5 text-[12.5px] transition-all ${!proMode ? 'is-active' : ''}`}
-        >
-          <MessageSquare size={13} strokeWidth={1.85} />
-          <span>Chat</span>
-        </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={proMode}
-          onClick={() => { if (!proMode) onTogglePro() }}
-          title="Pro mode: full dashboard with live sky, system status & split chat"
-          className={`topbar-view-btn h-7 px-3 rounded-full inline-flex items-center gap-1.5 text-[12.5px] transition-all ${proMode ? 'is-active' : ''}`}
-        >
-          <LayoutDashboard size={13} strokeWidth={1.85} />
-          <span>Pro</span>
-        </button>
-      </div>
       <button
         type="button"
         onClick={onSettings}
@@ -890,7 +772,7 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
           onClick={newChat}
           title="Start a new chat"
           aria-label="New chat"
-          className="topbar-newchat-btn no-drag hidden md:inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-medium transition-colors shrink-0"
+          className="topbar-newchat-btn no-drag hidden md:inline-flex lg:hidden items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-medium transition-colors shrink-0"
         >
           <SquarePen size={13.5} strokeWidth={1.8} />
           <span>New chat</span>
@@ -934,7 +816,7 @@ function TitleBar({ onSettings, onMenu, proMode, onTogglePro }: { onSettings: ()
 }
 
 // ── sidebar (laptops and larger) ─────────────────────────────────────────────
-type NavProps = { onOpen: (t: string) => void; onApps: () => void; onAdmin: () => void }
+type NavProps = { onOpen: (t: string) => void; onAdmin: () => void }
 
 const SIDEBAR_KEY = 'fulato.sidebar.collapsed'
 
@@ -1203,10 +1085,8 @@ function Sidebar(p: NavProps) {
   }
 
   const coreLinks = [
-    { icon: Plug, label: 'Plugins', fn: () => p.onOpen('plugins') },
-    { icon: Bot, label: 'Agents', fn: () => p.onOpen('agents') },
+    { icon: LayoutGrid, label: 'Add-ons', fn: () => p.onOpen('addons') },
     { icon: KeyRound, label: 'API Keys', fn: () => p.onOpen('apis') },
-    ...(isAdmin ? [{ icon: LayoutGrid, label: 'Apps', fn: p.onApps }] : []),
     ...(isAdmin ? [{ icon: Shield, label: 'Admin', fn: p.onAdmin }] : []),
     ...(onlineAdmin && !isAdmin ? [{ icon: Shield, label: 'Online admin', fn: p.onAdmin }] : []),
   ]
@@ -1345,7 +1225,6 @@ function Sidebar(p: NavProps) {
 function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const onlineAdmin = useStore((s) => !!s.user?.online_admin)
-  const canVideo = useStore((s) => videoOn(s.site, s.user))
   const brand = useStore((s) => s.site.brand)
   const [chatQuery, setChatQuery] = useState('')
   const [more, setMore] = useState(false)
@@ -1359,13 +1238,11 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
     { icon: Languages, label: 'Translate', fn: openTranslate },
     { icon: FileText, label: 'Meetings', fn: openMeetings },
     { icon: Rocket, label: 'Autopilot', fn: openAutopilot },
-    ...(canVideo ? [{ icon: Clapperboard, label: 'Video Studio', fn: () => useStore.getState().set({ studio: true }) }] : []),
+    { icon: Clapperboard, label: 'Fulato Studio', fn: openStudio },
   ]
   const moreTools = [
     { icon: KeyRound, label: 'API keys', fn: () => p.onOpen('apis') },
-    { icon: Bot, label: 'Agents', fn: () => p.onOpen('agents') },
-    { icon: Plug, label: 'Plugins', fn: () => p.onOpen('plugins') },
-    ...(isAdmin ? [{ icon: LayoutGrid, label: 'Apps', fn: p.onApps }] : []),
+    { icon: LayoutGrid, label: 'Add-ons', fn: () => p.onOpen('addons') },
     ...(isAdmin ? [{ icon: Shield, label: 'Admin', fn: p.onAdmin }] : []),
     ...(onlineAdmin && !isAdmin ? [{ icon: Shield, label: 'Online admin', fn: p.onAdmin }] : []),
   ]
@@ -1494,333 +1371,10 @@ function AboutLayer() {
 }
 
 // ── home (tablets and larger) ────────────────────────────────────────────────
-function Greeting({ small = false }: { small?: boolean }) {
-  const [, tick] = useState(0)
-  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 60_000); return () => clearInterval(t) }, [])
-  const user = useStore((s) => s.user)
-  const tagline = useStore((s) => s.site.tagline)
-  return (
-    <div className="flex items-center gap-3 min-w-0">
-      <div className="relative shrink-0">
-        <Avatar className={`${small ? 'w-10 h-10 text-sm' : 'w-12 h-12 lg:w-14 lg:h-14 text-base'} ring-2 ring-[#2f8cff]/50`} />
-        <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-400 ring-2 ring-[#0b1220]" />
-      </div>
-      <div className="min-w-0">
-        <div className={`${small ? 'text-base' : 'text-lg lg:text-xl'} font-semibold text-white truncate`}>{greeting()}, <span className="text-[#4aa8ff]">{user?.first || ''}</span></div>
-        <div className="text-[13px] text-slate-400 truncate">{tagline}</div>
-      </div>
-    </div>
-  )
-}
-
 function useClock(ms = 15_000) {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => { const t = setInterval(() => setNow(new Date()), ms); return () => clearInterval(t) }, [ms])
   return now
-}
-
-const WX_ICON = (code: number | undefined, day: boolean) =>
-  code == null ? Cloud : code === 0 ? (day ? Sun : Moon) : code <= 2 ? (day ? CloudSun : CloudMoon) : code === 3 ? Cloud
-    : code <= 48 ? CloudFog : code <= 67 || (code >= 80 && code <= 82) ? CloudRain : code <= 86 ? CloudSnow : CloudLightning
-
-function HeroChip({ icon: Icon, children, onClick, title }: { icon: any; children: any; onClick?: () => void; title?: string }) {
-  const C: any = onClick ? 'button' : 'div'
-  return (
-    <C onClick={onClick} title={title}
-      className={`hero-pill flex items-center gap-2 h-9 px-3 rounded-lg bg-[#0b0f17]/60 ring-1 ring-white/12 text-[13px] text-slate-100 whitespace-nowrap ${onClick ? 'hover:bg-[#0b0f17]/80 hover:ring-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] transition-colors duration-150' : ''}`}>
-      <Icon size={17} className="text-white/85 shrink-0" />{children}
-    </C>
-  )
-}
-
-type LiveWeather = {
-  place: string
-  city?: string
-  temp: number
-  feels_like?: number
-  humidity?: number
-  wind?: number
-  sky: string
-  code: number
-  condition?: WeatherCondition
-  is_day: boolean
-  auto?: boolean
-}
-
-const WX_CACHE_KEY = 'fulato.wx_cache_v1'
-
-/** Automatically detects user location & live weather (IP + optional GPS upgrade) with 10-min cache. */
-function useLiveWeather(online: boolean) {
-  const [city, setCity] = useState(() => localStorage.getItem('fulato.city') || '')
-  const [wx, setWx] = useState<LiveWeather | null>(() => {
-    try {
-      const raw = localStorage.getItem(WX_CACHE_KEY)
-      return raw ? JSON.parse(raw) : null
-    } catch {
-      return null
-    }
-  })
-
-  useEffect(() => {
-    if (!online) return
-    let alive = true
-    const save = (data: LiveWeather) => {
-      if (!alive || !data || typeof data.temp !== 'number') return
-      setWx(data)
-      try { localStorage.setItem(WX_CACHE_KEY, JSON.stringify(data)) } catch {}
-    }
-    const load = () => {
-      const url = city ? '/api/weather?city=' + encodeURIComponent(city) : '/api/weather'
-      api(url).then(save).catch(() => {})
-      if (!city && 'geolocation' in navigator) {
-        const tryGps = () => {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => {
-              if (!alive) return
-              api(`/api/weather?lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`).then(save).catch(() => {})
-            },
-            () => {},
-            { enableHighAccuracy: false, timeout: 6000, maximumAge: 600_000 },
-          )
-        }
-        if (isNative) {
-          tryGps()
-        } else if (navigator.permissions?.query) {
-          navigator.permissions.query({ name: 'geolocation' as PermissionName })
-            .then((st) => { if (st.state === 'granted') tryGps() })
-            .catch(() => {})
-        }
-      }
-    }
-    load()
-    const t = setInterval(load, 10 * 60_000)
-    return () => { alive = false; clearInterval(t) }
-  }, [city, online])
-
-  const pick = () => {
-    const c = prompt('City for weather (leave blank to auto-detect your location):', city)
-    if (c == null) return
-    const clean = c.trim()
-    try {
-      if (clean) localStorage.setItem('fulato.city', clean)
-      else localStorage.removeItem('fulato.city')
-      localStorage.removeItem(WX_CACHE_KEY)
-    } catch {}
-    setCity(clean)
-  }
-
-  return { wx, city, pick }
-}
-
-/** Live location & weather chip for the hero banner. */
-function WeatherChip({
-  wx,
-  city,
-  online,
-  onPick,
-}: {
-  wx: LiveWeather | null
-  city: string
-  online: boolean
-  onPick: () => void
-}) {
-  if (!wx) {
-    return (
-      <HeroChip icon={city ? Cloud : MapPin} onClick={onPick} title="Click to set your city manually">
-        {online ? (city || 'Locating…') : 'Weather offline'}
-      </HeroChip>
-    )
-  }
-  const details = [
-    wx.feels_like != null ? `Feels ${wx.feels_like}°C` : '',
-    wx.humidity != null ? `Humidity ${wx.humidity}%` : '',
-    wx.wind != null ? `Wind ${wx.wind} km/h` : '',
-  ].filter(Boolean).join(' · ')
-  const tip = details
-    ? `${details} — Click to change city or leave blank for auto-location`
-    : 'Click to change city or leave blank for auto-location'
-  return (
-    <HeroChip icon={WX_ICON(wx.code, wx.is_day)} onClick={onPick} title={tip}>
-      <span className="font-medium">{wx.place}</span>
-      <span className="text-white/95 font-semibold tabular-nums">{wx.temp}°C</span>
-      <span className="hidden sm:inline text-white/75">{wx.sky}</span>
-    </HeroChip>
-  )
-}
-
-/** The greeting over a live sky that follows both local time and local weather/temperature. */
-function Hero({ paused = false }: { paused?: boolean }) {
-  const now = useClock()
-  const user = useStore((s) => s.user)
-  const site = useStore((s) => s.site)
-  const online = useStore((s) => s.online)
-  const { wx, city, pick } = useLiveWeather(online)
-  const params = new URLSearchParams(location.search)
-  const forced = params.get('sky') as any  // ?sky=morning to preview a time phase
-  const forcedWx = params.get('wx') as WeatherCondition | null // ?wx=rain|storm|snow|fog|cloudy|clear
-  const forcedTempRaw = params.get('temp')
-  const forcedTemp = forcedTempRaw != null && forcedTempRaw !== '' && !Number.isNaN(Number(forcedTempRaw)) ? Number(forcedTempRaw) : null
-  const phase = ['morning', 'noon', 'afternoon', 'evening', 'night'].includes(forced) ? forced : phaseOf(now.getHours() + now.getMinutes() / 60)
-  const validWx: WeatherCondition[] = ['clear', 'partly-cloudy', 'cloudy', 'fog', 'rain', 'snow', 'storm']
-  const activeCondition: WeatherCondition = (forcedWx && validWx.includes(forcedWx))
-    ? forcedWx
-    : (wx?.condition || weatherConditionOf(wx?.code))
-  const activeTemp = forcedTemp != null ? forcedTemp : (wx?.temp ?? null)
-  return (
-    <div className="hero-banner relative overflow-hidden rounded-2xl ring-1 ring-white/10 shrink-0 grow min-h-[240px] lg:min-h-[280px] shadow-[0_20px_50px_-30px_rgba(0,0,0,.9)]">
-      <AnimatePresence initial={false}>
-        <motion.div key={phase} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.9 }}>
-          <Scenery phase={phase} weather={activeCondition} temp={activeTemp} paused={paused} />
-        </motion.div>
-      </AnimatePresence>
-      <div className="absolute inset-0 bg-[linear-gradient(95deg,rgba(6,10,20,.46)_0%,rgba(6,10,20,.20)_52%,rgba(6,10,20,.04)_100%)]" />
-      <div className="relative h-full flex flex-col justify-between gap-6 p-6 lg:p-8">
-        <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
-          <div className="mb-3"><StatusPill /></div>
-          <h1 className="hero-title text-[36px] lg:text-[48px] 2xl:text-[58px] font-semibold tracking-[-0.025em] leading-[1.06]">
-            {greeting(now, forced || undefined)}, {user?.first || 'there'}
-          </h1>
-          <p dir="auto" className="hero-sub bn mt-2.5 text-[16px] lg:text-[18px]">
-            {site.headline && !/^how can i help you today\??$/i.test(site.headline.trim()) ? site.headline : phaseSubtitle(phase)}
-          </p>
-        </motion.div>
-        <div className="flex flex-wrap gap-2">
-          <WeatherChip wx={wx} city={city} online={online} onPick={pick} />
-          <HeroChip icon={CalendarDays}>{now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</HeroChip>
-          <HeroChip icon={Clock}>{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</HeroChip>
-          <HeroChip icon={Sparkles} onClick={openAutopilot} title="Open your live Daily Briefing & routines">Daily Briefing</HeroChip>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/** The next few reminders, alarms and jobs, with a link to all of them. */
-function TodayTasks({ onOpen }: { onOpen: (t: string) => void }) {
-  const [items, setItems] = useState<{ id: string; text: string; at: number; kind: string }[] | null>(null)
-  const connected = useStore((s) => s.connected)
-  useEffect(() => {
-    if (!connected) return
-    const load = () => api('/api/schedule').then((r) => setItems((r.items || []).filter((i: any) => i.status === 'waiting').slice(0, 4))).catch(() => {})
-    load()
-    const t = setInterval(load, 30_000)
-    return () => clearInterval(t)
-  }, [connected])
-  const label = (at: number) => {
-    const d = new Date(at * 1000), now = new Date()
-    const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5)
-    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    return days === 0 ? time : days === 1 ? `Tomorrow, ${time}` : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
-  }
-  return (
-    <div className="card !rounded-2xl p-3.5 min-w-0 flex flex-col">
-      <div className="flex items-center gap-2">
-        <h3 className="text-[14px] font-semibold text-[var(--text-1)] flex-1">Upcoming</h3>
-        <button onClick={() => onOpen('tasks')} className="py-0.5 text-[12.5px] font-medium text-[#2563eb] dark:text-[#6cb6ff] hover:underline inline-flex items-center gap-0.5 transition">View all<ChevronRight size={13} /></button>
-      </div>
-      <div className="mt-2.5 flex-1 flex flex-col gap-1">
-        {items === null ? <div className="h-12 rounded-lg bg-[var(--surface-2)] animate-pulse" />
-          : !items.length ? <p className="text-[12.5px] text-[var(--text-3)] leading-relaxed">Nothing scheduled. Try “Remind me at 6 PM to call Sam.”</p>
-          : items.map((i) => (
-            <div key={i.id} className="flex items-center gap-2.5 h-8 px-2 -mx-2 rounded-lg hover:bg-[var(--surface-2)]">
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${i.kind === 'alarm' ? 'bg-amber-400' : i.kind === 'task' ? 'bg-violet-400' : 'bg-[#3b82f6]'}`} />
-              <span dir="auto" className="bn text-[13px] text-[var(--text-1)] truncate flex-1 leading-normal">{i.text || 'Alarm'}</span>
-              <span className="text-[11.5px] text-[var(--text-3)] shrink-0 tabular-nums">{label(i.at)}</span>
-            </div>
-          ))}
-      </div>
-    </div>
-  )
-}
-
-function Home({ onApps, onOpen, paused = false }: { onApps: () => void; onOpen: (t: string) => void; paused?: boolean }) {
-  return (
-    <section className="glass min-h-0 flex flex-col overflow-hidden">
-      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3.5 lg:p-5 flex flex-col gap-3.5 lg:gap-4">
-        <Hero paused={paused} />
-        <Announcement />
-        <TaskCards onApps={onApps} className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 shrink-0" />
-        <div className="grid xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-3 shrink-0">
-          <SystemStatus />
-          <TodayTasks onOpen={onOpen} />
-        </div>
-      </div>
-      <div className="home-footer shrink-0 border-t border-[var(--border-1)] px-3.5 py-2.5 lg:px-5 lg:py-3 flex flex-col items-center gap-2">
-        <div className="w-full max-w-[760px]"><ActionStrip /></div>
-        <div className="composer-shell w-full max-w-[760px]"><Composer big /></div>
-      </div>
-    </section>
-  )
-}
-
-/** Small, honest status: idle, listening, processing, speaking, muted, offline or error. Moves only while active. */
-function StatusPill() {
-  const { state, connected, mic, listenUntil } = useStore(useShallow((s) => ({
-    state: s.state, connected: s.connected, mic: s.mic, listenUntil: s.listenUntil,
-  })))
-  const [born] = useState(Date.now())  // the first seconds after opening are "connecting", not "offline"
-  const [, tick] = useState(0)
-  const needsTick = (!connected && Date.now() - born < 10000) || (state === 'listening' && listenUntil > Date.now())
-  useEffect(() => {
-    if (!needsTick) return
-    const t = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(t)
-  }, [needsTick, listenUntil])
-  const s = !connected ? (Date.now() - born < 10000 ? 'connecting' : 'offline') : state === 'error' ? 'error' : state === 'listening' && listenUntil > Date.now() ? 'listening'
-    : state === 'thinking' ? 'processing' : state === 'speaking' ? 'speaking' : state === 'starting' ? 'starting' : mic === false ? 'muted' : 'idle'
-  const look: Record<string, [string, string]> = {
-    idle: ['Ready', 'bg-emerald-400'], listening: ['Listening', 'bg-emerald-400'], processing: ['Processing', 'bg-[#5b9dff]'],
-    speaking: ['Speaking', 'bg-sky-300'], starting: ['Starting', 'bg-amber-300'], muted: ['Mic off', 'bg-slate-400'],
-    offline: ['Offline', 'bg-slate-500'], connecting: ['Connecting', 'bg-amber-300'], error: ['Error', 'bg-rose-400'],
-  }
-  const [label, dot] = look[s]
-  const live = s === 'listening' || s === 'processing' || s === 'speaking'
-  return (
-    <span role="status" aria-live="polite" className="hero-pill inline-flex items-center gap-2 h-7 px-2.5 rounded-full bg-[#0b0f17]/70 ring-1 ring-white/12 text-[12px] font-medium text-slate-200 whitespace-nowrap">
-      <span className="relative flex w-2 h-2">
-        {live && <span className={`absolute inset-0 rounded-full ${dot} opacity-60 motion-safe:animate-ping`} />}
-        <span className={`relative w-2 h-2 rounded-full ${dot}`} />
-      </span>
-      {label}
-    </span>
-  )
-}
-
-/** Live "is it on?" indicator: rings that move with the assistant's state. */
-export function Presence({ size = 88, bare = false }: { size?: number; bare?: boolean }) {
-  const { state, connected, online } = useStore(useShallow((s) => ({ state: s.state, connected: s.connected, online: s.online })))
-  const s = connected ? state : 'offline'
-  const off = s === 'offline' || s === 'error'
-  const speed = s === 'thinking' ? 2.2 : s === 'listening' || s === 'speaking' ? 5 : 14
-  const tone = off ? '#64748b' : s === 'listening' ? '#34d399' : s === 'speaking' ? '#38bdf8' : '#2f8cff'
-  return (
-    <div className={`flex flex-col items-center ${bare ? 'gap-1' : 'gap-2'}`}>
-      <div className="relative" style={{ width: size, height: size }}>
-        {(s === 'listening' || s === 'speaking') && [0, 0.7].map((d) => (
-          <motion.span key={d} className="absolute inset-0 rounded-full border" style={{ borderColor: tone }}
-            animate={{ scale: [1, 1.45], opacity: [0.55, 0] }} transition={{ duration: 1.4, repeat: Infinity, delay: d, ease: 'easeOut' }} />
-        ))}
-        <motion.svg viewBox="0 0 100 100" className="absolute inset-0" animate={{ rotate: 360 }} transition={{ duration: speed, repeat: Infinity, ease: 'linear' }}>
-          <circle cx="50" cy="50" r="46" fill="none" stroke={tone} strokeOpacity=".25" strokeWidth="1.2" strokeDasharray="2 5" />
-          <circle cx="50" cy="50" r="46" fill="none" stroke={tone} strokeWidth="2.4" strokeLinecap="round" strokeDasharray="60 229" />
-        </motion.svg>
-        <motion.svg viewBox="0 0 100 100" className="absolute inset-0" animate={{ rotate: -360 }} transition={{ duration: speed * 1.6, repeat: Infinity, ease: 'linear' }}>
-          <circle cx="50" cy="50" r="37" fill="none" stroke={tone} strokeOpacity=".7" strokeWidth="1.6" strokeLinecap="round" strokeDasharray="34 199" />
-        </motion.svg>
-        <motion.div className="absolute inset-[24%] rounded-full grid place-items-center bg-[#0b1426] ring-1 ring-white/10"
-          animate={{ boxShadow: off ? '0 0 0 0 rgba(0,0,0,0)' : [`0 0 14px 0 ${tone}55`, `0 0 30px 4px ${tone}88`, `0 0 14px 0 ${tone}55`] }}
-          transition={{ duration: s === 'speaking' ? 0.8 : 2.6, repeat: Infinity }}>
-          <Logo size={Math.round(size * 0.34)} className={off ? 'grayscale opacity-60' : ''} />
-        </motion.div>
-      </div>
-      {bare ? <span className="text-[11px] leading-none" style={{ color: off ? '#94a3b8' : tone }}>{STATE_LABEL[s] || s}</span> : <div className="flex items-center gap-2 text-[12px] px-3 py-1 rounded-full border border-[var(--color-line)] bg-black/20">
-        <span className={`w-1.5 h-1.5 rounded-full ${off ? 'bg-slate-500' : 'bg-emerald-400 animate-pulse'}`} />
-        <span className="text-slate-200">{off ? 'Offline' : online ? 'Online' : 'Offline mode'}</span>
-        <span className="text-slate-500">·</span>
-        <span style={{ color: off ? '#94a3b8' : tone }}>{STATE_LABEL[s] || s}</span>
-      </div>}
-    </div>
-  )
 }
 
 const DEFAULT_TASKS = [
@@ -1846,7 +1400,6 @@ function envFor(t: { label: string; prompt: string; apps: boolean; image: boolea
   const s = `${t.label} ${t.prompt}`
   if (t.image || /image|picture|photo|visual/i.test(t.label)) return 'visual'
   if (t.apps) return admin ? 'apps' : null
-  if (/video/i.test(s)) return null  // Video Studio keeps its own screen
   if (/pdf|doc|file/i.test(s)) return 'docs'
   if (/code|develop|program|build/i.test(s)) return admin ? 'code' : null
   if (/research|search|news/i.test(s)) return 'research'
@@ -1876,7 +1429,6 @@ type QuickTool = {
 
 function useQuickTools(): QuickTool[] {
   const list = useStore((s) => s.site.tasks)
-  const canVideo = useStore((s) => videoOn(s.site, s.user))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   return useMemo(() => {
     const draft = (t: string) => useStore.getState().set({ draft: { text: t, n: Date.now() } })
@@ -1900,17 +1452,6 @@ function useQuickTools(): QuickTool[] {
         },
       }
     })
-    if (canVideo) {
-      const studioCard: QuickTool = {
-        label: 'Video Studio',
-        short: 'Studio',
-        desc: 'Timeline, AI cuts & export',
-        icon: Clapperboard,
-        color: '#a78bfa',
-        run: () => useStore.getState().set({ studio: true }),
-      }
-      mapped.splice(Math.min(2, mapped.length), 0, studioCard)
-    }
     if (!base.some((t) => /image|picture|photo/i.test(t.label))) {
       mapped.push({
         label: 'Analyze an image',
@@ -1949,35 +1490,17 @@ function useQuickTools(): QuickTool[] {
         color: '#6366f1',
         run: () => openAutopilot(),
       },
+      {
+        label: 'Fulato Studio',
+        short: 'Studio',
+        desc: 'Free video editor, its own app',
+        icon: Clapperboard,
+        color: '#a78bfa',
+        run: openStudio,
+      },
     )
     return mapped
-  }, [list, canVideo, isAdmin])
-}
-
-function TaskCards({ className = '' }: { onApps?: () => void; className?: string }) {
-  const tools = useQuickTools()
-  return (
-    <div className={className}>
-      {tools.map((t) => (
-        <button
-          key={t.label}
-          className="task-card group flex items-center gap-2.5 p-3.5 rounded-xl text-left min-w-0"
-          onClick={t.run}
-        >
-          <span
-            className="w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-transform duration-150 group-hover:scale-105"
-            style={{ background: `${t.color}18`, color: t.color }}
-          >
-            <t.icon size={16} strokeWidth={1.75} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[13.5px] font-semibold text-[var(--text-1)] leading-tight truncate">{t.label}</span>
-            <span className="block text-[11.5px] text-[var(--text-3)] truncate mt-0.5">{t.desc}</span>
-          </span>
-        </button>
-      ))}
-    </div>
-  )
+  }, [list, isAdmin])
 }
 
 function RightToolsRail() {
@@ -2050,16 +1573,6 @@ function RightToolsRail() {
         </div>
       </div>
     </aside>
-  )
-}
-
-// ── phone ────────────────────────────────────────────────────────────────────
-function PhoneHeader() {
-  return (
-    <div className="flex items-center justify-between gap-2 px-1 shrink-0">
-      <Greeting small />
-      <StatusPill />
-    </div>
   )
 }
 
@@ -2183,12 +1696,13 @@ function QuickStarterRow() {
   )
 }
 
-function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; onApps: () => void }) {
+function Chat({ wide }: { wide: boolean }) {
   const { msgs, partial, state } = useStore(useShallow((s) => ({ msgs: s.msgs, partial: s.partial, state: s.state })))
-  const site = useStore((s) => s.site)
+  const headline = useStore((s) => s.site.headline.trim())
   const user = useStore((s) => s.user)
   const now = useClock(60_000)
-  const phase = phaseOf(now.getHours() + now.getMinutes() / 60)
+  // the admin's own headline, or a line that fits the time of day
+  const line = headline && headline !== DEFAULT_SITE.headline ? headline : phaseSubtitle(phaseOf(now.getHours()))
   const scroller = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
   const [showJump, setShowJump] = useState(false)
@@ -2208,12 +1722,6 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
   const jumpBottom = () => {
     end.current?.scrollIntoView({ behavior: 'smooth' })
     setShowJump(false)
-  }
-  void onApps
-  const newChat = async () => {
-    try { await post('/api/clear', {}) } catch {}
-    useStore.getState().set({ msgs: [] })
-    window.dispatchEvent(new Event('fulato:chats-changed'))
   }
   // built once per message list: a reply being written does not redraw the whole conversation
   const rows = useMemo(() => msgs.map((m, i) => {
@@ -2245,8 +1753,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
               </motion.div>
             )
           }
-          if (full) {
-            return (
+          return (
               <motion.div key={i} initial={i >= msgs.length - 2 ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
                 {me ? (
                   <>
@@ -2271,58 +1778,16 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
                 )}
               </motion.div>
             )
-          }
-          return (
-            <motion.div key={i} initial={i >= msgs.length - 2 ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} className={`flex gap-2.5 ${me ? 'flex-row-reverse' : ''}`}>
-              {me ? <Avatar className="w-8 h-8 text-[11px] shrink-0 mt-0.5" />
-                : <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>}
-              <div className={`min-w-0 max-w-[84%] flex flex-col ${me ? 'items-end' : 'items-start'}`}>
-                <div dir="auto" className={`bn rounded-2xl px-3.5 py-2.5 text-[14.5px] leading-relaxed break-words select-text ${
-                  me ? 'chat-split-user rounded-tr-md' : 'chat-split-ai rounded-tl-md'}`}>
-                  {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made={!me} />}
-                  {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-500 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
-                  <Linked text={m.text} />
-                </div>
-                {me ? <span className="text-[10.5px] text-[var(--text-4)] mt-1 px-1">{when(m.t)}</span>
-                  : <ReplyActions text={m.text} model={m.model} t={m.t} prevUserText={prevUserText} />}
-              </div>
-            </motion.div>
-          )
-        }), [msgs, wide, full])
+        }), [msgs, wide])
   return (
     <section className={wide ? 'glass relative flex flex-col flex-1 min-h-0 overflow-hidden' : 'chat-mobile-root relative flex flex-col flex-1 min-h-0'}>
-      {wide && !full && (
-        <div className="flex items-center gap-2 px-4 h-12 border-b border-[var(--border-1)] shrink-0">
-          <MessageSquare size={16} className="text-[var(--text-3)]" />
-          <span className="font-semibold text-[var(--text-1)] text-[14.5px]">Conversation</span>
-          <div className="flex-1" />
-          {msgs.length > 0 && <span className="text-[11.5px] text-[var(--text-4)]">{msgs.length} {msgs.length === 1 ? 'message' : 'messages'}</span>}
-        </div>
-      )}
-      {wide && full && msgs.length > 0 && (
-        <div className="flex items-center gap-2 px-5 h-12 border-b border-[var(--border-1)] shrink-0">
-          <MessageSquare size={16} className="text-[var(--text-3)]" />
-          <span className="font-semibold text-[var(--text-1)] text-[14.5px]">Conversation</span>
-          <span className="text-[12px] text-[var(--text-4)]">· {msgs.length} {msgs.length === 1 ? 'message' : 'messages'}</span>
-          <div className="flex-1" />
-          <button
-            type="button"
-            onClick={newChat}
-            title="New chat"
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12.5px] font-medium text-[var(--text-2)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors"
-          >
-            <SquarePen size={14} strokeWidth={1.6} />
-            <span>New chat</span>
-          </button>
-        </div>
-      )}
       <div
         ref={scroller}
         onScroll={onScroll}
-        className={`flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-thin ${wide && full ? 'flex flex-col px-4 sm:px-6 py-5' : wide ? 'p-3 sm:p-4 space-y-4' : 'px-4 py-3 space-y-5'}`}
+        className={`flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-thin ${wide ? 'flex flex-col px-4 sm:px-6 py-5' : 'px-4 py-3 space-y-5'}`}
       >
-        <div className={wide && full ? `w-full max-w-[820px] mx-auto ${msgs.length === 0 ? 'flex-1 flex flex-col' : 'space-y-6'}` : 'contents'}>
-          {msgs.length === 0 && (wide && full ? (
+        <div className={wide ? `w-full max-w-[820px] mx-auto ${msgs.length === 0 ? 'flex-1 flex flex-col' : 'space-y-6'}` : 'contents'}>
+          {msgs.length === 0 && (wide ? (
             <div className="flex-1 flex flex-col">
               <Announcement />
               <motion.div
@@ -2338,14 +1803,10 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
                   {greeting(now)}, {user?.first || 'there'}
                 </h1>
                 <p dir="auto" className="bn text-[15px] text-[var(--text-3)] mt-2 max-w-md">
-                  {phaseSubtitle(phase)}
+                  {line}
                 </p>
                 <QuickStarterRow />
               </motion.div>
-            </div>
-          ) : wide ? (
-            <div className="h-full grid place-items-center text-center text-sm text-[var(--text-3)] px-6">
-              <div><Logo size={40} className="mx-auto mb-3 opacity-85" />No messages yet.<br />Say “{site.owner_name}” or type a message.</div>
             </div>
           ) : (
             <div className="h-full flex flex-col items-center justify-center text-center px-4 pb-6">
@@ -2359,16 +1820,15 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
                   {greeting(now)}{user?.first ? `, ${user.first}` : ''}
                 </h1>
                 <p dir="auto" className="bn text-[14px] text-[var(--text-3)] mt-1.5 max-w-[300px]">
-                  {phaseSubtitle(phase)}
+                  {line}
                 </p>
                 <QuickStarterRow />
               </motion.div>
             </div>
           ))}
-          <VideoNotice />
           {rows}
           {state === 'thinking' && !partial && (msgs[msgs.length - 1]?.type === 'user' || !wide) && (
-            <div className={`flex items-center gap-2.5 text-[13.5px] text-[var(--text-3)] ${wide && full ? 'pl-11' : ''}`}>
+            <div className={`flex items-center gap-2.5 text-[13.5px] text-[var(--text-3)] ${wide ? 'pl-11' : ''}`}>
               <span className="thinking-dots" aria-hidden="true"><span /><span /><span /></span>
               <span>Thinking…</span>
               <button
@@ -2383,7 +1843,7 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
             </div>
           )}
           {partial && (
-            wide && full ? (
+            wide ? (
               <div className="flex items-start gap-3.5 w-full">
                 <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>
                 <div dir="auto" className="bn min-w-0 flex-1 break-words text-[15.5px] leading-[1.7] text-[var(--text-1)]">
@@ -2391,11 +1851,8 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
                 </div>
               </div>
             ) : (
-              <div className="flex gap-2.5">
-                {wide && <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>}
-                <div dir="auto" className={`bn break-words ${wide ? 'chat-split-ai max-w-[84%] rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[14.5px] leading-relaxed' : 'text-[15px] leading-[1.66] text-[var(--text-1)]'}`}>
-                  <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#2f8cff] animate-pulse" />
-                </div>
+              <div dir="auto" className="bn break-words text-[15px] leading-[1.66] text-[var(--text-1)]">
+                <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#2f8cff] animate-pulse" />
               </div>
             )
           )}
@@ -2419,8 +1876,9 @@ function Chat({ wide, full = false, onApps }: { wide: boolean; full?: boolean; o
           </motion.button>
         )}
       </AnimatePresence>
-      {wide && full && (
+      {wide && (
         <div className="shrink-0 px-4 sm:px-6 pb-4 pt-2 flex flex-col items-center">
+          <ActionStrip />
           <div className="composer-shell w-full max-w-[780px]"><Composer big /></div>
         </div>
       )}
@@ -2507,7 +1965,6 @@ function Composer({ big = false }: { big?: boolean }) {
   const [slashHidden, setSlashHidden] = useState(false)
   const [hintIdx, setHintIdx] = useState(() => Math.floor(Math.random() * COMPOSER_PLACEHOLDERS.length))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
-  const canVideo = useStore((s) => videoOn(s.site, s.user))
   const isLocalHost = typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\]|tauri\.localhost)$/i.test(window.location.hostname)
   const isLocalConn = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(conn?.base || '')
   const pilotEngine: PilotEngine = isNative ? 'android' : (!standalone && (local || isLocalHost || isLocalConn || isAdmin)) ? 'pc' : 'client'
@@ -2516,11 +1973,11 @@ function Composer({ big = false }: { big?: boolean }) {
   const slashCommands = useMemo(() => [
     { cmd: '/briefing', label: 'Daily Briefing', desc: 'Open live morning digest & routines', icon: Sparkles, action: () => openAutopilot() },
     { cmd: '/compare', label: 'Compare Models', desc: 'Run multiple AI models side-by-side', icon: GitCompare, action: () => openCompare() },
-    { cmd: '/meeting', label: 'Meetings Studio', desc: 'Live notes, transcript & action items', icon: FileText, action: () => openMeetings() },
+    { cmd: '/meeting', label: 'Meetings', desc: 'Live notes, transcript & action items', icon: FileText, action: () => openMeetings() },
     { cmd: '/translate', label: 'Translate', desc: 'Live translation across 100+ languages', icon: Languages, action: () => openTranslate() },
     { cmd: '/autopilot', label: 'Autopilot', desc: 'Multi-step automated workflows', icon: Rocket, action: () => openAutopilot() },
-    { cmd: '/plugins', label: 'Plugins Hub', desc: 'Connect Gmail, Calendar, Drive, GitHub', icon: Plug, action: () => window.dispatchEvent(new CustomEvent('fulato:open-settings', { detail: 'plugins' })) },
-    ...(canVideo ? [{ cmd: '/studio', label: 'Video Studio', desc: 'Timeline editor, AI cuts & export', icon: Clapperboard, action: () => set({ studio: true }) }] : []),
+    { cmd: '/plugins', label: 'Plugins', desc: 'Connect Gmail, Calendar, Drive, GitHub', icon: Plug, action: () => window.dispatchEvent(new CustomEvent('fulato:open-settings', { detail: 'plugins' })) },
+    { cmd: '/studio', label: 'Fulato Studio', desc: 'The free video editor, an app of its own', icon: Clapperboard, action: openStudio },
     { cmd: '/code', label: 'Write & Debug Code', desc: 'Insert a structured coding prompt', icon: Code2, template: 'Help me build or debug this cleanly:\n' },
     { cmd: '/email', label: 'Draft Email', desc: 'Insert a concise email drafting prompt', icon: Mail, template: 'Draft a clear, natural email about ' },
     { cmd: '/research', label: 'Deep Research', desc: 'Research a topic with key takeaways', icon: Search, template: 'Research and summarize the key facts, pros/cons, and recommendations for: ' },
@@ -2533,7 +1990,7 @@ function Composer({ big = false }: { big?: boolean }) {
       icon: Sparkles,
       template: pr.body,
     })),
-  ], [canVideo, set, savedPrompts])
+  ], [savedPrompts])
 
   const slashQuery = !slashHidden && text.startsWith('/') && !text.includes('\n') && !text.includes(' ')
     ? text.slice(1).toLowerCase()
@@ -3034,74 +2491,6 @@ function Composer({ big = false }: { big?: boolean }) {
 }
 
 // ── system meters ────────────────────────────────────────────────────────────
-function useStatsPolling() {
-  const { set, connected } = useStore(useShallow((s) => ({ set: s.set, connected: s.connected })))
-  useEffect(() => {
-    if (!connected) return
-    const tick = () => {
-      if (document.hidden) return
-      api('/api/stats').then((s) => {
-        if (JSON.stringify(s) !== JSON.stringify(useStore.getState().stats)) set({ stats: s })
-      }).catch(() => {})
-    }
-    tick()
-    const t = setInterval(() => { if (!document.hidden) tick() }, 2000)
-    return () => clearInterval(t)
-  }, [connected, set])
-}
-
-function SystemStatus() {
-  const stats = useStore((s) => s.stats)
-  const items: [string, number | undefined, string, any][] = [
-    ['CPU', stats.cpu, '#3b93ff', Cpu], ['RAM', stats.ram, '#22c55e', MemoryStick],
-    ['GPU', stats.gpu, '#a855f7', MonitorSmartphone], ['VRAM', stats.vram, '#f59e0b', Layers],
-  ]
-  const peak = Math.max(...items.map(([k, v]) => (k === 'VRAM' ? 0 : v ?? 0)))  // a loaded AI model fills VRAM: that is ready, not load
-  const gb = (k: string) => { const u = stats[k.toLowerCase() + '_used_gb'], t = stats[k.toLowerCase() + '_total_gb']; return u != null && t ? `${k}: ${u} of ${t} GB in use` : undefined }
-  const [tag, tone] = stats.cpu == null ? ['Checking', 'text-[var(--text-3)] bg-[var(--surface-2)] ring-[var(--border-1)]']
-    : peak >= 92 ? ['Under load', 'text-rose-500 bg-rose-500/10 ring-rose-500/25']
-    : peak >= 80 ? ['Busy', 'text-amber-500 bg-amber-400/10 ring-amber-400/25'] : ['Healthy', 'text-emerald-600 bg-emerald-500/10 ring-emerald-500/25']
-  return (
-    <div className="card !rounded-2xl p-3.5 min-w-0">
-      <div className="flex items-center gap-2">
-        <Activity size={15} className="text-[var(--text-3)]" />
-        <h3 className="text-[14px] font-semibold text-[var(--text-1)]">System status</h3>
-        <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ring-1 ${tone}`}>{tag}</span>
-      </div>
-      <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2.5">
-        {items.map(([k, v, c, Icon]) => (
-          <div key={k} className="min-w-0" title={gb(k)}>
-            <div className="flex items-center gap-1.5 text-[11.5px]"><Icon size={12} className="text-[var(--text-3)] shrink-0 sm:max-[1700px]:hidden" /><span className="text-[var(--text-3)] flex-1">{k}</span>
-              <span className="text-[var(--text-1)] font-semibold tabular-nums">{v == null ? '—' : Math.round(v) + '%'}</span></div>
-            <div className="h-1.5 mt-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, v ?? 0)}%`, background: c }} /></div>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function MiniStats() {
-  const stats = useStore((s) => s.stats)
-  const items: [string, number | undefined, string, any][] = [
-    ['CPU', stats.cpu, '#2f8cff', Cpu], ['RAM', stats.ram, '#22c55e', MemoryStick],
-    ['GPU', stats.gpu, '#a855f7', MonitorSmartphone], ['VRAM', stats.vram, '#f59e0b', Layers],
-  ]
-  return (
-    <div className="mid-only grid grid-cols-2 lg:grid-cols-4 gap-2 lg:gap-2.5">
-      {items.map(([k, v, c, Icon]) => (
-        <div key={k} className="card px-3 py-2.5 flex items-center gap-2.5 min-w-0">
-          <Icon size={18} className="text-slate-400 shrink-0" />
-          <div className="flex-1 min-w-0">
-            <div className="flex justify-between text-[12px]"><span className="text-slate-300">{k}</span><span className="text-white font-semibold">{v == null ? '—' : Math.round(v) + '%'}</span></div>
-            <div className="h-1.5 mt-1.5 rounded-full bg-white/10 overflow-hidden"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.min(100, v ?? 0)}%`, background: c }} /></div>
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 // ── quick controls ───────────────────────────────────────────────────────────
 type ActionDef = { id: string; icon: any; label: string; name: string; args: Record<string, unknown> }
 const ACTIONS: ActionDef[] = [
@@ -3133,10 +2522,10 @@ function ActionButton({ a }: { a: ActionDef }) {
   const label = a.id === 'mute' ? (muted ? 'Unmute' : 'Mute') : a.id === 'vup' && audio && !audio.muted ? `${audio.volume}%` : a.label
   const icon = a.id === 'mute' ? (muted ? <VolumeX size={13} /> : <Volume2 size={13} />) : a.icon
   return (
-    <motion.button whileTap={{ scale: 0.94 }} onClick={run} disabled={phase === 'busy'} title={a.id === 'vup' ? 'Volume up' : label}
-      className={`action-chip h-7 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition-colors ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
+    <motion.button whileTap={{ scale: 0.94 }} onClick={run} disabled={phase === 'busy'} title={a.id === 'vup' ? 'Volume up' : label} aria-label={a.id === 'vup' ? 'Volume up' : label}
+      className={`action-chip h-7 px-2.5 max-sm:px-2 rounded-full inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap transition-colors ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
       {phase === 'busy' ? <Loader2 size={12} className="animate-spin" /> : icon}
-      <span>{label}</span>
+      <span className={['play', 'vup', 'mute'].includes(a.id) ? '' : 'max-sm:hidden'}>{label}</span>
     </motion.button>
   )
 }
@@ -3157,115 +2546,25 @@ function useAudioState() {
   }, [connected, set])
 }
 
+const KEEP_MS = 5 * 60_000  // after the sound stopped the buttons stay a while, to start it again
+let heardAt = 0
+
+/** Play, next, volume, mute: shown while something plays on the PC (or its sound is off), not all the time. */
 function ActionStrip() {
-  const owner = useStore((s) => s.user?.role === 'admin')
-  if (!owner) return null  // these buttons control the owner's PC
+  const owner = useStore((s) => s.user?.role === 'admin')  // these buttons control the owner's PC
+  const audio = useStore((s) => s.audio)
+  const [, again] = useState(0)
+  if (audio?.playing) heardAt = Date.now()
+  useEffect(() => {
+    if (!heardAt || audio?.playing) return
+    const t = window.setTimeout(() => again((n) => n + 1), Math.max(0, heardAt + KEEP_MS - Date.now()) + 50)
+    return () => clearTimeout(t)
+  }, [audio])
+  if (!owner || !(audio?.muted || (heardAt && Date.now() - heardAt < KEEP_MS))) return null
   return (
-    <div className="flex items-center justify-center flex-wrap gap-1.5">
+    <div className="flex items-center justify-center flex-wrap gap-1.5 pb-2">
       {ACTIONS.map((a) => <ActionButton key={a.id} a={a} />)}
     </div>
-  )
-}
-
-// ── apps ─────────────────────────────────────────────────────────────────────
-const APPS: { name: string; color: string; letter: string; action: string; args: Record<string, string> }[] = [
-  { name: 'WhatsApp', color: '#25D366', letter: 'W', action: 'open_app', args: { name: 'WhatsApp' } },
-  { name: 'Facebook', color: '#1877F2', letter: 'f', action: 'open_website', args: { url: 'https://www.facebook.com' } },
-  { name: 'Messenger', color: '#7B61FF', letter: 'M', action: 'open_website', args: { url: 'https://www.messenger.com' } },
-  { name: 'Gmail', color: '#EA4335', letter: 'G', action: 'open_website', args: { url: 'https://mail.google.com' } },
-  { name: 'YouTube', color: '#FF0033', letter: '▶', action: 'open_website', args: { url: 'https://www.youtube.com' } },
-  { name: 'Telegram', color: '#26A5E4', letter: 'T', action: 'open_app', args: { name: 'Telegram' } },
-  { name: 'Chrome', color: '#FBBC04', letter: 'C', action: 'open_app', args: { name: 'Chrome' } },
-  { name: 'Files', color: '#F59E0B', letter: 'F', action: 'open_folder', args: { name: 'home' } },
-  { name: 'Downloads', color: '#38BDF8', letter: '↓', action: 'open_folder', args: { name: 'downloads' } },
-]
-
-/** Neutral app tile: one calm style for every app (the PC gives no real icons here). */
-function AppGlyph({ name, busy, big = false }: { name: string; busy: boolean; big?: boolean }) {
-  return (
-    <span className={`${big ? 'w-10 h-10 text-[15px]' : 'w-8 h-8 text-[13px]'} rounded-lg grid place-items-center shrink-0 bg-white/[0.06] ring-1 ring-white/10 text-slate-300 font-semibold`}>
-      {busy ? <Loader2 size={big ? 17 : 14} className="animate-spin" /> : (name.match(/[a-z0-9]/i)?.[0] || '•').toUpperCase()}
-    </span>
-  )
-}
-
-function AppsSheet({ onClose }: { onClose: () => void }) {
-  const [busy, setBusy] = useState('')
-  const [all, setAll] = useState<string[] | null>(null)
-  const [q, setQ] = useState('')
-  // A member never controls the PC: they get web shortcuts that open in their own browser.
-  const member = useStore((s) => s.user?.role !== 'admin')  // customers get web shortcuts in their own browser, never the owner's PC apps
-  useEffect(() => { if (!member) api('/api/apps').then((r) => setAll(r.apps)).catch(() => setAll([])); else setAll([]) }, [member])
-  const run = async (key: string, action: string, args: Record<string, string>) => {
-    if (member) { if (args.url) window.open(args.url, '_blank', 'noopener'); return }
-    setBusy(key)
-    try { const r = await post('/api/action', { name: action, args }); toast(r.result || r.error || 'Done', !r.error) }
-    catch (e: any) { toast(String(e.message || e), false) }
-    setBusy('')
-  }
-  const list = (all || []).filter((n) => n.toLowerCase().includes(q.trim().toLowerCase()))
-  const groups: [string, string[]][] = []
-  for (const n of list) {
-    const L = /[a-z]/i.test(n[0]) ? n[0].toUpperCase() : '#'
-    const g = groups.find((x) => x[0] === L)
-    g ? g[1].push(n) : groups.push([L, [n]])
-  }
-  return (
-    <motion.div className="fixed inset-0 z-50 grid place-items-end sm:place-items-center bg-black/55 p-0 sm:p-6" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
-      <motion.div role="dialog" aria-modal="true" aria-labelledby="apps-title"
-        className="w-full sm:max-w-2xl bg-[#10151f] ring-1 ring-white/10 rounded-t-2xl sm:rounded-2xl pb-safe h-[86dvh] sm:h-auto sm:max-h-[82vh] flex flex-col overflow-hidden shadow-[0_30px_80px_-20px_rgba(0,0,0,.8)]"
-        onClick={(e) => e.stopPropagation()} initial={{ y: 24, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 24, opacity: 0 }} transition={{ duration: 0.2 }}>
-        <div className="shrink-0 px-5 pt-4 pb-3 border-b border-white/[0.07]">
-          <div className="sm:hidden mx-auto mb-3 h-1 w-10 rounded-full bg-white/15" />
-          <div className="flex items-start gap-3">
-            <div className="flex-1 min-w-0">
-              <h2 id="apps-title" className="text-[18px] font-semibold text-white">Apps</h2>
-              <p className="text-[13px] text-slate-400 mt-0.5">{member ? 'Quick links. They open in your own browser.' : <>Open any app on {isNative ? 'the paired PC' : 'this PC'}, or just say “open CapCut”.</>}</p>
-            </div>
-            <button aria-label="Close" className="w-9 h-9 -mr-1.5 grid place-items-center rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff]" onClick={onClose}><X size={18} /></button>
-          </div>
-          {!member && <div className="mt-3 relative">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
-            <input autoFocus type="search" name="app-search" autoComplete="off" spellCheck={false} aria-label="Search apps"
-              className="field !pl-9 !pr-9 h-10" placeholder={all ? `Search ${all.length} apps` : 'Loading apps…'} value={q} onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Escape') { if (q) { e.stopPropagation(); setQ('') } else onClose() } }} />
-            {q && <button aria-label="Clear search" onClick={() => setQ('')} className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 grid place-items-center rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06]"><X size={14} /></button>}
-          </div>}
-          {all && q && <div className="mt-2 text-[12px] text-slate-500">{list.length} {list.length === 1 ? 'result' : 'results'}</div>}
-        </div>
-        <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-3 sm:px-4 py-3">
-          {!q && (
-            <>
-              <div className="px-2 pb-1.5 text-[11.5px] font-medium text-slate-500">Favorites</div>
-              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 mb-3">
-                {APPS.filter((a) => !member || a.action === 'open_website').map((a) => (
-                  <button key={a.name} className="card flex flex-col items-center gap-2 py-3 px-1 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff]" onClick={() => run(a.name, a.action, a.args)}>
-                    <AppGlyph name={a.name} busy={busy === a.name} big />
-                    <span className="text-[12.5px] text-slate-200 text-center leading-tight break-words max-w-full">{a.name}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-          {all === null && <div className="py-8 grid place-items-center text-slate-500"><Loader2 className="animate-spin" /></div>}
-          {all && !list.length && <p className="text-sm text-slate-500 py-8 text-center">No app matches “{q}”. You can still ask for it by voice.</p>}
-          {groups.map(([L, names]) => (
-            <div key={L} className="mt-1.5">
-              <div className="sticky top-[-12px] z-10 bg-[#10151f] text-[11.5px] font-semibold text-slate-500 px-2 py-1.5">{L}</div>
-              <div className="grid sm:grid-cols-2 gap-0.5">
-                {names.map((n) => (
-                  <button key={n} onClick={() => run(n, 'open_app', { name: n })} title={n}
-                    className="flex items-center gap-3 px-2 py-2 rounded-lg hover:bg-white/[0.05] text-left min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b9dff] transition-colors duration-150">
-                    <AppGlyph name={n} busy={busy === n} />
-                    <span className="text-[13.5px] text-slate-200 leading-snug break-words min-w-0">{n}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </motion.div>
-    </motion.div>
   )
 }
 

@@ -1,6 +1,6 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ShieldCheck, AlarmClock, ArrowRight, Bot, Brain, Check, CheckCircle2, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Infinity as InfinityIcon, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
+import { AppWindow, LayoutGrid, ShieldCheck, AlarmClock, ArrowRight, Bot, Brain, Check, CheckCircle2, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Infinity as InfinityIcon, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -13,6 +13,7 @@ import { applyThemeAnimated, getGlass, getTheme, setGlass, ThemeMode } from './t
 import { playClickSound, playToggleSound } from './sounds'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, NEEDS_APK, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
+import AppsPanel from './AppsPanel'
 import { ProviderLogo } from './ProviderLogos'
 import { getPilotWakeName, setPilotWakeName, getPilotModel, setPilotModel } from './FlowerPilot'
 import { exportSyncEnvelope, importSyncEnvelope } from './sync'
@@ -179,11 +180,9 @@ type Provs = { member?: boolean; presets: Record<string, { name: string; base_ur
 const TABS = [
   { id: 'general', label: 'General', icon: Settings2 },
   { id: 'apis', label: 'API Keys', icon: KeyRound },
-  { id: 'plugins', label: 'Plugins', icon: Plug },
+  { id: 'addons', label: 'Add-ons', icon: LayoutGrid },
   { id: 'local', label: 'Local AI', icon: Cpu },
   { id: 'tasks', label: 'Tasks', icon: AlarmClock },
-  { id: 'skills', label: 'Skills', icon: Sparkles },
-  { id: 'agents', label: 'Agents', icon: Bot },
   { id: 'privacy', label: 'Privacy', icon: ShieldCheck },
 ] as const
 
@@ -866,7 +865,7 @@ function AccessCard({ goKeys }: { goKeys: () => void }) {
             {[
               ['Unlimited AI Chat & Pilot', 'Connect 16+ Free & Paid API providers (Gemini, Groq, OpenRouter, GitHub & more)'],
               ['Zero-Cost Offline AI', 'Run private local models on PC or Android with zero internet fees'],
-              ['All Features Unlocked', 'Meetings Studio, Live Plugins, Autopilot, Sync & Video Studio included'],
+              ['All Features Unlocked', 'Meetings, Live Plugins, Autopilot & Sync included'],
               ['Windows, Web & Android', 'One private workspace across all your devices with zero paywalls'],
             ].map(([head, sub]) => (
               <div key={head} className="stg-free-tile flex items-start gap-2">
@@ -1196,12 +1195,48 @@ function SwitchRow({ title, desc, on, set, label, statusTone }: { title: string;
   )
 }
 
+const ADDONS = [
+  { id: 'plugins', label: 'Plugins', icon: Plug },
+  { id: 'skills', label: 'Skills', icon: Sparkles },
+  { id: 'agents', label: 'Agents', icon: Bot },
+  { id: 'apps', label: 'Apps', icon: AppWindow },
+] as const
+type AddonId = (typeof ADDONS)[number]['id']
+
+/** Everything that gives FULATO more to work with, in one place. Apps open programs on the PC, so only an admin sees them. */
+function Addons({ say, start }: { say: (t: string) => void; start: AddonId }) {
+  const standalone = isStandaloneConn(useStore((s) => s.conn))
+  const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const parts = ADDONS.filter((a) => (standalone ? a.id === 'plugins' : a.id !== 'apps' || isAdmin))
+  const [on, setOn] = useState<AddonId>(parts.some((a) => a.id === start) ? start : 'plugins')
+  return (
+    <div className="space-y-5">
+      {parts.length > 1 && (
+        <div className="stg-seg grid gap-1" style={{ gridTemplateColumns: `repeat(${parts.length}, minmax(0, 1fr))` }} role="tablist" aria-label="Add-ons">
+          {parts.map((a) => (
+            <button key={a.id} type="button" role="tab" aria-selected={on === a.id} onClick={() => { playClickSound(); setOn(a.id) }}
+              className={`stg-seg-btn !h-9 text-[12.5px] flex items-center justify-center gap-1.5 ${on === a.id ? 'is-active' : ''}`}>
+              <a.icon size={14} strokeWidth={1.7} className="max-[420px]:hidden" /><span>{a.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {on === 'plugins' && <PluginsPanel say={say} mcpSlot={!standalone && isAdmin ? <McpServers /> : null} />}
+      {on === 'skills' && <Skills say={say} />}
+      {on === 'agents' && <Agents say={say} />}
+      {on === 'apps' && <AppsPanel />}
+    </div>
+  )
+}
+
 export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }: { onClose: () => void; onAdmin: () => void; initial?: string }) {
   const desktopView = useMedia('(min-width: 1024px)')
   const conn = useStore((s) => s.conn)
   const standalone = isStandaloneConn(conn)
-  const tabs = standalone ? TABS.filter((t) => t.id === 'general' || t.id === 'apis' || t.id === 'plugins' || t.id === 'local') : TABS
-  const [tab, setTab] = useState<(typeof TABS)[number]['id']>((tabs.some((t) => t.id === initial) ? initial : 'general') as any)
+  const tabs = standalone ? TABS.filter((t) => t.id === 'general' || t.id === 'apis' || t.id === 'addons' || t.id === 'local') : TABS
+  const part = ADDONS.some((a) => a.id === initial) ? initial as AddonId : 'plugins'  // 'skills', 'agents', 'apps' open that part of Add-ons
+  const first = ADDONS.some((a) => a.id === initial) ? 'addons' : initial
+  const [tab, setTab] = useState<(typeof TABS)[number]['id']>((tabs.some((t) => t.id === first) ? first : 'general') as any)
   const [msg, setMsg] = useState('')
   const chipRefs = useRef<Record<string, HTMLButtonElement | null>>({})
   const say = (t: string) => { setMsg(t); setTimeout(() => setMsg(''), 4000) }
@@ -1225,12 +1260,10 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
           <ProfileAccountCard onAdmin={onAdmin} say={say} />
           <AccessCard goKeys={() => setTab('apis')} />
           <AppearanceCard say={say} />
-          <General say={say} goKeys={() => setTab('apis')} goPlugins={() => setTab('plugins')} onOpenTranslate={() => { onClose(); openTranslate() }} />
+          <General say={say} goKeys={() => setTab('apis')} goPlugins={() => setTab('addons')} onOpenTranslate={() => { onClose(); openTranslate() }} />
         </div>
       )}
-      {tab === 'plugins' && <PluginsPanel say={say} mcpSlot={!standalone && useStore.getState().user?.role === 'admin' ? <McpServers /> : null} />}
-      {tab === 'skills' && <Skills say={say} />}
-      {tab === 'agents' && <Agents say={say} />}
+      {tab === 'addons' && <Addons say={say} start={part} />}
       {tab === 'apis' && <Apis say={say} />}
       {tab === 'local' && <LocalModelsPanel say={say} />}
       {tab === 'tasks' && <TasksTab say={say} />}
@@ -2284,7 +2317,7 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
           )}
           <SwitchRow
             title="Run programs & scripts"
-            desc="Let skills run local tools and write files (required for Video Studio & coding skills). Dangerous commands remain blocked."
+            desc="Let skills run local tools and write files (needed for coding skills). Dangerous commands remain blocked."
             on={s.allow_commands}
             set={(v) => up({ allow_commands: v })}
             label="Run programs"

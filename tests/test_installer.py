@@ -1,4 +1,4 @@
-"""Checks for the zero-prerequisite 1-click Windows installer (bootstrap, shortcuts, Electron setup)."""
+"""Checks for the zero-prerequisite 1-click Windows installer (bootstrap, shortcuts, desktop shell)."""
 from __future__ import annotations
 
 import ast
@@ -27,6 +27,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn('Task("shortcuts"', src)
         self.assertIn('"--no-pause"', src)
         self.assertIn('"--no-launch"', src)
+        self.assertNotIn("electron", src.lower())  # the desktop app is made with Tauri
 
     def test_bootstrap_ps1_and_bat_cover_all_prerequisites(self):
         ps1 = (ROOT / "setup" / "bootstrap.ps1").read_text(encoding="utf-8")
@@ -40,14 +41,6 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("--no-pause", bat)
         self.assertIn('uv venv .venv --python ">=3.11.5,<3.12"', bat)
         self.assertIn("setup\\install.py %*", bat)
-
-    def test_electron_main_has_safe_bootstrap_installer(self):
-        js = (ROOT / "app" / "electron" / "main.js").read_text(encoding="utf-8")
-        self.assertIn("LOCALAPPDATA", js)
-        self.assertIn("bootstrapInstall", js)
-        self.assertIn("ALLOWED_DOWNLOAD_HOSTS", js)
-        self.assertIn("parsed.protocol !== 'https:'", js)
-        self.assertIn('"Install-Assistant.bat" --no-pause', js)
 
     def test_tauri_v2_shell_config_and_loopback_capability(self):
         import json

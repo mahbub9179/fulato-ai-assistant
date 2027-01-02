@@ -63,9 +63,8 @@ Available actions:
 13. {"op": "create_spreadsheet", "title": "Budget", "headers": ["Item", "Cost"], "rows": [["Hosting", 20]], "sheet_name": "Sheet1"}
 14. {"op": "create_presentation", "title": "Pitch Deck", "slides": [{"title": "Overview", "bullets": ["Point 1", "Point 2"]}], "theme": "dark"}
 15. {"op": "process_media", "action": "resize|convert|compress|remove_bg|extract_audio|trim_video|compress_video|video_to_gif|merge_pdf|split_pdf", "path": "file.png", "output_name": "", "params": {}}
-16. {"op": "build_blueprint", "topic": "database", "language": "python", "query": ""}
-17. {"op": "open_preview", "path": "index.html"}
-18. {"op": "done", "summary": "<concise 1-2 sentence summary of what was completed and verified>"}
+16. {"op": "open_preview", "path": "index.html"}
+17. {"op": "done", "summary": "<concise 1-2 sentence summary of what was completed and verified>"}
 
 RULES:
 - Batch independent actions in a single round (e.g. write index.html, styles.css, and app.js together).
@@ -396,17 +395,6 @@ def run_coding_agent(
             _emit_step(op, f"Searched '{pat_raw[:24]}' ({len(hits)} hits)")
             return "\n".join(hits) if hits else f"grep_search: no matches for '{pat_raw}'.", False
 
-        if op == "build_blueprint":
-            res = pilot_skills.build_x_lookup_tool(
-                query=str(act.get("query") or ""),
-                topic=str(act.get("topic") or ""),
-                language=str(act.get("language") or ""),
-                category=str(act.get("category") or ""),
-                mode=str(act.get("mode") or "blueprint"),
-            )
-            _emit_step(op, f"Checked blueprint: {act.get('topic') or act.get('query') or 'catalog'}")
-            return f"build_blueprint:\n{res}", False
-
         if op == "web_research":
             res = pilot_skills.web_research(query=str(act.get("query") or ""), url=str(act.get("url") or ""))
             _emit_step(op, "Researched web")
@@ -476,12 +464,6 @@ def run_coding_agent(
 
     mem_ctx = pilot_skills.memory.context_snippet()
     mem_block = f"\nRecent session context:\n{mem_ctx}\n" if mem_ctx else ""
-    try:
-        from . import build_x
-        bx_ctx = build_x.auto_context_for_goal(goal_txt)
-    except Exception:
-        bx_ctx = ""
-    bx_block = f"\nReference engineering blueprint (follow these components, milestones, and verification checks):\n{bx_ctx}\n" if bx_ctx else ""
     msgs: list[dict[str, Any]] = [
         {"role": "system", "content": _SYSTEM_PROMPT},
         {
@@ -490,7 +472,7 @@ def run_coding_agent(
                 f"Workspace folder: {base_dir}\n"
                 f"Goal: {goal_txt}\n"
                 f"Open preview when finished: {open_preview}\n"
-                f"{mem_block}{bx_block}\n"
+                f"{mem_block}\n"
                 f"Plan and execute the task using the JSON action protocol."
             ),
         },

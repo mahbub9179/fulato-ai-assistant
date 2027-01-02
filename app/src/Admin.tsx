@@ -313,7 +313,7 @@ function IconBtn({ children, title, onClick, danger }: { children: any; title: s
 // ── content (everything the app shows) ───────────────────────────────────────
 type SiteForm = {
   brand: string; tagline: string; headline: string; subline: string; owner_name: string; owner_role: string
-  announcement: string; signup_open: boolean; tasks: Task[]; photo_v: number; features: { video_studio: boolean }
+  announcement: string; signup_open: boolean; tasks: Task[]; photo_v: number
   oauth: Record<string, { client_id: string; client_secret: string; has_secret?: boolean }>; oauth_redirects: Record<string, string>
 }
 
@@ -417,7 +417,7 @@ function SignInTab() {
   const { s, setS, dirty, save, reset } = useSiteForm()
   if (!s) return <Loading />
   const setO = (p: string, v: Partial<SiteForm['oauth'][string]>) => setS({ ...s, oauth: { ...s.oauth, [p]: { ...s.oauth[p], ...v } } })
-  const doSave = () => save({ signup_open: s.signup_open, features: { video_studio: !!s.features?.video_studio }, oauth: Object.fromEntries(Object.entries(s.oauth).map(([p, c]) => [p, { client_id: c.client_id, client_secret: c.client_secret }])) })
+  const doSave = () => save({ signup_open: s.signup_open, oauth: Object.fromEntries(Object.entries(s.oauth).map(([p, c]) => [p, { client_id: c.client_id, client_secret: c.client_secret }])) })
   const guide: Record<string, [string, string, string]> = {
     google: ['Google', 'https://console.cloud.google.com/apis/credentials', 'Google Cloud Console → APIs & Services → Credentials → Create OAuth client ID → Web application. Add the redirect URL below under "Authorized redirect URIs".'],
     facebook: ['Facebook', 'https://developers.facebook.com/apps', 'Meta for Developers → Create app → add "Facebook Login". Put the redirect URL below in "Valid OAuth Redirect URIs". Use the App ID and App Secret.'],
@@ -431,17 +431,6 @@ function SignInTab() {
           Anyone can create an account (first name, last name, email, password)
         </label>
         <p className="text-[11px] text-slate-500">Turn this off to allow only the accounts you add in Users.</p>
-      </Card>
-      <Card title="Video Studio">
-        <label className="flex items-center gap-3 text-sm text-slate-200">
-          <input type="checkbox" className="w-4 h-4" checked={!!s.features?.video_studio}
-            onChange={(e) => setS({ ...s, features: { ...s.features, video_studio: e.target.checked } })} />
-          Customers can use Video Studio
-        </label>
-        <p className="text-[11px] text-slate-500">
-          {s.features?.video_studio ? 'On: every account sees Video Studio and can edit videos.'
-            : 'Off: only admins see Video Studio. Customers do not see it, its files or downloads, and voice video commands are off for them.'}
-        </p>
       </Card>
       {Object.entries(guide).map(([p, [name, url, how]]) => {
         const c = s.oauth[p]

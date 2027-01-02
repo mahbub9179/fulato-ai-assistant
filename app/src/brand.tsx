@@ -59,6 +59,14 @@ export function greeting(d = new Date(), forcedPhase?: string) {
   return 'Good night'
 }
 
+export function phaseOf(h: number) {
+  if (h >= 5 && h < 12) return 'morning'
+  if (h >= 12 && h < 15) return 'noon'
+  if (h >= 15 && h < 17) return 'afternoon'
+  if (h >= 17 && h < 20) return 'evening'
+  return 'night'
+}
+
 export function phaseSubtitle(phase: string): string {
   switch (phase) {
     case 'morning': return 'Fresh morning — ready to create something great?'

@@ -992,30 +992,6 @@ def pc_diagnostics_tool() -> str:
     return " | ".join(parts)
 
 
-# ── 12. Build-Your-Own-X Engineering Blueprints & 383 Curated Guides ─────────
-def build_x_lookup_tool(
-    query: str = "",
-    topic: str = "",
-    language: str = "",
-    category: str = "",
-    mode: str = "blueprint",
-) -> str:
-    """Query the bundled CC0 build-your-own-x knowledge base (31 systems, 383 guides)."""
-    from . import build_x
-
-    m = (mode or "blueprint").strip().lower()
-    q = (query or "").strip()
-    t = (topic or "").strip()
-    lang = (language or "").strip()
-    cat = (category or "").strip()
-
-    if m == "categories" or (not q and not t and not cat and not lang):
-        return build_x.format_categories()
-    if m == "search" or (q and not t):
-        return build_x.format_search(query=q, language=lang, category=cat, limit=12)
-    return build_x.format_blueprint(topic=t or q or cat, language=lang, max_refs=10)
-
-
 # ── 13. Live User App Plugins (Google Workspace, GitHub, Notion, Slack, Telegram) ─
 def use_plugin_tool(plugin: str, action: str, params: dict | str | None = None) -> str:
     """Execute a live plugin action under the active signed-in user's sealed credentials."""

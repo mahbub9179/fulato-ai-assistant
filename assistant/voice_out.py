@@ -153,11 +153,11 @@ class Speaker:
             import onnxruntime
             from kokoro_onnx import Kokoro
 
-            from . import studio, voices
+            from . import voices
             onnxruntime.disable_telemetry_events()
             d = path(self.cfg["tts"]["en"]["model"])
             if says := voices.need(d):
-                raise studio.Problem(says)
+                raise RuntimeError(says)
             self.kokoro = Kokoro(str(d / "kokoro-v1.0.onnx"), str(d / "voices-v1.0.bin"))
         return self.kokoro
 

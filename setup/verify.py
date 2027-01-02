@@ -103,7 +103,7 @@ check("PC control packages", pc_control)
 check("Browser (Chromium)", chromium)
 check("Windows-MCP", winmcp)
 check("Phone tools (scrcpy + adb)", files(ROOT / "tools/scrcpy", ["scrcpy.exe", "adb.exe"]))
-check("App builder (Electron)", files(ROOT / "app/node_modules", ["electron/dist/electron.exe", "three", "react"]))
+check("App builder (Vite)", files(ROOT / "app/node_modules", ["vite", "react"]))
 
 (LOGS / "verify.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
 bad = [r["name"] for r in results if not r["ok"]]

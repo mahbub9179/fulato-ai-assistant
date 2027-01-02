@@ -208,8 +208,7 @@ class PilotSkillsTests(unittest.TestCase):
         decls = gemini_live_pilot.LIVE_TOOLS[0]["functionDeclarations"]
         names = [d["name"] for d in decls]
         self.assertEqual(len(names), len(set(names)), "duplicate tool names in LIVE_TOOLS")
-        self.assertEqual(len(names), 34, f"expected 34 tools, got {len(names)}: {names}")
-        self.assertIn("build_blueprint", names)
+        self.assertEqual(len(names), 33, f"expected 33 tools, got {len(names)}: {names}")
         self.assertIn("use_plugin", names)
         for expected in (
             "web_research", "clipboard", "list_windows", "snap_window", "read_document",

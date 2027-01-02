@@ -109,8 +109,8 @@ PIP_GROUPS = {
          "transformers", "diffusers", "conformer", "resemble-perth", "s3tokenizer", "safetensors", "einops", "timm", "kornia",
          "faster-whisper", "ctranslate2", "silero-vad", "sounddevice", "soundfile",
          "pyloudnorm", "omegaconf", "librosa==0.11.0", "kokoro-onnx", "rapidfuzz", "pypdf",
-         "numpy", "edge-tts", "demucs==4.0.1", "julius==0.2.7", "openunmix==1.3.0", "onnx2torch==1.5.15", "mediapipe==1.5.0"],
-        TORCH_PROBE + "; import faster_whisper, ctranslate2, transformers, diffusers, conformer, perth, s3tokenizer, timm, kornia, kokoro_onnx, julius, openunmix, "
+         "numpy", "edge-tts"],
+        TORCH_PROBE + "; import faster_whisper, ctranslate2, transformers, diffusers, conformer, perth, s3tokenizer, timm, kornia, kokoro_onnx, "
                       "sounddevice, soundfile, silero_vad, rapidfuzz, pyloudnorm, omegaconf, edge_tts",
     ),
     "pip-agent": (
@@ -146,13 +146,11 @@ PIP_GROUPS = {
     ),
 }
 
-NPM_DEV = ["electron", "electron-builder", "vite", "@vitejs/plugin-react", "typescript",
-           "tailwindcss", "@tailwindcss/vite", "concurrently", "wait-on",
-           "@types/react", "@types/react-dom", "@types/three", "@capacitor/cli@8", "@types/qrcode"]
-NPM_LIBS = ["react", "react-dom", "three", "@react-three/fiber", "@react-three/drei",
-            "@react-three/postprocessing", "framer-motion", "lucide-react", "zustand",
-            "@fontsource/orbitron", "@fontsource/rajdhani", "@fontsource/hind-siliguri",
-            "@fontsource/noto-sans-bengali", "postprocessing@6", "qrcode", "@capacitor/core@8", "@capacitor/android@8"]
+NPM_DEV = ["@tauri-apps/cli", "vite", "@vitejs/plugin-react", "typescript",
+           "tailwindcss", "@tailwindcss/vite",
+           "@types/react", "@types/react-dom", "@capacitor/cli@8", "@types/qrcode"]
+NPM_LIBS = ["react", "react-dom", "framer-motion", "lucide-react", "zustand", "dompurify", "onnxruntime-web", "qrcode",
+            "@fontsource-variable/inter", "@fontsource/noto-sans-bengali", "@capacitor/core@8", "@capacitor/android@8"]
 
 PACKAGE_JSON = {
     "name": "offline-assistant",
@@ -160,8 +158,7 @@ PACKAGE_JSON = {
     "version": "1.0.0",
     "private": True,
     "description": "Offline voice assistant - desktop app",
-    "main": "electron/main.js",
-    "scripts": {"dev": "vite", "build": "vite build", "app": "electron .", "dist": "electron-builder"},
+    "scripts": {"dev": "vite", "build": "vite build", "tauri": "tauri", "tauri:build": "vite build && tauri build"},
 }
 
 
@@ -266,27 +263,17 @@ def build_tasks() -> list[Task]:
              env={"UV_PYTHON_INSTALL_DIR": ROOT / "tools" / "python"}),  # avoids a uv link bug on some PCs
         Task("phone", "Phone control: scrcpy + adb", "zip", 11,
              dest=ROOT / "tools" / "scrcpy", marker=ROOT / "tools" / "scrcpy" / "scrcpy.exe"),
-        Task("ui-dev", "App builder: Electron, Vite, TypeScript, Tailwind", "cmd", 220,
+        Task("ui-dev", "App builder: Vite, TypeScript, Tailwind", "cmd", 90,
              args=[NPM, "install", "--save-dev", "--no-audit", "--no-fund", *NPM_DEV], cwd=ROOT / "app",
-             marker=ROOT / "app" / "node_modules" / "electron" / "package.json", prep="package_json"),
-        Task("ui-electron", "Electron runtime download", "cmd", 110,
-             args=[NODE, ROOT / "app" / "node_modules" / "electron" / "install.js"],
-             cwd=ROOT / "app", marker=ROOT / "app" / "node_modules" / "electron" / "dist" / "electron.exe",
-             needs=["ui-dev"]),  # npm 11+ blocks install scripts, so run Electron's download ourselves
-        Task("ui-libs", "App design: React, Three.js 3D HUD, animation, fonts, icons", "cmd", 60,
+             marker=ROOT / "app" / "node_modules" / "vite" / "package.json", prep="package_json"),
+        Task("ui-libs", "App design: React, animation, fonts, icons", "cmd", 60,
              args=[NPM, "install", "--save", "--no-audit", "--no-fund", "--legacy-peer-deps", *NPM_LIBS],
              cwd=ROOT / "app", marker=ROOT / "app" / "node_modules" / "@react-three" / "drei" / "package.json",
              prep="package_json"),
         Task("ui-build", "Build the app screens (browser + desktop + phone)", "cmd", 1,
              args=[NPM, "run", "build"], cwd=ROOT / "app", marker=ROOT / "app" / "dist" / "index.html",
              needs=["ui-libs", "ui-dev"]),
-        Task("ui-exe", "Build the desktop app: release\FULATO.exe", "cmd", 1,
-             args=[NPM, "exec", "--", "electron-builder", "--win", "portable"], cwd=ROOT / "app",
-             marker=ROOT / "release" / "FULATO.exe", needs=["ui-build", "ui-electron"]),
-        Task("scenes", "Scene builder for the Video Studio (React, 3D)", "cmd", 12,
-             args=[NPM, "ci", "--no-audit", "--no-fund"], cwd=ROOT / "tools" / "scenes", prep="scenes",
-             marker=ROOT / "tools" / "scenes" / "node_modules" / "esbuild" / "package.json"),
-        Task("shortcuts", "Desktop and Start Menu shortcuts", "shortcuts", 0, needs=["ui-exe"]),
+        Task("shortcuts", "Desktop and Start Menu shortcuts", "shortcuts", 0, needs=["ui-build"]),
     ]
     if pick["model"] in ("qwen3.5:9b", "qwen3.5:27b"):  # only PCs with room for a second 7.5 GB model
         T.append(Task("llm-alt", "AI brain (Bangla test): gemma4 12B", "ollama", 7470, model="gemma4:12b"))
@@ -803,8 +790,6 @@ def run(t: Task, by_id: dict[str, Task]) -> None:
     elif k == "cmd":
         if t.kw.get("prep") == "package_json":
             write_package_json()
-        elif t.kw.get("prep") == "scenes":
-            shutil.copytree(SETUP / "scenes", t.kw["cwd"], dirs_exist_ok=True)
         run_cmd(t, t.kw["args"], t.kw.get("cwd"))
     elif k == "shortcuts":
         create_shortcuts(ROOT)
