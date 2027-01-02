@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from . import accounts, tools
 from .accounts import Problem
 from .config import DATA, ROOT
-from . import checks, devices, mcp_client, safety, screen_pilot, secure, tls
+from . import bloom_local, bloom_share, bloom_store, checks, devices, mcp_client, safety, screen_pilot, secure, tls
 
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 UI_DIST = ROOT / "app" / "dist"
@@ -255,11 +255,15 @@ def create_app(hub: Hub, asst) -> FastAPI:
                    "/api/apis")
     OWNER_WRITES = ("/api/skills", "/api/agents", "/api/plugins/oauth/apps")  # /api/providers: every account manages its own keys
 
+    BLOOM_OWNER = tuple("/api/pilot/" + p for p in ("bloom", "offline", "options", "answer", "undo", "history", "learn", "lessons",
+                                                    "jobs", "files", "phone-ack"))
+
     def admin_only(path: str, method: str) -> bool:
         if (
             path.startswith(("/api/admin/", "/api/mcp"))
             or path.startswith(("/api/knowledge/folders", "/api/remote/devices", "/api/remote/pair", "/api/remote/revoke"))
             or path.startswith("/api/tls/")
+            or path.startswith(BLOOM_OWNER)
             or path == "/api/pair"
         ):
             return True
@@ -1283,6 +1287,90 @@ def create_app(hub: Hub, asst) -> FastAPI:
             screen_pilot.pilot.set_speaker(asst.speaker)
         user = getattr(request.state, "user", None)
         return screen_pilot.pilot.wake_now(user=user)
+
+    # ── Bloom's switches, history, learned tasks and files (they belong to the owner of the PC) ──
+    def bloom_state() -> dict:
+        p = screen_pilot.pilot
+        return {"options": bloom_store.options(), "history": bloom_store.history()[:60], "jobs": [j.public() for j in p.board.running()],
+                "lessons": [{"id": r["id"], "name": r["name"], "at": r["at"], "steps": len(r["steps"])} for r in bloom_store.lessons()],
+                "learning": p.learning(), "files": bloom_share.waiting(), "windows": os.name == "nt"}
+
+    @app.get("/api/pilot/bloom")
+    def bloom_get():
+        return bloom_state()
+
+    @app.get("/api/pilot/offline")
+    def bloom_offline():
+        return bloom_local.status()
+
+    @app.post("/api/pilot/options")
+    def bloom_options(new: dict):
+        before = bloom_store.options()
+        now = bloom_store.set_options(new)
+        screen_pilot.pilot.options_changed(before, now)
+        return bloom_state()
+
+    @app.post("/api/pilot/answer")
+    def bloom_answer(body: dict):
+        return screen_pilot.pilot.answer(body.get("yes") is True, str(body.get("id") or ""))
+
+    @app.post("/api/pilot/undo")
+    def bloom_undo(body: dict):
+        return {"text": screen_pilot.pilot.undo(str(body.get("id") or "")), **bloom_state()}
+
+    @app.post("/api/pilot/history/clear")
+    def bloom_clear():
+        bloom_store.clear()
+        return bloom_state()
+
+    @app.post("/api/pilot/learn")
+    def bloom_learn(body: dict):
+        p = screen_pilot.pilot
+        text = p.learn_start(str(body.get("name") or "")) if body.get("on") else p.learn_stop()
+        return {"text": text, **bloom_state()}
+
+    @app.post("/api/pilot/lessons/{lid}/run")
+    def bloom_lesson_run(lid: str):
+        if not bloom_store.lesson(lid):
+            return JSONResponse({"error": "That task is gone."}, status_code=404)
+        return screen_pilot.pilot.run_lesson(lid)
+
+    @app.delete("/api/pilot/lessons/{lid}")
+    def bloom_lesson_delete(lid: str):
+        bloom_store.delete_lesson(lid)
+        return bloom_state()
+
+    @app.post("/api/pilot/jobs/{jid}/stop")
+    def bloom_job_stop(jid: str):
+        for j in screen_pilot.pilot.board.running():
+            if j.id == jid:
+                j.stop.set()
+        return bloom_state()
+
+    @app.get("/api/pilot/files/{fid}")
+    def bloom_file(fid: str):
+        p = bloom_share.path_of(fid)
+        return FileResponse(p, filename=p.name) if p else JSONResponse({"error": "That file is no longer offered."}, status_code=404)
+
+    @app.post("/api/pilot/files")
+    async def bloom_file_in(request: Request):
+        target = bloom_share.place_for(urllib.parse.unquote(request.headers.get("x-file-name", "")))
+        part, size = target.with_name(target.name + ".part"), 0
+        try:
+            with part.open("wb") as f:
+                async for block in request.stream():
+                    size += len(block)
+                    if size > bloom_share.LIMIT:
+                        return JSONResponse({"error": "That file is larger than 500 MB."}, status_code=413)
+                    f.write(block)
+            part.replace(target)
+        finally:
+            part.unlink(missing_ok=True)
+        return {"name": target.name, "size": size, "folder": str(target.parent)}
+
+    @app.post("/api/pilot/phone-ack")
+    def bloom_phone_ack(body: dict):
+        return {"ok": bloom_share.ack(str(body.get("id") or ""), str(body.get("text") or ""))}
 
     # ── component catalog (admin only: every /api/admin/ path is) ───────────
     def cat_call(fn, *a, **k):

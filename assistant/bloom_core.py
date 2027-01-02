@@ -1,0 +1,379 @@
+"""The part of Bloom that runs its tasks: starts them, lets them ask, tells the voice how they ended, and keeps the
+history. ScreenPilotManager is built on it."""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from . import (bloom_gate, bloom_hands, bloom_jobs, bloom_learn, bloom_local, bloom_screen, bloom_share, bloom_store, safety,
+               screen_map)
+
+log = logging.getLogger("assistant.bloom")
+
+# answered at once and not worth a line in the history
+QUIET = {"stop_actions", "answer", "change_task", "bloom_status", "list_windows", "read_screen", "pc_diagnostics", "search_knowledge",
+         "point_at", "clear_drawing", "undo_last", "list_lessons", "learn_start", "learn_stop"}
+STEP_NAMES = {
+    "coding_agent": "Writing code", "web_research": "Looking it up", "create_presentation": "Making slides",
+    "create_spreadsheet": "Making a table", "create_document": "Writing a document", "read_document": "Reading the file",
+    "process_media": "Working on the file", "read_screen": "Reading the screen", "do_on_screen": "Looking at the screen",
+    "pc_diagnostics": "Checking the PC", "run_shell": "Running a command", "schedule_and_notes": "Writing it down",
+    "search_knowledge": "Searching your notes", "use_plugin": "Asking the connected app", "snap_window": "Arranging windows",
+    "list_windows": "Looking at the windows", "clipboard": "Using the clipboard", "install_app": "Installing",
+    "download_file": "Downloading", "upload_file_dialog": "Choosing the file", "analyze_media": "Watching the file",
+    "run_lesson": "Doing what you showed me", "send_to_phone": "Sending to your phone", "open_app": "Opening", "open_url": "Opening the page",
+    "close_app": "Closing", "type_text": "Typing", "play_youtube": "Finding the video", "manage_file": "Working with files",
+}
+
+
+def describe(name: str, args: dict) -> str:
+    for k in ("task", "goal", "query", "title", "app", "url", "text", "command", "path", "name", "action", "keys", "direction", "section"):
+        if v := str(args.get(k) or "").strip():
+            return f"{STEP_NAMES.get(name, name.replace('_', ' ').capitalize())}: {v[:200]}"
+    return STEP_NAMES.get(name, name.replace("_", " ").capitalize())
+
+
+class BloomCore:
+    """Needs from the class built on it: _emit, _tool, _overlay, _listen_model, _live_session."""
+
+    def _core_init(self) -> None:
+        self.board = bloom_jobs.Board(on_change=self._job_changed, on_end=self._job_ended)
+        self._heard: list[tuple[float, str]] = []
+        self._question_aloud = 0.0   # when Bloom began to speak after the question
+        self._recorder: bloom_learn.Recorder | None = None
+        self._esc_end: threading.Event | None = None
+
+    # ── news from tasks ─────────────────────────────────────────────────────
+    def _job_changed(self, job: bloom_jobs.Job) -> None:
+        if job.state == "asking":
+            self._question_aloud = 0.0
+            self._emit(phase="ask", job=job.public(), question=job.question)
+            if self._live_session is None and self._listening:
+                threading.Thread(target=self.speak_pc, args=(job.question,), daemon=True).start()
+        else:
+            self._emit(phase="job", job=job.public())
+
+    def _job_ended(self, job: bloom_jobs.Job) -> None:
+        if job.name not in QUIET:
+            bloom_store.add(job.what, job.steps, job.result, job.state, job.undo)
+        live = self._live_session
+        if job.background and live is not None and live.alive and job.state != "stopped":
+            live.tell(f"[FULATO] The background work is over. It was: {job.what[:200]}. Result: {job.result[:600]} "
+                      "Tell the person in one short sentence, in the language they speak.")
+        elif job.background and job.state != "stopped":
+            threading.Thread(target=self.speak_pc, args=(job.result[:260],), daemon=True).start()
+
+    def heard(self, text: str) -> None:
+        """What the microphone understood, in the order it came."""
+        if (text or "").strip():
+            self._heard = [h for h in self._heard if time.monotonic() - h[0] < 60] + [(time.monotonic(), text)]
+
+    def _heard_since(self, t: float) -> str:
+        return "".join(x for at, x in self._heard if at > t).strip()
+
+    def watch_esc(self, on: bool) -> None:
+        """Esc twice ends every task, whatever program is in front. Listening goes on."""
+        if self._esc_end:
+            self._esc_end.set()
+            self._esc_end = None
+        if on:
+            self._esc_end = threading.Event()
+            threading.Thread(target=bloom_hands.esc_twice, args=(self._esc_end, lambda: self.stop("Esc pressed twice")),
+                             daemon=True, name="bloom-esc").start()
+
+    def answer(self, yes: bool, job_id: str = "") -> dict[str, Any]:
+        """The button on the flower, in the app, or a spoken yes or no."""
+        return {"ok": self.board.answer(yes, job_id) is not None}
+
+    # ── the live voice ──────────────────────────────────────────────────────
+    def live_call(self, name: str, args: dict[str, Any]) -> str:
+        """One tool call of the live voice. Comes back when it is done, or sooner when the person has to say something."""
+        self._apply_user_ctx()
+        if name == "stop_actions":
+            self.stop("Stopped by voice")
+            return "Everything is stopped."
+        if name == "change_task":
+            job = self.board.screen()
+            if not job:
+                return "Nothing is running on the screen. Start the task itself."
+            job.notes.append(str(args.get("instruction") or "")[:400])
+            return "Passed on; the task goes on with that."
+        if name == "answer":
+            job = self.board.asking()
+            if not job:
+                return "No question is open."
+            # only what was said after the question was spoken counts, not the end of the sentence before it
+            words = self._heard_since(self._question_aloud) if self._question_aloud >= job.asked_at else ""
+            if not words:
+                return "Nobody has answered yet. Ask the question aloud and wait for the person."
+            yes = bool(args.get("yes")) and bloom_gate.said(words) is not False
+            job.answer(yes)
+            return self._next(job)
+        job = self.board.start(name, describe(name, args), lambda j: self._tool(name, args))
+        if name in bloom_jobs.BACKGROUND:
+            # short ones answer right here; what takes longer goes on behind the conversation
+            kind, text = job.news(6.0)
+            if not kind:
+                job.background = True
+                self._job_changed(job)
+                return ("This goes on in the background. Tell the person in a few words that you will say when it is ready. "
+                        "You can do other things meanwhile. Do not start it again.")
+            return text if kind == "end" else self._question(text)
+        return self._next(job)
+
+    def _question(self, q: str) -> str:
+        return (f"NOT DONE YET. Ask the person aloud, in their language: {q} Then wait for their own words. "
+                "After they have answered call answer(yes=true) or answer(yes=false).")
+
+    def _next(self, job: bloom_jobs.Job) -> str:
+        while True:
+            kind, text = job.news(0.5)
+            if kind == "ask":
+                return self._question(text)
+            if kind == "end":
+                return text
+
+    def _run_live_tool(self, name: str, args: dict[str, Any]) -> str:
+        """A tool from a typed task, or called directly: waits for the end. Questions show on the flower and in the app."""
+        self._apply_user_ctx()
+        return self.board.run(name, describe(name, args or {}), lambda j: self._tool(name, args or {}))
+
+    # ── what every tool can use ─────────────────────────────────────────────
+    def _ok(self, kind: str, question: str, key: str = "") -> bool:
+        if not kind or not bloom_store.options()["ask_first"]:
+            return True
+        job = bloom_jobs.here()
+        return bool(job and job.ask(question, key or f"{kind}:{question}"))
+
+    @staticmethod
+    def _can_undo(record: dict | None) -> None:
+        job = bloom_jobs.here()
+        if job and record:
+            job.undo.append(record)
+
+    def _paused(self, paused: bool) -> None:
+        job = bloom_jobs.here()
+        self._emit(phase="paused", active=paused, job=job.public() if job else None)
+
+    def _hands(self, job: bloom_jobs.Job) -> bloom_hands.Hands:
+        return bloom_hands.Hands(stop=job.stop, on_pause=self._paused, heed=bloom_store.options()["mouse_pauses"])
+
+    def screen_work(self, task: str, job: bloom_jobs.Job, monitor: int = 0, think=None, parse=None, step=None) -> bloom_screen.ScreenWork:
+        """Bloom's eyes and hands for one task, set to the monitor the person works on."""
+        from . import screen_pilot as sp
+        models = sp._pick_grounding_models(self._listen_model)
+        if think is None:
+            def think(goal, frame, history, ui):
+                if bloom_store.options()["offline"] or not models:
+                    return bloom_local.think(sp._GUI_GROUNDING_PROMPT, sp.step_question(goal, history, ui), frame.jpeg_b64)
+                return sp._call_gui_grounder(models, goal, frame, history, ui)[0]
+
+        def front() -> int:
+            return monitor if 0 < monitor <= len(sp.list_monitors()) else sp.front_monitor()["index"]
+
+        def other(cmd, frame):
+            if cmd.op == "tool":
+                return self._tool(str(cmd.args.get("name") or ""), cmd.args.get("args") or {})
+            if cmd.op == "wait":
+                job.stop.wait(max(0.05, min(5.0, float(cmd.args.get("ms") or 300) / 1000)))
+                return ""
+            if safety.halted():
+                raise bloom_jobs.Ended
+            sp._execute_os_command(cmd, frame)
+            return ""
+        w = bloom_screen.World(
+            capture=lambda: sp.capture_screen(max_width=1280, quality=76, monitor=front()),
+            think=think,
+            parse=parse or sp.parse_commands, other=other, hands=self._hands(job), keys=bloom_hands.keys,
+            write=lambda t, chat: bloom_hands.write(t, chat, job.stop),
+            step=step or (lambda s: self._emit(phase="step", step=s)), ask_first=bloom_store.options()["ask_first"])
+        return bloom_screen.ScreenWork(task, job, w)
+
+    def glance(self) -> tuple[bytes, Any] | None:
+        """The screen for the live voice, as it is right now. Nothing when the person switched that off."""
+        if not bloom_store.options()["see"] or safety.halted():
+            return None
+        import base64
+        from . import screen_pilot as sp
+        f = sp.capture_screen(max_width=1280, quality=58, monitor=sp.front_monitor()["index"])
+        return base64.b64decode(f.jpeg_b64), (f.monitor_index, f.frame_hash)
+
+    def _direct(self, name: str, cmds: list, done: str) -> str:
+        """Typing, a key or scrolling without looking first, with the same questions and checks."""
+        from . import screen_pilot as sp
+        if safety.halted():
+            return "Blocked by safety gate: Emergency Stop is active"
+        if sp._foreground_is_elevated():
+            return ("Windows does not allow this: the window in front runs as Administrator. Use a normal window, or start "
+                    "FULATO as Administrator.")
+        job = bloom_jobs.here()
+        work = self.screen_work(name, job)
+        m = sp.front_monitor()
+        work.frame = sp.ScreenFrame(width=m["width"], height=m["height"], orig_width=m["width"], orig_height=m["height"], left=m["left"],
+                                    top=m["top"], jpeg_b64="", frame_hash="", capture_ms=0)
+        for c in cmds:
+            if no := work._do(c):
+                return no
+        last = work.history[-1] if work.history else ""
+        return f"{done} ({last.split(': ', 1)[-1]})" if last else done
+
+    # ── files that can come back ────────────────────────────────────────────
+    def _new_files(self, began: float) -> None:
+        """Files a tool has just made: undo puts them in the Recycle Bin."""
+        from . import pilot_skills
+        for f in pilot_skills.memory.last_files[-4:]:
+            p = Path(f)
+            try:
+                if p.is_file() and p.stat().st_ctime >= began - 1 and p.stat().st_mtime >= began - 1:
+                    self._can_undo({"kind": "made", "path": str(p)})
+            except OSError:
+                pass
+
+
+    # ── showing, learning, the phone ────────────────────────────────────────
+    def bloom_tool(self, name: str, args: dict, job: bloom_jobs.Job) -> str | None:
+        """The tools of bloom_tools.py. None when it is not one of them."""
+        fn = getattr(self, f"_do_{name}", None)
+        return fn(args, job) if fn else None
+
+    def _do_bloom_status(self, args: dict, job) -> str:
+        run = [j for j in self.board.running() if j is not job]
+        now = [f"{j.what}, {int(time.time() - j.began)} s" + (f", now: {j.step}" if j.step else "") for j in run]
+        last = [f'{h["what"]}: {h["result"][:160]}' for h in bloom_store.history()[:3]]
+        return ("Running: " + "; ".join(now) if now else "Nothing is running.") + (" Done last: " + " | ".join(last) if last else "")
+
+    def _do_point_at(self, args: dict, job) -> str:
+        from . import screen_pilot as sp
+        target = str(args.get("target") or "").strip()
+        ov = self._overlay
+        if ov is None or not ov.active:
+            return "Drawing works while Bloom is on."
+        m = sp.front_monitor()
+        it = screen_map.find(target, screen_map.items())
+        if it:
+            (x, y), w, h = it.center, it.right - it.left, it.bottom - it.top
+        else:
+            px, py = args.get("x"), args.get("y")
+            if px is None or py is None:
+                px, py = self._spot(target, m)
+            if px is None:
+                return f'"{target}" is not on the screen now.'
+            x, y, w, h = m["left"] + float(px) / 1000 * m["width"], m["top"] + float(py) / 1000 * m["height"], 60, 36
+        m = next((n for n in sp.list_monitors() if n["left"] <= x < n["left"] + n["width"] and n["top"] <= y < n["top"] + n["height"]), m)
+        ov.send("draw", fresh=not args.get("keep"), area=[m["left"], m["top"], m["width"], m["height"]], marks=[{
+            "shape": "arrow" if str(args.get("shape") or "").lower() == "arrow" else "circle", "x": int(x), "y": int(y),
+            "w": int(min(w, 700)), "h": int(min(h, 400)), "label": str(args.get("label") or "")[:90]}])
+        return f'"{it.name if it else target}" is marked on the screen. The mark goes away when they click.'
+
+    def _spot(self, target: str, m: dict) -> tuple:
+        """Asks a model that sees where a thing without a name is."""
+        from . import screen_pilot as sp
+        f = sp.capture_screen(max_width=1280, quality=76, monitor=m["index"])
+        goal = f'Find "{target}". Reply with one line: click <x> <y> "{target}". If it is not visible reply: done "no".'
+        try:
+            models = sp._pick_grounding_models(self._listen_model)
+            text = (bloom_local.think(sp._GUI_GROUNDING_PROMPT, sp.step_question(goal, [], ""), f.jpeg_b64)
+                    if bloom_store.options()["offline"] or not models else sp._call_gui_grounder(models, goal, f, [], "")[0])
+        except RuntimeError:
+            return None, None
+        c = next((c for c in sp.parse_commands(text) if c.op == "click" and "x" in c.args), None)
+        return (c.args["x"], c.args["y"]) if c else (None, None)
+
+    def _do_clear_drawing(self, args: dict, job) -> str:
+        if self._overlay:
+            self._overlay.send("wipe")
+        return "The marks are gone."
+
+    def undo(self, row_id: str = "") -> str:
+        def again(tool, args):
+            return self.board.run(tool, describe(tool, args), lambda j: self._tool(tool, args))
+        return bloom_store.undo(row_id, reopen=again)
+
+    def _do_undo_last(self, args: dict, job) -> str:
+        return self.undo()
+
+    def learn_start(self, name: str) -> str:
+        if self._recorder:
+            return f'I am already watching "{self._recorder.name}".'
+        name = " ".join(name.split())[:80]
+        if not name:
+            return "What should this task be called?"
+        rec = bloom_learn.Recorder(name)
+        rec.start()
+        self._recorder = rec
+        self._emit(phase="learning", active=True, name=name)
+        return f'I am watching. Show me "{name}" now and say when you are done. Passwords are not recorded.'
+
+    def learn_stop(self) -> str:
+        rec, self._recorder = self._recorder, None
+        if not rec:
+            return "I was not watching."
+        steps = bloom_learn.tidy(rec.stop())
+        self._emit(phase="learning", active=False, name=rec.name)
+        if not steps:
+            return "I saw no clicks and no typing, so there is nothing to save."
+        bloom_store.save_lesson(rec.name, steps)
+        return f'I have learned "{rec.name}", {len(steps)} steps. Say "do {rec.name}" any time.'
+
+    def _do_learn_start(self, args: dict, job) -> str:
+        return self.learn_start(str(args.get("name") or ""))
+
+    def _do_learn_stop(self, args: dict, job) -> str:
+        return self.learn_stop()
+
+    def _do_list_lessons(self, args: dict, job) -> str:
+        rows = bloom_store.lessons()
+        return "; ".join(f'{r["name"]} ({len(r["steps"])} steps)' for r in rows) or "You have not shown me a task yet."
+
+    def _do_run_lesson(self, args: dict, job) -> str:
+        from . import screen_pilot as sp
+        le = bloom_store.lesson(str(args.get("name") or ""))
+        if not le:
+            return "I have not been shown that. " + self._do_list_lessons({}, job)
+        if safety.halted():
+            return "Blocked by safety gate: Emergency Stop is active"
+
+        def focus(s) -> bool:
+            h = screen_map.window_of(s["program"])
+            if h:
+                sp._focus_windows_window(screen_map.window_title(h))
+            return bool(h)
+        return bloom_learn.replay(le, str(args.get("changes") or ""), self.screen_work(le["name"], job),
+                                  lambda op, a: sp.PilotCommand(op, a, op), lambda s: self._tool("open_app", {"app": s["program"]}), focus)
+
+    def _do_send_to_phone(self, args: dict, job) -> str:
+        p = bloom_share.find(str(args.get("path") or ""))
+        if not p:
+            return "I did not find that file."
+        row = bloom_share.offer(p)
+        self._emit(phase="file", file=row)
+        return f"{p.name} is ready for the phone. It shows in FULATO on the phone, under Bloom."
+
+    def _do_phone_task(self, args: dict, job) -> str:
+        task = str(args.get("task") or "").strip()
+        if not task:
+            return "What should the phone do?"
+        tid = bloom_share.expect()
+        self._emit(phase="phone_task", id=tid, task=task[:600])
+        return bloom_share.wait(tid, 90, job.stop) or "The phone did not answer. FULATO must be open on it, signed in to this PC."
+
+    # ── for the app ─────────────────────────────────────────────────────────
+    def learning(self) -> str:
+        return self._recorder.name if self._recorder else ""
+
+    def run_lesson(self, lid: str) -> dict:
+        if safety.halted():
+            return {"ok": False, "error": "Emergency Stop is on."}
+        self._apply_user_ctx()
+        le = bloom_store.lesson(lid)
+        job = self.board.start("run_lesson", f'{STEP_NAMES["run_lesson"]}: {le["name"]}', lambda j: self._do_run_lesson({"name": lid}, j))
+        return {"ok": True, "job": job.public()}
+
+    def options_changed(self, before: dict, now: dict) -> None:
+        if self._overlay and before["on_camera"] != now["on_camera"]:
+            self._overlay.send("hidden", on=not now["on_camera"])
+        if before["offline"] and not now["offline"]:
+            bloom_local.forget()

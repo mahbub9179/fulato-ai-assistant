@@ -434,55 +434,10 @@ def snap_window_tool(title: str = "", layout: str = "left") -> str:
 
 # ── 4. Hybrid Windows UI Automation Inspector ────────────────────────────────
 def inspect_ui_elements(max_elements: int = 40) -> str:
-    """Enumerate visible interactive controls in the active Windows foreground window
-    with exact normalized 0..1000 center coordinates. Silently returns '' on error/timeout."""
-    if os.name != "nt":
-        return ""
-    limit = max(5, min(60, int(max_elements)))
-    ps_script = f"""
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms | Out-Null
-Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'
-$hwnd = [Win32.Native]::GetForegroundWindow()
-if ($hwnd -eq [IntPtr]::Zero) {{ exit 0 }}
-$root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-if (-not $root) {{ exit 0 }}
-$scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$sw = [Math]::Max(1, $scr.Width)
-$sh = [Math]::Max(1, $scr.Height)
-$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsOffscreenProperty, $false)
-$items = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-$allowed = @('Button','Edit','Document','ListItem','MenuItem','TabItem','Hyperlink','CheckBox','ComboBox','TreeItem')
-$count = 0
-foreach ($el in $items) {{
-  if ($count -ge {limit}) {{ break }}
-  try {{
-    $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\\.',''
-    if ($allowed -notcontains $ct) {{ continue }}
-    if (-not $el.Current.IsEnabled) {{ continue }}
-    $name = ($el.Current.Name -replace '[\\r\\n]+',' ').Trim()
-    if (-not $name) {{ continue }}
-    if ($name.Length -gt 44) {{ $name = $name.Substring(0, 44) }}
-    $r = $el.Current.BoundingRectangle
-    if ($r.Width -lt 6 -or $r.Height -lt 6 -or [double]::IsInfinity($r.Left) -or [double]::IsInfinity($r.Top)) {{ continue }}
-    $cx = [int][Math]::Round([Math]::Max(0, [Math]::Min(1000, (($r.Left + $r.Width / 2.0) / $sw) * 1000)))
-    $cy = [int][Math]::Round([Math]::Max(0, [Math]::Min(1000, (($r.Top + $r.Height / 2.0) / $sh) * 1000)))
-    "[$ct] `"$name`" @ ($cx, $cy)"
-    $count++
-  }} catch {{}}
-}}
-"""
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    try:
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True,
-            text=True,
-            creationflags=flags,
-            timeout=1.8,
-        )
-        return (r.stdout or "").strip()
-    except Exception:
-        return ""
+    """The buttons, fields and links of the front window with their places (0..1000) on its monitor."""
+    from . import screen_map, screen_pilot
+    m = screen_pilot.front_monitor()
+    return screen_map.listing(screen_map.items(), m["left"], m["top"], m["width"], m["height"], max(5, min(60, int(max_elements))))[0]
 
 
 # ── 5. Universal Document Reader ─────────────────────────────────────────────
