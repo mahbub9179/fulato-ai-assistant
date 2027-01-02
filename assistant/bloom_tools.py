@@ -19,6 +19,9 @@ TOOLS = [
     _t("explain_more", "Switches Bloom to speaking for a person who does not see the screen: it explains everything in words and sounds. "
        "Call it when the person says they are blind, see badly or cannot look at the screen, and with on=false when they want short answers again.",
        ("on",), on=("b", "true or false.")),
+    _t("search_in", "Searches INSIDE a program or site that is open: YouTube, Spotify, Telegram, File Explorer, a shop, Chrome. Use it for "
+       "'search ...', 'find ...' whenever a program is in front or named. Fills its own search field and presses Enter. Opens nothing new.",
+       ("words",), words=("s", "What to search for."), app=("s", "The open program or site. Empty for the one in front.")),
     _t("click_on", "FASTEST way to press anything that has a name: a button, a menu, a tab, a link, a contact, a chat, a file. "
        "Finds it by its name in the window in front, at once.", ("name",), name=("s", "The name, as it stands on the screen if you know it."),
        also=("s", "The same name in other spellings and scripts, with | between them, e.g. Ivan|Iwan|Иван."), how=("s", "single, double or right.")),

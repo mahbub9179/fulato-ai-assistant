@@ -372,66 +372,6 @@ def clipboard_tool(action: str, text: str = "") -> str:
     return f"Unknown clipboard action: {action}. Use read, write, or paste."
 
 
-# ── 3. Window Management & Snapping ──────────────────────────────────────────
-def list_windows_tool() -> str:
-    if os.name != "nt":
-        return "Window listing is only supported on Windows."
-    user32 = ctypes.windll.user32
-    fg = user32.GetForegroundWindow()
-    titles: list[str] = []
-    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-
-    def _cb(hwnd, _):
-        if user32.IsWindowVisible(hwnd):
-            ln = user32.GetWindowTextLengthW(hwnd)
-            if ln > 0:
-                buf = ctypes.create_unicode_buffer(ln + 1)
-                user32.GetWindowTextW(hwnd, buf, ln + 1)
-                t = buf.value.strip()
-                if t and t not in ("Program Manager", "Settings"):
-                    mark = "[ACTIVE] " if hwnd == fg else ""
-                    titles.append(f"{mark}{t}")
-        return True
-
-    user32.EnumWindows(WNDENUMPROC(_cb), 0)
-    if not titles:
-        return "No visible windows found."
-    return "\n".join(titles[:30])
-
-
-def snap_window_tool(title: str = "", layout: str = "left") -> str:
-    if os.name != "nt":
-        return "Window snapping is only supported on Windows."
-    from .screen_pilot import _focus_windows_window
-    import pyautogui
-
-    lay = (layout or "left").strip().lower()
-    if (title or "").strip():
-        msg = _focus_windows_window(title.strip(), "maximize" if lay == "maximize" else "minimize" if lay == "minimize" else "focus")
-        if msg.startswith("No open window"):
-            return msg
-        if lay in ("maximize", "minimize"):
-            return msg
-        time.sleep(0.12)
-        memory.note_app(title.strip())
-    if lay == "left":
-        pyautogui.hotkey("win", "left")
-        return f"Snapped {title or 'active window'} to the left half."
-    if lay == "right":
-        pyautogui.hotkey("win", "right")
-        return f"Snapped {title or 'active window'} to the right half."
-    if lay == "maximize":
-        pyautogui.hotkey("win", "up")
-        return f"Maximized {title or 'active window'}."
-    if lay == "minimize":
-        pyautogui.hotkey("win", "down")
-        return f"Minimized {title or 'active window'}."
-    if lay == "restore":
-        pyautogui.hotkey("win", "down")
-        return f"Restored {title or 'active window'}."
-    return f"Unknown snap layout: {layout}. Use left, right, maximize, minimize, or restore."
-
-
 # ── 4. Hybrid Windows UI Automation Inspector ────────────────────────────────
 def inspect_ui_elements(max_elements: int = 40) -> str:
     """The buttons, fields and links of the front window with their places (0..1000) on its monitor."""

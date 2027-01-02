@@ -35,7 +35,7 @@ from typing import Any
 import numpy as np
 
 from . import model_speed, providers, safety
-from . import bloom_gate, bloom_jobs, bloom_local, bloom_store
+from . import bloom_gate, bloom_jobs, bloom_local, bloom_scene, bloom_store
 from .bloom_core import STEP_NAMES, BloomCore
 from .bloom_voice import EchoGate
 
@@ -319,7 +319,7 @@ def try_instant_command(text: str) -> list[PilotCommand] | None:
                 q = urllib.parse.quote_plus(q_txt)
                 return [PilotCommand("open_url", {"url": f"https://www.youtube.com/results?search_query={q}"}, raw)]
 
-    for gg_pref in ("search google for ", "search for ", "google "):
+    for gg_pref in ("search google for ", "google "):
         if low.startswith(gg_pref) and len(raw) > len(gg_pref):
             q_txt = raw[len(gg_pref):].strip()
             if q_txt:
@@ -1398,48 +1398,17 @@ def _close_windows_app(app_name: str) -> str:
 
 
 def _focus_windows_window(title: str, action: str = "focus") -> str:
-    """Bring to front, maximize, or minimize any open Windows window matching title."""
+    """Bring to front, maximize, or minimize the open window the person means."""
     if os.name != "nt":
         return "Window control is only supported on Windows."
-    needle = (title or "").strip().lower()
     act = (action or "focus").strip().lower()
-    user32 = ctypes.windll.user32
-    found_hwnds: list[tuple[int, str]] = []
-
-    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-
-    def _cb(hwnd, _):
-        if user32.IsWindowVisible(hwnd):
-            ln = user32.GetWindowTextLengthW(hwnd)
-            if ln > 0:
-                buf = ctypes.create_unicode_buffer(ln + 1)
-                user32.GetWindowTextW(hwnd, buf, ln + 1)
-                txt = buf.value
-                if needle in txt.lower():
-                    found_hwnds.append((hwnd, txt))
-        return True
-
-    user32.EnumWindows(WNDENUMPROC(_cb), 0)
-    if not found_hwnds and needle:  # many programs show the open chat or file as their title, not their own name
-        from . import bloom_fast, screen_map
-        for prog in bloom_fast.PROGRAMS.get(needle, (needle.replace(".exe", ""),)):
-            if h := screen_map.window_of(prog):
-                found_hwnds.append((h, title.strip()))
-                break
-    if not found_hwnds:
+    found = bloom_scene.windows()
+    win = next((w for w in found if title and w.title == " ".join(title.split())), None) or bloom_scene.find(title, found)
+    if not win:
         return f"No open window matching '{title}'."
-    hwnd, matched = found_hwnds[0]
-    SW_RESTORE, SW_MAXIMIZE, SW_MINIMIZE = 9, 3, 6
-    if act == "minimize":
-        user32.ShowWindow(hwnd, SW_MINIMIZE)
-        return f"Minimized {matched}."
-    if act == "maximize":
-        user32.ShowWindow(hwnd, SW_MAXIMIZE)
-        user32.SetForegroundWindow(hwnd)
-        return f"Maximized {matched}."
-    user32.ShowWindow(hwnd, SW_RESTORE)
-    user32.SetForegroundWindow(hwnd)
-    return f"Switched to {matched}."
+    if act in ("minimize", "maximize"):
+        return bloom_scene.place(win, "", act)
+    return f"Switched to {win.app}." if bloom_scene.bring(win) else f"NOT DONE: {win.app} did not come to the front."
 
 
 def _run_system_control(action: str) -> str:
@@ -2104,15 +2073,19 @@ class ScreenPilotManager(BloomCore):
             return pilot_skills.clipboard_tool(act, str(args.get("text") or ""))
 
         if name == "list_windows":
-            return pilot_skills.list_windows_tool()
+            return bloom_scene.text(short=True)
 
         if name == "snap_window":
             if safety.halted():
                 return "Blocked by safety gate: Emergency Stop is active"
-            return pilot_skills.snap_window_tool(
-                title=str(args.get("title") or ""),
-                layout=str(args.get("layout") or "left"),
-            )
+            name_ = str(args.get("title") or "").strip()
+            win = bloom_scene.find(name_) if name_ and name_.lower() not in ("current", "active", "this") else bloom_scene.front()
+            if not win:
+                return f"NOT DONE: {name_ or 'nothing'} is not open."
+            out = bloom_scene.place(win, str(args.get("monitor") or ""), str(args.get("layout") or ""))
+            if win.monitor and not out.startswith("NOT "):
+                self._can_undo({"kind": "call", "tool": "snap_window", "args": {"title": win.app, "monitor": str(win.monitor), "layout": "same"}})
+            return out
 
         if name == "read_document":
             return pilot_skills.read_document_tool(str(args.get("path") or ""))
@@ -2231,6 +2204,8 @@ class ScreenPilotManager(BloomCore):
             gate, reason = evaluate_safety(cmd, self._listen_mode)
             if gate != "allow":
                 return f"Blocked by safety gate: {reason}"
+            if here := self._open_site_search(url):
+                return self._do_search_in({"words": here[1], "app": here[0]}, job)
             _execute_os_command(cmd, None)
             return f"Opened {url} in browser."
 
@@ -2242,6 +2217,9 @@ class ScreenPilotManager(BloomCore):
             gate, reason = evaluate_safety(cmd, self._listen_mode)
             if gate != "allow":
                 return f"Blocked by safety gate: {reason}"
+            if not args.get("new") and (win := bloom_scene.find(app)) and (not win.tab or normalize_app_name(app) in win.app.lower()):
+                if bloom_scene.bring(win):  # a second copy is hardly ever meant
+                    return f"{win.app} was open already. It is in front now, on monitor {win.monitor or 1}."
             _execute_os_command(cmd, None)
             return f"Opened {app}."
 
@@ -2350,6 +2328,8 @@ class ScreenPilotManager(BloomCore):
             if safety.halted():
                 return "Blocked by safety gate: Emergency Stop is active"
             query = str(args.get("query") or "").strip()
+            if query and bloom_scene.find("youtube"):
+                return self._do_search_in({"words": query, "app": "youtube"}, job)
             return _play_youtube_query(query)
 
         done = self.bloom_tool(name, args, job)
@@ -2396,8 +2376,15 @@ class ScreenPilotManager(BloomCore):
                 return "No task specified."
             if safety.halted():
                 return "Blocked by safety gate: Emergency Stop is active"
-            if int(args.get("monitor") or 0) == 0 and (out := self._by_name(task, job)) is not None:
+            where = int(args.get("monitor") or 0)
+            if where and (now := bloom_scene.front()) and now.monitor != where:
+                if there := next((w for w in bloom_scene.windows() if w.monitor == where and w.program != "fulato"), None):
+                    bloom_scene.bring(there)
+            did: list[str] = []
+            if out := self._by_name(task, job) or self._planned(task, job, did):
                 return out
+            if did:
+                task += f"\n(Done already: {did[0][:900]}. Look first whether the goal is reached; then you are done.)"
             if not _pick_grounding_models(self._listen_model) and not bloom_local.model():
                 return "No model that can see the screen is set up. Add a key in Settings, API Keys."
             return self.screen_work(task, job, int(args.get("monitor") or 0)).run()
@@ -2865,6 +2852,11 @@ class ScreenPilotManager(BloomCore):
                     return
             job.stop.set()
         threading.Thread(target=follow, daemon=True).start()
+        did: list[str] = []
+        if out := self._by_name(task, job) or self._planned(task, job, did):
+            return out
+        if did:
+            task += f"\n(Done already: {did[0][:900]}. Look first whether the goal is reached; then you are done.)"
         seen: dict[str, Any] = {}
 
         def think(goal, frame, history, ui):
@@ -2911,6 +2903,8 @@ class ScreenPilotManager(BloomCore):
 
             # 1. Check ~1 ms instant command fast path
             instant_cmds = try_instant_command(task)
+            if instant_cmds and mode == "drive" and self._open_site_search(str(instant_cmds[0].args.get("url") or "")):
+                instant_cmds = None  # that site is open: search there, not in a new page
             if instant_cmds:
                 frame = capture_screen(max_width=1280)
                 frame_url = f"data:image/jpeg;base64,{frame.jpeg_b64}"

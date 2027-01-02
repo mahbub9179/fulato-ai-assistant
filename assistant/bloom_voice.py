@@ -103,6 +103,8 @@ class EarlyStart:
         cmds = self.parse(text)
         if not cmds or len(cmds) != 1 or cmds[0].op not in ("open_app", "open_url"):
             return None
+        if re.search(r"[?&](?:q|search_query)=", str(cmds[0].args.get("url") or "")):
+            return None  # where to search depends on what is open: that has to be thought about
         self.used = True
         c = cmds[0]
         self.ran = [r for r in self.ran if now - r[0] < 12] + [(now, c.op, self._key(c.op, c.args))]

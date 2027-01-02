@@ -3,12 +3,13 @@ history. ScreenPilotManager is built on it."""
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from . import (accounts, bloom_aloud, bloom_fast, bloom_gate, bloom_hands, bloom_jobs, bloom_learn, bloom_local, bloom_read, bloom_screen, bloom_share, bloom_store, bloom_typing, safety,
+from . import (accounts, bloom_aloud, bloom_fast, bloom_gate, bloom_hands, bloom_jobs, bloom_learn, bloom_local, bloom_plan, bloom_read, bloom_scene, bloom_screen, bloom_share, bloom_store, bloom_typing, safety,
                screen_map)
 
 from . import bloom_speech
@@ -16,7 +17,7 @@ from . import bloom_speech
 log = logging.getLogger("assistant.bloom")
 
 # after these the voice model gets the names of what is on the screen now, so its next step needs no look first
-SHOWS = {"open_app", "open_url", "focus_window", "click_on", "do_steps", "open_chat", "press_key", "type_text", "scroll_screen"}
+SHOWS = {"open_app", "open_url", "focus_window", "click_on", "do_steps", "open_chat", "press_key", "type_text", "scroll_screen", "search_in", "snap_window"}
 
 # answered at once and not worth a line in the history
 QUIET = {"stop_actions", "answer", "change_task", "bloom_status", "list_windows", "read_screen", "pc_diagnostics", "search_knowledge",
@@ -30,13 +31,13 @@ STEP_NAMES = {
     "list_windows": "Looking at the windows", "clipboard": "Using the clipboard", "install_app": "Installing",
     "download_file": "Downloading", "upload_file_dialog": "Choosing the file", "analyze_media": "Watching the file",
     "run_lesson": "Doing what you showed me", "send_to_phone": "Sending to your phone", "open_app": "Opening", "open_url": "Opening the page",
-    "click_on": "Pressing", "do_steps": "Working", "open_chat": "Opening the chat", "message_person": "Writing the message",
+    "click_on": "Pressing", "search_in": "Searching", "do_steps": "Working", "open_chat": "Opening the chat", "message_person": "Writing the message",
     "most_viewed_videos": "Looking at the channel", "video_seo": "Writing title and description", "close_app": "Closing", "type_text": "Typing", "play_youtube": "Finding the video", "manage_file": "Working with files",
 }
 
 
 def describe(name: str, args: dict) -> str:
-    for k in ("task", "goal", "query", "title", "app", "url", "text", "command", "path", "name", "action", "keys", "direction", "section"):
+    for k in ("task", "goal", "query", "words", "title", "app", "url", "text", "command", "path", "name", "action", "keys", "direction", "section"):
         if v := str(args.get(k) or "").strip():
             return f"{STEP_NAMES.get(name, name.replace('_', ' ').capitalize())}: {v[:200]}"
     return STEP_NAMES.get(name, name.replace("_", " ").capitalize())
@@ -204,7 +205,7 @@ class BloomCore:
         if name in SHOWS and not out.startswith("NOT DONE YET") and not safety.halted() and bloom_store.options()["see"]:
             if name in ("open_app", "open_url"):
                 self._until_front(str(args.get("app") or ""))
-            out += bloom_fast.seen()
+            out += bloom_fast.seen() + "\nNOW: " + bloom_scene.text(short=True)
             if name in ("open_app", "focus_window", "click_on") and self.typing.terminal():
                 out += bloom_typing.HINT
         return out
@@ -344,7 +345,8 @@ class BloomCore:
         import base64
         from . import screen_pilot as sp
         f = sp.capture_screen(max_width=1280, quality=58, monitor=sp.front_monitor()["index"])
-        return base64.b64decode(f.jpeg_b64), (f.monitor_index, f.frame_hash)
+        now = bloom_scene.text()
+        return bloom_scene.under(base64.b64decode(f.jpeg_b64), now), (f.monitor_index, f.frame_hash, now)
 
     def _direct(self, name: str, cmds: list, done: str) -> str:
         """Typing, a key or scrolling without looking first, with the same questions and checks."""
@@ -442,6 +444,110 @@ class BloomCore:
         if ok:
             return f"Done. {out}"
         return None if steps.missing else f"STOPPED, not finished. {out}"
+
+    def _do_search_in(self, args: dict, job) -> str:
+        """In the program that is open, with its own search field."""
+        if no := self._shut():
+            return no
+        words, app = str(args.get("words") or "").strip(), str(args.get("app") or "").strip()
+        if not words:
+            return "What should be searched for?"
+        win = bloom_scene.find(app) if app else bloom_scene.front()
+        if win is None:
+            return f"NOT DONE: {app or 'nothing'} is not open. Open it first, then search in it."
+        if not bloom_scene.bring(win):
+            return f"NOT DONE: {win.app} did not come to the front."
+        from . import screen_pilot as sp
+        s = self._steps("search_in", job)
+
+        def own(found, address=False):
+            fields = [i for i in found if i.kind in ("Edit", "ComboBox") and not i.password and bloom_gate.SEARCHY.search(i.name or "")]
+            return next((i for i in fields if address or not re.search(r"(?i)address|url|omnibox", i.name)), None)
+        field = s.until(own, 1.0)
+        if not field and (b := next((i for i in s.work.items if i.kind in ("Button", "SplitButton", "TabItem", "ListItem", "Link")
+                                     and bloom_gate.SEARCHY.search(i.name) and len(i.name) < 30), None)):
+            if no := s.press(b):
+                return no
+            field = s.until(own, 1.2)
+        field = field or (own(s.look(), True) if win.program in bloom_scene.BROWSERS else None)
+        if field:
+            if no := s.press(field):
+                return no
+        else:
+            s.work._do(sp.PilotCommand("press", {"keys": bloom_fast.FIND_KEYS.get(win.program, "ctrl+f")}, "find"))
+            f = screen_map.focused()
+            if not f or f[0].kind not in ("Edit", "ComboBox"):
+                return f"NOT DONE: {win.app} shows no search field. Press what opens it, or use do_on_screen."
+        if (f := screen_map.focused()) and f[1]:  # an older search; Ctrl+A is not known in every field, these two are
+            for keys in ("home", "shift+end"):
+                s.work.w.keys(keys)
+        ok, out = s.run([sp.PilotCommand("type", {"text": words}, words), sp.PilotCommand("press", {"keys": "enter"}, "enter")])
+        if ok and (f := screen_map.focused()) and f[1] and words.lower() in f[1].lower() and len(f[1].strip()) > len(words) + 2:
+            return f'NOT DONE: the search field has "{f[1][:80]}" in it. Empty it and search again.'
+        return (f'Searched for "{words}" in {win.app}. To open a result, press its name with click_on.' if ok
+                else f"STOPPED, not finished. {out}")
+
+    def _open_site_search(self, url: str) -> tuple[str, str] | None:
+        """A search page of a site that is open already: (site, words)."""
+        import urllib.parse
+        u = urllib.parse.urlparse(url)
+        q = urllib.parse.parse_qs(u.query)
+        words = (q.get("search_query") or q.get("q") or [""])[0]
+        host = (u.hostname or "").removeprefix("www.").split(".")
+        site = host[-2] if len(host) > 1 else ""
+        if not words or not site or site in ("google", "bing", "duckduckgo"):
+            return None
+        win = bloom_scene.find(site)
+        return (site, words) if win else None
+
+    def _planned(self, task: str, job, did: list | None = None) -> str | None:
+        """Thinks the order through and does it by names. None when something has to be looked for in the picture; `did` then has
+        what was done already."""
+        from . import providers, screen_pilot as sp
+        if self._shut():
+            return None
+        offline = bloom_store.options()["offline"]
+        models = [] if offline else [m for m in sp._pick_grounding_models(self._listen_model) if providers.is_api_model(m)]
+        line = models[:1] + ([sp.LOCAL] if bloom_local.model() else []) + models[1:]
+        if not line:
+            return None
+
+        def think(question: str) -> str:
+            def ask(model):
+                if model == sp.LOCAL:
+                    return bloom_local.think(bloom_plan.PROMPT, question, "", 300)
+                r = providers.chat(model, [{"role": "system", "content": bloom_plan.PROMPT}, {"role": "user", "content": question}],
+                                   tools=[], temperature=0.1, timeout=15)
+                return (getattr(getattr(r, "message", None), "content", "") or "").strip()
+            return bloom_fast.race(line, ask, longest=16.0)[0]
+
+        def do(step: tuple) -> str:
+            job.check()
+            if step[0] == "search":
+                return self._do_search_in({"words": step[1], "app": step[2]}, job)
+            if step[0] in ("focus", "move"):
+                w = bloom_scene.find(step[1])
+                if not w:
+                    return f"NOT DONE: {step[1]} is not open."
+                if step[0] == "move":
+                    return bloom_scene.place(w, step[2])
+                return f"{w.app} is in front." if bloom_scene.bring(w) else f"NOT DONE: {w.app} did not come to the front."
+            cmds = bloom_fast.steps_of(step[1], sp.parse_commands, lambda op, a: sp.PilotCommand(op, a, op))
+            return self._run_steps("do_on_screen", cmds, job) if cmds else "NOT DONE: I do not know this step."
+        try:
+            end, words = bloom_plan.work(task, think, lambda: bloom_scene.text() + bloom_fast.seen(limit=90), do, lambda: list(job.notes))
+        except RuntimeError as e:
+            log.info("nobody could think about it: %s", e)
+            return None
+        if end == "DONE":
+            return f"Done. {words}"
+        if end == "ASK":
+            return f"NOT DONE: the person has to decide. Ask them: {words}"
+        if end == "STOP":
+            return words
+        if did is not None and " -> " in words:
+            did.append(words)
+        return None
 
     def _do_click_on(self, args: dict, job) -> str:
         from . import screen_pilot as sp
