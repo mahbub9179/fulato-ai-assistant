@@ -1,7 +1,9 @@
 /** System-wide Quick Bar (Alt+Space or Ctrl+Alt+J in the desktop app): works on the text selected in any program, and puts the answer back there. */
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { Check, ClipboardPaste, Copy, CornerUpLeft, Languages, Lightbulb, ListChecks, Loader2, Maximize2, Mic, Send, SpellCheck, Square, Wand2, X } from 'lucide-react'
+import {
+  Check, ClipboardPaste, Copy, CornerUpLeft, Languages, Lightbulb, ListChecks, Loader2, Maximize2, Mic, PenLine, Send, SpellCheck, Square, X,
+} from 'lucide-react'
 import { api, connectLive, post, useStore } from './api'
 import { Logo } from './brand'
 import { chatModel } from './ModelPicker'
@@ -14,7 +16,7 @@ const openMain = async () => {
 }
 
 const TEXT_ACTIONS: { id: string; label: string; icon: any; prompt: (s: string) => string }[] = [
-  { id: 'rewrite', label: 'Rewrite', icon: Wand2, prompt: (s) => `Rewrite this more clearly and naturally, keeping the same language and meaning. Return only the new text:\n\n${s}` },
+  { id: 'rewrite', label: 'Rewrite', icon: PenLine, prompt: (s) => `Rewrite this more clearly and naturally, keeping the same language and meaning. Return only the new text:\n\n${s}` },
   { id: 'grammar', label: 'Fix grammar', icon: SpellCheck, prompt: (s) => `Fix grammar, spelling, and punctuation in the same language. Return only the corrected text:\n\n${s}` },
   { id: 'reply', label: 'Reply', icon: CornerUpLeft, prompt: (s) => `Draft a concise, polite reply in the same language to this message. Return only the reply:\n\n${s}` },
   { id: 'translate', label: 'Translate', icon: Languages, prompt: (s) => `Translate this naturally (if it is in English, into the language I usually write to you in; otherwise into English). Return only the translation:\n\n${s}` },

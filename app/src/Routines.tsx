@@ -14,7 +14,7 @@ type Brief = { summary_text?: string; date?: string; weather?: { city?: string; 
 
 const DAYS = [...Array(7)].map((_, i) => new Date(2024, 0, 1 + i).toLocaleDateString('en', { weekday: 'long' }))  // Monday first, as the engine counts
 const when = (r: Routine) => `${r.cadence === 'weekly' ? DAYS[r.day]?.slice(0, 3) : r.cadence === 'weekdays' ? 'Mon–Fri' : 'Daily'} ${r.time}`
-const head = 'text-[11px] font-semibold tracking-wider uppercase text-[var(--text-3)]'
+const head = 'text-[12px] font-medium text-[var(--text-3)]'
 
 /** What was made while nobody looked is shown once, when the app opens. */
 export function missedRoutine() {

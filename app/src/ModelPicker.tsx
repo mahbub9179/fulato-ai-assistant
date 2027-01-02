@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Cloud, Columns3, Cpu, Eye, Loader2, RefreshCw, Search, Sparkles, X } from 'lucide-react'
+import {
+  Check, ChevronDown, Cloud, Columns3, Cpu, Eye, Loader2, RefreshCw, Route, Search, X,
+} from 'lucide-react'
 import { api, isStandaloneConn, post, useStore } from './api'
 import { openCompare } from './overlays'
 import { menuOpened } from './Select'
@@ -157,10 +159,10 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
     <div ref={box} className="relative shrink-0">
       <button type="button" onClick={() => { place(); setOpen(!open); if (!st) refresh(true) }} aria-haspopup="listbox" aria-expanded={open}
         title={value === 'auto' ? `Model: Auto${st ? ` (${st.models[0]?.note || st.main})` : ''}` : `Model: ${cur?.label || value}`}
-        className={`model-pill h-7 sm:h-8 rounded-full flex items-center gap-1 px-2.5 text-[12px] font-medium transition-colors ${value !== 'auto' ? 'is-active' : ''}`}>
-        {value === 'auto' ? <Sparkles size={13} strokeWidth={1.6} /> : cur?.online ? <Cloud size={13} strokeWidth={1.6} /> : <Cpu size={13} strokeWidth={1.6} />}
-        <span className={`${compact ? 'hidden sm:inline' : ''} max-w-[104px] truncate`}>{short}</span>
-        <ChevronDown size={11} strokeWidth={1.6} className="opacity-65 shrink-0" />
+        className="model-pill">
+        {value !== 'auto' && (cur?.online ? <Cloud size={15} strokeWidth={1.7} /> : <Cpu size={15} strokeWidth={1.7} />)}
+        <span className={`${compact && value !== 'auto' ? 'hidden sm:inline' : ''} max-w-[104px] truncate`}>{short}</span>
+        <ChevronDown size={13} strokeWidth={1.8} className="opacity-65 shrink-0" />
       </button>
       {open && createPortal(
         <>
@@ -212,7 +214,7 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
                       return (
                         <button type="button" key={m.value} role="option" aria-selected={m.value === value} disabled={off || !!checking} onClick={() => pick(m)}
                           className={`model-row w-full text-left flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[12.5px] transition-colors ${m.value === value ? 'is-selected' : ''} disabled:opacity-40 disabled:cursor-not-allowed`}>
-                          <span className={`shrink-0 ${m.free ? 'text-emerald-400' : 'text-[var(--text-3)]'}`}>{m.value === 'auto' ? <Sparkles size={14} strokeWidth={1.5} /> : m.online ? <Cloud size={14} strokeWidth={1.5} /> : <Cpu size={14} strokeWidth={1.5} />}</span>
+                          <span className={`shrink-0 ${m.free ? 'text-emerald-400' : 'text-[var(--text-3)]'}`}>{m.value === 'auto' ? <Route size={14} strokeWidth={1.5} /> : m.online ? <Cloud size={14} strokeWidth={1.5} /> : <Cpu size={14} strokeWidth={1.5} />}</span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate font-medium">{m.label}</span>
                             <span className="block text-[11px] truncate text-[var(--text-3)]">

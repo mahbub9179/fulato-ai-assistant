@@ -97,15 +97,9 @@ export function EmergencyStop() {
           : halted
             ? 'Emergency stop is on. Click to lift it'
             : 'Emergency stop (Ctrl+Shift+Backspace)'}
-        className={`topbar-estop-btn no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[12.5px] font-semibold px-2.5 h-8 rounded-full border transition ${
-          sos
-            ? 'is-halted border-rose-500 bg-rose-600/25 text-rose-500 dark:text-rose-100 animate-pulse'
-            : halted
-              ? 'is-halted border-amber-400/70 bg-amber-500/20 text-amber-600 dark:text-amber-100'
-              : 'border-rose-500/35 text-rose-600 dark:text-rose-300 hover:bg-rose-500/12'
-        }`}
+        className={`topbar-estop-btn no-drag ${halted || sos ? 'is-halted' : ''}`}
       >
-        {sos ? <Lock size={14} /> : <OctagonX size={14} />}
+        {sos ? <Lock size={17} strokeWidth={1.7} /> : <OctagonX size={17} strokeWidth={1.7} />}
         <span className="hidden xl:inline">{label}</span>
       </motion.button>
 
@@ -252,7 +246,7 @@ export function ApprovalPrompt() {
         <motion.div key={a.id} className="fixed inset-0 z-[80] grid place-items-center bg-black/60 backdrop-blur-sm p-4"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
           <motion.div role="alertdialog" aria-modal="true" aria-labelledby="appr-title"
-            className="w-full max-w-md rounded-2xl border border-amber-300/40 bg-[#0b1220] p-5 grid gap-4 shadow-2xl"
+            className="w-full max-w-md rounded-2xl border border-amber-300/40 bg-[#0f0f0f] p-5 grid gap-4 shadow-2xl"
             initial={{ scale: 0.95, y: 8 }} animate={{ scale: 1, y: 0 }}>
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full grid place-items-center bg-amber-300/15 text-amber-200"><ShieldAlert size={20} /></div>

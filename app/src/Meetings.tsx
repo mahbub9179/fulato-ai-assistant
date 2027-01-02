@@ -1,8 +1,7 @@
 /** Live Meeting, Lecture & Call Copilot (Task T6). */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CheckCircle2, Clock, Download, FileText, ListChecks, Loader2, MessageSquare,
-  Mic, Plus, Search, Send, Sparkles, Square, Trash2,
+  Check, CheckCircle2, Clock, Download, ListChecks, Loader2, MessageSquare, Mic, Plus, Search, Send, Square, Trash2,
 } from 'lucide-react'
 import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { useMeetings } from './overlays'
@@ -321,9 +320,6 @@ export default function Meetings() {
       <header className="ap-topbar win-pad shrink-0 h-14 flex items-center gap-2 sm:gap-3 px-3 sm:px-5">
         <HomeButton onClick={close} />
         {active && <span data-meeting-back className="md:hidden contents"><BackTo label="Meetings" onClick={() => { stopRecording(); setActive(null) }} /></span>}
-        <span className={`w-8 h-8 rounded-xl bg-gradient-to-br from-[#2563eb]/15 to-[#6366f1]/20 border border-[#3b82f6]/25 place-items-center text-[#3b82f6] shrink-0 ${active ? 'hidden sm:grid' : 'grid'}`}>
-          <FileText size={17} />
-        </span>
         <div className="min-w-0 flex-1">
           <h2 className="text-[15px] font-semibold leading-tight truncate">{active ? <><span className="md:hidden">{active.title}</span><span className="hidden md:inline">Meetings</span></> : 'Meetings'}</h2>
           <p className="hidden md:block text-[12px] text-[var(--text-3)] truncate">Record or paste, then get the summary, decisions and to-dos</p>
@@ -370,7 +366,6 @@ export default function Meetings() {
             {filteredList.length === 0 ? (
               filter.trim() ? <p className="text-center text-[13px] text-[var(--text-3)] py-6">No meeting with that name.</p> : (
                 <div className="px-4 py-12 md:py-6 text-center">
-                  <span className="md:hidden w-14 h-14 mb-4 mx-auto rounded-2xl bg-[#2f7cf6]/12 grid place-items-center text-[#2f7cf6]"><Mic size={25} strokeWidth={1.7} /></span>
                   <p className="text-[15px] md:text-[12.5px] font-semibold md:font-medium text-[var(--text-1)]">No meetings yet</p>
                   <p className="mt-1 text-[13px] md:text-[11.5px] leading-relaxed text-[var(--text-3)]">Name one above, then record it or type notes. FULATO writes the summary, the decisions and the to-do list.</p>
                 </div>
@@ -397,7 +392,7 @@ export default function Meetings() {
                           <span>{m.segments} line{m.segments === 1 ? '' : 's'}</span>
                           {m.has_summary && (
                             <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-300 font-medium">
-                              <Sparkles size={10} />Notes ready
+                              <Check size={10} />Notes ready
                             </span>
                           )}
                         </div>
@@ -422,9 +417,6 @@ export default function Meetings() {
         <main className={`ap-canvas min-h-0 flex-col overflow-hidden md:flex ${active ? 'flex' : 'hidden'}`}>
           {!active ? (
             <div className="m-auto text-center max-w-md px-6 py-10 space-y-4">
-              <div className="w-16 h-16 mx-auto rounded-2xl bg-[#2f7cf6]/12 border border-[#2f7cf6]/25 grid place-items-center text-[#2f7cf6]">
-                <Mic size={28} strokeWidth={1.7} />
-              </div>
               <div className="space-y-1.5">
                 <h3 className="text-[19px] font-semibold text-[var(--text-1)] tracking-tight">Record your first meeting</h3>
                 <p className="text-[13px] text-[var(--text-3)] leading-relaxed">
@@ -460,7 +452,7 @@ export default function Meetings() {
                     disabled={busy || !active.segments.length}
                     onClick={() => { setPane('notes'); summarize() }}
                   >
-                    {busy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                    {busy ? <Loader2 size={13} className="animate-spin" /> : <ListChecks size={13} />}
                     <span>{active.summary ? 'Update notes' : 'Make notes'}</span>
                   </button>
                   <button type="button" className="btn !px-3 text-[12.5px]" onClick={exportMd} aria-label="Save as Markdown" title="Save as Markdown">
@@ -480,7 +472,7 @@ export default function Meetings() {
               <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[1.1fr_0.9fr] overflow-hidden">
                 {/* Transcript Column */}
                 <section className={`min-h-0 flex-col xl:border-r border-[var(--border-1)] xl:flex ${pane === 'transcript' ? 'flex' : 'hidden'}`}>
-                  <div className="hidden shrink-0 px-5 py-2.5 border-b border-[var(--border-1)] xl:flex items-center justify-between text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
+                  <div className="hidden shrink-0 px-5 py-2.5 border-b border-[var(--border-1)] xl:flex items-center justify-between text-[12px] font-medium text-[var(--text-3)]">
                     <span className="inline-flex items-center gap-1.5"><MessageSquare size={12} />Transcript</span>
                     <span>{active.segments.length} {active.segments.length === 1 ? 'entry' : 'entries'}</span>
                   </div>
@@ -533,22 +525,21 @@ export default function Meetings() {
                   </div>
                 </section>
 
-                {/* AI Intelligence & Q&A Column */}
+                {/* Notes and questions */}
                 <section className={`min-h-0 overflow-y-auto scroll-thin p-3.5 sm:p-5 space-y-4 xl:block ${pane === 'notes' ? 'block' : 'hidden'}`}>
-                  {/* Executive Summary & Actions */}
+                  {/* Summary and to-dos */}
                   {active.summary ? (
                     <div className="stg-hero-card p-4 space-y-4">
                       <div className="flex items-center gap-2">
-                        <Sparkles size={15} className="text-[#2f7cf6]" />
-                        <h4 className="text-[13.5px] font-semibold text-[var(--text-1)]">AI Meeting Intelligence</h4>
+                        <h4 className="text-[13.5px] font-semibold text-[var(--text-1)]">Notes of this meeting</h4>
                       </div>
                       <div>
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)] mb-1">Executive Summary</div>
+                        <div className="text-[12px] font-medium text-[var(--text-3)] mb-1">Summary</div>
                         <p className="bn text-[13px] text-[var(--text-1)] leading-relaxed whitespace-pre-wrap select-text" dir="auto">{active.summary.executive}</p>
                       </div>
                       {Boolean(active.summary.decisions?.length) && (
                         <div className="pt-2 border-t border-[var(--border-1)]">
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)] mb-1.5">Key Decisions</div>
+                          <div className="text-[12px] font-medium text-[var(--text-3)] mb-1.5">Decisions</div>
                           <ul className="space-y-1.5">
                             {active.summary.decisions!.map((d, i) => (
                               <li key={i} className="flex items-start gap-2 text-[12.5px] text-[var(--text-1)]" dir="auto">
@@ -561,8 +552,8 @@ export default function Meetings() {
                       )}
                       {Boolean(active.summary.actions?.length) && (
                         <div className="pt-2 border-t border-[var(--border-1)]">
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)] mb-2 flex items-center gap-1.5">
-                            <ListChecks size={12} />Action Items
+                          <div className="text-[12px] font-medium text-[var(--text-3)] mb-2 flex items-center gap-1.5">
+                            <ListChecks size={12} />To do
                           </div>
                           <ul className="space-y-2">
                             {active.summary.actions!.map((a, i) => (
@@ -590,8 +581,7 @@ export default function Meetings() {
                     </div>
                   ) : (
                     <div className="stg-card p-4 text-center space-y-2">
-                      <Sparkles size={18} className="mx-auto text-[#2f7cf6]/80" />
-                      <div className="text-[13px] font-medium text-[var(--text-1)]">Ready to distill insights</div>
+                      <div className="text-[13px] font-medium text-[var(--text-1)]">No notes yet</div>
                       <p className="text-[12px] text-[var(--text-3)]">Add at least one transcript line, then press <b>Make notes</b> for a short summary and a to-do list.</p>
                     </div>
                   )}

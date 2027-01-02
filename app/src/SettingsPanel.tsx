@@ -1,6 +1,11 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { LayoutGrid, ShieldCheck, AlarmClock, Bot, Brain, Check, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, Keyboard, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
+import {
+  AlarmClock, BookOpen, Brain, Camera, Check, ChevronRight, Copy, Cpu, Download, ExternalLink, Flower2, FolderOpen, Gauge, GitBranch, Globe,
+  HardDrive, Heart, Info, KeyRound, Keyboard, Languages, LayoutGrid, Loader2, Lock, LogOut, Mic, Monitor, Moon, Palette, PenLine, Pencil,
+  Plug, Plus, Radio, RefreshCw, RotateCcw, Route, Save, Search, Settings2, Shield, ShieldCheck, Smartphone, Sun, Terminal, Trash2, Upload,
+  User, UserRound, Volume2, VolumeX, Wallet, Wifi, X,
+} from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -823,7 +828,7 @@ function AccessCard({ goKeys }: { goKeys: () => void }) {
   // Nothing is sold at the moment: say what it costs and where the AI comes from
   if (!info.billing_enabled) {
     return (
-      <Section icon={Zap} title="What it costs" subtitle="FULATO is free. The AI runs with your own key or on this device.">
+      <Section icon={Wallet} title="What it costs" subtitle="FULATO is free. The AI runs with your own key or on this device.">
         <div className="stg-card p-4 flex flex-wrap items-center justify-between gap-3">
           <p className="text-[12.5px] text-[var(--text-2)] leading-relaxed min-w-0 flex-1 basis-64">
             Free keys have a daily limit set by their provider. A paid key is billed by that provider, never by FULATO.
@@ -838,7 +843,7 @@ function AccessCard({ goKeys }: { goKeys: () => void }) {
   const pct = Math.min(100, Math.round((info.credits_used / Math.max(1, info.credits_limit)) * 100))
   return (
     <Section
-      icon={Zap}
+      icon={Gauge}
       title="Plan & Cloud Credits"
       right={<span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#2f7cf6]/12 text-[#2f7cf6]">{info.tier_name}</span>}
     >
@@ -855,7 +860,7 @@ function AccessCard({ goKeys }: { goKeys: () => void }) {
           </button>
         </div>
         <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
-          <div className="h-full rounded-full bg-gradient-to-r from-[#2563eb] to-[#14b8a6] transition-all duration-300" style={{ width: `${Math.max(4, pct)}%` }} />
+          <div className="h-full rounded-full bg-[var(--accent)] transition-all duration-300" style={{ width: `${Math.max(4, pct)}%` }} />
         </div>
         <p className="text-[11.5px] text-[var(--text-3)] flex items-center gap-1.5">
           <Check size={12} className="text-emerald-500 shrink-0" />
@@ -1140,8 +1145,8 @@ function SwitchRow({ title, desc, on, set, label, statusTone }: { title: string;
 
 const ADDONS = [
   { id: 'plugins', label: 'Plugins', icon: Plug },
-  { id: 'skills', label: 'Skills', icon: Sparkles },
-  { id: 'agents', label: 'Agents', icon: Bot },
+  { id: 'skills', label: 'Skills', icon: BookOpen },
+  { id: 'agents', label: 'Agents', icon: UserRound },
 ] as const
 type AddonId = (typeof ADDONS)[number]['id']
 
@@ -1407,7 +1412,7 @@ function ProfileAccountCard({ onAdmin, say }: { onAdmin: () => void; say: (t: st
               {user.photo_v ? (
                 <img src={myPhotoUrl(user.photo_v)} alt="" className="w-14 h-14 rounded-2xl object-cover ring-2 ring-[#2f7cf6]/35" />
               ) : (
-                <span className="w-14 h-14 rounded-2xl grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] !text-white text-[16px] font-semibold shadow-sm">
+                <span className="w-14 h-14 rounded-2xl grid place-items-center bg-[var(--surface-3)] text-[var(--text-1)] text-[16px] font-semibold shadow-sm">
                   {initials}
                 </span>
               )}
@@ -1520,9 +1525,9 @@ function AppearanceCard({ say }: { say: (t: string) => void }) {
                 {/* Miniature visual window swatch */}
                 <div className="w-full h-11 rounded-lg overflow-hidden border border-black/10 dark:border-white/10 flex" aria-hidden="true">
                   {id === 'light' && (
-                    <div className="w-full h-full bg-[#f8fafc] p-1.5 flex flex-col gap-1">
+                    <div className="w-full h-full bg-[#fafaf8] p-1.5 flex flex-col gap-1">
                       <div className="flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#cbd5e1]" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#d4d4d2]" />
                         <span className="h-1.5 w-8 rounded-full bg-[#2563eb]" />
                       </div>
                       <div className="flex-1 rounded bg-white border border-slate-200/90 p-1 flex flex-col gap-1">
@@ -1532,12 +1537,12 @@ function AppearanceCard({ say }: { say: (t: string) => void }) {
                     </div>
                   )}
                   {id === 'dark' && (
-                    <div className="w-full h-full bg-[rgb(13,17,26)] p-1.5 flex flex-col gap-1">
+                    <div className="w-full h-full bg-[rgb(17,17,16)] p-1.5 flex flex-col gap-1">
                       <div className="flex items-center gap-1">
                         <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
                         <span className="h-1.5 w-8 rounded-full bg-[#3b82f6]" />
                       </div>
-                      <div className="flex-1 rounded bg-[rgb(21,28,44)] border border-white/10 p-1 flex flex-col gap-1">
+                      <div className="flex-1 rounded bg-[rgb(28,28,27)] border border-white/10 p-1 flex flex-col gap-1">
                         <span className="h-1 w-9 rounded-full bg-slate-500" />
                         <span className="h-1 w-6 rounded-full bg-slate-700" />
                       </div>
@@ -1545,13 +1550,13 @@ function AppearanceCard({ say }: { say: (t: string) => void }) {
                   )}
                   {id === 'system' && (
                     <>
-                      <div className="w-1/2 h-full bg-[#f8fafc] p-1 flex flex-col gap-1">
+                      <div className="w-1/2 h-full bg-[#fafaf8] p-1 flex flex-col gap-1">
                         <span className="h-1.5 w-5 rounded-full bg-[#2563eb]" />
                         <div className="flex-1 rounded-sm bg-white border border-slate-200" />
                       </div>
-                      <div className="w-1/2 h-full bg-[rgb(13,17,26)] p-1 flex flex-col gap-1">
+                      <div className="w-1/2 h-full bg-[rgb(17,17,16)] p-1 flex flex-col gap-1">
                         <span className="h-1.5 w-5 rounded-full bg-[#3b82f6]" />
-                        <div className="flex-1 rounded-sm bg-[rgb(21,28,44)] border border-white/10" />
+                        <div className="flex-1 rounded-sm bg-[rgb(28,28,27)] border border-white/10" />
                       </div>
                     </>
                   )}
@@ -1802,8 +1807,8 @@ function PersonalizationAndSync({ say }: { say: (t: string) => void }) {
   return (
     <>
       <Section
-        icon={Sparkles}
-        title="Custom Instructions & Prompts"
+        icon={PenLine}
+        title="Your instructions and prompts"
         subtitle="Personalize how FULATO replies to you and save reusable /slash templates."
       >
         <div className="stg-card p-4 space-y-3.5">
@@ -2089,7 +2094,7 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
         <div className="min-w-0 flex-1">
           <div className="text-[13.5px] font-semibold text-[var(--text-1)]">About {useStore.getState().site.brand}</div>
           <div className="text-[11.5px] text-[var(--text-3)]">
-            {standalone ? 'Standalone API Mode · Manage keys in API Keys' : 'fulato.com · Private AI Workspace'}
+            {standalone ? 'Standalone API Mode · Manage keys in API Keys' : 'fulato.com · Private workspace'}
           </div>
         </div>
         <span className="stg-badge font-mono shrink-0">v{APP_VERSION}</span>
@@ -2101,19 +2106,19 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
   return (
     <div className="space-y-6">
       <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
-      <Section icon={Sparkles} title="Bloom" subtitle="How it behaves, what it learned and what it did.">
+      <Section icon={Flower2} title="Bloom" subtitle="How it behaves, what it learned and what it did.">
         <PhoneReach />
         <BloomPanel Toggle={Toggle} />
       </Section>
 
       <Section
-        icon={Sparkles}
-        title="AI Brain"
-        subtitle="Select how FULATO routes requests between cloud APIs and local models."
+        icon={Route}
+        title="Where answers come from"
+        subtitle="Online providers, the models on this PC, or both."
       >
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5" role="radiogroup" aria-label="Mode">
           {([
-            ['auto', 'Auto', 'Online with internet, offline fallback', Sparkles],
+            ['auto', 'Auto', 'Online with internet, offline fallback', Route],
             ['online', 'Online', 'Always use connected API models', Globe],
             ['offline', 'Offline', 'Only on this PC, no internet', Cpu],
           ] as const).map(([m, l, d, Icon]) => {
@@ -2701,10 +2706,10 @@ function Agents({ say }: { say: (t: string) => void }) {
   if (!agents) return <p className="text-[var(--text-3)]">Loading…</p>
   return (
     <div className="space-y-5">
-      <Section title="AI agents">
+      <Section title="Agents">
         <p className="text-[12px] text-[var(--text-3)] leading-relaxed">An agent is a specialist with its own instructions and model. Make one active to change how the assistant behaves, or let the assistant hand tasks to it.</p>
         {!isAdmin ? <p className="text-[12.5px] text-[var(--text-3)]">Agents are added by the owner. Ask in chat, for example "ask the business analyst to…".</p>
-          : !f ? <button className="btn btn-primary" onClick={() => setF({ name: '', description: '', instructions: '', model: '' })}><Plus size={15} />Add AI agent</button> : (
+          : !f ? <button className="btn btn-primary" onClick={() => setF({ name: '', description: '', instructions: '', model: '' })}><Plus size={15} />Add an agent</button> : (
           <div className="stg-card p-3.5 space-y-2.5">
             <input className="field" placeholder="Name, e.g. Video Editor" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
             <input className="field" placeholder="What it is good at (one line)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
@@ -2727,7 +2732,7 @@ function Agents({ say }: { say: (t: string) => void }) {
             <div key={a.id} className={`stg-card p-3.5 space-y-2 flex flex-col justify-between ${a.active ? 'border-[#2563eb]/50 ring-1 ring-[#2563eb]/40' : ''}`}>
               <div className="space-y-2">
                 <div className="flex items-start gap-2.5">
-                  <span className={`w-9 h-9 rounded-xl grid place-items-center shrink-0 ${a.active ? 'bg-[#2563eb] text-white' : 'bg-[#2563eb]/12 text-[#2563eb]'}`}><Bot size={17} /></span>
+                  <span className={`w-9 h-9 rounded-xl grid place-items-center shrink-0 ${a.active ? 'bg-[#2563eb] text-white' : 'bg-[#2563eb]/12 text-[#2563eb]'}`}><UserRound size={17} /></span>
                   <div className="flex-1 min-w-0">
                     <div className="font-semibold text-[14px] text-[var(--text-1)] break-words">{a.name}</div>
                     <div className="mt-1 flex flex-wrap gap-1.5">

@@ -1,10 +1,11 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlarmClock, ArrowDown, AudioLines, Rocket, Brain, Check, Clapperboard, Copy, Download, Eye, GitCompare, KeyRound, Languages, LayoutDashboard, Menu,
-  Code2, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MessageSquare, Mic, MicOff, MoreHorizontal, MonitorCog, PanelLeftClose,
-  PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Pin, Play, Plug, Plus, RefreshCw, Search, Send, Settings, SkipForward, Sparkles, Square,
-  SquarePen, Trash2, Volume1, Volume2, VolumeX, X, ShieldCheck, Shield, Share2, LogOut, Megaphone, Sun, Moon, ChevronRight,
+  AlarmClock, ArrowDown, ArrowUp, AudioLines, Bookmark, Brain, Check, ChevronRight, Clapperboard, Code2, Copy, Download, Eye, FileText,
+  GitCompare, Globe, Image as ImageIcon, KeyRound, Languages, LayoutDashboard, LayoutGrid, ListChecks, Loader2, Lock, LogOut, Mail, Megaphone,
+  Menu, MessageSquare, Mic, MicOff, MonitorCog, Moon, MoreHorizontal, NotebookPen, PanelLeftClose, PanelLeftOpen, PanelRightClose,
+  PanelRightOpen, PenLine, Pin, Play, Plug, Plus, RefreshCw, Search, Settings, Share2, Shield, SkipForward, Square, SquarePen, Sun,
+  Trash2, Volume1, Volume2, VolumeX, X,
 } from 'lucide-react'
 import { Fragment, Suspense, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -266,13 +267,15 @@ export default function App() {
 
   return (
     <div className="h-full flex flex-col pt-safe pb-safe">
-      <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} />
-      <div className="flex-1 min-h-0 flex gap-3 p-0 md:p-3 lg:gap-4 lg:p-4">
+      <div className="flex-1 min-h-0 flex">
         <Sidebar onOpen={setPanel} onAdmin={() => setAdmin(true)} />
-        <main className={`flex-1 min-w-0 min-h-0 flex ${wide ? 'gap-3 lg:gap-4' : 'flex-col'}`}>
-          <Chat wide={wide} />
-          {wide && <RightToolsRail />}
-        </main>
+        <div className="app-main flex-1 min-w-0 flex flex-col">
+          <TitleBar onSettings={() => setPanel('general')} onMenu={() => setMenu(true)} />
+          <main className="flex-1 min-h-0 flex">
+            <Chat wide={wide} />
+            {wide && <RightToolsRail />}
+          </main>
+        </div>
       </div>
       <Toast />
       <ApprovalPrompt />
@@ -324,14 +327,7 @@ function MemberModeSwitch() {
     toast(`Your chat mode: ${m[0].toUpperCase() + m.slice(1)}`, true)
   }
   return (
-    <div className="topbar-mode-seg no-drag hidden md:inline-flex items-center gap-0.5 p-0.5 h-8 rounded-full text-[12.5px]" title="Your personal chat mode">
-      {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
-        <button key={m} type="button" onClick={() => pick(m)} aria-pressed={mMode === m}
-          className={`topbar-mode-btn h-7 px-3 rounded-full inline-flex items-center gap-1.5 transition-all ${mMode === m ? 'is-active' : ''}`}>
-          {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
-        </button>
-      ))}
-    </div>
+    <ModeSwitch value={mMode} pick={pick} title="Where your answers come from" />
   )
 }
 
@@ -405,7 +401,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const isHtml = lowLang === 'html' || lowLang === 'htm' || /^<!doctype\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)
   const canPreview = isHtml || isSvg
   const srcDoc = isSvg
-    ? `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;background:#0f172a;padding:16px;box-sizing:border-box}svg{max-width:100%;max-height:100%}</style></head><body>${code}</body></html>`
+    ? `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;background:#0f0f0f;padding:16px;box-sizing:border-box}svg{max-width:100%;max-height:100%}</style></head><body>${code}</body></html>`
     : code
 
   const copy = () => {
@@ -705,36 +701,26 @@ function ThemeQuickSwitch() {
     return () => obs.disconnect()
   }, [])
 
-  const pick = (mode: 'light' | 'dark', ev: React.MouseEvent<HTMLButtonElement>) => {
-    applyThemeAnimated(mode, ev)
-    setDark(mode === 'dark')
-    playToggleSound(mode === 'dark')
+  const turn = (ev: React.MouseEvent<HTMLButtonElement>) => {
+    applyThemeAnimated(dark ? 'light' : 'dark', ev)
+    setDark(!dark)
+    playToggleSound(!dark)
   }
-
+  const label = dark ? 'Light mode' : 'Dark mode'
   return (
-    <div className="topbar-theme-seg no-drag inline-flex items-center p-0.5 h-8 rounded-full shrink-0" role="radiogroup" aria-label="Theme">
-      <button
-        type="button"
-        role="radio"
-        aria-checked={!dark}
-        aria-label="Light mode"
-        title="Light mode"
-        onClick={(e) => pick('light', e)}
-        className={`topbar-theme-btn w-7 h-7 rounded-full grid place-items-center transition-all ${!dark ? 'is-active' : ''}`}
-      >
-        <Sun size={13.5} strokeWidth={1.9} />
-      </button>
-      <button
-        type="button"
-        role="radio"
-        aria-checked={dark}
-        aria-label="Dark mode"
-        title="Dark mode"
-        onClick={(e) => pick('dark', e)}
-        className={`topbar-theme-btn w-7 h-7 rounded-full grid place-items-center transition-all ${dark ? 'is-active' : ''}`}
-      >
-        <Moon size={13.5} strokeWidth={1.9} />
-      </button>
+    <button type="button" className="bar-btn no-drag" onClick={turn} aria-label={label} title={label}>
+      {dark ? <Sun size={17} strokeWidth={1.7} /> : <Moon size={17} strokeWidth={1.7} />}
+    </button>
+  )
+}
+
+/** Where answers come from: three words, the chosen one stands out. */
+function ModeSwitch({ value, pick, title }: { value: string; pick: (m: string) => void; title: string }) {
+  return (
+    <div className="mode-seg no-drag hidden md:inline-flex" title={title}>
+      {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
+        <button key={m} type="button" onClick={() => pick(m)} aria-pressed={value === m}>{l}</button>
+      ))}
     </div>
   )
 }
@@ -744,6 +730,8 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
     connected: s.connected, online: s.online, mode: s.mode, pcAccess: s.pcAccess,
     pcLocked: s.pcLocked, hasMsgs: s.msgs.length > 0, set: s.set,
   })))
+  // the chat is called by its first words, like in the list
+  const title = useStore((s) => s.msgs.find((m) => m.type === 'user' && m.text?.trim())?.text.trim().split('\n')[0].slice(0, 90) || '')
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const brand = useStore((s) => s.site.brand)
   const newChat = async () => {
@@ -762,75 +750,36 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
     set({ mode: m })
     try { await post('/api/settings', { mode: m }); const s = await api('/api/status'); set({ online: s.online }) } catch {}
   }
-  const statusLabel = !connected ? 'Connecting…' : online ? 'Connected' : 'Local only'
-  const statusDot = !connected ? 'bg-amber-400' : online ? 'bg-emerald-400' : 'bg-slate-400'
-  const statusTip = !connected
-    ? 'Connecting to the FULATO engine…'
-    : online
-      ? 'Connected with internet features active'
-      : 'Connected offline (using local models only)'
   return (
-    <header className="topbar-bar win-pad flex items-center gap-2 px-3 sm:px-4 h-14 shrink-0 border-b border-[var(--border-1)] bg-[var(--surface-solid)]">
-      <button className="no-drag lg:hidden -ml-1 w-9 h-9 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={18} strokeWidth={1.5} /></button>
+    <header className="win-pad flex items-center gap-1.5 px-3 lg:px-5 h-14 shrink-0">
+      <button className="bar-btn no-drag lg:hidden -ml-1" onClick={onMenu} title="Menu" aria-label="Open menu"><Menu size={19} strokeWidth={1.6} /></button>
       <div className="flex items-center gap-2 lg:hidden min-w-0">
         <Logo size={24} />
-        <span className="font-semibold tracking-[0.08em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
+        <span className="font-semibold tracking-[0.04em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
       </div>
-      <button
-        type="button"
-        onClick={onSettings}
-        title="Settings & About"
-        aria-label="Settings"
-        className="topbar-settings-btn no-drag hidden md:grid w-8 h-8 rounded-full place-items-center shrink-0 transition-all"
-      >
-        <Settings size={15} strokeWidth={1.8} />
-      </button>
-      {hasMsgs && (
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.95 }}
-          onClick={newChat}
-          title="Start a new chat"
-          aria-label="New chat"
-          className="topbar-newchat-btn no-drag hidden md:inline-flex lg:hidden items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-medium transition-colors shrink-0"
-        >
-          <SquarePen size={13.5} strokeWidth={1.8} />
-          <span>New chat</span>
-        </motion.button>
-      )}
+      <h2 dir="auto" className="bn hidden lg:block min-w-0 truncate text-[14px] font-medium text-[var(--text-2)]">{title}</h2>
       <div className="drag flex-1 h-full min-w-[16px]" />
+      {/* said only when something is not as usual */}
+      {!connected ? <span className="bar-note"><Loader2 size={13} className="animate-spin" />Connecting…</span>
+        : !online && <span className="bar-note max-sm:hidden" title="No internet: models on this PC answer">No internet</span>}
       {hasMsgs && (
-        <button className="no-drag md:hidden w-8 h-8 grid place-items-center rounded-lg hover:bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)] transition-colors" onClick={newChat} title="New chat" aria-label="New chat">
-          <SquarePen size={16} strokeWidth={1.7} />
-        </button>
+        <button className="bar-btn no-drag lg:hidden" onClick={newChat} title="New chat" aria-label="New chat"><SquarePen size={18} strokeWidth={1.7} /></button>
       )}
-      <span title={statusTip}
-        className="topbar-status-pill hidden sm:inline-flex items-center gap-2 h-8 px-3 rounded-full text-[12.5px] font-medium shrink-0">
-        <span className={`w-1.5 h-1.5 rounded-full ${statusDot} ${!connected ? 'animate-pulse' : ''}`} />
-        <span className="hidden lg:inline">{statusLabel}</span>
-      </span>
       {isAdmin ? (
         <>
-          <div className="topbar-mode-seg no-drag hidden md:inline-flex items-center gap-0.5 p-0.5 h-8 rounded-full text-[12.5px]" title="Assistant routing mode">
-            {[['auto', 'Auto'], ['online', 'Online'], ['offline', 'Offline']].map(([m, l]) => (
-              <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
-                className={`topbar-mode-btn h-7 px-3 rounded-full inline-flex items-center gap-1.5 transition-all ${mode === m ? 'is-active' : ''}`}>
-                {m !== 'auto' && <span className={`w-1.5 h-1.5 rounded-full ${m === 'online' ? 'bg-emerald-400' : 'bg-slate-400'}`} />}{l}
-              </button>
-            ))}
-          </div>
+          <ModeSwitch value={mode} pick={setMode} title="Where answers come from" />
           {!pcAccess && (
-            <motion.button whileTap={{ scale: 0.94 }} onClick={togglePc} title="Let FULATO open apps, type and click on this PC"
-              className="topbar-pc-btn no-drag shrink-0 whitespace-nowrap hidden md:inline-flex items-center gap-1.5 h-8 text-[12.5px] font-medium px-3 rounded-full border transition">
-              <MonitorCog size={14} /><span>Allow PC control</span>
-            </motion.button>
+            <button type="button" onClick={togglePc} title="Let FULATO open apps, type and click on this PC" className="bar-word no-drag hidden md:inline-flex">
+              <MonitorCog size={15} strokeWidth={1.7} />Allow PC control
+            </button>
           )}
-          <div className="no-drag flex items-center"><EmergencyStop /></div>
+          <EmergencyStop />
         </>
       ) : (
         <MemberModeSwitch />
       )}
       <ThemeQuickSwitch />
+      <button type="button" onClick={onSettings} title="Settings" aria-label="Settings" className="bar-btn no-drag hidden md:grid"><Settings size={17} strokeWidth={1.7} /></button>
     </header>
   )
 }
@@ -868,6 +817,18 @@ function chatAge(at: number): string {
   if (t >= start - 7 * 86_400_000) return 'Previous 7 days'
   if (t >= start - 30 * 86_400_000) return 'Previous 30 days'
   return 'Older'
+}
+
+async function openChat(tid: string) {
+  try {
+    const r = await post(`/api/chats/${tid}/activate`, {})
+    useStore.getState().set({ msgs: Array.isArray(r?.messages) ? r.messages : [] })
+    lastThreads = { ...lastThreads, activeId: tid }
+    return true
+  } catch (e: any) {
+    toast(String(e?.message || e), false)
+    return false
+  }
 }
 
 /** `touch`: taller rows, grouped by day, and the actions behind a visible button (there is no hover on a phone). */
@@ -925,14 +886,7 @@ function RecentChats({ query, onPick, fill = false, touch = false }: { query?: s
   }, [q])
 
   const openThread = async (tid: string) => {
-    try {
-      const r = await post(`/api/chats/${tid}/activate`, {})
-      useStore.getState().set({ msgs: Array.isArray(r?.messages) ? r.messages : [] })
-      setActiveId(tid)
-      onPick?.()
-    } catch (e: any) {
-      toast(String(e?.message || e), false)
-    }
+    if (await openChat(tid)) { setActiveId(tid); onPick?.() }
   }
 
   const togglePin = async (e: React.MouseEvent, t: ChatThreadSummary) => {
@@ -969,19 +923,14 @@ function RecentChats({ query, onPick, fill = false, touch = false }: { query?: s
       title={t.preview || t.title}
       className={`chat-thread-row group ${touch ? 'is-touch' : ''} ${activeId === t.id ? 'is-active' : ''}`}
     >
-      {touch ? (t.pinned && <Pin size={13} className="shrink-0 text-[#2f7cf6]" />) : t.pinned ? (
-        <Pin size={11.5} className="shrink-0 text-[#2f7cf6]" />
-      ) : (
-        <MessageSquare size={12} className="shrink-0 opacity-60" />
-      )}
       <span className="flex-1 min-w-0 truncate" dir="auto">{t.title}</span>
       {(!touch || actsFor === t.id) && (
-        <span className={`flex items-center gap-0.5 shrink-0 ${touch ? '' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity'}`}>
+        <span className="chat-acts flex items-center gap-0.5 shrink-0">
           <button type="button" onClick={(e) => { setActsFor(''); togglePin(e, t) }} title={t.pinned ? 'Unpin' : 'Pin'} aria-label={t.pinned ? 'Unpin chat' : 'Pin chat'} className="chat-thread-act">
-            <Pin size={touch ? 16 : 11} />
+            <Pin size={touch ? 16 : 13} />
           </button>
           <button type="button" onClick={(e) => { setActsFor(''); removeThread(e, t) }} title="Delete chat" aria-label="Delete chat" className="chat-thread-act is-danger">
-            <Trash2 size={touch ? 16 : 11} />
+            <Trash2 size={touch ? 16 : 13} />
           </button>
         </span>
       )}
@@ -1035,37 +984,30 @@ function RecentChats({ query, onPick, fill = false, touch = false }: { query?: s
 
       {threads.length === 0 ? (
         <div className={`${fill ? 'flex-1 flex flex-col items-center justify-center py-6 px-3 text-center' : 'px-2 py-3 text-center'}`}>
-          <div className="w-8 h-8 rounded-xl bg-[var(--surface-2)] border border-[var(--border-1)] grid place-items-center text-[var(--text-3)] mb-2 mx-auto">
-            <MessageSquare size={14} strokeWidth={1.6} />
-          </div>
-          <p className="text-[12px] font-medium text-[var(--text-2)]">
-            {q.trim() ? 'No matching chats' : 'No conversations yet'}
+          <p className="text-[13px] text-[var(--text-2)]">
+            {q.trim() ? 'Nothing found' : 'No chats yet'}
           </p>
-          <p className="text-[11px] text-[var(--text-4)] mt-0.5 leading-relaxed">
-            {q.trim() ? 'Try a different keyword.' : 'Your chats appear here automatically.'}
+          <p className="text-[12px] text-[var(--text-3)] mt-0.5 leading-relaxed">
+            {q.trim() ? 'Try another word.' : 'They are kept here.'}
           </p>
         </div>
       ) : (
         <div className={touch ? 'flex flex-col' : `flex flex-col gap-0.5 overflow-y-auto scroll-thin pr-0.5 ${fill ? 'flex-1 min-h-0' : 'max-h-[260px]'}`}>
           {pinned.length > 0 && (
             <>
-              <div className={`chat-group-label ${touch ? 'is-touch' : 'px-2 pt-0.5 pb-1'}`}>Pinned</div>
+              <div className={`chat-group-label ${touch ? 'is-touch' : ''}`}>Pinned</div>
               {pinned.map(renderRow)}
-              {!touch && recent.length > 0 && <div className="chat-group-label px-2 pt-3 pb-1">Recent</div>}
             </>
           )}
-          {!touch && pinned.length === 0 && controlled && (
-            <div className="chat-group-label px-2 pt-0.5 pb-1">Recent</div>
-          )}
-          {touch ? recent.map((t, i) => {
+          {recent.map((t, i) => {
             const age = chatAge(t.updated_at)
             return (
               <Fragment key={t.id}>
-                {(i === 0 || chatAge(recent[i - 1].updated_at) !== age) && <div className="chat-group-label is-touch">{age}</div>}
+                {(i === 0 || chatAge(recent[i - 1].updated_at) !== age) && <div className={`chat-group-label ${touch ? 'is-touch' : ''}`}>{age}</div>}
                 {renderRow(t)}
               </Fragment>
             )
-          }) : recent.map(renderRow)}
+          })}
         </div>
       )}
     </div>
@@ -1113,93 +1055,41 @@ function Sidebar(p: NavProps) {
   ]
 
   return (
-    <aside className={`hidden lg:flex flex-col shrink-0 surface-glass rounded-2xl p-3 overflow-hidden ${collapsed ? 'w-[72px]' : 'w-[256px]'}`}>
-      <div className={`flex items-center gap-2.5 pb-3 mb-2.5 border-b border-[var(--border-1)] shrink-0 ${collapsed ? 'justify-center' : 'justify-between'}`}>
+    <aside className={`app-side hidden lg:flex flex-col shrink-0 overflow-hidden ${collapsed ? 'is-small' : ''}`}>
+      <div className={`flex items-center h-14 shrink-0 ${collapsed ? 'justify-center' : 'justify-between pl-2'}`}>
         {!collapsed && (
           <div className="flex items-center gap-2.5 min-w-0">
-            <Logo size={25} />
-            <span className="font-semibold tracking-[0.08em] text-[14.5px] text-[var(--text-1)] truncate">{brand}</span>
+            <Logo size={26} />
+            <span className="font-semibold tracking-[0.04em] text-[15px] text-[var(--text-1)] truncate">{brand}</span>
           </div>
         )}
-        <button
-          type="button"
-          onClick={toggle}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-expanded={!collapsed}
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="w-8 h-8 shrink-0 grid place-items-center rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]"
-        >
-          {collapsed ? <PanelLeftOpen size={16} strokeWidth={1.5} /> : <PanelLeftClose size={16} strokeWidth={1.5} />}
+        <button type="button" onClick={toggle} className="bar-btn" aria-expanded={!collapsed}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+          {collapsed ? <PanelLeftOpen size={17} strokeWidth={1.6} /> : <PanelLeftClose size={17} strokeWidth={1.6} />}
         </button>
       </div>
 
-      {/* Primary New chat action + inline search */}
-      <div className="flex flex-col gap-2 shrink-0">
-        {collapsed ? (
-          <button
-            type="button"
-            onClick={() => startNewChat()}
-            title="New chat"
-            aria-label="New chat"
-            className="sidebar-newchat-btn w-full h-9 rounded-xl grid place-items-center transition-all"
-          >
-            <SquarePen size={16} strokeWidth={1.8} />
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => startNewChat()}
-              className="sidebar-newchat-btn w-full h-9 px-3 rounded-xl flex items-center gap-2.5 text-[13px] font-medium transition-all"
-            >
-              <SquarePen size={15} strokeWidth={1.8} />
-              <span className="flex-1 text-left truncate">New chat</span>
-            </button>
-            <div className="sidebar-search-wrap relative flex items-center h-8 rounded-lg px-2.5 gap-2">
-              <Search size={13.5} className="shrink-0 text-[var(--text-3)]" />
-              <input
-                type="text"
-                value={chatQuery}
-                onChange={(e) => setChatQuery(e.target.value)}
-                placeholder="Search chats…"
-                aria-label="Search chats"
-                className="sidebar-search-input flex-1 min-w-0 bg-transparent text-[12.5px] outline-none"
-              />
-              {chatQuery && (
-                <button
-                  type="button"
-                  onClick={() => setChatQuery('')}
-                  aria-label="Clear search"
-                  className="text-[var(--text-3)] hover:text-[var(--text-1)] p-0.5 rounded"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          </>
+      <nav className="flex flex-col gap-px shrink-0" aria-label="Main">
+        <button type="button" onClick={() => startNewChat()} title="New chat" aria-label="New chat" className={`side-row is-new ${collapsed ? 'is-icon' : ''}`}>
+          <SquarePen size={17} strokeWidth={1.7} />{!collapsed && <span>New chat</span>}
+        </button>
+        {!collapsed && (
+          <label className="side-row side-search">
+            <Search size={17} strokeWidth={1.7} />
+            <input type="text" value={chatQuery} onChange={(e) => setChatQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" />
+            {chatQuery && <button type="button" onClick={() => setChatQuery('')} aria-label="Clear search"><X size={14} /></button>}
+          </label>
         )}
-      </div>
-
-      {/* Compact non-duplicate core utilities */}
-      <nav className="flex flex-col gap-0.5 mt-3 shrink-0" aria-label="Core workspace">
         {coreLinks.map((it) => (
-          <button
-            key={it.label}
-            type="button"
-            onClick={it.fn}
-            title={it.label}
-            aria-label={it.label}
-            className={`sidebar-util-btn w-full ${collapsed ? 'justify-center !px-0' : ''}`}
-          >
-            <it.icon size={15} strokeWidth={1.6} />
-            {!collapsed && <span className="flex-1 truncate text-left">{it.label}</span>}
+          <button key={it.label} type="button" onClick={it.fn} title={it.label} aria-label={it.label} className={`side-row ${collapsed ? 'is-icon' : ''}`}>
+            <it.icon size={17} strokeWidth={1.7} />{!collapsed && <span>{it.label}</span>}
           </button>
         ))}
       </nav>
 
       {/* Main scrollable chat history */}
       {!collapsed ? (
-        <div className="flex-1 min-h-0 flex flex-col mt-3 pt-3 border-t border-[var(--border-1)]">
+        <div className="flex-1 min-h-0 flex flex-col mt-2">
           <RecentChats query={chatQuery} fill />
         </div>
       ) : (
@@ -1207,7 +1097,7 @@ function Sidebar(p: NavProps) {
       )}
 
       {/* Single-row compact footer */}
-      <div className="pt-2.5 mt-2 border-t border-[var(--border-1)] shrink-0">
+      <div className="pt-2 shrink-0">
         {collapsed ? (
           <div className="flex flex-col items-center gap-1.5">
             {ownerHere ? <OwnerCard compact /> : <AccountCard onOpen={p.onOpen} compact />}
@@ -1216,13 +1106,13 @@ function Sidebar(p: NavProps) {
               onClick={async () => { if (await askSignOut()) signOut() }}
               title="Sign out"
               aria-label="Sign out"
-              className="sidebar-signout-btn w-8 h-8 rounded-lg grid place-items-center transition-colors"
+              className="bar-btn"
             >
               <LogOut size={15} strokeWidth={1.7} />
             </button>
           </div>
         ) : (
-          <div className="sidebar-footer-row flex items-center gap-1.5 p-1 rounded-xl">
+          <div className="flex items-center gap-1">
             <div className="flex-1 min-w-0">
               {ownerHere ? <OwnerCard inline /> : <AccountCard onOpen={p.onOpen} inline />}
             </div>
@@ -1231,7 +1121,7 @@ function Sidebar(p: NavProps) {
               onClick={async () => { if (await askSignOut()) signOut() }}
               title="Sign out"
               aria-label="Sign out"
-              className="sidebar-signout-btn w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-colors"
+              className="bar-btn"
             >
               <LogOut size={15} strokeWidth={1.7} />
             </button>
@@ -1258,8 +1148,8 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
   }, [onClose])
   const tools = [
     { icon: Languages, label: 'Translate', fn: openTranslate },
-    { icon: FileText, label: 'Meetings', fn: openMeetings },
-    { icon: Rocket, label: 'Autopilot', fn: openAutopilot },
+    { icon: NotebookPen, label: 'Meetings', fn: openMeetings },
+    { icon: ListChecks, label: 'Autopilot', fn: openAutopilot },
     { icon: Clapperboard, label: 'Fulato Studio', fn: openStudio },
   ]
   const moreTools = [
@@ -1338,13 +1228,13 @@ function AccountCard({ onOpen, wide = false, compact = false, inline = false }: 
     <button onClick={() => onOpen('general')} title={`${name}: your profile`}
       className={`${wrapClass} flex items-center gap-2.5 text-left w-full transition rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]`}>
       {user.photo_v
-        ? <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className={`${avatarSize} rounded-full object-cover ring-2 ring-[#2f8cff]/50 shrink-0`} />
-        : <span className={`${avatarSize} rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] !text-white text-[11px] font-semibold shrink-0`}>
+        ? <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className={`${avatarSize} rounded-full object-cover shrink-0`} />
+        : <span className={`${avatarSize} rounded-full grid place-items-center bg-[var(--surface-3)] text-[var(--text-1)] text-[11.5px] font-semibold shrink-0`}>
             {((user.first[0] || '') + (user.last[0] || '')).toUpperCase() || '?'}</span>}
       {showDetails && (
         <div className="min-w-0 flex-1 leading-tight">
           <div className={`${inline ? 'text-[13px]' : 'text-[13.5px]'} font-semibold text-[var(--text-1)] truncate`}>{name}</div>
-          <div className="text-[11px] text-[var(--text-3)] truncate">{user.role === 'admin' ? 'Admin' : user.online_admin ? 'Online admin' : 'Member'}</div>
+          <div className="text-[12px] text-[var(--text-3)] truncate">{user.role === 'admin' ? 'Admin' : user.online_admin ? 'Online admin' : 'Member'}</div>
         </div>
       )}
     </button>
@@ -1371,12 +1261,12 @@ function OwnerCard({ wide = false, compact = false, inline = false }: { wide?: b
   return (
     <button onClick={() => useStore.getState().set({ about: 'profile' })} title={`${site.owner_name} (${site.owner_role}): view profile`}
       className={`${wrapClass} flex items-center gap-2.5 text-left w-full transition rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]`}>
-      <img src={photo} alt="" draggable={false} className={`${avatarSize} rounded-full object-cover ring-2 ring-[#2f8cff]/50 shrink-0`} />
+      <img src={photo} alt="" draggable={false} className={`${avatarSize} rounded-full object-cover shrink-0`} />
       {showDetails && (
         <>
           <div className="min-w-0 flex-1 leading-tight">
             <div className={`${inline ? 'text-[13px]' : 'text-[13.5px]'} font-semibold text-[var(--text-1)] truncate`}>{site.owner_name}</div>
-            <div className="text-[11px] text-[var(--text-3)] flex items-center gap-1 truncate"><ShieldCheck size={11} className="text-emerald-400 shrink-0" />{site.owner_role}</div>
+            <div className="text-[12px] text-[var(--text-3)] truncate">{site.owner_role}</div>
           </div>
           {!inline && <Lock size={13} className="text-[var(--text-4)] shrink-0" />}
         </>
@@ -1436,15 +1326,13 @@ function envFor(t: { label: string; prompt: string; apps: boolean; image: boolea
   return null
 }
 
-function taskLook(text: string, apps: boolean, image: boolean): [any, string] {
-  if (image || /image|picture|photo|visual/i.test(text)) return [ImageIcon, '#f472b6']
-  if (apps) return [Plug, '#34d399']
-  if (/video/i.test(text)) return [Film, '#a78bfa']
-  if (/pdf|doc|file/i.test(text)) return [FileText, '#f87171']
-  if (/code|develop|program|build/i.test(text)) return [Code2, '#f59e0b']
-  if (/research|search|news/i.test(text)) return [Search, '#38bdf8']
-  if (/writ|creat|draft|email/i.test(text)) return [PenLine, '#3b82f6']
-  return [Sparkles, '#eab308']
+function taskIcon(text: string): any {
+  if (/image|picture|photo|visual/i.test(text)) return ImageIcon
+  if (/pdf|doc|file/i.test(text)) return FileText
+  if (/code|develop|program|build/i.test(text)) return Code2
+  if (/research|search|news/i.test(text)) return Globe
+  if (/writ|creat|draft|email/i.test(text)) return PenLine
+  return MessageSquare
 }
 
 type QuickTool = {
@@ -1452,7 +1340,6 @@ type QuickTool = {
   short: string
   desc: string
   icon: any
-  color: string
   run: () => void
 }
 
@@ -1468,13 +1355,11 @@ function useQuickTools(): QuickTool[] {
         !/open my apps|apps & connect/i.test(t.label),
     )
     const mapped = base.map((t) => {
-      const [icon, color] = taskLook(`${t.label} ${t.prompt}`, false, false)
       return {
         label: t.label,
         short: t.short,
         desc: describe(t.label + ' ' + t.prompt, false),
-        icon,
-        color,
+        icon: taskIcon(`${t.label} ${t.prompt}`),
         run: () => {
           const w = envFor({ ...t, apps: false, image: false }, isAdmin)
           return w ? openWorkspace(w) : draft(t.prompt)
@@ -1487,7 +1372,6 @@ function useQuickTools(): QuickTool[] {
         short: 'Image',
         desc: 'Ask about any photo',
         icon: ImageIcon,
-        color: '#ec4899',
         run: () => {
           const w = envFor({ label: 'Analyze an image', prompt: '', apps: false, image: true }, isAdmin)
           return w ? openWorkspace(w) : draft('Analyze this image')
@@ -1498,25 +1382,22 @@ function useQuickTools(): QuickTool[] {
       {
         label: 'Translate',
         short: 'Translate',
-        desc: '100+ languages live',
+        desc: 'Text, speech and documents',
         icon: Languages,
-        color: '#2f8cff',
         run: () => openTranslate(),
       },
       {
         label: 'Meetings',
         short: 'Meetings',
-        desc: 'Notes, transcripts & actions',
-        icon: FileText,
-        color: '#10b981',
+        desc: 'Record, transcript and notes',
+        icon: NotebookPen,
         run: () => openMeetings(),
       },
       {
         label: 'Autopilot',
         short: 'Autopilot',
-        desc: 'Multi-step auto tasks',
-        icon: Rocket,
-        color: '#6366f1',
+        desc: 'Longer jobs, step by step',
+        icon: ListChecks,
         run: () => openAutopilot(),
       },
       {
@@ -1524,7 +1405,6 @@ function useQuickTools(): QuickTool[] {
         short: 'Studio',
         desc: 'Free video editor, its own app',
         icon: Clapperboard,
-        color: '#a78bfa',
         run: openStudio,
       },
     )
@@ -1548,59 +1428,19 @@ function RightToolsRail() {
     try { localStorage.setItem(RIGHT_RAIL_KEY, next ? '1' : '0') } catch {}
   }
   return (
-    <aside
-      aria-label="Workspace tools"
-      className={`hidden md:flex flex-col shrink-0 surface-glass rounded-2xl p-3 overflow-hidden transition-[width] duration-200 ease-out ${collapsed ? 'w-[72px]' : 'w-[244px]'}`}
-    >
-      <div className={`flex items-center gap-2 pb-3 mb-2 border-b border-[var(--border-1)] ${collapsed ? 'justify-center' : 'justify-between'}`}>
-        {!collapsed && (
-          <div className="min-w-0 leading-tight pl-1">
-            <div className="font-semibold text-[14px] text-[var(--text-1)] truncate">Tools</div>
-            <div className="text-[11.5px] text-[var(--text-3)] truncate">Quick workspaces</div>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={toggle}
-          aria-label={collapsed ? 'Expand tools sidebar' : 'Collapse tools sidebar'}
-          aria-expanded={!collapsed}
-          title={collapsed ? 'Expand tools' : 'Collapse tools'}
-          className="w-8 h-8 shrink-0 grid place-items-center rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-2)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]"
-        >
-          {collapsed ? <PanelRightOpen size={16} strokeWidth={1.5} /> : <PanelRightClose size={16} strokeWidth={1.5} />}
-        </button>
+    <aside aria-label="Tools" className={`app-rail hidden md:flex flex-col shrink-0 ${collapsed ? 'is-small' : ''}`}>
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar flex flex-col gap-px">
+        {tools.map((t) => (
+          <button key={t.label} type="button" onClick={t.run} title={t.desc} aria-label={t.label} className="rail-item">
+            <t.icon size={19} strokeWidth={1.6} />
+            {collapsed ? <span>{t.short}</span> : <span><b>{t.label}</b>{t.desc}</span>}
+          </button>
+        ))}
       </div>
-
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-thin flex flex-col py-1">
-        {!collapsed && <div className="nav-section-label px-2.5 mb-2">Workspaces</div>}
-        <div className={`flex flex-col ${collapsed ? 'gap-1.5 items-center' : 'gap-1'}`}>
-          {tools.map((t) => (
-            <button
-              key={t.label}
-              type="button"
-              onClick={t.run}
-              title={collapsed ? `${t.label}: ${t.desc}` : t.label}
-              aria-label={t.label}
-              className={`right-tool-item group w-full flex items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${
-                collapsed ? 'justify-center h-11 px-0' : 'gap-2.5 px-2 py-2 text-left'
-              }`}
-            >
-              <span
-                className="w-8 h-8 rounded-lg grid place-items-center shrink-0 transition-transform duration-150 group-hover:scale-105"
-                style={{ background: `${t.color}18`, color: t.color }}
-              >
-                <t.icon size={16} strokeWidth={1.75} />
-              </span>
-              {!collapsed && (
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[13.5px] font-medium text-[var(--text-1)] leading-tight truncate">{t.label}</span>
-                  <span className="block text-[11.5px] text-[var(--text-3)] truncate mt-0.5">{t.desc}</span>
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      </div>
+      <button type="button" onClick={toggle} className="bar-btn self-center shrink-0" aria-expanded={!collapsed}
+        aria-label={collapsed ? 'Show what the tools do' : 'Show only the icons'} title={collapsed ? 'Show what the tools do' : 'Show only the icons'}>
+        {collapsed ? <PanelRightOpen size={17} strokeWidth={1.6} /> : <PanelRightClose size={17} strokeWidth={1.6} />}
+      </button>
     </aside>
   )
 }
@@ -1617,7 +1457,17 @@ function ShareCardHost() {
   return open ? <ShareCard /> : null
 }
 
-function ReplyActions({ text, model, t, prevUserText }: { text: string; model?: string; t: number; prevUserText?: string }) {
+function ReplyActions({ text, model, t, prevUserText, last }: { text: string; model?: string; t: number; prevUserText?: string; last: boolean }) {
+  const [more, setMore] = useState<'' | 'up' | 'down'>('')
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!more) return
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setMore('') }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setMore('') } }
+    addEventListener('pointerdown', away, true)
+    addEventListener('keydown', key, true)
+    return () => { removeEventListener('pointerdown', away, true); removeEventListener('keydown', key, true) }
+  }, [more])
   const [copied, setCopied] = useState(false)
   const [speaking, setSpeaking] = useState(false)
 
@@ -1683,61 +1533,88 @@ function ReplyActions({ text, model, t, prevUserText }: { text: string; model?: 
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-1 mt-2">
-      <button type="button" onClick={copy} className={`reply-action-btn ${copied ? 'is-on' : ''}`} title="Copy reply">
-        {copied ? <Check size={13} /> : <Copy size={13} />}
-        <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
+    <div ref={box} className={`reply-row ${last || more || speaking ? 'is-shown' : ''}`}>
+      <button type="button" onClick={copy} className="reply-btn" title={copied ? 'Copied' : 'Copy'} aria-label="Copy">
+        {copied ? <Check size={16} strokeWidth={1.7} /> : <Copy size={16} strokeWidth={1.7} />}
       </button>
-      {prevUserText && (
-        <button type="button" onClick={regenerate} className="reply-action-btn" title="Regenerate answer">
-          <RefreshCw size={12.5} />
-          <span className="hidden sm:inline">Retry</span>
+      <button type="button" onClick={toggleSpeak} className="reply-btn" aria-pressed={speaking} title={speaking ? 'Stop reading' : 'Read aloud'} aria-label={speaking ? 'Stop reading' : 'Read aloud'}>
+        {speaking ? <Square size={13} fill="currentColor" /> : <Volume2 size={17} strokeWidth={1.7} />}
+      </button>
+      {prevUserText && <button type="button" onClick={regenerate} className="reply-btn" title="Answer again" aria-label="Answer again"><RefreshCw size={15} strokeWidth={1.7} /></button>}
+      <div className="relative">
+        <button type="button" className="reply-btn" title="More" aria-label="More" aria-haspopup="menu" aria-expanded={!!more}
+          onClick={(e) => { const y = e.currentTarget.getBoundingClientRect().top; setMore((v) => (v ? '' : y > innerHeight / 2 ? 'up' : 'down')) }}>
+          <MoreHorizontal size={17} strokeWidth={1.7} />
         </button>
-      )}
-      <button type="button" onClick={toggleSpeak} className={`reply-action-btn ${speaking ? 'is-on' : ''}`} title={speaking ? 'Stop reading' : 'Read aloud'}>
-        {speaking ? <Square size={11} fill="currentColor" /> : <Volume2 size={13} />}
-        <span className="hidden sm:inline">{speaking ? 'Stop' : 'Speak'}</span>
-      </button>
-      <button type="button" onClick={remember} className="reply-action-btn" title="Save to Personal Memory">
-        <Brain size={12.5} />
-        <span className="hidden sm:inline">Save</span>
-      </button>
-      <button type="button" onClick={exportMd} className="reply-action-btn" title="Download as Markdown (.md)">
-        <Download size={12.5} />
-        <span className="hidden sm:inline">.md</span>
-      </button>
-      <button type="button" onClick={() => useShareCard.setState({ text, question: prevUserText || '' })} className="reply-action-btn" title="Share as a picture">
-        <Share2 size={12.5} />
-        <span className="hidden sm:inline">Picture</span>
-      </button>
-      <span className="text-[11px] text-[var(--text-4)] ml-1 truncate">{when(t)}{model ? ` · ${model.replace(/^api:[^/]+\//, '')}` : ''}</span>
+        {more && (
+          <div role="menu" className={`popover reply-menu is-${more}`} onClick={() => setMore('')}>
+            <button type="button" role="menuitem" onClick={remember}><Bookmark size={15} strokeWidth={1.7} />Remember this</button>
+            <button type="button" role="menuitem" onClick={exportMd}><Download size={15} strokeWidth={1.7} />Save as a file</button>
+            <button type="button" role="menuitem" onClick={() => useShareCard.setState({ text, question: prevUserText || '' })}><Share2 size={15} strokeWidth={1.7} />Share as a picture</button>
+            <p>{[when(t), model?.replace(/^api:[^/]+\//, '')].filter(Boolean).join(' · ')}</p>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
 
-function QuickStarterRow() {
-  const starters = [
-    { icon: Sparkles, label: 'Daily Briefing', run: openAutopilot },
-    { icon: PenLine, label: 'Write & Polish', run: () => useStore.getState().set({ draft: { text: 'Help me write a clear, persuasive message about ', n: Date.now() } }) },
-    { icon: Code2, label: 'Debug Code', run: () => useStore.getState().set({ draft: { text: 'Debug this issue and give me the cleanest fix:\n', n: Date.now() } }) },
-    { icon: GitCompare, label: 'Compare Models', run: openCompare },
+/** The first page: what can be started, and the last chats where no side bar shows them. */
+function StartPage({ wide, line, now }: { wide: boolean; line: string; now: Date }) {
+  const user = useStore((s) => s.user)
+  const side = useMedia('(min-width: 1024px)')
+  const [chats, setChats] = useState<ChatThreadSummary[]>(() => (lastThreads.uid === user?.id ? lastThreads.threads : []))
+  useEffect(() => {
+    if (!side) api('/api/chats').then((r: any) => setChats(Array.isArray(r?.threads) ? r.threads : [])).catch(() => {})
+  }, [side, user?.id])
+  const going = chats.filter((c) => c.count > 0).slice(0, 3) // a chat nobody wrote in yet is nothing to go on with
+  const draft = (text: string) => useStore.getState().set({ draft: { text, n: Date.now() } })
+  const starts = [
+    { icon: Sun, label: 'Today’s briefing', desc: 'The day at a glance, and your routines', run: openAutopilot },
+    { icon: PenLine, label: 'Write a message', desc: 'Say what it is about, get a draft', run: () => draft('Help me write a message about ') },
+    { icon: Code2, label: 'Fix some code', desc: 'Paste it with what goes wrong', run: () => draft('Find the mistake and fix it:\n') },
+    { icon: GitCompare, label: 'Compare answers', desc: 'One question to several models', run: openCompare },
   ]
   return (
-    <div className="flex flex-wrap items-center justify-center gap-2 mt-5 max-w-xl">
-      {starters.map((st) => (
-        <button key={st.label} type="button" onClick={st.run} className="quick-starter-pill">
-          <st.icon size={13.5} className="text-[#2f7cf6]" />
-          <span>{st.label}</span>
-        </button>
-      ))}
+    <div className={`start ${wide ? 'is-wide' : ''}`}>
+      <Announcement />
+      <Logo size={wide ? 46 : 42} />
+      <h1>{greeting(now)}{user?.first ? `, ${user.first}` : ''}</h1>
+      <p dir="auto" className="bn">{line}</p>
+      <div className="start-list">
+        {starts.map((st) => (
+          <button key={st.label} type="button" onClick={st.run} className="start-row">
+            <st.icon size={18} strokeWidth={1.6} /><span>{st.label}</span><small>{st.desc}</small>
+          </button>
+        ))}
+      </div>
+      {!side && going.length > 0 && (
+        <>
+          <h2>Continue</h2>
+          <div className="start-list">
+            {going.map((c) => (
+              <button key={c.id} type="button" onClick={() => openChat(c.id)} className="start-row">
+                <MessageSquare size={18} strokeWidth={1.6} /><span dir="auto" className="bn">{c.title}</span><small>{chatAge(c.updated_at)}</small>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   )
+}
+
+const ms = (t: number) => (t && t < 1e12 ? t * 1000 : t)
+/** The time between two messages that lie far apart; each single message has its time in its hint. */
+function gapLabel(t: number, before: number) {
+  if (!t || (before && ms(t) - ms(before) < 30 * 60_000)) return ''
+  const d = new Date(ms(t))
+  return d.toDateString() === new Date().toDateString() ? when(t) : d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
 function Chat({ wide }: { wide: boolean }) {
   const { msgs, partial, state } = useStore(useShallow((s) => ({ msgs: s.msgs, partial: s.partial, state: s.state })))
   const headline = useStore((s) => s.site.headline.trim())
-  const user = useStore((s) => s.user)
   const now = useClock(60_000)
   // the admin's own headline, or a line that fits the time of day
   const line = headline && headline !== DEFAULT_SITE.headline ? headline : phaseSubtitle(phaseOf(now.getHours()))
@@ -1770,130 +1647,43 @@ function Chat({ wide }: { wide: boolean }) {
               if (msgs[j].type === 'user' && msgs[j].text?.trim()) { prevUserText = msgs[j].text; break }
             }
           }
-          if (!wide) {
-            return (
-              <motion.div key={i} initial={i >= msgs.length - 2 ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
-                {me ? (
-                  <div dir="auto" className="chat-mobile-user bn max-w-[85%] rounded-[20px] rounded-br-md px-3.5 py-2.5 text-[14.5px] leading-relaxed break-words select-text">
-                    {!!m.thumbs?.length && <ChatPictures list={m.thumbs} />}
-                    {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-500 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
-                    <Linked text={m.text} />
-                  </div>
-                ) : (
-                  <div className="w-full max-w-full">
-                    {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made />}
-                    <div dir="auto" className="bn text-[15px] leading-[1.66] text-[var(--text-1)] break-words select-text">
-                      <Linked text={m.text} />
-                    </div>
-                    <ReplyActions text={m.text} model={m.model} t={m.t} prevUserText={prevUserText} />
-                  </div>
-                )}
-              </motion.div>
-            )
-          }
+          const gap = gapLabel(m.t, i ? msgs[i - 1].t : 0)
           return (
-              <motion.div key={i} initial={i >= msgs.length - 2 ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
-                {me ? (
-                  <>
-                    <div dir="auto" className="chat-focus-user bn max-w-[78%] rounded-[20px] rounded-br-md px-4 py-2.5 text-[15px] leading-relaxed break-words select-text">
-                      {!!m.thumbs?.length && <ChatPictures list={m.thumbs} />}
-                      {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-xs text-sky-500 mb-1"><ImageIcon size={12} />{m.images} picture</div>}
-                      <Linked text={m.text} />
-                    </div>
-                    <span className="text-[11px] text-[var(--text-4)] mt-1 px-1">{when(m.t)}</span>
-                  </>
-                ) : (
-                  <div className="flex items-start gap-3.5 w-full">
-                    <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>
-                    <div className="min-w-0 flex-1">
-                      {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made />}
-                      <div dir="auto" className="bn text-[15.5px] leading-[1.7] text-[var(--text-1)] break-words select-text">
-                        <Linked text={m.text} />
-                      </div>
-                      <ReplyActions text={m.text} model={m.model} t={m.t} prevUserText={prevUserText} />
-                    </div>
-                  </div>
-                )}
-              </motion.div>
-            )
+            <motion.div key={i} initial={i >= msgs.length - 2 ? { opacity: 0, y: 6 } : false} animate={{ opacity: 1, y: 0 }} className={`group/msg flex flex-col ${me ? 'items-end' : 'items-start'}`}>
+              {gap && <div className="chat-time">{gap}</div>}
+              {!!m.thumbs?.length && <ChatPictures list={m.thumbs} made={!me} />}
+              {me ? (
+                <div dir="auto" title={when(m.t)} className="chat-said bn">
+                  {!m.thumbs?.length && !!m.images && <div className="flex items-center gap-1 text-[12px] text-[var(--text-3)] mb-1"><ImageIcon size={13} />{m.images} picture</div>}
+                  <Linked text={m.text} />
+                </div>
+              ) : (
+                <div className="w-full min-w-0">
+                  <div dir="auto" className="chat-answer bn"><Linked text={m.text} /></div>
+                  <ReplyActions text={m.text} model={m.model} t={m.t} prevUserText={prevUserText} last={i === msgs.length - 1} />
+                </div>
+              )}
+            </motion.div>
+          )
         }), [msgs, wide])
   return (
-    <section className={wide ? 'glass relative flex flex-col flex-1 min-h-0 overflow-hidden' : 'chat-mobile-root relative flex flex-col flex-1 min-h-0'}>
+    <section className="relative flex flex-col flex-1 min-w-0 min-h-0">
       <div
         ref={scroller}
         onScroll={onScroll}
-        className={`flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-thin ${wide ? 'flex flex-col px-4 sm:px-6 py-5' : 'px-4 py-3 space-y-5'}`}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-thin flex flex-col px-4 sm:px-6 py-4"
       >
-        <div className={wide ? `w-full max-w-[820px] mx-auto ${msgs.length === 0 ? 'flex-1 flex flex-col' : 'space-y-6'}` : 'contents'}>
-          {msgs.length === 0 && (wide ? (
-            <div className="flex-1 flex flex-col">
-              <Announcement />
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.24 }}
-                className="flex-1 flex flex-col items-center justify-center text-center px-6 pb-8"
-              >
-                <div className="chat-focus-logo-ring w-16 h-16 rounded-2xl grid place-items-center mb-5">
-                  <Logo size={38} mood="calm" />
-                </div>
-                <h1 className="text-[28px] lg:text-[34px] font-semibold tracking-[-0.025em] text-[var(--text-1)] leading-tight">
-                  {greeting(now)}, {user?.first || 'there'}
-                </h1>
-                <p dir="auto" className="bn text-[15px] text-[var(--text-3)] mt-2 max-w-md">
-                  {line}
-                </p>
-                <QuickStarterRow />
-              </motion.div>
-            </div>
-          ) : (
-            <div className="h-full flex flex-col items-center justify-center text-center px-4 pb-6">
-              <Announcement />
-              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.24 }}
-                className="flex flex-col items-center">
-                <div className="chat-focus-logo-ring w-15 h-15 rounded-2xl grid place-items-center mb-4">
-                  <Logo size={36} mood="calm" />
-                </div>
-                <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-1)] leading-snug">
-                  {greeting(now)}{user?.first ? `, ${user.first}` : ''}
-                </h1>
-                <p dir="auto" className="bn text-[14px] text-[var(--text-3)] mt-1.5 max-w-[300px]">
-                  {line}
-                </p>
-                <QuickStarterRow />
-              </motion.div>
-            </div>
-          ))}
+        <div className={`w-full max-w-[760px] mx-auto ${msgs.length === 0 ? 'flex-1 flex flex-col' : 'space-y-6'}`}>
+          {msgs.length === 0 && <StartPage wide={wide} line={line} now={now} />}
           {rows}
           {state === 'thinking' && !partial && (msgs[msgs.length - 1]?.type === 'user' || !wide) && (
-            <div className={`flex items-center gap-2.5 text-[13.5px] text-[var(--text-3)] ${wide ? 'pl-11' : ''}`}>
-              <span className="thinking-dots" aria-hidden="true"><span /><span /><span /></span>
-              <span>Thinking…</span>
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new Event('fulato:cancel'))}
-                className="thinking-cancel-btn inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-[11.5px] font-medium transition-colors"
-                title="Cancel response (Esc)"
-              >
-                <Square size={9} fill="currentColor" strokeWidth={0} />
-                <span>Stop</span>
-              </button>
+            <div className="flex items-center gap-2.5 text-[14px] text-[var(--text-3)]">
+              <Logo size={24} mood="think" />
+              <span>Thinking</span>
+              <button type="button" onClick={() => window.dispatchEvent(new Event('fulato:cancel'))} className="bar-word" title="Stop (Esc)">Stop</button>
             </div>
           )}
-          {partial && (
-            wide ? (
-              <div className="flex items-start gap-3.5 w-full">
-                <span className="chat-focus-ai-avatar w-8 h-8 rounded-full grid place-items-center shrink-0 mt-0.5"><Logo size={18} /></span>
-                <div dir="auto" className="bn min-w-0 flex-1 break-words text-[15.5px] leading-[1.7] text-[var(--text-1)]">
-                  <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#2f8cff] animate-pulse" />
-                </div>
-              </div>
-            ) : (
-              <div dir="auto" className="bn break-words text-[15px] leading-[1.66] text-[var(--text-1)]">
-                <Linked text={partial} /><span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-[#2f8cff] animate-pulse" />
-              </div>
-            )
-          )}
+          {partial && <div dir="auto" className="chat-answer bn"><Linked text={partial} /></div>}
           <div ref={end} />
         </div>
       </div>
@@ -1914,20 +1704,10 @@ function Chat({ wide }: { wide: boolean }) {
           </motion.button>
         )}
       </AnimatePresence>
-      {wide && (
-        <div className="shrink-0 px-4 sm:px-6 pb-4 pt-2 flex flex-col items-center">
-          <ActionStrip />
-          <div className="composer-shell w-full max-w-[780px]"><Composer big /></div>
-        </div>
-      )}
-      {!wide && (
-        <div className="chat-mobile-composer-bar shrink-0 px-3 pb-3 pt-1.5 pb-safe">
-          <ActionStrip />
-          <div className="chat-mobile-composer-box rounded-[24px] transition-shadow">
-            <Composer />
-          </div>
-        </div>
-      )}
+      <div className={`shrink-0 pt-1.5 flex flex-col items-center ${wide ? 'px-6 pb-5' : 'px-3 pb-3'}`}>
+        <ActionStrip />
+        <div className="composer-shell w-full max-w-[760px]"><Composer big={wide} /></div>
+      </div>
     </section>
   )
 }
@@ -1954,19 +1734,6 @@ function shrink(file: File): Promise<string> {
     img.src = URL.createObjectURL(file)
   })
 }
-
-const COMPOSER_PLACEHOLDERS = [
-  'Ask FULATO anything…',
-  'Message FULATO…',
-  'What would you like to create today?',
-  'How can FULATO help right now?',
-  'Ask a question, write code, or explore an idea…',
-  'What are we working on today?',
-  'Brainstorm, write, code, or research…',
-  'Tell FULATO what you need…',
-]
-/** Phones: one short line that always fits beside the thumb. */
-const COMPOSER_PLACEHOLDERS_PHONE = ['Ask anything…', 'Message FULATO…', 'What can I help with?', 'Ask, write or create…']
 
 function Composer({ big = false }: { big?: boolean }) {
   const { conn, local, state, partial, set, listenUntil, mic: micOn, draft, toolsOpen: storeToolsOpen } = useStore(useShallow((s) => ({
@@ -2001,7 +1768,6 @@ function Composer({ big = false }: { big?: boolean }) {
     return () => window.removeEventListener('fulato:prompts-changed', loadP)
   }, [])
   const [slashHidden, setSlashHidden] = useState(false)
-  const [hintIdx, setHintIdx] = useState(() => Math.floor(Math.random() * COMPOSER_PLACEHOLDERS.length))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
   const isLocalHost = typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\]|tauri\.localhost)$/i.test(window.location.hostname)
   const isLocalConn = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(conn?.base || '')
@@ -2010,11 +1776,11 @@ function Composer({ big = false }: { big?: boolean }) {
   useEffect(() => doTasksFromPc(() => ({ model: getPilotModel(), wake: getPilotWakeName() })), [])
 
   const slashCommands = useMemo(() => [
-    { cmd: '/briefing', label: 'Daily Briefing', desc: 'Open live morning digest & routines', icon: Sparkles, action: () => openAutopilot() },
+    { cmd: '/briefing', label: 'Daily Briefing', desc: 'Open live morning digest & routines', icon: Sun, action: () => openAutopilot() },
     { cmd: '/compare', label: 'Compare Models', desc: 'Run multiple AI models side-by-side', icon: GitCompare, action: () => openCompare() },
     { cmd: '/meeting', label: 'Meetings', desc: 'Live notes, transcript & action items', icon: FileText, action: () => openMeetings() },
     { cmd: '/translate', label: 'Translate', desc: 'Live translation across 100+ languages', icon: Languages, action: () => openTranslate() },
-    { cmd: '/autopilot', label: 'Autopilot', desc: 'Multi-step automated workflows', icon: Rocket, action: () => openAutopilot() },
+    { cmd: '/autopilot', label: 'Autopilot', desc: 'Multi-step automated workflows', icon: ListChecks, action: () => openAutopilot() },
     { cmd: '/plugins', label: 'Plugins', desc: 'Connect Gmail, Calendar, Drive, GitHub', icon: Plug, action: () => window.dispatchEvent(new CustomEvent('fulato:open-settings', { detail: 'plugins' })) },
     { cmd: '/studio', label: 'Fulato Studio', desc: 'The free video editor, an app of its own', icon: Clapperboard, action: openStudio },
     { cmd: '/code', label: 'Write & Debug Code', desc: 'Insert a structured coding prompt', icon: Code2, template: 'Help me build or debug this cleanly:\n' },
@@ -2026,7 +1792,7 @@ function Composer({ big = false }: { big?: boolean }) {
       cmd: pr.slash.startsWith('/') ? pr.slash : `/${pr.slash}`,
       label: pr.title,
       desc: pr.body.slice(0, 72),
-      icon: Sparkles,
+      icon: MessageSquare,
       template: pr.body,
     })),
   ], [savedPrompts])
@@ -2078,7 +1844,6 @@ function Composer({ big = false }: { big?: boolean }) {
   useEffect(() => {
     if (text || pics.length) return
     const id = window.setInterval(() => {
-      setHintIdx((i) => (i + 1) % COMPOSER_PLACEHOLDERS.length)
     }, 8000)
     return () => window.clearInterval(id)
   }, [text, pics.length])
@@ -2229,7 +1994,6 @@ function Composer({ big = false }: { big?: boolean }) {
     playSendSound()
     if (overrideText === undefined) { setText(''); setPics([]); setDocs([]) }
     setSlashHidden(false)
-    setHintIdx((i) => (i + 1) % COMPOSER_PLACEHOLDERS.length)
     setBusy(true)
     if (images.length) set({ thumbs: images })
     const model = chatModel()
@@ -2341,9 +2105,8 @@ function Composer({ big = false }: { big?: boolean }) {
   }
 
   const active = rec || speechRec || listening
-  const h = 'h-8 w-8'
   return (
-    <div className={`rounded-[18px] transition-all ${drag ? 'bg-[#2f8cff]/10 ring-2 ring-[#2f7cf6]/60 ring-inset' : ''}`}
+    <div className={`rounded-[14px] transition-all ${drag ? 'bg-[#2f8cff]/10 ring-2 ring-[#2f7cf6]/60 ring-inset' : ''}`}
       onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files) }}>
       {canPilot && (
@@ -2449,9 +2212,9 @@ function Composer({ big = false }: { big?: boolean }) {
           ref={inputRef}
           rows={1}
           dir="auto"
-          className="composer-textarea bn w-full resize-none bg-transparent outline-none text-[14.5px] leading-[1.55] text-[var(--text-1)] placeholder:text-[var(--text-4)] scroll-thin"
+          className="composer-textarea bn w-full resize-none bg-transparent outline-none text-[15px] leading-[1.55] text-[var(--text-1)] placeholder:text-[var(--text-4)] scroll-thin"
           placeholder={pics.length ? 'Ask about this image…' : docs.length ? (phone ? 'Ask about this file…' : 'Ask about the attached file(s)…')
-            : phone ? COMPOSER_PLACEHOLDERS_PHONE[hintIdx % COMPOSER_PLACEHOLDERS_PHONE.length] : `${COMPOSER_PLACEHOLDERS[hintIdx]} (type / for commands)`}
+            : phone ? 'Message FULATO' : 'Message FULATO, or type / for commands'}
           value={text}
           onChange={(e) => { setText(e.target.value); setSlashHidden(false) }}
           onKeyDown={(e) => {
@@ -2488,9 +2251,9 @@ function Composer({ big = false }: { big?: boolean }) {
                 aria-label="Tools and attach"
                 aria-expanded={toolsOpen}
                 aria-haspopup="menu"
-                className={`${h} rounded-full grid place-items-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${toolsOpen ? 'bg-[var(--accent-soft)] text-[var(--accent-hi)]' : 'bg-[var(--surface-2)] text-[var(--text-2)] hover:text-[var(--text-1)]'}`}
+                className="bar-btn"
               >
-                <Plus size={16} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
+                <Plus size={19} strokeWidth={1.7} className={`transition-transform duration-150 ${toolsOpen ? 'rotate-45' : ''}`} />
               </button>
               <ToolsMenu
                 open={toolsOpen}
@@ -2517,29 +2280,28 @@ function Composer({ big = false }: { big?: boolean }) {
           <div className="flex items-center gap-1.5 shrink-0">
             <motion.button whileTap={{ scale: 0.88 }} onClick={mic} disabled={busy && !rec && !speechRec}
               title={rec || speechRec ? 'Stop listening' : listening ? 'Stop listening' : 'Speak to type'} aria-label={rec || speechRec ? 'Stop recording' : 'Speak to type'}
-              className={`relative ${h} shrink-0 rounded-full grid place-items-center transition-colors ${
-                rec || speechRec ? 'bg-rose-500/25 text-rose-500' : listening ? 'bg-emerald-400/20 text-emerald-500' : 'text-[var(--text-3)] hover:bg-[var(--surface-2)] hover:text-[var(--text-1)]'}`}>
+              className={`bar-btn relative ${rec || speechRec ? '!bg-rose-500/20 !text-rose-500' : listening ? '!bg-emerald-400/20 !text-emerald-500' : ''}`}>
               {active && [0, 0.6].map((d) => (
-                <motion.span key={d} className={`absolute inset-0 rounded-full border-2 ${rec || speechRec ? 'border-rose-400' : 'border-emerald-300'}`}
+                <motion.span key={d} className={`absolute inset-0 rounded-[9px] border-2 ${rec || speechRec ? 'border-rose-400' : 'border-emerald-300'}`}
                   animate={{ scale: [1, 1.6], opacity: [0.8, 0] }} transition={{ duration: 1.2, repeat: Infinity, delay: d }} />
               ))}
-              {rec || speechRec ? <MicOff size={15} /> : <Mic size={15} />}
+              {rec || speechRec ? <MicOff size={17} strokeWidth={1.7} /> : <Mic size={17} strokeWidth={1.7} />}
             </motion.button>
             <motion.button
               type="button"
               whileTap={{ scale: 0.88 }}
               onClick={() => setVoiceLiveOpen(true)}
-              title="Hands-free Live Voice Conversation"
-              aria-label="Live Voice Conversation"
-              className={`${h} shrink-0 rounded-full grid place-items-center text-[var(--text-3)] hover:bg-[var(--surface-2)] hover:text-[#2f7cf6] transition-colors`}
+              title="Talk instead of typing"
+              aria-label="Talk instead of typing"
+              className="bar-btn"
             >
-              <AudioLines size={15.5} />
+              <AudioLines size={17} strokeWidth={1.7} />
             </motion.button>
             {canCancel ? (
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.88 }}
-                className={`composer-stop-btn ${h} shrink-0 rounded-full grid place-items-center transition-colors`}
+                className="send-btn"
                 onClick={cancel}
                 title="Cancel response (Esc)"
                 aria-label="Cancel response"
@@ -2547,9 +2309,9 @@ function Composer({ big = false }: { big?: boolean }) {
                 <Square size={12} fill="currentColor" strokeWidth={0} />
               </motion.button>
             ) : (
-              <motion.button whileTap={{ scale: 0.88 }} className={`${h} shrink-0 rounded-full grid place-items-center btn-primary disabled:opacity-40`}
+              <motion.button whileTap={{ scale: 0.88 }} className="send-btn"
                 onClick={() => send()} disabled={busy || (!text.trim() && !pics.length && !docs.length)} title="Send (Enter)" aria-label="Send message">
-                <Send size={14} className="-ml-0.5" />
+                <ArrowUp size={18} strokeWidth={2.1} />
               </motion.button>
             )}
           </div>
@@ -2590,7 +2352,7 @@ function ActionButton({ a }: { a: ActionDef }) {
   const label = a.id === 'mute' ? (muted ? 'Turn the sound on' : 'Mute') : a.id === 'vup' ? 'Volume up' : a.id === 'vdown' ? 'Volume down' : a.label
   return (
     <motion.button whileTap={{ scale: 0.94 }} onClick={run} disabled={phase === 'busy'} title={label} aria-label={label}
-      className={`action-chip h-[44px] min-w-[44px] px-2 rounded-full inline-flex items-center justify-center gap-1.5 text-[12px] font-medium whitespace-nowrap transition-colors ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
+      className={`action-chip h-[44px] min-w-[44px] px-2 rounded-[10px] inline-flex items-center justify-center gap-1.5 text-[12px] font-medium whitespace-nowrap transition-colors ${phase === 'ok' ? 'ok' : phase === 'err' ? 'err' : muted ? 'on' : ''}`}>
       {phase === 'busy' ? <Loader2 size={16} className="animate-spin" /> : a.icon}
       {a.id === 'vup' && audio && !audio.muted && <span aria-hidden="true">{audio.volume}%</span>}
     </motion.button>

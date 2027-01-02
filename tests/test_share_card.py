@@ -14,7 +14,8 @@ Small changes work **better than big plans**:
 
 1. Start with one of them
 2. Add the next after a week"""
-BUTTON = "document.querySelector('[title=\"Share as a picture\"]')"
+MORE = "document.querySelector('.reply-row [aria-label=\"More\"]')"
+BUTTON = "[...document.querySelectorAll('.reply-menu [role=menuitem]')].find(b => b.textContent.includes('Share as a picture'))"
 DIALOG = "document.querySelector('[role=dialog][aria-label=\"Share as a picture\"]')"
 
 
@@ -29,7 +30,9 @@ class ShareCardPage(PageTest):
         self.addCleanup(pg.close)
         pg.open(f"http://127.0.0.1:{self.port}/")
         self.until(pg, "!!document.querySelector('header.win-pad')")
-        self.until(pg, f"!!{BUTTON} || (document.querySelector('[data-thread=\"{tid}\"]')?.click(), false)")
+        self.until(pg, f"!!{MORE}")
+        pg.run(MORE + ".click()")
+        self.until(pg, f"!!{BUTTON}")
         pg.run(BUTTON + ".click()")
         self.until(pg, f"!!{DIALOG}?.querySelector('canvas')?.width")
         time.sleep(0.5)

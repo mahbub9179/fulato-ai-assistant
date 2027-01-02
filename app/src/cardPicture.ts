@@ -14,7 +14,7 @@ type Run = { t: string; bold?: boolean; code?: boolean }
 type Block = { runs: Run[]; head?: boolean; mark?: string; gap: number }
 type Line = { runs: Run[]; head?: boolean; mark?: string; indent: number; y: number; rtl: boolean }
 
-const UI = '"Inter Variable", "Noto Sans Bengali", "Nirmala UI", "Segoe UI", "Noto Sans", "Noto Sans Arabic", "Noto Sans Devanagari", system-ui, sans-serif'
+const UI = '"Segoe UI Variable Text", "Segoe UI Variable", system-ui, "Noto Sans Bengali", "Nirmala UI", "Segoe UI", "Noto Sans", "Noto Sans Arabic", "Noto Sans Devanagari", sans-serif'
 const MONO = 'ui-monospace, Consolas, Menlo, monospace'
 const RTL = /^[^\p{L}]*[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/u
 const font = (size: number, r: Run, head?: boolean) => `${head || r.bold ? 650 : 430} ${head ? size * 1.16 : r.code ? size * 0.9 : size}px ${r.code ? MONO : UI}`

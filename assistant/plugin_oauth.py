@@ -528,11 +528,11 @@ def callback_html(result: dict) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>FULATO: {html.escape(title)}</title>
 <style>
-  body {{ margin:0; min-height:100vh; display:grid; place-items:center; background:#0b0d12; color:#eef0f5; font-family:system-ui,-apple-system,sans-serif; }}
-  .card {{ width:min(400px,90vw); padding:28px; border-radius:18px; background:#151a25; border:1px solid rgba(255,255,255,.1); text-align:center; box-shadow:0 24px 60px rgba(0,0,0,.5); }}
+  body {{ margin:0; min-height:100vh; display:grid; place-items:center; background:#121212; color:#ededeb; font-family:system-ui,-apple-system,sans-serif; }}
+  .card {{ width:min(400px,90vw); padding:28px; border-radius:18px; background:#1c1c1b; border:1px solid rgba(255,255,255,.1); text-align:center; box-shadow:0 24px 60px rgba(0,0,0,.5); }}
   .ico {{ width:52px; height:52px; margin:0 auto 14px; border-radius:999px; display:grid; place-items:center; font-size:24px; font-weight:700; color:#fff; background:{accent}; }}
   h1 {{ margin:0 0 8px; font-size:18px; font-weight:600; }}
-  p {{ margin:0; font-size:13.5px; color:#a3a9b8; line-height:1.5; }}
+  p {{ margin:0; font-size:13.5px; color:#a6a6a3; line-height:1.5; }}
 </style>
 </head>
 <body>

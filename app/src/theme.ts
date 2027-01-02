@@ -40,7 +40,7 @@ function paintTheme(resolved: 'light' | 'dark') {
   root.classList.add('theme-switching')
   root.dataset.theme = resolved
   root.style.colorScheme = resolved
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'light' ? '#ffffff' : '#080b11')
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'light' ? '#ffffff' : '#121212')
 }
 
 let after = 0

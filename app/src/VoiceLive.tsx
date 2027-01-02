@@ -230,7 +230,7 @@ export default function VoiceLive({ open, onClose }: { open: boolean; onClose: (
     }
   }
 
-  const tone = phase === 'listening' ? '#10b981' : phase === 'speaking' ? '#38bdf8' : phase === 'thinking' ? '#3b82f6' : '#64748b'
+  const tone = phase === 'listening' ? '#10b981' : phase === 'speaking' ? '#38bdf8' : phase === 'thinking' ? '#3b82f6' : '#737372'
   const label = phase === 'listening' ? 'Listening…' : phase === 'thinking' ? 'Thinking…' : phase === 'speaking' ? 'Speaking… (tap orb to interrupt)' : 'Paused · Tap orb to speak'
 
   return (

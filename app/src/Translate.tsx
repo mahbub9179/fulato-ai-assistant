@@ -1,29 +1,8 @@
 import { HomeButton } from './HomeButton'
 import { useEffect, useRef, useState } from 'react'
 import {
-    ArrowLeftRight,
-  Camera,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ClipboardPaste,
-  Copy,
-  Download,
-  History as HistoryIcon,
-  Image as ImageIcon,
-  Loader2,
-  Mic,
-  Package,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  Square,
-  Trash2,
-  Type,
-  Volume2,
-  Wifi,
-  WifiOff,
-  X,
+  ArrowLeftRight, Camera, Check, CheckCircle2, ChevronDown, ClipboardPaste, Copy, Download, History as HistoryIcon, Image as ImageIcon,
+  Languages, Loader2, Mic, Package, Search, ShieldCheck, Square, Trash2, Type, Volume2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { Logo } from './brand'
@@ -53,7 +32,7 @@ function LangBadge({ code }: { code: string }) {
         <rect width="24" height="2.4" y="4.5" fill="#B22234" />
         <rect width="24" height="2.4" y="9" fill="#B22234" />
         <rect width="24" height="2.5" y="13.5" fill="#B22234" />
-        <rect width="11" height="9" fill="#3C3B6E" />
+        <rect width="11" height="9" fill="#414140" />
       </svg>
     )
   }
@@ -924,7 +903,7 @@ export function Translate() {
                       onClick={() => void runTranslateText()}
                       className="tr-primary-btn h-9 px-4 rounded-xl text-[13.5px] font-semibold flex items-center gap-1.5"
                     >
-                      {busy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                      {busy ? <Loader2 size={14} className="animate-spin" /> : <Languages size={14} />}
                       <span>{busy ? 'Translating…' : 'Translate'}</span>
                     </button>
                   </div>
@@ -1177,7 +1156,7 @@ export function Translate() {
                     onClick={() => void translateCurrentImage(imgPreview)}
                     className="tr-chip-btn h-9 rounded-xl text-[13px] font-medium flex items-center justify-center gap-1.5"
                   >
-                    {busy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                    {busy ? <Loader2 size={14} className="animate-spin" /> : <Languages size={14} />}
                     <span>{busy ? 'Reading & translating…' : 'Translate image again'}</span>
                   </button>
                 )}
@@ -1342,7 +1321,7 @@ export function Translate() {
 
               {recentLangs.length > 0 && (
                 <div>
-                  <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
+                  <div className="px-3 py-1 text-[12px] font-medium text-[var(--text-3)]">
                     Recent
                   </div>
                   {recentLangs.map((l) => {
@@ -1368,7 +1347,7 @@ export function Translate() {
               )}
 
               <div>
-                <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
+                <div className="px-3 py-1 text-[12px] font-medium text-[var(--text-3)]">
                   All languages ({filteredLangs.length})
                 </div>
                 {filteredLangs.map((l) => {

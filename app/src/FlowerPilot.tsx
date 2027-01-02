@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import { motion, AnimatePresence } from 'framer-motion'
-import { KeyRound, Sparkles, ShieldCheck, Square, X, ArrowRight } from 'lucide-react'
+import {
+  ArrowRight, Cloud, KeyRound, ShieldCheck, Square, X,
+} from 'lucide-react'
 import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { Logo, type FlowerMood } from './brand'
 import { getActiveStandalonePilotConfig } from './standalone'
@@ -675,7 +677,7 @@ export function PilotIsland({
             <div className="pilot-key-steps">
               {[
                 {
-                  icon: Sparkles,
+                  icon: Cloud,
                   title: '1. Pick a Free Provider',
                   desc: 'Google Gemini, Groq, or OpenRouter (free tier available)',
                 },

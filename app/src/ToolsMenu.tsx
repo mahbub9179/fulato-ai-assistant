@@ -72,7 +72,7 @@ export default function ToolsMenu({ open, onClose, onAttach, anchorRef }: Props)
   const content = (
     <div className="space-y-2.5">
       <div>
-        <div className="nav-section-label px-2.5 pb-1">Attach</div>
+        <div className="px-2.5 pb-1 text-[12px] font-medium text-[var(--text-3)]">Attach</div>
         <button
           type="button"
           role="menuitem"
@@ -88,7 +88,7 @@ export default function ToolsMenu({ open, onClose, onAttach, anchorRef }: Props)
       </div>
       {TOOL_GROUPS.map((g) => (
         <div key={g.id} className="pt-1.5 border-t border-[var(--border-1)]">
-          <div className="nav-section-label px-2.5 pb-1">{g.label}</div>
+          <div className="px-2.5 pb-1 text-[12px] font-medium text-[var(--text-3)]">{g.label}</div>
           <div className="space-y-0.5">
             {g.tools.map((t) => (
               <button

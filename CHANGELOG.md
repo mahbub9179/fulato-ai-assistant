@@ -17,6 +17,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Clearer words in the whole app, and the free keys come first in Settings > API Keys.
 - **Pilot is now called Bloom.** The voice assistant that sees the screen and works in other programs has a new name; your wake name, model and settings stay as they were.
 - **One simple look:** the chat is the home page for everybody, with one short side menu.
+- **A calmer design on the PC and the phone:** plain greys instead of blue-black, one blue for the buttons that act, thin lines instead of boxes in boxes, and the letters of your own system. The flower is the only colorful thing on the screen.
+- **The first page is a plain list** of things to start. On the phone it also shows your last three chats to continue.
+- **The tools at the side carry their names,** and the chats in the list are grouped by day.
+- Copy, Read aloud and Answer again are small buttons under an answer; Remember this, Save as a file, Share as a picture, the time and the model are behind the three dots.
 - **Plugins, Skills and Agents are in one place:** Settings > Add-ons.
 - **Play, Next and volume** are a small remote control on the phone, shown only while something plays on the PC or its sound is off. On the PC the row is gone: the keyboard, Windows and Bloom do the same.
 - Bloom's flower on the phone is smaller and fits the size of the screen.

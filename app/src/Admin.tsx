@@ -1,8 +1,8 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Activity, Ban, Camera, Check, Crown, KeyRound, LayoutDashboard, Loader2, LogIn, Plus, RotateCcw, Save, Search,
-  ShieldCheck, Trash2, UserPlus, Users, Wand2, Package, Smartphone, OctagonX,
+  Activity, Ban, Camera, Check, Crown, KeyRound, LayoutDashboard, Loader2, LogIn, OctagonX, Package, PanelTop, Plus, RotateCcw, Save, Search,
+  ShieldCheck, Smartphone, Trash2, UserPlus, Users,
 } from 'lucide-react'
 import { sure } from './ConfirmDialog'
 import { useEffect, useMemo, useState } from 'react'
@@ -21,7 +21,7 @@ type Dash = {
 const TABS = [
   { id: 'dash', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'users', label: 'Users', icon: Users },
-  { id: 'content', label: 'Content', icon: Wand2 },
+  { id: 'content', label: 'Content', icon: PanelTop },
   { id: 'signin', label: 'Sign-in', icon: LogIn },
   { id: 'catalog', label: 'Catalog', icon: Package },
   { id: 'devices', label: 'Devices', icon: Smartphone },
@@ -46,7 +46,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', k)
   }, [])
   return (
-    <motion.div className="fixed inset-0 z-50 bg-[#050912]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
+    <motion.div className="fixed inset-0 z-50 bg-[#090908]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <header className="win-pad flex items-center gap-3 px-4 sm:px-6 h-14 border-b border-[var(--color-line)] shrink-0">
         <HomeButton onClick={onClose} />
@@ -55,7 +55,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
         <nav className="hidden sm:flex items-center gap-1 lg:ml-4 min-w-0 overflow-x-auto no-scrollbar p-0.5">
           {TABS.map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)}
-              className={`flex items-center gap-2 px-2.5 lg:px-3.5 h-9 rounded-lg text-sm whitespace-nowrap shrink-0 transition ${tab === t.id ? 'bg-[#2f8cff]/15 !text-[var(--text-1)] ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>
+              className={`flex items-center gap-2 px-2.5 lg:px-3.5 h-9 rounded-lg text-sm whitespace-nowrap shrink-0 transition ${tab === t.id ? 'bg-[var(--surface-3)] !text-[var(--text-1)]' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>
               <t.icon size={15} className="hidden lg:block" />{t.label}
             </button>
           ))}
@@ -118,7 +118,7 @@ function Dashboard({ onUsers }: { onUsers: () => void }) {
             {d.chart.map((c) => (
               <div key={c.day} className="flex-1 flex flex-col items-center gap-1.5 min-w-0 group">
                 <span className="text-[10px] text-slate-400 opacity-0 group-hover:opacity-100 tabular-nums">{c.n}</span>
-                <div className="w-full rounded-t-md bg-gradient-to-t from-[#1d4ed8] to-[#38bdf8] transition-all" style={{ height: `${Math.max(3, (c.n / max) * 120)}px`, opacity: c.n ? 1 : 0.25 }} />
+                <div className="w-full rounded-t-md bg-[var(--accent)] transition-all" style={{ height: `${Math.max(3, (c.n / max) * 120)}px`, opacity: c.n ? 1 : 0.25 }} />
                 <span className="text-[9px] text-slate-500 truncate w-full text-center">{c.day.slice(3)}</span>
               </div>
             ))}
@@ -193,7 +193,7 @@ function Initials({ u, size = 'w-9 h-9 text-xs' }: { u: AUser; size?: string }) 
   return (
     <span className={`relative ${size} rounded-full grid place-items-center font-semibold shrink-0 ${u.role === 'admin' ? 'bg-emerald-500/20 text-emerald-200' : 'bg-[#2f8cff]/20 text-sky-200'}`}>
       {(u.first[0] || '') + (u.last[0] || '')}
-      {u.online && <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#0b1220]" />}
+      {u.online && <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#0f0f0f]" />}
     </span>
   )
 }
@@ -251,7 +251,7 @@ function UsersTab() {
       </div>
 
       <div className="card overflow-hidden">
-        <div className="hidden md:grid grid-cols-[minmax(0,2fr)_90px_110px_80px_auto] gap-3 px-4 py-2.5 text-[11px] uppercase tracking-wider text-slate-500 border-b border-[var(--color-line)]">
+        <div className="hidden md:grid grid-cols-[minmax(0,2fr)_90px_110px_80px_auto] gap-3 px-4 py-2.5 text-[12px] text-slate-500 border-b border-[var(--color-line)]">
           <span>User</span><span>Role</span><span>Last active</span><span>Commands</span><span className="text-right">Actions</span>
         </div>
         {shown.map((u) => (
@@ -283,7 +283,7 @@ function UsersTab() {
       <AnimatePresence>
         {edit && (
           <motion.div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setEdit(null)}>
-            <motion.div className="glass w-full max-w-md p-5 grid gap-3 !bg-[#0a1222]" initial={{ scale: 0.97 }} animate={{ scale: 1 }} onClick={(e) => e.stopPropagation()}>
+            <motion.div className="glass w-full max-w-md p-5 grid gap-3 !bg-[#0f0f0f]" initial={{ scale: 0.97 }} animate={{ scale: 1 }} onClick={(e) => e.stopPropagation()}>
               <div className="text-white font-medium">{edit.id ? 'Edit account' : 'Add an account'}</div>
               <div className="grid grid-cols-2 gap-2">
                 <input className="field" placeholder="First name" value={edit.first || ''} onChange={(e) => setEdit({ ...edit, first: e.target.value })} />
@@ -335,7 +335,7 @@ export function SaveBar({ dirty, onSave, onReset }: { dirty: boolean; onSave: ()
     <AnimatePresence>
       {dirty && (
         <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
-          className="sticky top-0 z-20 flex items-center gap-2 rounded-xl border border-[#2f8cff]/50 bg-[#0b1a33]/95 backdrop-blur px-3 py-2 shadow-[0_10px_30px_-12px_#2f8cff]">
+          className="sticky top-0 z-20 flex items-center gap-2 rounded-xl border border-[var(--border-2)] bg-[var(--surface-solid)] px-3 py-2 shadow-lg">
           <span className="w-2 h-2 rounded-full bg-amber-300 animate-pulse" />
           <span className="text-sm text-slate-100 flex-1">Unsaved changes</span>
           <button className="btn !h-9" onClick={onReset}><RotateCcw size={14} />Discard</button>

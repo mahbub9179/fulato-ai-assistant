@@ -150,7 +150,7 @@ NPM_DEV = ["@tauri-apps/cli", "vite", "@vitejs/plugin-react", "typescript",
            "tailwindcss", "@tailwindcss/vite",
            "@types/react", "@types/react-dom", "@capacitor/cli@8", "@types/qrcode"]
 NPM_LIBS = ["react", "react-dom", "framer-motion", "lucide-react", "zustand", "dompurify", "onnxruntime-web", "qrcode",
-            "@fontsource-variable/inter", "@fontsource/noto-sans-bengali", "@capacitor/core@8", "@capacitor/android@8"]
+            "@fontsource/noto-sans-bengali", "@capacitor/core@8", "@capacitor/android@8"]
 
 PACKAGE_JSON = {
     "name": "offline-assistant",

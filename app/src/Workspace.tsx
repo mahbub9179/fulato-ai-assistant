@@ -2,12 +2,11 @@ import { HomeButton } from './HomeButton'
 import { safeDoc } from './clean'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
-  ExternalLink, FilePlus2, FileSpreadsheet, FileText, Folder, FolderOpen, GitCompare, Globe, Heading1, Heading2,
-  Image as ImageIcon, Italic, List, ListOrdered, Loader2, Lock, Maximize, Monitor, Paperclip,
-  Pencil, PenLine, Pilcrow, Play, Plus, Presentation, Quote, Redo2, RotateCcw, Save, ScanText, Scissors, Search, Send,
-  Sparkles, Square, Table, Trash2, Underline, Undo2, Upload, Wand2, Workflow, X, ZoomIn, ZoomOut,
-  AlignLeft, ArrowRight,
+  AlertTriangle, AlignLeft, ArrowRight, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
+  ExternalLink, FilePlus2, FileSpreadsheet, FileText, Folder, FolderOpen, GitCompare, Globe, Heading1, Heading2, Image as ImageIcon, Italic,
+  List, ListOrdered, Loader2, Lock, Maximize, MessageSquare, Monitor, Paperclip, PenLine, Pencil, Pilcrow, Play, Plus, Presentation, Quote,
+  Redo2, RotateCcw, Save, ScanText, Scissors, Search, Send, Square, Table, Trash2, Underline, Undo2, Upload, Workflow, Wrench, X, ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
 import { sure, askText } from './ConfirmDialog'
 import { Select } from './Select'
@@ -183,10 +182,10 @@ export function Workspace() {
             className={`h-9 px-3 rounded-xl text-[13px] font-medium flex items-center gap-1.5 border transition-colors ${
               panel ? 'studio-soft-btn' : 'ws-btn !h-9 !rounded-xl'
             }`}
-            title="AI assistant panel"
+            title="Assistant"
             aria-pressed={panel}
           >
-            <Sparkles size={15} strokeWidth={1.75} />
+            <MessageSquare size={15} strokeWidth={1.75} />
             <span className="hidden sm:inline">Assistant</span>
           </button>
           <div className="hidden sm:flex">
@@ -282,7 +281,6 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
   return (
     <div className="flex flex-col min-h-0 h-full">
       <div className="h-12 shrink-0 flex items-center gap-2 px-3.5 border-b border-[var(--border-1)]">
-        <Sparkles size={16} className="text-[var(--accent-hi)] shrink-0" />
         <span className="text-[14px] font-semibold text-[var(--text-1)] flex-1">Assistant</span>
         <button
           type="button"
@@ -308,9 +306,6 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-3.5 py-4 space-y-3 flex flex-col">
         {!turns.length && (
           <div className="my-auto py-6 px-3 flex flex-col items-center text-center">
-            <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-hi)] grid place-items-center mb-3.5">
-              <Sparkles size={22} strokeWidth={1.75} />
-            </div>
             <h3 className="text-[16.5px] font-semibold text-[var(--text-1)]">Ask or tell FULATO</h3>
             <p className="mt-1.5 text-[12.5px] text-[var(--text-3)] leading-relaxed max-w-[290px]">
               Ask anything. With &lsquo;Use current work&rsquo; on, the assistant sees what is open here{id === 'write' ? ' and the text you selected' : ''}. You can also ask unrelated questions.
@@ -493,7 +488,7 @@ function Side({
   return (
     <aside className="studio-side hidden lg:flex w-[260px] shrink-0 border-r flex-col min-h-0">
       <div className="h-12 shrink-0 flex items-center justify-between px-3.5 border-b border-[var(--border-1)]">
-        <span className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-3)]">{title}</span>
+        <span className="text-[12px] font-medium text-[var(--text-3)]">{title}</span>
         {action}
       </div>
       {(onSearch || primaryAction) && (
@@ -534,9 +529,7 @@ function Empty({ icon: I, title, text, children }: { icon: any; title: string; t
   return (
     <div className="flex-1 grid place-items-center p-6 text-center">
       <div className="max-w-lg">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-hi)] grid place-items-center mb-4">
-          <I size={26} strokeWidth={1.75} />
-        </div>
+        <I size={28} strokeWidth={1.5} className="mx-auto mb-4 text-[var(--text-3)]" />
         <h2 className="text-[20px] font-semibold text-[var(--text-1)]">{title}</h2>
         <p className="mt-2 text-[13.5px] text-[var(--text-3)] leading-relaxed">{text}</p>
         {children && <div className="mt-5 flex flex-wrap justify-center gap-2.5">{children}</div>}
@@ -922,7 +915,7 @@ function OfficeDialog({ mode, file, defaultKind = 'xlsx', onClose, onDone }: { m
         <div className="flex justify-end gap-2"><button className="ws-btn" onClick={onClose}>Cancel</button>
           {pre && <button className="ws-btn" disabled={busy} onClick={() => setPre(null)}>Try again</button>}
           {pre && <button className="studio-primary-btn h-8 px-3 rounded-lg text-[13px] font-medium flex items-center gap-1.5" disabled={busy} onClick={save}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}Save as new file</button>}
-          {!pre && <button className="studio-primary-btn h-8 px-3 rounded-lg text-[13px] font-medium flex items-center gap-1.5" disabled={busy || text.trim().length < 3} onClick={go}>{busy ? <Loader2 size={14} className="animate-spin" /> : mode === 'new' ? <FilePlus2 size={14} /> : <Wand2 size={14} />}{busy ? 'Working…' : mode === 'new' ? 'Create' : 'Show changes'}</button>}</div>
+          {!pre && <button className="studio-primary-btn h-8 px-3 rounded-lg text-[13px] font-medium flex items-center gap-1.5" disabled={busy || text.trim().length < 3} onClick={go}>{busy ? <Loader2 size={14} className="animate-spin" /> : mode === 'new' ? <FilePlus2 size={14} /> : <PenLine size={14} />}{busy ? 'Working…' : mode === 'new' ? 'Create' : 'Show changes'}</button>}</div>
       </div>
     </div>
   )
@@ -989,7 +982,7 @@ function AskAllDialog({ onClose, onOpen, onAdded }: { onClose: () => void; onOpe
         {res && <div className="min-h-0 overflow-y-auto space-y-3">
           <div className="bn text-[14px] leading-relaxed select-text" dir="auto"><Rich text={res.answer} /></div>
           {!!res.sources.length && <div className="space-y-1">
-            <div className="text-[11px] uppercase tracking-wider text-[var(--text-3)]">Sources{res.model ? <span className="normal-case tracking-normal"> · {res.model.replace(/^api:[^/]+\//, '')}</span> : null}</div>
+            <div className="text-[12px] text-[var(--text-3)]">Sources{res.model ? <span className="normal-case tracking-normal"> · {res.model.replace(/^api:[^/]+\//, '')}</span> : null}</div>
             {res.sources.map((s) => <div key={s.n} className="rounded-xl bg-[var(--surface-2)] px-3 py-2 text-[12.5px]">
               <div className="flex items-center gap-2"><button className="text-left text-[var(--text-2)] hover:text-[var(--text-1)] flex-1 min-w-0 truncate" onClick={() => setOpen(open === s.n ? null : s.n)}>[{s.n}] {s.name}{s.page ? `, p.${s.page}` : ''}</button>
                 {s.src.startsWith('f:') && <button className="ws-chip" onClick={() => onOpen(s.src.slice(2))}>Open</button>}</div>
@@ -1051,12 +1044,12 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
   const filteredFiles = (files || []).filter((f) => !fileSearch.trim() || f.name.toLowerCase().includes(fileSearch.trim().toLowerCase()))
 
   const docCaps = [
-    { title: 'Read & Ask PDFs', desc: 'Search, summarize, and chat with PDFs', icon: FileText, tint: 'bg-rose-500/12 text-rose-500', key: 'docs.pdf_read', fn: () => pick(root.current) },
-    { title: 'PDF Studio Tools', desc: 'Merge, split, rotate & reorder pages', icon: Combine, tint: 'bg-purple-500/12 text-purple-500', key: 'docs.pdf_merge', fn: () => pick(root.current) },
-    { title: 'Word Documents', desc: 'Create, read, and edit .docx files', icon: FileText, tint: 'bg-blue-500/12 text-blue-500', key: 'docs.docx_edit', fn: () => { setNewKind('docx'); setDialog('new') } },
-    { title: 'Excel Workbooks', desc: 'Build and analyze .xlsx spreadsheets', icon: FileSpreadsheet, tint: 'bg-emerald-500/12 text-emerald-500', key: 'docs.xlsx_create', fn: () => { setNewKind('xlsx'); setDialog('new') } },
-    { title: 'Presentations', desc: 'Design and edit .pptx slide decks', icon: Presentation, tint: 'bg-amber-500/12 text-amber-500', key: 'docs.pptx_create', fn: () => { setNewKind('pptx'); setDialog('new') } },
-    { title: 'Multi-File Q&A', desc: 'Ask questions across all uploaded files', icon: Sparkles, tint: 'bg-[var(--accent-soft)] text-[var(--accent-hi)]', key: 'docs.ask', fn: () => setDialog('ask') },
+    { title: 'Read a PDF', desc: 'Search it, sum it up, ask about it', icon: FileText, key: 'docs.pdf_read', fn: () => pick(root.current) },
+    { title: 'Change a PDF', desc: 'Merge, split, rotate & reorder pages', icon: Combine, key: 'docs.pdf_merge', fn: () => pick(root.current) },
+    { title: 'Word document', desc: 'Create, read, and edit .docx files', icon: FileText, key: 'docs.docx_edit', fn: () => { setNewKind('docx'); setDialog('new') } },
+    { title: 'Excel workbook', desc: 'Build and analyze .xlsx spreadsheets', icon: FileSpreadsheet, key: 'docs.xlsx_create', fn: () => { setNewKind('xlsx'); setDialog('new') } },
+    { title: 'Presentation', desc: 'Design and edit .pptx slide decks', icon: Presentation, key: 'docs.pptx_create', fn: () => { setNewKind('pptx'); setDialog('new') } },
+    { title: 'Ask all files', desc: 'One question to everything you uploaded', icon: Search, key: 'docs.ask', fn: () => setDialog('ask') },
   ]
 
   return (
@@ -1067,7 +1060,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
           search={fileSearch}
           onSearch={setFileSearch}
           searchPlaceholder="Search files…"
-          primaryAction={{ label: 'Upload File', icon: Plus, onClick: () => pick(root.current) }}
+          primaryAction={{ label: 'Upload a file', icon: Plus, onClick: () => pick(root.current) }}
           action={<button className="ws-icon" title="Upload" onClick={() => pick(root.current)}><Upload size={15} /></button>}
         >
           {files === null && <Loader2 size={15} className="animate-spin m-3 text-[var(--text-3)]" />}
@@ -1108,7 +1101,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
 
           <Bar>
             <span className="text-[15px] font-semibold text-[var(--text-1)] mr-auto truncate">
-              {cur ? cur.name : 'All Files'}
+              {cur ? cur.name : 'All files'}
             </span>
             {cur && !cur.error && (
               <>
@@ -1116,7 +1109,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
                   <Search size={13} className="text-[var(--text-3)]" />
                   <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} placeholder="Search in file" className="bg-transparent outline-none text-[12.5px] w-24 sm:w-36" />
                 </div>
-                {EDITABLE.includes(cur.ext) && <button className="ws-btn" onClick={() => setDialog('edit')} title="Change this file with AI"><Wand2 size={14} />Edit</button>}
+                {EDITABLE.includes(cur.ext) && <button className="ws-btn" onClick={() => setDialog('edit')} title="Change this file with AI"><PenLine size={14} />Edit</button>}
                 <button className="ws-btn" onClick={() => send('Summarize this document: purpose, main points and conclusions.')}><AlignLeft size={14} />Summarize</button>
                 <button className="ws-btn hidden xl:inline-flex" onClick={() => send('Extract key information from this document: names, dates, amounts, decisions, and action items.')}>Key info</button>
                 {cur.ext === '.pdf' && <button className="ws-btn" onClick={split} title="Copy a page range into a new PDF"><Scissors size={14} />Split</button>}
@@ -1144,9 +1137,6 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
                       <span key={ext}>{extPill(ext)}</span>
                     ))}
                   </div>
-                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-hi)] grid place-items-center mb-3.5">
-                    <Upload size={22} strokeWidth={1.75} />
-                  </div>
                   <h2 className="text-[20px] font-semibold text-[var(--text-1)]">Open a document</h2>
                   <p className="mt-2 text-[13.5px] text-[var(--text-3)] max-w-md mx-auto leading-relaxed">
                     Upload or drop a PDF, Word, PowerPoint, Excel, or text file. FULATO reads, searches, and answers questions without changing your original file.
@@ -1165,9 +1155,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
                   {docCaps.map((c) => (
                     <button key={c.title} type="button" onClick={c.fn} className="studio-card p-4 text-left flex flex-col gap-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className={`w-8 h-8 rounded-lg grid place-items-center ${c.tint}`}>
-                          <c.icon size={16} strokeWidth={1.75} />
-                        </span>
+                        <c.icon size={19} strokeWidth={1.6} className="text-[var(--text-3)]" />
                         <CapTag k={c.key} />
                       </div>
                       <div>
@@ -1211,7 +1199,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
                   )}
                   {(cur.pages_text || []).map((t, i) => (
                     <section key={i} className="studio-paper max-w-[820px] mx-auto mb-4 rounded-xl p-5 sm:p-7">
-                      {(cur.pages_text!.length > 1) && <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-3)] mb-2">{cur.ext === '.pptx' ? 'Slide' : cur.ext === '.xlsx' ? 'Sheet' : 'Page'} {i + 1}</div>}
+                      {(cur.pages_text!.length > 1) && <div className="text-[12px] font-medium text-[var(--text-3)] mb-2">{cur.ext === '.pptx' ? 'Slide' : cur.ext === '.xlsx' ? 'Sheet' : 'Page'} {i + 1}</div>}
                       <pre className="bn whitespace-pre-wrap break-words font-sans text-[14px] leading-relaxed">{t || '(no text on this page)'}</pre>
                     </section>
                   ))}
@@ -1330,7 +1318,7 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
           <span className="ml-auto text-[11px] text-[var(--text-3)]">{lines} lines</span>
         </Bar>}
         {!tab ? <Empty icon={Code2} title={tree ? 'Open a file' : 'Open a project'} text={tree ? 'Pick a file in the explorer. The assistant reads the open file before it suggests changes; nothing is written to disk until you press Save, and every save keeps a checkpoint.' : 'Enter the folder of a project on this PC. FULATO shows its structure, opens files in tabs and helps you explain, review, refactor and test code.'} /> : (
-          <div className="flex-1 min-h-0 flex overflow-auto bg-[#0b0e13] font-mono text-[13px] leading-[1.55]">
+          <div className="flex-1 min-h-0 flex overflow-auto bg-[#0e0e0d] font-mono text-[13px] leading-[1.55]">
             <pre aria-hidden className="select-none text-right text-slate-600 py-3 pl-3 pr-2 shrink-0">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
             <div className="relative flex-1 min-w-fit" style={{ height: `${lines * 1.55 + 2}em` }}>
             <pre aria-hidden className="hl m-0 py-3 pr-4 whitespace-pre text-slate-200 pointer-events-none" dangerouslySetInnerHTML={{ __html: codeHtml + '\n' }} />
@@ -1345,7 +1333,7 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
           <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12.5px]">
             <span className={ran.ok ? 'text-emerald-500 font-medium' : 'text-rose-500 font-medium'}>{ran.ok ? 'It worked' : ran.stopped || `It failed (exit code ${ran.code})`}</span>
             {!!ran.tries && ran.tries.length > 1 && <span className="text-[var(--text-3)]">{ran.tries.length} tries</span>}
-            {!ran.ok && <button className="ws-chip" disabled={!!running} title="The AI corrects the code and runs it again, at most 5 times" onClick={() => runCode(true)}>{running === 'fix' ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}{running === 'fix' ? 'Correcting and running…' : 'Fix and run again'}</button>}
+            {!ran.ok && <button className="ws-chip" disabled={!!running} title="The AI corrects the code and runs it again, at most 5 times" onClick={() => runCode(true)}>{running === 'fix' ? <Loader2 size={12} className="animate-spin" /> : <Wrench size={12} />}{running === 'fix' ? 'Correcting and running…' : 'Fix and run again'}</button>}
             <button className="ws-icon !w-7 !h-7 ml-auto" aria-label="Close the result" onClick={() => setRan(null)}><X size={13} /></button>
           </div>
           <pre className="m-0 px-3 pb-2.5 max-h-52 overflow-auto font-mono text-[12.5px] leading-[1.5] whitespace-pre-wrap break-words text-[var(--text-1)]">{ran.out.trim() || '(it printed nothing)'}{Object.entries(ran.made || {}).map(([n, x]) => `\n\n[${n}]\n${x.slice(0, 2000)}`).join('')}</pre>
@@ -1438,7 +1426,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
         search={reportSearch}
         onSearch={setReportSearch}
         searchPlaceholder="Search reports…"
-        primaryAction={{ label: 'New Research', icon: Sparkles, onClick: resetResearch }}
+        primaryAction={{ label: 'New Research', icon: Plus, onClick: resetResearch }}
         action={<button className="ws-icon" title="New research" onClick={resetResearch}><Plus size={15} /></button>}
       >
         {!filteredReports.length && <p className="text-[12px] text-[var(--text-3)] px-2.5 py-2">Saved reports appear here.</p>}
@@ -1484,7 +1472,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
               </div>
               {sources.length > 0 && (
                 <div className="studio-side xl:w-[320px] shrink-0 max-h-[40%] xl:max-h-none overflow-y-auto scroll-thin border-t xl:border-t-0 xl:border-l p-2.5">
-                  <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-3)] px-2 py-1.5">Sources ({sources.length})</div>
+                  <div className="text-[12px] font-medium text-[var(--text-3)] px-2 py-1.5">Sources ({sources.length})</div>
                   {sources.map((s) => (
                     <a key={s.n} id={`src-${s.n}`} href={s.url} target="_blank" rel="noopener noreferrer" className="block rounded-xl px-2.5 py-2 hover:bg-[var(--surface-2)] scroll-mt-4">
                       <div className="flex items-start gap-2">
@@ -1504,9 +1492,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
         ) : (
           <div className="studio-canvas flex-1 min-h-0 overflow-y-auto scroll-thin p-4 sm:p-8 flex flex-col items-center justify-center">
             <div className="w-full max-w-[740px] flex flex-col items-center text-center">
-              <div className="w-14 h-14 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-hi)] grid place-items-center mb-4">
-                <Globe size={26} strokeWidth={1.75} />
-              </div>
+              <Globe size={28} strokeWidth={1.5} className="mb-4 text-[var(--text-3)]" />
               <h2 className="text-[22px] sm:text-[25px] font-semibold tracking-tight text-[var(--text-1)]">Start a research question</h2>
               <p className="mt-2 text-[13.5px] text-[var(--text-3)] max-w-md leading-relaxed">
                 Searches the web, reads live pages, and writes a structured report that cites only real sources.
@@ -1632,12 +1618,12 @@ function VisualStudio({ setCtx, setApply, send }: EnvProps) {
   const filteredPics = (files || []).filter((f) => !picSearch.trim() || f.name.toLowerCase().includes(picSearch.trim().toLowerCase()))
 
   const visCaps = [
-    { title: 'Describe Image', desc: 'Detailed scene analysis, captions & descriptions', icon: Camera, tint: 'bg-blue-500/12 text-blue-500', prompt: quick[0][1] },
-    { title: 'Identify Objects', desc: 'Detect objects, labels & visual elements', icon: Search, tint: 'bg-purple-500/12 text-purple-500', prompt: quick[1][1] },
-    { title: 'Read Text (OCR)', desc: 'Extract text, handwriting & tables from images', icon: ScanText, tint: 'bg-emerald-500/12 text-emerald-500', prompt: quick[2][1] },
-    { title: 'Explain Diagram', desc: 'Understand charts, architecture & flow diagrams', icon: Workflow, tint: 'bg-amber-500/12 text-amber-500', prompt: quick[3][1] },
-    { title: 'Check Screenshot', desc: 'Review UI/UX, designs, code & bugs in screens', icon: Monitor, tint: 'bg-sky-500/12 text-sky-500', prompt: quick[4][1] },
-    { title: 'Compare Images', desc: 'Compare two images side-by-side for differences', icon: GitCompare, tint: 'bg-indigo-500/12 text-indigo-500', prompt: 'Compare the two pictures: what is the same and what is different?' },
+    { title: 'Describe Image', desc: 'Detailed scene analysis, captions & descriptions', icon: Camera, prompt: quick[0][1] },
+    { title: 'Identify Objects', desc: 'Detect objects, labels & visual elements', icon: Search, prompt: quick[1][1] },
+    { title: 'Read Text (OCR)', desc: 'Extract text, handwriting & tables from images', icon: ScanText, prompt: quick[2][1] },
+    { title: 'Explain Diagram', desc: 'Understand charts, architecture & flow diagrams', icon: Workflow, prompt: quick[3][1] },
+    { title: 'Check Screenshot', desc: 'Review UI/UX, designs, code & bugs in screens', icon: Monitor, prompt: quick[4][1] },
+    { title: 'Compare Images', desc: 'Compare two images side-by-side for differences', icon: GitCompare, prompt: 'Compare the two pictures: what is the same and what is different?' },
   ]
 
   return (
@@ -1713,9 +1699,7 @@ function VisualStudio({ setCtx, setApply, send }: EnvProps) {
                       </span>
                     ))}
                   </div>
-                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-hi)] grid place-items-center mb-3.5">
-                    <ImageIcon size={22} strokeWidth={1.75} />
-                  </div>
+                  <ImageIcon size={28} strokeWidth={1.5} className="mx-auto mb-3.5 text-[var(--text-3)]" />
                   <h2 className="text-[20px] font-semibold text-[var(--text-1)]">Add a picture</h2>
                   <p className="mt-2 text-[13.5px] text-[var(--text-3)] max-w-md mx-auto leading-relaxed">
                     Upload or drop a photo, screenshot, or diagram, then ask about it. Pictures are analyzed by a vision model; your originals are never changed.
@@ -1739,9 +1723,7 @@ function VisualStudio({ setCtx, setApply, send }: EnvProps) {
                       onClick={() => (cur ? send(c.prompt) : pick(root.current))}
                       className="studio-card p-4 text-left flex flex-col gap-2.5"
                     >
-                      <span className={`w-8 h-8 rounded-lg grid place-items-center ${c.tint}`}>
-                        <c.icon size={16} strokeWidth={1.75} />
-                      </span>
+                      <c.icon size={19} strokeWidth={1.6} className="text-[var(--text-3)]" />
                       <div>
                         <div className="text-[14px] font-semibold text-[var(--text-1)]">{c.title}</div>
                         <div className="text-[12.5px] text-[var(--text-3)] mt-0.5 leading-snug">{c.desc}</div>
@@ -1752,7 +1734,7 @@ function VisualStudio({ setCtx, setApply, send }: EnvProps) {
               </div>
             </div>
           ) : (
-            <div className="flex-1 min-h-0 relative overflow-hidden bg-[#07090d] cursor-grab active:cursor-grabbing select-none"
+            <div className="flex-1 min-h-0 relative overflow-hidden bg-[#090908] cursor-grab active:cursor-grabbing select-none"
               onWheel={(e) => setZoom((z) => Math.min(8, Math.max(0.25, z * (e.deltaY < 0 ? 1.1 : 0.9))))}
               onPointerDown={(e) => { drag.current = { x: e.clientX - pan.x, y: e.clientY - pan.y }; (e.target as HTMLElement).setPointerCapture?.(e.pointerId) }}
               onPointerMove={(e) => drag.current && setPan({ x: e.clientX - drag.current.x, y: e.clientY - drag.current.y })}

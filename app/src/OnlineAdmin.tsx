@@ -26,7 +26,7 @@ export default function OnlineAdmin({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', k)
   }, [])
   return (
-    <motion.div role="dialog" aria-label="Online admin" className="fixed inset-0 z-50 bg-[#050912]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
+    <motion.div role="dialog" aria-label="Online admin" className="fixed inset-0 z-50 bg-[#090908]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <header className="win-pad flex items-center gap-3 px-4 sm:px-6 h-14 border-b border-[var(--color-line)] shrink-0">
         <HomeButton onClick={onClose} />

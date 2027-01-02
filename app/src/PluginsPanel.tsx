@@ -1,8 +1,7 @@
 /** Plugins: connect an app by signing in, then look at what it returns. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Check, Copy, ExternalLink, Eye, KeyRound, Loader2, Plug, RefreshCw,
-  Search, Settings2, ShieldCheck, Unlink, X, Zap,
+  Check, Copy, ExternalLink, Eye, KeyRound, Loader2, LogIn, Plug, RefreshCw, Search, Settings2, ShieldCheck, Unlink, X,
 } from 'lucide-react'
 import { api, isNative, isStandaloneConn, post, toast, useStore } from './api'
 import { cloudGooglePluginAuthUrl } from './cloudAuth'
@@ -613,7 +612,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                         </span>
                       ) : p.oauth_ready ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#2f7cf6]/12 text-[#2f7cf6]">
-                          <Zap size={9} />Auto OAuth
+                          Sign-in ready
                         </span>
                       ) : (
                         <span className="stg-badge !text-[10.5px]">{p.access_badge || 'Plugin'}</span>
@@ -651,7 +650,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                       className="btn btn-primary w-full !h-9 text-[12px]"
                       onClick={() => launchOAuth(p.id, true)}
                     >
-                      <Zap size={13} />Continue with Google (1-Click)
+                      <LogIn size={13} />Continue with Google
                     </button>
                   )}
 
@@ -710,7 +709,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                           disabled={busyId === `app:${p.oauth_provider}` || provDraft.cid.trim().length < 6}
                           onClick={() => saveOAuthAppAndConnect(p.oauth_provider!, p.id)}
                         >
-                          {busyId === `app:${p.oauth_provider}` ? <Loader2 size={12} className="animate-spin" /> : <Zap size={12} />}
+                          {busyId === `app:${p.oauth_provider}` ? <Loader2 size={12} className="animate-spin" /> : <Plug size={12} />}
                           Save &amp; Connect
                         </button>
                       </div>
@@ -830,7 +829,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                         disabled={isWaiting || busyId === p.id}
                         onClick={() => smartConnect(p)}
                       >
-                        {isWaiting || busyId === p.id ? <Loader2 size={12} className="animate-spin" /> : (p.oauth_ready || p.auto_import_hint ? <Zap size={12} /> : <Plug size={12} />)}
+                        {isWaiting || busyId === p.id ? <Loader2 size={12} className="animate-spin" /> : (p.oauth_ready || p.auto_import_hint ? <Plug size={12} /> : <Plug size={12} />)}
                         <span>{connectBtnLabel}</span>
                       </button>
                       {p.setup_url && (

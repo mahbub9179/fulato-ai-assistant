@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlertTriangle, ArrowUpCircle, Bot, Box, Check, Download, ExternalLink, FileCode2, History, Loader2, Package, Power,
-  RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Workflow, X,
+  AlertTriangle, ArrowUpCircle, BookOpen, Box, Check, Download, ExternalLink, FileCode2, History, Loader2, Package, Power, RefreshCw,
+  RotateCcw, Search, ShieldAlert, ShieldCheck, Trash2, UserRound, Workflow, X,
 } from 'lucide-react'
 import { sure } from './ConfirmDialog'
 import { Select } from './Select'
@@ -21,7 +21,7 @@ type Detail = Row & {
 }
 
 const err = (e: any) => toast(String(e?.message || e), false)
-const TYPE_ICON: Record<string, any> = { skill: Sparkles, agent: Bot, command: FileCode2, loop: Workflow }
+const TYPE_ICON: Record<string, any> = { skill: BookOpen, agent: UserRound, command: FileCode2, loop: Workflow }
 const TYPE_LABEL: Record<string, string> = {
   skill: 'Skills', agent: 'Agents', command: 'Commands', loop: 'Loops', mcp: 'MCP servers', hook: 'Hooks', setting: 'Settings',
   mod: 'Mods', sandbox: 'Sandboxes', plugin: 'Plugins', template: 'Templates',
@@ -93,7 +93,7 @@ export default function CatalogTab() {
   const c = sum.counts
   const stats: [string, number, string][] = [
     ['Components', c.total, '#4aa8ff'], ['Installed', c.installed, '#34d399'], ['Enabled', c.enabled, '#a78bfa'],
-    ['Quarantined', c.quarantined, '#f87171'], ['Not supported', c.unsupported, '#94a3b8'], ['Updates', c.update, '#c084fc'],
+    ['Quarantined', c.quarantined, '#f87171'], ['Not supported', c.unsupported, '#a2a2a1'], ['Updates', c.update, '#c084fc'],
   ]
   const cats = sum.categories[f.type] || []
   return (
@@ -200,7 +200,7 @@ function DetailSheet({ id, onClose, act, busy }: { id: string; onClose: () => vo
   const working = busy.endsWith(id)
   return (
     <motion.div className="fixed inset-0 z-[60] bg-black/55 flex justify-end" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
-      <motion.div className="h-full w-full sm:max-w-xl bg-[#060b15] border-l border-[var(--color-line)] flex flex-col" initial={{ x: 50 }} animate={{ x: 0 }} exit={{ x: 50 }} onClick={(e) => e.stopPropagation()}>
+      <motion.div className="h-full w-full sm:max-w-xl bg-[#0b0b0a] border-l border-[var(--color-line)] flex flex-col" initial={{ x: 50 }} animate={{ x: 0 }} exit={{ x: 50 }} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-3 px-5 h-14 border-b border-[var(--color-line)] shrink-0">
           <h3 className="text-[16px] font-semibold text-white truncate flex-1">{d?.name || 'Loading…'}</h3>
           <button className="p-2 rounded-lg hover:bg-white/5 text-slate-300" onClick={onClose}><X size={18} /></button>
