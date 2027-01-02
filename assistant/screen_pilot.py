@@ -28,12 +28,13 @@ import urllib.parse
 import uuid
 import wave
 import webbrowser
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
-from . import providers, safety
+from . import model_speed, providers, safety
 
 log = logging.getLogger("assistant.screen_pilot")
 
@@ -549,21 +550,7 @@ def pick_vision_models(requested: str = "") -> list[str]:
     try:
         models = providers.all_models()
         # Prefer vision-capable API models first, then any configured API model
-        vision_vals = [m["value"] for m in models if m.get("value") and m.get("vision")]
-        other_vals = [m["value"] for m in models if m.get("value") and not m.get("vision")]
-        # Prefer fastest active Gemini 3.1/3.5 flash-lite models first (verified ~1.5s), then flash/GPT-4o/Claude
-        preferred_order = (
-            "gemini-3.1-flash-lite",
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite-preview",
-            "gemini-3-flash-preview",
-            "gemini-3.5-flash",
-            "gpt-4o-mini",
-            "gpt-4o",
-            "claude",
-        )
-        vision_vals.sort(key=lambda v: next((i for i, k in enumerate(preferred_order) if k in v.lower()), 99))
-        for v in vision_vals + other_vals:
+        for v in providers.quickest(models):
             if v not in out:
                 out.append(v)
     except Exception:
@@ -598,7 +585,7 @@ def _call_vision_planner(models: list[str], task: str, frame: ScreenFrame, histo
         if not providers.is_api_model(model):
             continue
         has_vision = (model in vision_capable) or any(
-            k in model.lower() for k in ("gemini", "gpt-4o", "gpt-5", "claude", "vision", "vl", "pixtral", "llava")
+            k in model.lower() for k in ("gemini", "gpt-4o", "gpt-5", "gpt-6", "claude", "vision", "vl", "pixtral", "llava")
         )
         user_prompt = (
             f"Screen size: {frame.width}x{frame.height}\n"
@@ -614,7 +601,7 @@ def _call_vision_planner(models: list[str], task: str, frame: ScreenFrame, histo
             user_msg,
         ]
         try:
-            res = providers.chat(model, msgs, tools=[], temperature=0.2, timeout=30)
+            res = providers.chat(model, msgs, tools=[], temperature=0.2, timeout=20, fast=True)
             content = getattr(getattr(res, "message", None), "content", "") or ""
             if content.strip():
                 return content, int(round((time.perf_counter() - t0) * 1000)), model
@@ -915,21 +902,45 @@ def _get_gemini_provider() -> dict[str, Any] | None:
     )
 
 
+_GEMINI_QUICK = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash")
+_gemini_rest: dict[str, float] = {}   # model -> not first in line before this time
+
+
 def _gemini_fast_models(gem: dict[str, Any]) -> list[str]:
-    out: list[str] = []
-    for pref in (
-        "gemini-3.1-flash-lite",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite-preview",
-        "gemini-3-flash-preview",
-    ):
-        if pref not in out:
-            out.append(pref)
-    for m in (gem.get("models") or []):
-        ml = m.lower()
-        if "gemini" in ml and "2.5" not in ml and "tts" not in ml and "image" not in ml and m not in out:
-            out.append(m)
-    return out[:4]
+    """The key's own Gemini models, quickest first; one that just failed waits at the end."""
+    own = [m for m in providers.filter_models_for_kind("gemini", list(gem.get("models") or [])) if m.startswith("gemini-")]
+    out = model_speed.order_for_speed("gemini", own)[:4]
+    out += [m for m in _GEMINI_QUICK if m not in out]
+    now = time.time()
+    return sorted(out, key=lambda m: _gemini_rest.get(m, 0) > now)[:4]
+
+
+def _ask_gemini(gem: dict[str, Any], payload: dict[str, Any], what: str) -> tuple[str, str]:
+    """(answer, model) of the first Gemini model that answers, with as little thinking before it as the model allows."""
+    headers = {"x-goog-api-key": str(gem["api_key"])}
+    for mid in _gemini_fast_models(gem):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent"
+        think = model_speed.gemini_thinking(mid)
+        cfg = {**payload["generationConfig"], **({"thinkingConfig": think} if think else {})}
+        try:
+            r = providers.post(url, headers=headers, json={**payload, "generationConfig": cfg}, timeout=12)
+            if r.status_code == 400 and think:
+                r = providers.post(url, headers=headers, json=payload, timeout=12)
+            if r.ok:
+                cands = r.json().get("candidates") or []
+                parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                txt = "".join(str(pt.get("text") or "") for pt in parts if not pt.get("thought")).strip()
+                if txt:
+                    return txt, mid
+                continue
+            log.warning("%s %s HTTP %s", what, mid, r.status_code)
+            _gemini_rest[mid] = time.time() + (3600 if r.status_code == 404 else 120)
+            if r.status_code in (401, 403):
+                break
+        except Exception as exc:
+            log.warning("%s %s failed (%s)", what, mid, type(exc).__name__)
+            _gemini_rest[mid] = time.time() + 120
+    return "", ""
 
 
 def call_gemini_audio_vision_one_shot(
@@ -938,9 +949,7 @@ def call_gemini_audio_vision_one_shot(
     wake_name: str = "",
     awake: bool = True,
 ) -> tuple[str, int, str]:
-    """Single ultra-fast (~1.5s) Gemini call: hears user's spoken audio + sees screen -> returns Pilot commands."""
-    import requests
-
+    """One Gemini call that hears the spoken request and sees the screen, and returns Pilot commands."""
     gem = _get_gemini_provider()
     if not gem:
         return "", 0, ""
@@ -976,42 +985,47 @@ def call_gemini_audio_vision_one_shot(
         ],
         "generationConfig": {
             "temperature": 0.1,
-            "maxOutputTokens": 120,
-            "thinkingConfig": {"thinkingBudget": 0},
+            "maxOutputTokens": 600,
         },
     }
 
-    headers = {"x-goog-api-key": str(gem["api_key"])}
-    for mid in _gemini_fast_models(gem):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent"
-        try:
-            r = requests.post(url, headers=headers, json=payload, timeout=15)
-            if r.ok:
-                cands = r.json().get("candidates") or []
-                if cands:
-                    parts = (cands[0].get("content") or {}).get("parts") or []
-                    txt = "".join(str(pt.get("text") or "") for pt in parts).strip()
-                    if txt:
-                        return txt, int(round((time.perf_counter() - t0) * 1000)), f"gemini:{mid}"
-            else:
-                log.warning("Pilot 1-call %s HTTP %s", mid, r.status_code)
-        except Exception as exc:
-            log.warning("Pilot 1-call %s failed (%s)", mid, type(exc).__name__)
-    return "", int(round((time.perf_counter() - t0) * 1000)), ""
+    txt, mid = _ask_gemini(gem, payload, "Pilot 1-call")
+    return txt, int(round((time.perf_counter() - t0) * 1000)), f"gemini:{mid}" if mid else ""
 
 
 def transcribe_audio_via_api(wav_bytes: bytes) -> str:
     """Transcribe recorded WAV audio strictly via the user's configured cloud API (Gemini / OpenAI)."""
-    import requests
-
     d = providers._load()
     provs = [p for p in (d.get("providers") or []) if p.get("enabled", True) and p.get("api_key")]
 
-    # 1. Google Gemini native multimodal audio transcription
+    def whisper(kind: str) -> str:
+        for p in provs:
+            if (p.get("kind") or "").lower() != kind:
+                continue
+            base = (p.get("base_url") or "").rstrip("/")
+            try:
+                r = providers.post(
+                    f"{base}/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {p['api_key']}"},
+                    files={"file": ("pilot.wav", wav_bytes, "audio/wav")},
+                    data={"model": "whisper-large-v3-turbo" if kind == "groq" else "whisper-1"},
+                    timeout=12,
+                )
+                if r.ok:
+                    return str(r.json().get("text") or "").strip()
+                log.warning("%s audio STT HTTP %s", kind, r.status_code)
+            except Exception as exc:
+                log.warning("%s audio STT failed: %s", kind, type(exc).__name__)
+        return ""
+
+    # 1. Groq turns speech into text faster than anything else here
+    text = whisper("groq")
+    if text:
+        return text
+
+    # 2. Google Gemini native multimodal audio transcription
     gem = _get_gemini_provider()
     if gem:
-        gem_models = _gemini_fast_models(gem)
-
         b64 = base64.b64encode(wav_bytes).decode("ascii")
         payload = {
             "contents": [
@@ -1029,44 +1043,14 @@ def transcribe_audio_via_api(wav_bytes: bytes) -> str:
                     ]
                 }
             ],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 120, "thinkingConfig": {"thinkingBudget": 0}},
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 400},
         }
-        headers = {"x-goog-api-key": str(gem["api_key"])}
-        for mid in gem_models[:4]:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent"
-            try:
-                r = requests.post(url, headers=headers, json=payload, timeout=15)
-                if r.ok:
-                    cands = r.json().get("candidates") or []
-                    if cands:
-                        parts = (cands[0].get("content") or {}).get("parts") or []
-                        txt = "".join(str(pt.get("text") or "") for pt in parts).strip()
-                        if not txt or "[SILENCE]" in txt.upper():
-                            return ""
-                        return txt
-            except Exception as exc:
-                log.warning("Gemini audio STT %s failed (%s)", mid, type(exc).__name__)
+        txt, _ = _ask_gemini(gem, payload, "Gemini audio STT")
+        if txt:
+            return "" if "[SILENCE]" in txt.upper() else txt
 
-    # 2. OpenAI / Groq Whisper API fallback if configured
-    for p in provs:
-        kind = (p.get("kind") or "").lower()
-        if kind in ("openai", "groq"):
-            base = (p.get("base_url") or "").rstrip("/")
-            model_name = "whisper-large-v3-turbo" if kind == "groq" else "whisper-1"
-            try:
-                r = requests.post(
-                    f"{base}/audio/transcriptions",
-                    headers={"Authorization": f"Bearer {p['api_key']}"},
-                    files={"file": ("pilot.wav", wav_bytes, "audio/wav")},
-                    data={"model": model_name},
-                    timeout=15,
-                )
-                if r.ok:
-                    return str(r.json().get("text") or "").strip()
-            except Exception as exc:
-                log.warning("%s audio STT failed: %s", kind, exc)
-
-    return ""
+    # 3. OpenAI
+    return whisper("openai")
 
 
 # ── Fuzzy wake-name matcher ──────────────────────────────────────────────────
@@ -1139,7 +1123,7 @@ def _render_gemini_tts_wav(text: str) -> bytes:
     gem = _get_gemini_provider()
     if not gem:
         return b""
-    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
     headers = {"x-goog-api-key": str(gem["api_key"])}
     payload = {
         "contents": [{"parts": [{"text": text}]}],
@@ -1296,24 +1280,14 @@ Rules:
 
 
 def _pick_grounding_models(requested: str = "") -> list[str]:
-    """Pick the most accurate vision grounding API models (prefer full Flash/Pro/GPT-4o/Claude over tiny lite)."""
+    """Pick the most accurate vision grounding API models (full Flash, GPT or Claude before the tiny ones)."""
     req = (requested or "").strip()
     out: list[str] = []
     if req and req.lower() != "auto" and providers.is_api_model(req):
         out.append(req)
     try:
         models = providers.all_models()
-        vision_vals = [m["value"] for m in models if m.get("value") and m.get("vision")]
-        grounding_order = (
-            "gemini-3-flash-preview",
-            "gemini-2.5-flash",
-            "gemini-3.5-flash",
-            "gpt-4o",
-            "claude",
-            "gemini-3.1-flash-lite",
-        )
-        vision_vals.sort(key=lambda v: next((i for i, k in enumerate(grounding_order) if k in v.lower()), 99))
-        for v in vision_vals:
+        for v in providers.quickest([m for m in models if m.get("vision")], order=model_speed.order_for_chat):
             if v not in out:
                 out.append(v)
     except Exception:
@@ -2533,7 +2507,7 @@ class ScreenPilotManager:
                         return f"Paused by safety gate ({reason})."
                 if finished:
                     break
-                time.sleep(0.35)
+                time.sleep(0.25)
             return summary or ("; ".join(history[-3:]) if history else "Completed screen action.")
 
         return f"Unknown tool: {name}"
@@ -2704,7 +2678,7 @@ class ScreenPilotManager:
             return
 
         sr = 16000
-        block_ms = 80
+        block_ms = 40
         block_len = int(sr * block_ms / 1000)
         noise_floor = 0.0025
         recording = False
@@ -2712,6 +2686,8 @@ class ScreenPilotManager:
         speech_start = 0.0
         last_loud = 0.0
         last_level_emit = 0.0
+        before: deque[np.ndarray] = deque(maxlen=7)   # the first sound of a word is often quieter than the limit
+        voiced = 0
 
         try:
             with sd.InputStream(samplerate=sr, channels=1, dtype="float32", blocksize=block_len) as stream:
@@ -2725,7 +2701,7 @@ class ScreenPilotManager:
 
                     busy = self._speaking or self._running
                     if not recording and not busy:
-                        noise_floor = noise_floor * 0.94 + min(rms, 0.02) * 0.06
+                        noise_floor = noise_floor * 0.97 + min(rms, 0.02) * 0.03
 
                     thresh = max(0.012, noise_floor * 4.2)
                     level = 0.0 if busy else min(1.0, rms / max(thresh * 2.2, 0.025))
@@ -2739,18 +2715,21 @@ class ScreenPilotManager:
                         if not recording:
                             recording = True
                             speech_start = now
-                            buf = [chunk]
+                            voiced = 1
+                            buf = [*before, chunk]
+                            before.clear()
                             self._emit(phase="hearing", hearing=True)
                         else:
+                            voiced += 1
                             buf.append(chunk)
                     elif recording:
                         buf.append(chunk)
                         silent_s = now - last_loud
                         total_s = now - speech_start
-                        if silent_s >= 0.55 or total_s >= 9.0 or busy:
+                        if silent_s >= 0.42 or total_s >= 12.0 or busy:
                             recording = False
                             self._emit(phase="hearing", hearing=False)
-                            if total_s >= 0.40 and not busy:
+                            if voiced >= 4 and not busy:
                                 audio = np.concatenate(buf)
                                 peak = float(np.sqrt(np.mean(audio * audio)))
                                 buf = []
@@ -2758,6 +2737,8 @@ class ScreenPilotManager:
                                     self._process_voice_clip(audio, sr)
                             else:
                                 buf = []
+                    elif not busy:
+                        before.append(chunk)
         except Exception as exc:
             log.exception("Pilot mic loop failed")
             self._emit(phase="error", error=f"Microphone error: {str(exc)[:140]}")

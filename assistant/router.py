@@ -26,10 +26,10 @@ _CODE = re.compile(r"(?i)```|\b(code|coding|python|javascript|typescript|java|ru
 _HARD = re.compile(r"(?i)\b(analy[sz]e|analysis|explain in detail|step by step|compare|strategy|plan|essay|article|report|"
                    r"prove|derive|solve|summari[sz]e|research|business plan)\b|বিশ্লেষণ|বিস্তারিত|তুলনা|রিপোর্ট|পরিকল্পনা|"
                    r"রচনা|সমাধান|विश्लेषण|विस्तार")
-_LITE = re.compile(r"(?i)lite|instant|haiku|nano|\bmini\b|-mini|small|\b[1-9]b\b|scout")
-_STRONG = re.compile(r"(?i)gemini-[3-9][\d.]*-flash(?!-lite)|gemini-2\.5-flash(?!-lite)|70b|maverick|sonnet|gpt-[45]|deepseek|"
+_LITE = re.compile(r"(?i)lite|instant|haiku|nano|\bmini\b|-mini|small|\b[1-9]b\b|scout|luna|gpt-oss-20b")
+_STRONG = re.compile(r"(?i)gemini-[3-9][\d.]*-flash(?!-lite)|gemini-2\.5-flash(?!-lite)|gemini-helium|gpt-oss-120b|70b|maverick|sonnet|gpt-[4-9]|glm-[5-9]|deepseek|"
                      r"grok-[3-9]|qwen3|large")
-_COSTLY = re.compile(r"(?i)opus|fable|\bo[1-9](-|$)|-pro\b|ultra|deep-research|reasoner|gpt-4$|405b")
+_COSTLY = re.compile(r"(?i)opus|fable|astra|\bo[1-9](-|$)|-pro\b|ultra|deep-research|reasoner|gpt-4$|405b")
 
 
 def task_of(text: str, images: bool = False) -> str:

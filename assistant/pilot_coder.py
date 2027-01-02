@@ -23,9 +23,12 @@ log = logging.getLogger("assistant.pilot_coder")
 
 _CODING_PREFERRED = (
     "gemini-3.1-pro-preview",
+    "gemini-3.8-flash",
+    "gemini-helium",
+    "gemini-3.6-flash",
     "gemini-3-flash-preview",
-    "gemini-3.5-flash",
     "claude",
+    "gpt-6",
     "gpt-4o",
     "deepseek",
     "gemini-3.5-flash-lite",

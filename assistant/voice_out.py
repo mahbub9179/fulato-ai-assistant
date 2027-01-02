@@ -17,6 +17,7 @@ from .bn_text import normalize
 from .config import ROOT, path
 
 log = logging.getLogger("assistant.mouth")
+GEMINI_VOICE = "gemini-3.8-flash-lite-tts"
 ONLINE_TTS_TIMEOUT = 3.0
 ONLINE_COOLDOWN = 300.0
 BN_CHARS = re.compile(r"[\u0980-\u09ff]")
@@ -209,7 +210,9 @@ class Speaker:
         import base64
         import json as _json
         import urllib.request
-        model = self.cfg.get("premium_voice_model", "gemini-2.5-flash-preview-tts")
+        model = self.cfg.get("premium_voice_model") or GEMINI_VOICE
+        if "-preview-tts" in model or "-tts-preview" in model:  # switched off by Google on 2027-01-30
+            model = GEMINI_VOICE
         voice = self.cfg.get("premium_voice_name", "Puck")
         body = {"contents": [{"parts": [{"text": "Say this like a warm, lively friend talking naturally, with real "
                                           "feeling and a quick conversational pace: " + text}]}],

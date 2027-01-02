@@ -32,6 +32,7 @@ LIVE_WS_BASE = (
 )
 
 LIVE_MODELS = (
+    "models/gemini-live-1",
     "models/gemini-3.1-flash-live-preview",
     "models/gemini-2.5-flash-native-audio-latest",
 )
@@ -786,9 +787,9 @@ class GeminiLiveSession:
                     "realtimeInputConfig": {
                         "automaticActivityDetection": {
                             "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
-                            "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
+                            "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
                             "prefixPaddingMs": 300,
-                            "silenceDurationMs": 650,
+                            "silenceDurationMs": 400,
                         }
                     },
                     "tools": LIVE_TOOLS,
@@ -954,7 +955,7 @@ class GeminiLiveSession:
                             speaking_emitted = False
                             self._emit(phase="speaking", active=False)
 
-            with sd.InputStream(samplerate=16000, channels=1, dtype="float32", blocksize=1600, callback=_mic_cb):
+            with sd.InputStream(samplerate=16000, channels=1, dtype="float32", blocksize=640, callback=_mic_cb):
                 send_task = asyncio.create_task(_sender())
                 recv_task = asyncio.create_task(_receiver())
                 done, pending = await asyncio.wait(

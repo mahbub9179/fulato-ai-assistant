@@ -23,6 +23,7 @@ from types import SimpleNamespace
 
 import requests
 
+from . import model_speed
 from .config import DATA
 from . import secure
 
@@ -230,22 +231,9 @@ NON_CHAT_HINTS = (
 )
 GEMINI_PAID_OR_RETIRED_HINTS = (
     "gemini-2.5-pro", "gemini-2.0-pro", "gemini-1.5-pro", "gemini-1.0",
-    "gemini-ultra", "gemini-3-pro", "gemini-3.1-pro",
+    "gemini-ultra", "gemini-3-pro", "gemini-3.1-pro", "gemini-1.5-", "gemini-2.0-", "gemini-3.1-flash-lite-preview",
 )
 GITHUB_PAID_HINTS = ("o1-pro", "o3-pro", "gpt-5-pro")
-PREFERRED_CHAT_PREFIXES = (
-    "gemini-3-flash-preview", "gemini-3-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite",
-    "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash",
-    "llama-3.3-70b-versatile", "meta-llama/llama-4-maverick", "meta-llama/llama-4-scout",
-    "qwen/qwen3-32b", "llama-3.3-70b", "llama-3.1-8b-instant",
-    "deepseek/deepseek-r1:free", "deepseek/deepseek-chat-v3-0324:free",
-    "meta-llama/llama-3.3-70b-instruct:free", "google/gemini-2.0-flash-exp:free",
-    "gpt-4.1", "gpt-4o", "gpt-4.1-mini", "gpt-4o-mini",
-    "claude-sonnet-4", "claude-3-7-sonnet", "claude-3-5-sonnet",
-    "deepseek-chat", "deepseek-v3", "qwen2.5-72b", "qwen3-32b", "mistral-small-latest",
-    "mistral-large-latest", "grok-3-mini", "grok-3", "sonar",
-)
-
 
 def _is_chat_model(model_id: str) -> bool:
     low = model_id.lower()
@@ -275,18 +263,28 @@ def filter_models_for_kind(kind: str, models: list[str]) -> list[str]:
 
 
 def _rank_models(models: list[str], kind: str = "") -> list[str]:
+    """Best for conversation first: quick, current models of this provider."""
     base = filter_models_for_kind(kind, models) if kind else [m for m in models if _is_chat_model(m)]
+    return model_speed.order_for_chat(kind, base)
 
-    def score(m: str) -> tuple[int, str]:
-        low = m.lower()
-        for idx, pref in enumerate(PREFERRED_CHAT_PREFIXES):
-            if low == pref or low.startswith(pref + "-") or low.endswith("/" + pref):
-                return (idx, low)
-        if "flash" in low and "gemini" in low and "image" not in low:
-            return (50, low)
-        return (100, low)
 
-    return sorted(base, key=score)
+_PILOT_KINDS = ("gemini", "groq", "openai", "cerebras", "anthropic", "mistral", "openrouter", "xai", "deepseek")
+
+
+def quickest(models: list[dict], sees: bool = True, order=model_speed.order_for_speed) -> list[str]:
+    """all_models() in the order Pilot asks them: the quickest of every key first, those that see the screen ahead."""
+    kinds = {p["id"]: p.get("kind", "") for p in _load().get("providers", [])}
+    groups: dict[tuple, dict] = {}
+    for m in models:
+        if is_api_model(m.get("value", "")):
+            pid, _, name = m["value"][4:].partition("/")
+            groups.setdefault((sees and not m.get("vision"), pid), {})[name] = m["value"]
+    out = []
+    for (blind, pid), names in groups.items():
+        kind = kinds.get(pid, "")
+        place = _PILOT_KINDS.index(kind) if kind in _PILOT_KINDS else len(_PILOT_KINDS)
+        out += [((blind, i, place), names[n]) for i, n in enumerate(order(kind, list(names)))]
+    return [v for _, v in sorted(out, key=lambda x: x[0])]
 
 
 def test_provider(pid: str) -> dict:
@@ -315,8 +313,9 @@ def test_provider(pid: str) -> dict:
     return {"ok": True, "models": models[:400], "ms": int((time.time() - t) * 1000)}
 
 
-VISION_HINTS = ("claude-3", "claude-sonnet", "claude-opus", "claude-haiku", "gpt-4o", "gpt-4.1", "gpt-5",
-                "gemini-", "llama-4", "qwen2.5-vl", "qwen3-vl", "grok-2-vision", "grok-4", "pixtral")
+VISION_HINTS = ("claude-", "gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "gpt-7", "gemini-", "gemma-3", "gemma-4", "llama-4",
+                "qwen2.5-vl", "qwen3-vl", "qwen3.8", "qwen-3.8", "grok-2-vision", "grok-4", "grok-5", "pixtral", "mistral-small",
+                "mistral-large-4", "ministral", "deepseek-flash", "-vl", "-omni")
 
 
 def _is_vision_model(model_id: str) -> bool:
@@ -371,12 +370,12 @@ def _to_openai(msgs: list) -> list[dict]:
 def _is_reasoning_model(name: str) -> bool:
     """Detect reasoning models that reject `temperature` or require `max_completion_tokens`."""
     low = (name or "").strip().lower().rsplit("/", 1)[-1]
-    return low.startswith(("o1", "o3", "o4", "gpt-5")) or "deepseek-reasoner" in low or "deepseek-r1" in low
+    return re.match(r"o[1-9]|gpt-[5-9]", low) is not None or "deepseek-reasoner" in low or "deepseek-r1" in low
 
 
 def _is_openai_strict_reasoning(name: str) -> bool:
     low = (name or "").strip().lower().rsplit("/", 1)[-1]
-    return low.startswith(("o1", "o3", "o4", "gpt-5"))
+    return re.match(r"o[1-9]|gpt-[5-9]", low) is not None
 
 
 def _strip_images_openai(msgs: list[dict]) -> list[dict]:
@@ -456,6 +455,8 @@ def _to_anthropic(msgs: list) -> tuple[str, list[dict]]:
                         args = {}
                 tid = tc.get("id", "") if isinstance(tc, dict) else getattr(tc, "id", "")
                 blocks.append({"type": "tool_use", "id": tid or uuid.uuid4().hex[:12], "name": name, "input": args or {}})
+            first = next((b["id"] for b in blocks if b["type"] == "tool_use"), "")
+            blocks = _thoughts.get(first, []) + blocks
             out.append({"role": "assistant", "content": blocks or [{"type": "text", "text": ""}]})
             continue
         # user
@@ -467,6 +468,31 @@ def _to_anthropic(msgs: list) -> tuple[str, list[dict]]:
         else:
             out.append({"role": "user", "content": str(m.get("content") or "")})
     return "\n\n".join(sys_parts), _merge_anthropic_roles(out)
+
+
+_plain_post = requests.post
+_lines = requests.Session()
+_lines.mount("https://", requests.adapters.HTTPAdapter(pool_connections=12, pool_maxsize=12))
+
+
+def post(url: str, **kw):
+    """requests.post over a connection that stays open: the next question skips the handshake (often 0.1 to 0.3 s)."""
+    if requests.post is not _plain_post:  # replaced by a test
+        return requests.post(url, **kw)
+    try:
+        return _lines.post(url, **kw)
+    except requests.exceptions.ConnectionError as e:
+        if isinstance(e, requests.exceptions.Timeout) or "aborted" not in str(e).lower():
+            raise
+        return _lines.post(url, **kw)  # the other side had closed the kept connection meanwhile
+
+
+def _unknown_speed_field(err_low: str) -> bool:
+    return any(k in err_low for k in ("reason", "think", "effort", "output_config", "unknown", "unrecognized", "extra"))
+
+
+# What Claude thought before it used a tool has to go back to it together with the result of that tool.
+_thoughts: dict[str, list] = {}
 
 
 def _anthropic_tools(tools: list) -> list[dict]:
@@ -483,19 +509,31 @@ def _anthropic_tools(tools: list) -> list[dict]:
 
 
 def _chat_anthropic(p: dict, name: str, msgs: list, tools: list, temperature: float, timeout: float = 180,
-                    max_tokens: int = 2048) -> SimpleNamespace:
+                    max_tokens: int = 2048, on_text=None, fast: bool = False) -> SimpleNamespace:
     system_prompt, anth_msgs = _to_anthropic(msgs)
     body: dict = {"model": name, "messages": anth_msgs or [{"role": "user", "content": "Hello"}],
-                  "max_tokens": max_tokens, "temperature": temperature}
+                  "max_tokens": max_tokens, **model_speed.speed_fields("anthropic", name, fast)}
+    if model_speed.takes_temperature(name):
+        body["temperature"] = temperature
+    if on_text:
+        body["stream"] = True
     if system_prompt:
         body["system"] = system_prompt
     if tools:
         body["tools"] = _anthropic_tools(tools)
     headers = {"Content-Type": "application/json", "x-api-key": p.get("api_key", ""), "anthropic-version": "2023-06-01"}
-    r = requests.post(p["base_url"] + "/messages", headers=headers, json=body, timeout=timeout)
+    more = {"stream": True} if on_text else {}
+    r = post(p["base_url"] + "/messages", headers=headers, json=body, timeout=timeout, **more)
     if not r.ok and r.status_code in (400, 422):
         err_low = (r.text or "").lower()
         retried = False
+        if any(k in body for k in model_speed.SPEED_KEYS) and _unknown_speed_field(err_low):
+            for k in model_speed.SPEED_KEYS:
+                body.pop(k, None)
+            retried = True
+        if "temperature" in body and "temperature" in err_low:
+            body.pop("temperature")
+            retried = True
         if "tools" in body and any(k in err_low for k in ("tool", "function", "input_schema")):
             body.pop("tools", None)
             retried = True
@@ -503,10 +541,11 @@ def _chat_anthropic(p: dict, name: str, msgs: list, tools: list, temperature: fl
             body["messages"] = _strip_images_anthropic(body["messages"])
             retried = True
         if retried:
-            r = requests.post(p["base_url"] + "/messages", headers=headers, json=body, timeout=timeout)
+            r = post(p["base_url"] + "/messages", headers=headers, json=body, timeout=timeout, **more)
     if not r.ok:
         raise RuntimeError(f"{p['name']} error {r.status_code}: {r.text[:300]}")
-    data = r.json()
+    streamed = bool(on_text) and "text/event-stream" in (r.headers.get("content-type") or "").lower()
+    data = _read_anthropic_stream(r, on_text) if streamed else r.json()
     text_parts: list[str] = []
     calls = []
     for blk in data.get("content") or []:
@@ -518,11 +557,60 @@ def _chat_anthropic(p: dict, name: str, msgs: list, tools: list, temperature: fl
                 function=SimpleNamespace(name=blk.get("name", ""), arguments=blk.get("input") or {}),
             ))
     content = "".join(text_parts)
+    if on_text and content and not calls and not streamed:
+        try:
+            on_text(content)
+        except Exception:
+            pass
+    thought = [b for b in data.get("content") or [] if b.get("type") in ("thinking", "redacted_thinking")]
+    if calls and thought:
+        _thoughts[calls[0].id] = thought
+        while len(_thoughts) > 60:
+            _thoughts.pop(next(iter(_thoughts)))
     raw = {"role": "assistant", "content": content,
            **({"tool_calls": [{"id": c.id, "type": "function",
                                "function": {"name": c.function.name, "arguments": json.dumps(c.function.arguments)}}
                               for c in calls]} if calls else {})}
     return SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=calls, raw=raw))
+
+
+def _read_anthropic_stream(r, on_text) -> dict:
+    """Put Claude's answer together from its pieces, handing the words on as they come."""
+    blocks: dict[int, dict] = {}
+    for raw_line in r.iter_lines():
+        line = raw_line.decode("utf-8") if isinstance(raw_line, bytes) else raw_line
+        if not line.startswith("data:"):
+            continue
+        try:
+            ev = json.loads(line[5:])
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "error":
+            raise RuntimeError(f"Claude error: {(ev.get('error') or {}).get('message', 'the answer stopped halfway')}")
+        if ev.get("type") == "content_block_start":
+            blocks[ev["index"]] = {**ev["content_block"], "_json": ""}
+        elif ev.get("type") == "content_block_delta" and ev.get("index") in blocks:
+            b, d = blocks[ev["index"]], ev.get("delta") or {}
+            if d.get("type") == "text_delta":
+                b["text"] = b.get("text", "") + d.get("text", "")
+                try:
+                    on_text(d.get("text", ""))
+                except Exception:
+                    pass
+            elif d.get("type") == "input_json_delta":
+                b["_json"] += d.get("partial_json", "")
+            elif d.get("type") == "thinking_delta":
+                b["thinking"] = b.get("thinking", "") + d.get("thinking", "")
+            elif d.get("type") == "signature_delta":
+                b["signature"] = b.get("signature", "") + d.get("signature", "")
+    for b in blocks.values():
+        text = b.pop("_json")
+        if b.get("type") == "tool_use" and text:
+            try:
+                b["input"] = json.loads(text)
+            except json.JSONDecodeError:
+                b["input"] = {}
+    return {"content": [blocks[i] for i in sorted(blocks)]}
 
 
 def _parse_sse_stream(r, on_text=None) -> tuple[str, list, list]:
@@ -599,7 +687,7 @@ def _parse_sse_stream(r, on_text=None) -> tuple[str, list, list]:
 
 
 def chat(model: str, msgs: list, tools: list, temperature: float = 0.4, timeout: float = 180,
-         max_tokens: int = 2000, on_text=None) -> SimpleNamespace:
+         max_tokens: int = 2000, on_text=None, fast: bool = False) -> SimpleNamespace:
     """One step of a tool-using chat with any API model (OpenAI-compatible or Anthropic).
 
     Automatically adapts payloads across all 16+ providers: handles reasoning models
@@ -611,13 +699,7 @@ def chat(model: str, msgs: list, tools: list, temperature: float = 0.4, timeout:
     p = _get(pid)
     kind = (p.get("kind") or "").lower()
     if kind == "anthropic":
-        res = _chat_anthropic(p, name, msgs, tools, temperature, timeout, max_tokens=max_tokens)
-        if on_text and res.message.content and not res.message.tool_calls:
-            try:
-                on_text(res.message.content)
-            except Exception:
-                pass
-        return res
+        return _chat_anthropic(p, name, msgs, tools, temperature, timeout, max_tokens=max_tokens, on_text=on_text, fast=fast)
 
     oa_msgs = _to_openai(msgs)
     body: dict = {"model": name, "messages": oa_msgs}
@@ -626,6 +708,7 @@ def chat(model: str, msgs: list, tools: list, temperature: float = 0.4, timeout:
     else:
         body["temperature"] = temperature
         body["max_tokens"] = max_tokens
+    body.update(model_speed.speed_fields(kind, name, fast, bool(tools)))
 
     skip_tools = kind == "perplexity" or "deepseek-reasoner" in name.lower()
     if tools and not skip_tools:
@@ -637,13 +720,17 @@ def chat(model: str, msgs: list, tools: list, temperature: float = 0.4, timeout:
     if want_stream:
         body["stream"] = True
 
-    r = requests.post(url, headers=hdrs, json=body, timeout=timeout, **({"stream": True} if want_stream else {}))
+    r = post(url, headers=hdrs, json=body, timeout=timeout, **({"stream": True} if want_stream else {}))
 
-    for _ in range(2):
+    for _ in range(3):
         if r.ok or r.status_code not in (400, 422):
             break
         err_low = (r.text or "").lower()
         changed = False
+        if any(k in body for k in model_speed.SPEED_KEYS) and _unknown_speed_field(err_low):
+            for k in model_speed.SPEED_KEYS:
+                body.pop(k, None)
+            changed = True
         if body.get("stream") and "stream" in err_low:
             body.pop("stream", None)
             want_stream = False
@@ -666,7 +753,7 @@ def chat(model: str, msgs: list, tools: list, temperature: float = 0.4, timeout:
                 changed = True
         if not changed:
             break
-        r = requests.post(url, headers=hdrs, json=body, timeout=timeout, **({"stream": True} if want_stream else {}))
+        r = post(url, headers=hdrs, json=body, timeout=timeout, **({"stream": True} if want_stream else {}))
 
     if not r.ok:
         raise RuntimeError(f"{p['name']} error {r.status_code}: {r.text[:300]}")
