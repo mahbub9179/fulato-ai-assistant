@@ -57,6 +57,7 @@ class Hands:
         self.stop = stop or threading.Event()
         self.on_pause = on_pause or (lambda paused: None)
         self.heed = heed
+        self.pace = 1.0   # less is quicker
         self._last: tuple[int, int] | None = None
 
     def begin(self) -> None:
@@ -109,7 +110,7 @@ class Hands:
         if far < 2:
             self._put(x, y)
             return
-        takes = min(0.34, 0.09 + far / 5200)
+        takes = min(0.34, 0.09 + far / 5200) * self.pace
         bend = min(46.0, far * 0.07)
         nx, ny = -(y - y0) / far, (x - x0) / far
         t0 = time.perf_counter()

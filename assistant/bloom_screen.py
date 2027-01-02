@@ -288,6 +288,13 @@ class ScreenWork:
                 self._went_out()
         before = self.w.look(*self._area())
         self.w.hands.click(x, y, "right" if c.op == "right_click" else "left", 2 if c.op == "double_click" else 1)
+        if self.brisk and it is not None and it.kind in ("Edit", "ComboBox"):
+            self.w.sleep(0.05)
+            f = self.w.smap.focused()
+            if f and f[0].center == it.center:
+                self.idle = 0
+                self._note(c, label, "the field is ready for typing", x, y)
+                return None
         result = self._outcome(before)
         if self.idle and it is not None:
             if it.kind in ("Edit", "ComboBox"):

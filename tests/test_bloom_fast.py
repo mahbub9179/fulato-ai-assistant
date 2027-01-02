@@ -107,6 +107,11 @@ class Fast(unittest.TestCase):
         _, out = self.chat(s, lambda c: str(c.open("Mylon", "Milon")))
         self.assertEqual(s.open, "Milon fd", out)
 
+    def test_finds_a_name_that_is_spelled_differently_there(self):
+        s = ChatWindow("Rahim", hidden=["Milon fd"])
+        _, out = self.chat(s, lambda c: str(c.open("মিলন", "Milan")))
+        self.assertEqual(s.open, "Milon fd", out)
+
     def test_two_with_that_name_are_asked_about(self):
         s = ChatWindow("Milon fd", "Milon Khan")
         _, out = self.chat(s, lambda c: str(c.open("Milon")))

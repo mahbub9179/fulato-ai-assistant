@@ -125,6 +125,7 @@ class Steps:
     def __init__(self, work, command, frame, wait: float = 3.0) -> None:
         self.work, self.command, self.frame, self.wait = work, command, frame, wait
         work.brisk = True
+        work.w.hands.pace = 0.5
 
     @property
     def smap(self):
@@ -257,8 +258,10 @@ class Chat:
         # first the spelling in the script the other names here are written in
         there = "".join(i.name[:12] for i in s.work.items if i.kind in ("ListItem", "DataItem"))
         latin = sum(ch.isascii() for ch in there if ch.isalpha()) * 2 >= sum(ch.isalpha() for ch in there)
-        want = sorted(want, key=lambda w: w.isascii() != latin)[:4]
-        for n, w in enumerate(want):
+        tries = sorted(want, key=lambda w: w.isascii() != latin)[:4]
+        start = next((w[:3] for w in tries if w.isascii() and len(w) > 4), "")
+        tries += [start] if start else []  # spelled differently here: the first letters are mostly the same
+        for n, w in enumerate(tries):
             field = _search_field(s.look())
             if field:
                 s.press(field)
@@ -270,10 +273,10 @@ class Chat:
             self._empty()
             s.work._do(c("type", {"text": w}))
             s.work.typed = ""
-            if hits := s.until(lambda f: rows(want, f), 2.5 if n == len(want) - 1 else 1.3):
+            if hits := s.until(lambda f: rows(want, f), 2.0 if n == len(tries) - 1 else 1.2):
                 return hits
         self._empty()  # the person finds the list as it was
-        return []
+        return s.until(lambda f: rows(want, f), 0.5)  # it may have been filtered before
 
     def _empty(self) -> None:
         """Clears the search field. Not every program knows Ctrl+A."""
