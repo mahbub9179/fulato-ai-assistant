@@ -23,6 +23,7 @@ import { ApprovalPrompt, EmergencyStop } from './Safety'
 import ChatPictures from './ChatPictures'
 import { backgroundAsk } from './pictureAsk'
 import { ConfirmHost, ask, askSignOut } from './ConfirmDialog'
+import { closeSelect } from './Select'
 import FloatingAssistant from './FloatingAssistant'
 import { PilotIsland, type PilotEngine, type PilotMode } from './FlowerPilot'
 import { playCancelSound, playSendSound, playToggleSound } from './sounds'
@@ -170,6 +171,7 @@ export default function App() {
       const ap = useAutopilot.getState()
       const tr = useTranslate.getState()
 
+      if (closeSelect()) return true
       // 1. Inner workspace modal (e.g., export/file dialog) or tools bottom sheet/popover
       if (document.querySelector('[data-ws-modal]')) {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))

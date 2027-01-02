@@ -4,6 +4,7 @@ import {
   RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Workflow, X,
 } from 'lucide-react'
 import { sure } from './ConfirmDialog'
+import { Select } from './Select'
 import { useEffect, useState } from 'react'
 import { api, post, toast } from './api'
 
@@ -131,16 +132,16 @@ export default function CatalogTab() {
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <input className="field !pl-9 !h-9 !py-0 text-sm" placeholder="Search name or purpose…" value={f.q} onChange={(e) => { setF({ ...f, q: e.target.value }); setPage(0) }} />
         </div>
-        <select className="field !w-auto !h-9 !py-0 text-sm" value={f.category} onChange={(e) => { setF({ ...f, category: e.target.value }); setPage(0) }}>
+        <Select aria-label="Category" className="field !w-auto !h-9 !min-h-9 !py-0 text-sm" value={f.category} onChange={(e) => { setF({ ...f, category: e.target.value }); setPage(0) }}>
           <option value="">All categories</option>{cats.map((x) => <option key={x} value={x}>{x}</option>)}
-        </select>
-        <select className="field !w-auto !h-9 !py-0 text-sm" value={f.status} onChange={(e) => { setF({ ...f, status: e.target.value }); setPage(0) }}>
+        </Select>
+        <Select aria-label="Status" className="field !w-auto !h-9 !min-h-9 !py-0 text-sm" value={f.status} onChange={(e) => { setF({ ...f, status: e.target.value }); setPage(0) }}>
           <option value="">Any status</option>
           {['available', 'installed', 'enabled', 'disabled', 'update', 'credentials', 'quarantined', 'restricted', 'unsupported'].map((s) => <option key={s} value={s}>{STATUS[s]?.[0] || 'Installed'}</option>)}
-        </select>
-        <select className="field !w-auto !h-9 !py-0 text-sm" value={f.risk} onChange={(e) => { setF({ ...f, risk: e.target.value }); setPage(0) }}>
+        </Select>
+        <Select aria-label="Risk" className="field !w-auto !h-9 !min-h-9 !py-0 text-sm" value={f.risk} onChange={(e) => { setF({ ...f, risk: e.target.value }); setPage(0) }}>
           <option value="">Any risk</option>{['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map((r) => <option key={r} value={r}>{r[0] + r.slice(1).toLowerCase()} risk</option>)}
-        </select>
+        </Select>
       </div>
 
       <div className="card overflow-hidden">

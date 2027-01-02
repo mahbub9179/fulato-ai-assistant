@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Cloud, Columns3, Cpu, Eye, Loader2, RefreshCw, Search, Sparkles, X } from 'lucide-react'
 import { api, isStandaloneConn, post, useStore } from './api'
 import { openCompare } from './overlays'
+import { menuOpened } from './Select'
 
 /** One model as the server lists it (the same list the work environments use: Ollama + configured providers). */
 export type ModelOpt = { value: string; label: string; group: string; provider?: string; free?: boolean; vision?: boolean; online?: boolean; note?: string
@@ -84,6 +86,8 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
   const [value, setValue] = useState(chatModel)
   const [checking, setChecking] = useState('')
   const box = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const [at, setAt] = useState<{ left: number; top: number; bottom: number; up: boolean; max: number } | null>(null)  // null: a sheet on the phone
   const phoneOnly = useStore((s) => isStandaloneConn(s.conn))
 
   const refresh = (fresh = false) => {
@@ -103,11 +107,20 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
   }, [])
   useEffect(() => {
     if (!open) { setQ(''); setSkipNote(''); return }
-    const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
-    addEventListener('mousedown', out); addEventListener('keydown', esc)
-    return () => { removeEventListener('mousedown', out); removeEventListener('keydown', esc) }
+    const out = (e: MouseEvent) => { const t = e.target as Node; if (!box.current?.contains(t) && !panel.current?.contains(t)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOpen(false) } }
+    const gone = menuOpened(() => setOpen(false))
+    addEventListener('mousedown', out); addEventListener('keydown', esc, true); addEventListener('resize', place)
+    return () => { gone(); removeEventListener('mousedown', out); removeEventListener('keydown', esc, true); removeEventListener('resize', place) }
   }, [open])
+  // Drawn over the whole window, so a narrow side panel cannot cut it off
+  const place = () => {
+    const r = box.current?.getBoundingClientRect()
+    if (!r || matchMedia('(max-width: 639px)').matches) { setAt(null); return }
+    const above = r.top - 20, below = innerHeight - r.bottom - 20
+    const up = placement === 'up' ? above >= 260 || above > below : below < 260 && above > below
+    setAt({ left: Math.max(12, Math.min(r.left, innerWidth - 328)), top: r.bottom + 8, bottom: innerHeight - r.top + 8, up, max: Math.min(420, up ? above : below) })
+  }
   const choose = (v: string) => { localStorage.setItem(KEY(), v); setValue(v); setOpen(false) }
   /** Online models are checked before selection; unavailable ones are omitted cleanly. */
   const pick = async (m: ModelOpt) => {
@@ -142,19 +155,20 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
   const groups = [...rawGroups].sort((a, b) => rank(a) - rank(b))
   return (
     <div ref={box} className="relative shrink-0">
-      <button type="button" onClick={() => { setOpen(!open); if (!st) refresh(true) }} aria-haspopup="listbox" aria-expanded={open}
+      <button type="button" onClick={() => { place(); setOpen(!open); if (!st) refresh(true) }} aria-haspopup="listbox" aria-expanded={open}
         title={value === 'auto' ? `Model: Auto${st ? ` (${st.models[0]?.note || st.main})` : ''}` : `Model: ${cur?.label || value}`}
         className={`model-pill h-7 sm:h-8 rounded-full flex items-center gap-1 px-2.5 text-[12px] font-medium transition-colors ${value !== 'auto' ? 'is-active' : ''}`}>
         {value === 'auto' ? <Sparkles size={13} strokeWidth={1.6} /> : cur?.online ? <Cloud size={13} strokeWidth={1.6} /> : <Cpu size={13} strokeWidth={1.6} />}
         <span className={`${compact ? 'hidden sm:inline' : ''} max-w-[104px] truncate`}>{short}</span>
         <ChevronDown size={11} strokeWidth={1.6} className="opacity-65 shrink-0" />
       </button>
-      {open && (
+      {open && createPortal(
         <>
-          <div className="sm:hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px]" onClick={() => setOpen(false)} />
-          <div role="listbox" aria-label="Choose a model"
-            className={`model-popover fixed inset-x-3 bottom-[72px] z-50 sm:absolute sm:inset-x-auto sm:right-0 sm:w-[316px] max-h-[min(56dvh,420px)] flex flex-col overflow-hidden rounded-[14px] ${placement === 'down' ? 'sm:top-full sm:mt-2' : 'sm:bottom-full sm:mb-2'}`}>
-            <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-[var(--line)]">
+          <div className="sm:hidden fixed inset-0 z-[1940] bg-black/50" onClick={(e) => { e.stopPropagation(); setOpen(false) }} />
+          <div ref={panel} role="listbox" aria-label="Choose a model" onClick={(e) => e.stopPropagation()}
+            style={at ? { left: at.left, maxHeight: at.max, ...(at.up ? { bottom: at.bottom } : { top: at.top }) } : undefined}
+            className={`model-popover fixed z-[1950] flex flex-col overflow-hidden ${at ? 'w-[316px] rounded-[14px]' : 'pick-sheet'}`}>
+            <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-[var(--border-1)]">
               <span className="text-[12px] font-medium text-[var(--text-2)]">Model{st && !st.online ? ' · offline' : ''}</span>
               <div className="flex items-center gap-1">
                 <button type="button" onClick={() => refresh(true)} className="p-1.5 rounded-lg text-[var(--text-3)] hover:text-[var(--text-1)] hover:bg-[var(--surface-3)] transition-colors" title="Refresh models"><RefreshCw size={14} strokeWidth={1.5} /></button>
@@ -162,7 +176,7 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
               </div>
             </div>
             {st && st.models.length > 8 && (
-              <div className="shrink-0 px-2.5 py-2 border-b border-[var(--line)]">
+              <div className="shrink-0 px-2.5 py-2 border-b border-[var(--border-1)]">
                 <div className="relative">
                   <Search size={14} strokeWidth={1.5} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-3)] pointer-events-none" />
                   <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models"
@@ -172,7 +186,7 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
               </div>
             )}
             {skipNote && (
-              <div className="shrink-0 px-3 py-1.5 text-[11.5px] text-amber-500 border-b border-[var(--line)] flex items-center justify-between gap-2">
+              <div className="shrink-0 px-3 py-1.5 text-[11.5px] text-amber-500 border-b border-[var(--border-1)] flex items-center justify-between gap-2">
                 <span className="truncate">{skipNote}</span>
                 <button type="button" onClick={() => setSkipNote('')} className="shrink-0 opacity-70 hover:opacity-100"><X size={12} /></button>
               </div>
@@ -218,10 +232,9 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
               })}
             </div>
             {!phoneOnly && st && st.models.length > 2 && <button type="button" onClick={() => { setOpen(false); openCompare() }}
-              className="shrink-0 flex items-center gap-2 px-3.5 py-2.5 text-[12.5px] font-medium text-[var(--text-2)] hover:text-[var(--text-1)] border-t border-[var(--line)]"><Columns3 size={14} strokeWidth={1.5} />Compare models</button>}
+              className="shrink-0 flex items-center gap-2 px-3.5 py-2.5 text-[12.5px] font-medium text-[var(--text-2)] hover:text-[var(--text-1)] border-t border-[var(--border-1)]"><Columns3 size={14} strokeWidth={1.5} />Compare models</button>}
           </div>
-        </>
-      )}
+        </>, document.body)}
     </div>
   )
 }

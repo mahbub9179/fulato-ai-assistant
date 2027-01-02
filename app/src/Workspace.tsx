@@ -10,6 +10,7 @@ import {
   AlignLeft, ArrowRight,
 } from 'lucide-react'
 import { sure, askText } from './ConfirmDialog'
+import { Select } from './Select'
 import { api, getSession, isStandaloneConn, mediaUrl, myPhotoUrl, photoUrl, post, toast, useStore } from './api'
 import { Logo } from './brand'
 import { chatModel } from './ModelPicker'
@@ -393,7 +394,7 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
             <input ref={fileIn} type="file" accept="image/*" hidden onChange={(e) => { addPic(e.target.files?.[0]); e.target.value = '' }} />
             <button className="ws-icon" title="Attach a picture" onClick={() => fileIn.current?.click()}><Paperclip size={15} /></button>
             <MicButton onText={(w) => setText((old) => (old.trim() ? old.trimEnd() + ' ' : '') + w)} />
-            <select
+            <Select
               value={model}
               onChange={(e) => { set({ model: e.target.value }); localStorage.setItem('ws.model.' + (useStore.getState().user?.id || 'none'), e.target.value) }}
               className="studio-input flex-1 min-w-0 h-8 text-[12px] px-2"
@@ -410,7 +411,7 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
                   ))}
                 </optgroup>
               ))}
-            </select>
+            </Select>
             {busy ? (
               <button className="ws-btn !h-8 !rounded-lg text-rose-400" onClick={() => abort.current?.abort()}>
                 <Square size={13} />Stop
@@ -1460,9 +1461,9 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
             <div className="studio-bar shrink-0 p-3">
               <div className="flex gap-2 max-w-[900px] mx-auto">
                 <input dir="auto" value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run()} placeholder="What do you want to research?" className="bn studio-input flex-1 h-10 px-3 text-[14px]" />
-                <select value={depth} onChange={(e) => setDepth(e.target.value)} className="studio-input h-10 px-2.5 text-[13px] w-28" aria-label="Depth">
+                <Select value={depth} onChange={(e) => setDepth(e.target.value)} className="studio-input h-10 px-2.5 text-[13px] w-28" aria-label="Depth">
                   <option value="standard">Standard</option><option value="deep">Deep</option>
-                </select>
+                </Select>
                 <button className="studio-primary-btn h-10 px-4 rounded-xl text-[13.5px] font-medium flex items-center gap-1.5" onClick={() => run()} disabled={busy || !question.trim()}>
                   {busy ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}<span>Research</span>
                 </button>
@@ -1530,10 +1531,10 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
                     <span>Cites verified live pages</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <select value={depth} onChange={(e) => setDepth(e.target.value)} className="studio-input h-9 px-2.5 text-[13px]" aria-label="Depth">
+                    <Select value={depth} onChange={(e) => setDepth(e.target.value)} className="studio-input h-9 px-2.5 text-[13px]" aria-label="Depth">
                       <option value="standard">Standard</option>
                       <option value="deep">Deep</option>
-                    </select>
+                    </Select>
                     <button className="studio-primary-btn h-9 px-4 rounded-xl text-[13.5px] font-medium flex items-center gap-1.5" onClick={() => run()} disabled={busy || !question.trim()}>
                       <Search size={14} /><span>Research</span>
                     </button>

@@ -4,6 +4,7 @@ import { CalendarDays, Clock, Loader2, Moon, Pencil, Play, Plus, Sun, Trash2, X 
 import { useEffect, useState } from 'react'
 import { Alert, api, nextAlerts, toast, useStore } from './api'
 import { ask } from './ConfirmDialog'
+import { Select } from './Select'
 import { SpeakButton } from './voice'
 
 type Routine = { id: string; name: string; description?: string; prompt?: string; topic?: string; cadence: string; day: number; time: string; enabled: boolean; last_run: number; own?: boolean; running?: boolean }
@@ -126,8 +127,8 @@ export function Routines() {
           </>}
           {edit.id === 'topic_tracker' && <input className="field bn" dir="auto" autoFocus maxLength={120} aria-label="Topic" placeholder="Topic, for example: electric cars" value={edit.topic} onChange={(e) => setEdit({ ...edit, topic: e.target.value })} />}
           <div className="flex flex-wrap gap-2">
-            {edit.own && <select className="field !w-auto flex-1 min-w-[104px]" aria-label="How often" value={edit.cadence} onChange={(e) => setEdit({ ...edit, cadence: e.target.value })}><option value="daily">Every day</option><option value="weekdays">Mon to Fri</option><option value="weekly">Every week</option></select>}
-            {edit.cadence === 'weekly' && <select className="field !w-auto flex-1 min-w-[104px]" aria-label="Day" value={edit.day} onChange={(e) => setEdit({ ...edit, day: +e.target.value })}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select>}
+            {edit.own && <Select className="field !w-auto flex-1 min-w-[104px]" aria-label="How often" value={edit.cadence} onChange={(e) => setEdit({ ...edit, cadence: e.target.value })}><option value="daily">Every day</option><option value="weekdays">Mon to Fri</option><option value="weekly">Every week</option></Select>}
+            {edit.cadence === 'weekly' && <Select className="field !w-auto flex-1 min-w-[104px]" aria-label="Day" value={edit.day} onChange={(e) => setEdit({ ...edit, day: +e.target.value })}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</Select>}
             <input className="field !w-auto flex-1 min-w-[104px]" type="time" required aria-label="Time" value={edit.time} onChange={(e) => setEdit({ ...edit, time: e.target.value })} />
           </div>
           <div className="flex gap-2">

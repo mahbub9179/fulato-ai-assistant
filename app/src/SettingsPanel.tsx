@@ -7,6 +7,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { PrivacyTab } from './Privacy'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
 import { askSignOut, sure } from './ConfirmDialog'
+import { Select } from './Select'
 import { openTranslate } from './overlays'
 import { useMedia } from './hooks'
 import { applyThemeAnimated, getGlass, getTheme, setGlass, ThemeMode } from './theme'
@@ -98,13 +99,13 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
       <div className="stg-card p-4 space-y-3.5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Row label="Always reply in" hint="Auto matches the language you use, or lock one language.">
-            <select className="field" value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
+            <Select split value={value || 'auto'} disabled={busy} onChange={(e) => pick(e.target.value)}>
               {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-            </select>
+            </Select>
           </Row>
           <Row label="Screen Pilot AI" hint="Uses any Free or Paid key from API Keys. Auto picks the fastest.">
-            <select
-              className="field"
+            <Select
+              split
               value={pilotModel}
               onChange={(e) => {
                 const next = setPilotModel(e.target.value)
@@ -120,7 +121,7 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
                   ))}
                 </optgroup>
               ))}
-            </select>
+            </Select>
           </Row>
         </div>
         <div className="pt-3 border-t border-[var(--border-1)] space-y-3">
@@ -2134,18 +2135,18 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
         <div className="stg-card p-4 space-y-3.5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Row label="Online model" hint="Used in Auto (with internet) or Online mode.">
-              <select className="field" value={s.online.llm || ''} onChange={(e) => up({ online: { ...s.online, llm: e.target.value } })}>
+              <Select className="field" value={s.online.llm || ''} onChange={(e) => up({ online: { ...s.online, llm: e.target.value } })}>
                 <option value="">Same as offline model</option>
                 {groups.map((g) => <optgroup key={g} label={g}>
                   {s.choices.api_models.filter((m) => m.group === g).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                 </optgroup>)}
                 <optgroup label="On this PC (Ollama)">{s.choices.models.filter((m) => !m.includes('embed')).map((m) => <option key={m} value={m}>{m}</option>)}</optgroup>
-              </select>
+              </Select>
             </Row>
             <Row label="Offline model" hint="Runs locally on this PC without internet.">
-              <select className="field" value={s.llm} onChange={(e) => up({ llm: e.target.value })}>
+              <Select className="field" value={s.llm} onChange={(e) => up({ llm: e.target.value })}>
                 {[s.llm, ...s.choices.models.filter((m) => m !== s.llm && !m.includes('embed'))].map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
+              </Select>
             </Row>
           </div>
           {!s.choices.api_models.length ? (
@@ -2174,9 +2175,9 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
       >
         <div className="stg-card p-4 space-y-3.5">
           <Row label="Offline English voice">
-            <select className="field" value={s.en_voice} onChange={(e) => up({ en_voice: e.target.value })}>
+            <Select className="field" value={s.en_voice} onChange={(e) => up({ en_voice: e.target.value })}>
               {s.choices.en_voices.map((v) => <option key={v} value={v}>{voiceName(v)}</option>)}
-            </select>
+            </Select>
           </Row>
           <div className="divide-y divide-[var(--border-1)] border-t border-[var(--border-1)] pt-1">
             <SwitchRow
@@ -2303,9 +2304,9 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
             />
             {s.companion && (
               <Row label="Check-in interval">
-                <select className="field" value={s.companion_minutes} onChange={(e) => up({ companion_minutes: +e.target.value })}>
+                <Select className="field" value={s.companion_minutes} onChange={(e) => up({ companion_minutes: +e.target.value })}>
                   {[20, 30, 45, 60, 90, 120, 180].map((m) => <option key={m} value={m}>About every {m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}</option>)}
-                </select>
+                </Select>
               </Row>
             )}
           </div>
@@ -2631,7 +2632,7 @@ function McpServers() {
       <p className="text-[12px] text-[var(--text-3)]">Give the assistant extra tools from Model Context Protocol servers. Only you can add or use them; customer accounts never see them. With “Ask first” on, every use waits for your OK on this PC. Add only servers you trust: a server program runs on this PC.</p>
       {f && <div className="stg-card p-3 space-y-2">
         <div className="flex gap-2"><input className="field flex-1" placeholder="Name, for example: files" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-          <select className="field !w-auto" value={f.transport} onChange={(e) => setF({ ...f, transport: e.target.value as any })}><option value="stdio">Program on this PC (stdio)</option><option value="http">Web address (HTTP)</option></select></div>
+          <Select className="field !w-auto" value={f.transport} onChange={(e) => setF({ ...f, transport: e.target.value as any })}><option value="stdio">Program on this PC (stdio)</option><option value="http">Web address (HTTP)</option></Select></div>
         {f.transport === 'stdio' ? <div className="flex gap-2"><input className="field !w-40" placeholder="Command: python, npx, uvx" value={f.command} onChange={(e) => setF({ ...f, command: e.target.value })} />
           <input className="field flex-1" placeholder="Arguments, for example: server.py" value={f.args} onChange={(e) => setF({ ...f, args: e.target.value })} /></div>
           : <input className="field" placeholder="https://example.com/mcp" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} />}
@@ -2702,10 +2703,10 @@ function Agents({ say }: { say: (t: string) => void }) {
             <input className="field" placeholder="Name, e.g. Video Editor" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
             <input className="field" placeholder="What it is good at (one line)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
             <textarea className="field min-h-32" placeholder="Instructions: role, style, rules, steps…" value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} />
-            <select className="field" value={f.model || ''} onChange={(e) => setF({ ...f, model: e.target.value })}>
+            <Select className="field" value={f.model || ''} onChange={(e) => setF({ ...f, model: e.target.value })}>
               <option value="">Model: same as the assistant</option>
               {models.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-            </select>
+            </Select>
             <div className="flex gap-2">
               <button className="btn btn-primary flex-1" onClick={() => f.name?.trim() && act(async () => { const r = await post('/api/agents', f); setF(null); return r }, 'Agent saved ✓')}><Save size={15} />Save agent</button>
               <button className="btn" onClick={() => setF(null)}>Cancel</button>
@@ -3002,9 +3003,9 @@ function TasksTab({ say }: { say: (t: string) => void }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <Row label="When" hint='e.g. "18:30", "in 20 minutes"'><input className="field" type="text" name="reminder-when" autoComplete="off" spellCheck={false} placeholder="e.g. 18:30, tomorrow 7:00" value={f.when} onChange={(e) => setF({ ...f, when: e.target.value })} /></Row>
             <Row label="Repeat">
-              <select className="field" value={f.repeat} onChange={(e) => setF({ ...f, repeat: e.target.value })}>
+              <Select className="field" value={f.repeat} onChange={(e) => setF({ ...f, repeat: e.target.value })}>
                 <option value="none">Once</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option>
-              </select>
+              </Select>
             </Row>
           </div>
           <Row label={f.kind === 'task' ? 'What to do' : f.kind === 'alarm' ? 'Label (optional)' : 'What to remind'} hint={f.kind === 'task' ? 'Done by the assistant at that time, e.g. "send C:\\report.pdf to Telegram"' : undefined}>
@@ -3065,10 +3066,10 @@ function TasksTab({ say }: { say: (t: string) => void }) {
             <div className="text-sm text-emerald-300 flex items-center gap-2"><Check size={15} />Connected as @{tg.bot}</div>
             <Row label="Send to" hint="Chats that pressed Start on your bot. Press Find chats after a new one does.">
               <div className="flex gap-2">
-                <select className="field flex-1" value={tg.default} onChange={(e) => act('def', () => post('/api/telegram', { default: e.target.value }))}>
+                <Select className="field flex-1" value={tg.default} onChange={(e) => act('def', () => post('/api/telegram', { default: e.target.value }))}>
                   {!tg.chats.length && <option value="">No chats yet</option>}
                   {tg.chats.map((c) => <option key={c}>{c}</option>)}
-                </select>
+                </Select>
                 <button className="btn" disabled={!!busy} onClick={() => act('find', () => post('/api/telegram', { find: true }))}>{busy === 'find' ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}Find chats</button>
               </div>
             </Row>

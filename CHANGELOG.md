@@ -12,6 +12,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Changed
 - **The account card shows who is signed in.** Before, every admin saw the owner's name and photo.
 - Questions like "Delete this?" are asked in FULATO's own window instead of the browser's.
+- **New menus of choices:** every list to pick from has FULATO's own look. It opens at the field on the PC and from the bottom on the phone; long lists can be searched.
 - "Allow PC control" asks first and says what FULATO can then do.
 - Clearer words in the whole app, and the free keys come first in Settings > API Keys.
 - **One simple look:** the chat is the home page for everybody, with one short side menu.
@@ -36,6 +37,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Chat answers in the phone app and from Claude on the PC appear word by word.
 - **Phone design:** a new side menu with search, chats by day and account; short suggestions that stay on one line; Meetings has the same Home and Back buttons as the other pages.
 - **New opening and icon:** the living flower opens its petals and blinks while FULATO starts, on the phone and the PC, in light or dark; the app icon is white with the smiling flower, and follows the phone's own icon colors on Android 13 and newer.
+- The model menu is never cut off: it was hidden in Translate and half visible in Autopilot on the PC.
 - Less lag: light and dark switch at once on phones, opening a long chat does not animate every message, and menus no longer blur what is behind them on phones.
 
 ### Security

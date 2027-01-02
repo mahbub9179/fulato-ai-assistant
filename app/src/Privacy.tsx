@@ -254,9 +254,12 @@ export function PrivacyTab({ say }: { say: (t: string) => void }) {
               role="switch"
               aria-checked={studio}
               onClick={() => setStudio((v) => !v)}
-              className="flex items-center justify-between gap-3 w-full text-left py-1 cursor-pointer"
+              className="flex items-center justify-between gap-3 w-full text-left rounded-xl border border-[var(--border-1)] px-3 py-2.5 hover:border-[var(--border-2)] transition-colors"
             >
-              <span className="text-[12.5px] text-[var(--text-2)]">Include the files of the former Video Studio (much bigger)</span>
+              <span className="min-w-0">
+                <span className="block text-[13px] font-medium text-[var(--text-1)]">Include old videos</span>
+                <span className="block mt-0.5 text-[12px] text-[var(--text-3)] leading-snug">Projects and videos from the earlier Video Studio. The backup gets much bigger.</span>
+              </span>
               <span className={`shrink-0 h-6 w-11 rounded-full relative transition-colors ${studio ? 'bg-[#2563eb]' : 'bg-slate-500/35'}`}>
                 <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all flex items-center justify-center ${studio ? 'left-[22px]' : 'left-0.5'}`}>
                   {studio && <Check size={11} className="text-[#2563eb]" />}
