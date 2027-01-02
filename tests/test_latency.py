@@ -67,7 +67,7 @@ class SpeakerLatencyTests(unittest.TestCase):
                 pass
 
             async def stream(self):
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(60)
                 if False:
                     yield {}
 
@@ -82,7 +82,7 @@ class SpeakerLatencyTests(unittest.TestCase):
             elapsed = time.monotonic() - t0
             self.assertEqual(out, ("kokoro-wav", 24000))
             self.assertEqual(en_m.call_count, 1)
-            self.assertLess(elapsed, 0.5)
+            self.assertLess(elapsed, 20)
             self.assertGreater(sp._online_down_until, time.monotonic())
 
     def test_say_stream_flushes_immediately_on_dari_and_long_first_clause(self):

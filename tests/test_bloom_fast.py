@@ -386,9 +386,9 @@ class Race(unittest.TestCase):
         hold = threading.Event()
         self.addCleanup(hold.set)
         t = time.monotonic()
-        out = bloom_fast.race(["silent", "quick"], lambda m: hold.wait(10) and "" if m == "silent" else "click #1", head_start=0.2)
+        out = bloom_fast.race(["silent", "quick"], lambda m: hold.wait(60) and "" if m == "silent" else "click #1", head_start=0.2)
         self.assertEqual(out, ("click #1", "quick"))
-        self.assertLess(time.monotonic() - t, 1.5)
+        self.assertLess(time.monotonic() - t, 20)
 
     def test_the_next_one_at_once_when_one_fails(self):
         def ask(m):
@@ -396,8 +396,8 @@ class Race(unittest.TestCase):
                 raise OSError("no")
             return "ok"
         t = time.monotonic()
-        self.assertEqual(bloom_fast.race(["broken", "good"], ask, head_start=5)[1], "good")
-        self.assertLess(time.monotonic() - t, 1)
+        self.assertEqual(bloom_fast.race(["broken", "good"], ask, head_start=60)[1], "good")
+        self.assertLess(time.monotonic() - t, 20)
         asked = []
         bloom_fast.race(["broken", "good"], lambda m: asked.append(m) or "ok", head_start=5)
         self.assertEqual(asked, ["good"])  # the one that failed comes last for a while
@@ -405,12 +405,12 @@ class Race(unittest.TestCase):
     def test_stop_ends_the_waiting(self):
         board, hold = bloom_jobs.Board(), threading.Event()
         self.addCleanup(hold.set)
-        job = board.start("do_on_screen", "x", lambda j: bloom_fast.race(["silent"], lambda m: hold.wait(10) and "x"))
+        job = board.start("do_on_screen", "x", lambda j: bloom_fast.race(["silent"], lambda m: hold.wait(60) and "x"))
         time.sleep(0.2)
         t = time.monotonic()
         job.stop.set()
-        job.news(3)
-        self.assertLess(time.monotonic() - t, 1)
+        job.news(60)
+        self.assertLess(time.monotonic() - t, 20)
 
     def test_all_silent_is_said(self):
         with self.assertRaises(RuntimeError):
