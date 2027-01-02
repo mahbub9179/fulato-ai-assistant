@@ -173,6 +173,37 @@ class Fast(unittest.TestCase):
         self.assertNotIn("secret", text)
 
 
+class PlainWords(unittest.TestCase):
+    """The orders the voice really gave on the PC of the owner."""
+
+    def steps(self, text):
+        return [(c.op, c.args["name"]) for c in bloom_fast.plain_steps(text, command)]
+
+    def test_understood(self):
+        for text, want in (
+                ("Click on the BotFather chat item in the list.", [("click", "BotFather")]),
+                ("In the Telegram search bar, type Milan and select Milan's contact", [("seek", "Milan")]),
+                ("Click on the search bar in Telegram, type BotFather, and click on the BotFather chat.", [("seek", "BotFather")]),
+                ("Click the Settings button", [("click", "Settings")]), ('Click "Save as"', [("click", "Save as")]),
+                ("Click File, then click Export", [("click", "File"), ("click", "Export")])):
+            self.assertEqual(self.steps(text), want, text)
+
+    def test_the_rest_is_left_to_something_that_sees(self):
+        for text in ("Click the Telegram search bar and type Milan", "Drag the clip to the second track", "Click the first result",
+                     "Click the red car in the picture of the street at night", "Write an email to Sam and send it", "", "Click it"):
+            self.assertEqual(self.steps(text), [], text)
+
+    def test_seek_opens_the_chat(self):
+        s = ChatWindow("Rahim", hidden=["Milon fd"])
+        board = bloom_jobs.Board()
+
+        def go(job):
+            st = bloom_fast.Steps(work(s, [], job), command, lambda: work(s, [], job).w.capture(), wait=0.3)
+            return str(st.run(bloom_fast.plain_steps("In the Telegram search bar, type Milan and select Milan's contact", command)))
+        out = board.run("do_on_screen", "x", go)
+        self.assertEqual(s.open, "Milon fd", out)
+
+
 class Race(unittest.TestCase):
     def setUp(self):
         bloom_fast.SLOW.clear()

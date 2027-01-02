@@ -124,6 +124,7 @@ class Steps:
 
     def __init__(self, work, command, frame, wait: float = 3.0) -> None:
         self.work, self.command, self.frame, self.wait = work, command, frame, wait
+        self.missing = False  # the last run ended because something was not there, not because of a no
         work.brisk = True
         work.w.hands.pace = 0.5
 
@@ -169,8 +170,21 @@ class Steps:
 
     def run(self, cmds: list) -> tuple[bool, str]:
         """(all done, what happened). Ends at the first thing that is not there."""
+        self.missing = False
         for n, c in enumerate(cmds, 1):
             self.work.job.check()
+            if c.op == "seek":
+                chat = Chat(self, "", None)
+                want = names(c.args["name"])
+                hits = self.until(lambda f, want=want: rows(want, f), 0.4) or chat._search(want)
+                if len(hits) > 1:
+                    return False, f'There are several: {"; ".join(t for t, _ in hits[:5])}. Ask the person which one, then use that exact name.'
+                if not hits:
+                    self.missing = True
+                    return False, f'Step {n}: I found no "{want[0]}".'
+                if no := self.press(hits[0][1]):
+                    return False, no
+                continue
             if c.op not in OPS:
                 continue
             if c.op in ("click", "double_click", "right_click") and "x" not in c.args and not c.args.get("n"):
@@ -179,6 +193,7 @@ class Steps:
                 if isinstance(it, list):
                     return False, f'There are several: {"; ".join(it[:5])}. Ask the person which one, then use that exact name.'
                 if it is None:
+                    self.missing = True
                     return False, f'Step {n}: "{want[0]}" is not in the window "{self.smap.window_title()[:60]}".'
                 no = self.press(it, c.op)
             else:
@@ -201,6 +216,43 @@ def steps_of(text: str, parse, command) -> list:
     return out
 
 
+_THING = r"(?:\s+(?:contact|chat|button|icon|tab|menu|link|item|row|entry|option|field|conversation|result|name))*"
+_WHERE = r"(?:\s+(?:in|from|on)\s+(?:the\s+)?[\w ]*(?:list|results?|screen|window|sidebar|app|telegram|whatsapp|messenger|discord))?"
+_PRESS = re.compile(rf"(?i)^(?:click|press|select|choose|open|tap)(?:\s+on)?\s+(?:the\s+)?(.+?)(?:['’]s)?{_THING}{_WHERE}$")
+_LOOK_FOR = re.compile(r"(?i)^(?:type|enter|write|search(?:\s+for)?)\s+(.+?)(?:\s+(?:in|into)\s+(?:the\s+)?[\w ]*search[\w ]*)?$")
+_SEARCH = re.compile(r"(?i)\bsearch\s*(?:bar|field|box)?\b")
+
+
+def plain_steps(task: str, command) -> list:
+    """The steps of a short order in plain words, such as "Click the search bar, type Milan and select Milan's contact".
+    Empty when any part of it is not understood: then something that sees has to do it."""
+    text = " ".join((task or "").split()).strip(" .")
+    text = re.sub(r"(?i)^in\s+(?:the\s+)?[\w ]*?search\s*(?:bar|field|box)\s*,\s*", "click the search bar, ", text)
+    text = re.sub(r"(?i)^in\s+(?:the\s+)?[\w ]+?,\s*", "", text)
+    parts = [p.strip(" .") for p in re.split(r"(?i)\s*(?:,\s*and\s+then|,\s*then|,\s*and|\band\s+then|,|\bthen|\band)\s+", text) if p.strip(" .")]
+    out, searching, sought = [], False, ""
+    for p in parts:
+        bare = p.strip("\"'“”")
+        if re.match(r"(?i)^(?:click|press|select|open|tap|focus)\b", bare) and _SEARCH.search(bare) and len(bare.split()) <= 8:
+            searching = True
+        elif (m := _LOOK_FOR.match(bare)) and (searching or _SEARCH.search(bare)):
+            sought, searching = m.group(1).strip("\"'“”"), True
+        elif m := _PRESS.match(bare):
+            name = m.group(1).strip("\"'“”")
+            if len(name.split()) > 4 or re.search(r"(?i)\b(?:first|last|second|next|top|bottom|left|right|it|this|that|these|every|all)\b", name):
+                return []
+            if sought and score(sought, name) > 0:
+                out.append(command("seek", {"name": name}))
+                sought = ""
+            else:
+                out.append(command("click", {"name": name, "also": ""}))
+        else:
+            return []
+    if sought or searching and not out:
+        return []  # only to be typed, nothing to open
+    return out
+
+
 # ── chats ────────────────────────────────────────────────────────────────────
 WEB = {"messenger": "https://www.messenger.com", "facebook": "https://www.facebook.com/messages",
        "facebook messenger": "https://www.messenger.com", "instagram": "https://www.instagram.com/direct/inbox/"}
@@ -218,6 +270,12 @@ def _message_field(found):
     fields = [i for i in found if i.kind in ("Edit", "Document") and not i.password and not bloom_gate.SEARCHY.search(i.name or "")
               and i.bottom - i.top < 420]
     return max(fields, key=lambda i: i.bottom, default=None)
+
+
+def app_in(text: str) -> str:
+    """The chat program an order names."""
+    low = (text or "").lower()
+    return next((a for a in PROGRAMS if re.search(rf"\b{a}\b", low)), "")
 
 
 class Chat:

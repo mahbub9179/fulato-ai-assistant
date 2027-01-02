@@ -296,6 +296,29 @@ class BloomCore:
         ok, out = self._steps(name, job).run(cmds)
         return out if ok else f"STOPPED, not finished. {out}"
 
+    def _by_name(self, task: str, job) -> str | None:
+        """Does a short order without looking at pictures. None when that is not possible; then the slow way is used."""
+        from . import screen_pilot as sp
+        cmds = bloom_fast.plain_steps(task, lambda op, a: sp.PilotCommand(op, a, op))
+        if not cmds or self._shut():
+            return None
+        steps = self._steps("do_on_screen", job)
+        steps.wait = 1.2
+        if app := bloom_fast.app_in(task):
+            chat = bloom_fast.Chat(steps, app, None)
+            if not chat.front():
+                sp._execute_os_command(sp.PilotCommand("open_app", {"app": app}, app), None)
+                end = time.monotonic() + 8
+                while not chat.front() and time.monotonic() < end:
+                    job.check()
+                    time.sleep(0.08)
+                if not chat.front():
+                    return None
+        ok, out = steps.run(cmds)
+        if ok:
+            return f"Done. {out}"
+        return None if steps.missing else f"STOPPED, not finished. {out}"
+
     def _do_click_on(self, args: dict, job) -> str:
         from . import screen_pilot as sp
         want = str(args.get("name") or "").strip()

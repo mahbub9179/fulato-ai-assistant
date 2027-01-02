@@ -162,8 +162,9 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             {
                 "name": "do_on_screen",
                 "description": (
-                    "Perform a visual multi-step GUI action on ANY connected PC monitor (clicking buttons, "
-                    "selecting items, writing code in an editor, filling fields, navigating apps across all monitors)."
+                    "SLOW, last choice: a second AI looks at pictures of the screen and clicks. Only for things without a name, "
+                    "such as a spot in a picture or a timeline. To click a contact, chat, button, menu or field use click_on, "
+                    "open_chat, message_person or do_steps instead."
                 ),
                 "parameters": {
                     "type": "OBJECT",

@@ -1286,18 +1286,18 @@ def _call_gui_grounder(models: list[str], task: str, frame: ScreenFrame, history
     from . import bloom_fast
 
     def ask(model: str) -> str:
+        if model == LOCAL:
+            return bloom_local.think(_GUI_GROUNDING_PROMPT, user_prompt, frame.jpeg_b64)
         res = providers.chat(model, msgs, tools=[], temperature=0.1, timeout=20, fast=True, max_tokens=700)
         return (getattr(getattr(res, "message", None), "content", "") or "").strip()
     online = [m for m in models if providers.is_api_model(m)]
     if not online:
         raise RuntimeError("No vision API model available.")
-    try:
-        return bloom_fast.race(online, ask)
-    except RuntimeError as exc:
-        log.warning("no online model found the next step: %s", exc)
-        if not bloom_local.model():
-            raise
-        return bloom_local.think(_GUI_GROUNDING_PROMPT, user_prompt, frame.jpeg_b64), LOCAL
+    # the one on this PC is asked right after the first: it answers also when the line to the others is silent
+    line = online[:1] + ([LOCAL] if bloom_local.model() else []) + online[1:]
+    answer, model = bloom_fast.race(line, ask)
+    log.info("Bloom's next step came from %s", model)
+    return answer, model
 
 
 _APP_PROCESS_NAMES: dict[str, list[str]] = {
@@ -1420,6 +1420,12 @@ def _focus_windows_window(title: str, action: str = "focus") -> str:
         return True
 
     user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    if not found_hwnds and needle:  # many programs show the open chat or file as their title, not their own name
+        from . import bloom_fast, screen_map
+        for prog in bloom_fast.PROGRAMS.get(needle, (needle.replace(".exe", ""),)):
+            if h := screen_map.window_of(prog):
+                found_hwnds.append((h, title.strip()))
+                break
     if not found_hwnds:
         return f"No open window matching '{title}'."
     hwnd, matched = found_hwnds[0]
@@ -2372,6 +2378,8 @@ class ScreenPilotManager(BloomCore):
                 return "No task specified."
             if safety.halted():
                 return "Blocked by safety gate: Emergency Stop is active"
+            if int(args.get("monitor") or 0) == 0 and (out := self._by_name(task, job)) is not None:
+                return out
             if not _pick_grounding_models(self._listen_model) and not bloom_local.model():
                 return "No model that can see the screen is set up. Add a key in Settings, API Keys."
             return self.screen_work(task, job, int(args.get("monitor") or 0)).run()
