@@ -2180,8 +2180,8 @@ class ScreenPilotManager(BloomCore):
             mon_req = int(args.get("monitor") or 0)
             mons = list_monitors()
             models = pick_vision_models(self._listen_model)
-            if not models:
-                return "No vision API model configured."
+            if not models and not bloom_local.model():
+                return "No AI that can see is set up. This is what Windows says itself: " + self.reader.where()
             images_b64: list[str] = []
             desc_lines: list[str] = []
             if mon_req > 0 and mon_req <= len(mons):
@@ -2207,17 +2207,21 @@ class ScreenPilotManager(BloomCore):
                 + f"\n\nLook carefully at the attached screenshot(s) and answer concisely in plain text (2-4 sentences): {question}"
             )
             msgs = [{"role": "user", "content": prompt, "images": images_b64}]
-            for model in models:
-                if not providers.is_api_model(model):
-                    continue
-                try:
-                    res = providers.chat(model, msgs, tools=[], temperature=0.1, timeout=24)
-                    txt = (getattr(getattr(res, "message", None), "content", "") or "").strip()
-                    if txt:
-                        return txt[:650]
-                except Exception as exc:
-                    log.warning("Live read_screen %s failed: %s", model, exc)
-            return "Could not read the screen right now."
+            from . import bloom_fast
+
+            def ask(model: str) -> str:
+                if model == LOCAL:
+                    fr = capture_screen(max_width=1280, quality=76, monitor=mon_req or front_monitor()["index"])
+                    return bloom_local.think("You describe a screen in plain, exact words.", question, fr.jpeg_b64, 400)
+                res = providers.chat(model, msgs, tools=[], temperature=0.1, timeout=20)
+                return (getattr(getattr(res, "message", None), "content", "") or "").strip()
+            online = [m for m in models if providers.is_api_model(m)]
+            try:
+                text, _m = bloom_fast.race(online[:1] + ([LOCAL] if bloom_local.model() else []) + online[1:], ask)
+                return text[:2000 if self.aloud() else 650]
+            except RuntimeError as exc:
+                log.warning("no model could look at the screen: %s", exc)
+                return "No AI could look at the picture right now. This is what Windows says itself: " + self.reader.where()
 
         if name == "open_url":
             url = str(args.get("url") or "").strip()
@@ -2701,6 +2705,7 @@ class ScreenPilotManager(BloomCore):
 
     def _emit(self, **payload) -> None:
         phase = payload.get("phase")
+        self._ears(payload)
         if phase == "speaking" and payload.get("active") and not self._question_aloud:
             self._question_aloud = time.monotonic()
         ov = self._overlay

@@ -112,10 +112,10 @@ def _ask(fn, default=None, wait: float = WAIT):
     return box[0] if box and box[0] is not None else default
 
 
-def _item(e) -> Item | None:
+def _item(e, width: int = 80) -> Item | None:
     r = e.CachedBoundingRectangle
     name = " ".join((e.CachedName or "").split())
-    return Item(KINDS.get(e.CachedControlType, "Other"), name[:80], r.left, r.top, r.right, r.bottom,
+    return Item(KINDS.get(e.CachedControlType, "Other"), name[:width], r.left, r.top, r.right, r.bottom,
                 e.CachedAutomationId or "", bool(e.CachedIsPassword), e)
 
 
@@ -172,7 +172,7 @@ def window_of(program: str) -> int:
     return int(hits[0]) if hits else 0
 
 
-def items(hwnd: int = 0, limit: int = 400) -> list[Item]:
+def items(hwnd: int = 0, limit: int = 400, width: int = 80) -> list[Item]:
     """Everything in the front window that can be pressed or filled in."""
     hwnd = hwnd or foreground()
     if not hwnd:
@@ -184,7 +184,7 @@ def items(hwnd: int = 0, limit: int = 400) -> list[Item]:
         found = root.FindAllBuildCache(4, cond, want)
         out = []
         for i in range(min(found.Length, 4000)):
-            it = _item(found.GetElement(i))
+            it = _item(found.GetElement(i), width)
             if it.kind == "Other" or it.right - it.left < 6 or it.bottom - it.top < 6:
                 continue
             if not it.name and it.kind != "Edit":
@@ -277,6 +277,49 @@ def focused() -> tuple[Item, str] | None:
             return it, (p.QueryInterface(U.IUIAutomationTextPattern).DocumentRange.GetText(20000) or "")
         return it, ""
     return _ask(go, None, 0.8)
+
+
+def page_text(hwnd: int = 0, limit: int = 120_000) -> str:
+    """All the text of a page or document in a window. Where a program has no such text: its labels, from top to bottom."""
+    hwnd = hwnd or foreground()
+
+    def go(uia, U, want):
+        root = uia.ElementFromHandle(hwnd)
+        best, size = "", 0
+        for kind in (50030, 50004):  # Document, then a big field such as the one of an editor
+            found = root.FindAllBuildCache(4, uia.CreateAndCondition(uia.CreatePropertyCondition(30022, False),
+                                                                     uia.CreatePropertyCondition(30003, kind)), want)
+            for i in range(min(found.Length, 12)):
+                e = found.GetElement(i)
+                it = _item(e)
+                area = (it.right - it.left) * (it.bottom - it.top)
+                if it.password or area <= size or kind == 50004 and it.bottom - it.top < 120:
+                    continue
+                p = e.GetCurrentPattern(_TEXT)
+                text = p.QueryInterface(U.IUIAutomationTextPattern).DocumentRange.GetText(limit) if p else ""
+                if (text or "").replace("\ufffc", "").strip():
+                    best, size = text, area
+            if best:
+                return best.replace("\ufffc", " ")
+        found = root.FindAllBuildCache(4, uia.CreateAndCondition(uia.CreatePropertyCondition(30022, False),
+                                                                 uia.CreatePropertyCondition(30003, 50020)), want)
+        rows = [_item(found.GetElement(i), 2000) for i in range(min(found.Length, 1500))]
+        rows = [r for r in rows if r.name]
+        rows.sort(key=lambda r: (r.top // 12, r.left))
+        return "\n".join(dict.fromkeys(r.name for r in rows))[:limit]
+    return _ask(go, "", 4.0)
+
+
+def selection() -> str:
+    """The text that is marked where the keyboard is."""
+    def go(uia, U, want):
+        e = uia.GetFocusedElementBuildCache(want)
+        p = None if e.CachedIsPassword else e.GetCurrentPattern(_TEXT)
+        if not p:
+            return ""
+        got = p.QueryInterface(U.IUIAutomationTextPattern).GetSelection()
+        return "\n".join(got.GetElement(i).GetText(50_000) or "" for i in range(got.Length))
+    return _ask(go, "", 1.5)
 
 
 def _plain(s: str) -> str:

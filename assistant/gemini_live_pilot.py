@@ -23,7 +23,7 @@ from typing import Any, Callable
 import numpy as np
 
 from .bloom_tools import TOOLS as BLOOM_TOOLS
-from . import bloom_jobs, bloom_store
+from . import bloom_jobs, bloom_speech, bloom_store
 from .bloom_voice import EarlyStart, EchoGate, MicLevel
 
 log = logging.getLogger("assistant.gemini_live")
@@ -610,6 +610,9 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "for or type a name that looks misheard while a fitting one is known. When two fit, ask which in a few words. When the "
         "person repeats or corrects something, the newest words count; do not hold on to what you heard first. Do not tell a person "
         "that they said it wrong. A sentence that stops in the middle is not finished: wait for the rest before you act.\n"
+        "13. READING: to say what stands on the screen, in a chat, a mail or a page, call read_aloud; it is exact and instant. read_screen looks at a "
+        "picture: for photos, charts and windows that give no text. Read the words as they are; do not leave out or invent anything.\n"
+        f"{bloom_speech.ALOUD if bloom_store.options()['aloud'] else ''}\n"
         f"{wake_line}"
         f"{mem_block}"
         f"{name_block}"
@@ -814,6 +817,10 @@ class GeminiLiveSession:
                     model_idx += 1
                 if self._stop_ev.is_set():
                     break
+                if "api key" in err_txt.lower() or "api_key" in err_txt.lower():
+                    self._emit(phase="line", error="The voice does not accept the API key. Check it in Settings, API Keys.")
+                elif backoff > 0.5:
+                    self._emit(phase="line")
                 await asyncio.sleep(min(4.0, backoff))
                 backoff = min(4.0, backoff * 1.6)
 

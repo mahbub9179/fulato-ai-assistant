@@ -20,6 +20,7 @@ OPTIONS = {
     "see": True,           # the live voice gets pictures of the screen while the person talks or Bloom works
     "ask_first": True,     # asks before it sends, deletes or pays
     "mouse_pauses": True,  # the person's hand on the mouse stops Bloom
+    "aloud": False,        # for people who do not see the screen: Bloom explains everything in words and sounds
     "offline": False,      # only models on this PC
     "on_camera": False,    # the flower and its drawings are also seen in screen recordings
 }
@@ -50,14 +51,26 @@ def _write(name: str, data) -> None:
 def options() -> dict:
     with _lock:
         saved = _read("options.json", {})
-    return {k: bool(saved.get(k, v)) for k, v in OPTIONS.items()}
+    now = {k: bool(saved.get(k, v)) for k, v in OPTIONS.items()}
+    if now["aloud"]:
+        now["ask_first"] = True  # nobody can notice a wrong name or text on the screen in time
+    return now
 
 
 def set_options(new: dict) -> dict:
     with _lock:
-        now = {**options(), **{k: bool(v) for k, v in (new or {}).items() if k in OPTIONS}}
-        _write("options.json", now)
-    return now
+        saved = _read("options.json", {})
+        _write("options.json", {**{k: bool(saved.get(k, v)) for k, v in OPTIONS.items()},
+                                **{k: bool(v) for k, v in (new or {}).items() if k in OPTIONS}})
+    return options()
+
+
+def last_start(new: dict | None = None) -> dict:
+    """How Bloom was last started in the app, so that the key on the keyboard starts it the same way."""
+    with _lock:
+        if new is not None:
+            _write("start.json", new)
+        return _read("start.json", {})
 
 
 # ── names the person uses ────────────────────────────────────────────────────

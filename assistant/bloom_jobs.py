@@ -75,7 +75,7 @@ class Job:
         self.question, self.asked_at, self.state = question, time.monotonic(), "asking"
         self._news.put(("ask", question))
         self.board.changed(self)
-        end = time.monotonic() + ANSWER_WAIT
+        end = time.monotonic() + self.board.answer_wait
         yes = False
         try:
             while time.monotonic() < end:
@@ -110,6 +110,7 @@ class Job:
 class Board:
     def __init__(self, on_change=None, on_end=None) -> None:
         self.jobs: list[Job] = []
+        self.answer_wait = ANSWER_WAIT
         self._lock = threading.RLock()
         self.on_change = on_change or (lambda job: None)
         self.on_end = on_end or (lambda job: None)

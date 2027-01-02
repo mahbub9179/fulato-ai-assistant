@@ -6,7 +6,7 @@ import { api, isNative, post, toast, useStore } from './api'
 import { PilotOverlay, sendFile, takeFile } from './bloom'
 import { askText, sure } from './ConfirmDialog'
 
-type Options = { see: boolean; ask_first: boolean; mouse_pauses: boolean; offline: boolean; on_camera: boolean }
+type Options = { aloud: boolean; see: boolean; ask_first: boolean; mouse_pauses: boolean; offline: boolean; on_camera: boolean }
 type Row = { id: string; at: number; what: string; steps: string[]; result: string; state: string; undone: boolean; can_undo: boolean }
 type Lesson = { id: string; name: string; at: number; steps: number }
 export type BloomJob = { id: string; name: string; what: string; state: string; step: string; question: string; result: string; background: boolean; began: number }
@@ -15,6 +15,7 @@ type State = { options: Options; history: Row[]; jobs: BloomJob[]; lessons: Less
 type Offline = { model: string; hears: boolean; why?: string }
 
 const SWITCHES: [keyof Options, string, string][] = [
+  ['aloud', 'Explain everything aloud', 'For people who are blind or see badly. Bloom describes the screen, reads every message back and uses sounds. It can do the same for everybody; here it only says more.'],
   ['ask_first', 'Ask before it sends, deletes or pays', 'Bloom reads out what it is about to do and waits for your yes.'],
   ['mouse_pauses', 'Your mouse comes first', 'Move the mouse and Bloom waits. It goes on when you stop.'],
   ['see', 'See the screen while you talk', 'Bloom already knows what you point at. Pictures go only to the AI you chose, and only while Bloom is on.'],
@@ -125,10 +126,13 @@ export default function BloomPanel({ Toggle }: { Toggle: (p: { on: boolean; set:
                   {k === 'offline' && offline && off ? (off.model ? `${off.model} sees and clicks.${off.hears ? '' : ' Speech recognition is not installed yet, so type your request.'}` : off.why || 'No AI that can see is installed. Add one under Local models.') : note}
                 </div>
               </div>
-              <Toggle on={s.options[k]} label={title} set={(v) => act(k, () => post('/api/pilot/options', { [k]: v }))} />
+              {k === 'ask_first' && s.options.aloud
+                ? <span className="text-[12px] text-[var(--text-3)] shrink-0">Always on</span>
+                : <Toggle on={s.options[k]} label={title} set={(v) => act(k, () => post('/api/pilot/options', { [k]: v }))} />}
             </Line>
           ))}
         </ul>
+        {s.windows && <p className="border-t border-[var(--border-1)] py-2.5 text-[12px] text-[var(--text-3)]">Press <kbd className="font-semibold text-[var(--text-2)]">Ctrl + Alt + B</kbd> in any program to start or stop Bloom. Esc twice stops what it is doing.</p>}
       </div>
 
       {s.windows && (

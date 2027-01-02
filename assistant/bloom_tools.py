@@ -10,6 +10,15 @@ def _t(name: str, description: str, required: tuple = (), /, **props) -> dict:
 
 
 TOOLS = [
+    _t("read_aloud", "Reads what is on the screen in exact words, at once and without a picture. For 'read this', 'what does it say', "
+       "'where am I', 'what are the last messages', 'what can I press', 'read on'. You get the words; say them to the person.", ("what",),
+       what=("s", "where (program, window, keyboard), text (page or document, part by part), messages (of the open chat), list (chats, "
+             "mails or files in the list), buttons, links, fields, field (what stands in the field with the keyboard), selection."),
+       action=("s", "For text: start, next, back or again."), find=("s", "For text: go to the part with these words."),
+       count=("i", "For messages and list: how many.")),
+    _t("explain_more", "Switches Bloom to speaking for a person who does not see the screen: it explains everything in words and sounds. "
+       "Call it when the person says they are blind, see badly or cannot look at the screen, and with on=false when they want short answers again.",
+       ("on",), on=("b", "true or false.")),
     _t("click_on", "FASTEST way to press anything that has a name: a button, a menu, a tab, a link, a contact, a chat, a file. "
        "Finds it by its name in the window in front, at once.", ("name",), name=("s", "The name, as it stands on the screen if you know it."),
        also=("s", "The same name in other spellings and scripts, with | between them, e.g. Ivan|Iwan|Иван."), how=("s", "single, double or right.")),

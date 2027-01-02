@@ -384,6 +384,21 @@ def session_user(token: str | None) -> dict | None:
         return u
 
 
+def session_key(token: str | None) -> str:
+    """Names a sign-in without giving the token away."""
+    return _token_key(token) if token and len(token) <= 100 else ""
+
+
+def user_of_key(key: str) -> dict | None:
+    """The account of a sign-in that is still open, or None after signing out."""
+    with _lock:
+        s = _read(SESSIONS, {}).get(key or "-")
+        if not s or s.get("expires", 0) < time.time():
+            return None
+        u = _find(users(), uid=s["uid"])
+        return None if not u or u.get("disabled") else u
+
+
 def end_session(token: str | None) -> None:
     if not token:
         return

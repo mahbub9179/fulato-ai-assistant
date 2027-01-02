@@ -85,6 +85,13 @@ class Assistant:
             self.ready.set()
             self.hub.emit("state", state="idle")
             self.status("Ready")
+            try:
+                from . import screen_pilot
+                if self.speaker:
+                    screen_pilot.pilot.set_speaker(self.speaker)
+                screen_pilot.pilot.ready(lambda: self.set_mic(False))
+            except Exception:
+                log.exception("Bloom could not get ready")
             threading.Thread(target=self._pc_worker, daemon=True, name="pc-worker").start()
             tools._ctx["say_later"] = lambda t: self.pc_queue.put((t, "__say__", None))
             from .companion import Companion

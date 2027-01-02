@@ -1279,7 +1279,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
             asst.set_mic(False)
             if asst.speaker:
                 screen_pilot.pilot.set_speaker(asst.speaker)
-        return screen_pilot.pilot.set_listening(on=on, wake_name=wake_name, mode=mode, model=model, user=user)
+        r = screen_pilot.pilot.set_listening(on=on, wake_name=wake_name, mode=mode, model=model, user=user)
+        if on and r.get("ok") and user and user.get("role") == "admin":
+            bloom_store.last_start({"session": accounts.session_key(request.headers.get("x-session")), "wake_name": wake_name,
+                                    "mode": mode, "model": model})
+        return r
 
     @app.post("/api/pilot/wake")
     def pilot_wake(request: Request):
