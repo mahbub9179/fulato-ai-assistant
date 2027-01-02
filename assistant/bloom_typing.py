@@ -74,6 +74,7 @@ class Typing:
     def __init__(self, heard_since=lambda t: "", smap=screen_map, hands=bloom_hands, clock=time.monotonic) -> None:
         self.heard_since, self.smap, self.hands, self.clock = heard_since, smap, hands, clock
         self.last: Last | None = None
+        self.own: list[str] = []
         self.row = ""            # everything written here in one go, one call after the other
 
     # ── where ───────────────────────────────────────────────────────────────
@@ -86,12 +87,20 @@ class Typing:
         name = f"{self.smap.window_program(h)} {self.smap.window_title(h)}".lower()
         return self.terminal() and (any(s in name for s in SHELLS) or self.smap.window_program(h) == "cmd")
 
+    def mine(self, text: str) -> bool:
+        """Bloom wrote all of this itself, so it may remove it. Anything else belongs to the person."""
+        left = " ".join(plain(text).split())
+        for t in sorted(self.own, key=len, reverse=True):
+            left = left.replace(t, " ")
+        return not left.strip()
+
     def touched(self) -> None:
         if self.last:
             self.last.touched = True
 
     def wrote(self, text: str, entered: bool, instead: bool = False) -> None:
         p, now = self.last, self.smap.foreground()
+        self.own = [t for t in [*self.own, " ".join(plain(text).split())] if t][-60:]
         go_on = p and p.window == now and not p.touched and not instead and self.clock() - p.at < 30
         self.row = ((self.row if go_on else "") + text + ("\n" if entered else ""))[-20000:]
         self.last = Last(text, self.smap.foreground(), entered, self.clock())

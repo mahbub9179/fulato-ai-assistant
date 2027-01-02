@@ -572,6 +572,7 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "- WRITING: you write like a careful native speaker of every language and an experienced programmer in every programming language. When they ask for a text, a list or "
         "code, think of the complete result first, check its spelling and order, then one type_text with all of it. In the language they name, otherwise the one they speak, in its own "
         "script. Dictated words: as they said them, with correct spelling; filler sounds stay out. Never mix scripts inside a word. The result says whether all of it stands there; then it is done.\n"
+        "- What stands in a document already belongs to the person. For a new text in a program that shows one, open a new tab or document first (ctrl+n); never empty it.\n"
         "- Type with how='instead' when they say 'no', 'wrong' or repeat it differently.\n\n"
         "SPEAK\n"
         "- In the language of the person, always. After an action 3 to 8 words, then silence. NEVER ask repetitive follow-up questions like 'What next?'.\n"

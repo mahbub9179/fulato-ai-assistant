@@ -53,6 +53,7 @@ class World:
     look: Callable = look
     keys: Callable[[str], None] = lambda k: None
     write: Callable[[str, bool], None] = lambda t, chat: None
+    mine: Callable[[str], bool] = lambda t: True   # Bloom wrote this text itself
     step: Callable[[dict], None] = lambda s: None
     ask_first: bool = True
     sleep: Callable[[float], None] = time.sleep
@@ -313,12 +314,26 @@ class ScreenWork:
             self._say_sent()
         return None
 
+    def _keep(self, f) -> str | None:
+        """Marked text that the person wrote is never removed or written over without a yes, also when asking first is off."""
+        if not f or f[0].kind not in ("Edit", "Document") or f[0].password or bloom_gate.SEARCHY.search(f[0].name or ""):
+            return None
+        marked = " ".join((self.w.smap.selection() or "").split())
+        if len(marked) < 30 or self.w.mine(marked):
+            return None
+        title = self.w.smap.window_title(self.w.smap.foreground())[:50]
+        if self.job.ask(f'Remove the text that is marked in {title or "this window"}? I did not write it. It begins with "{marked[:40]}".'):
+            return None
+        return "I did not remove it: that text was there before. For a new text open a new tab or document first, with ctrl+n or ctrl+t."
+
     def _type(self, c) -> str | None:
         text = str(c.args.get("text") or "")
         self.w.hands.check()
         f = self.w.smap.focused()
         if f and f[0].password:
             return "This is a password field. Please type it yourself; I do not handle passwords."
+        if no := self._keep(f):
+            return no
         was = f[1] if f else ""
         chat = self._chat(f)
         self.typed = text
@@ -374,6 +389,8 @@ class ScreenWork:
                 kind = "" if f and f[0].kind in ("Edit", "Document") else kind
             if not self._allowed(kind, keys, f"Press {keys}? It can {bloom_gate.SAYS.get(kind, '')}."):
                 return f"I did not press {keys}."
+        if keys in ("backspace", "delete", "ctrl+x", "shift+delete", "ctrl+v") and (no := self._keep(self.w.smap.focused())):
+            return no
         before = self.w.look(*self._area())
         self.w.keys(keys)
         if keys in SILENT:

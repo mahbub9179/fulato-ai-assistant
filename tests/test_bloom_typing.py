@@ -196,6 +196,14 @@ class Way(unittest.TestCase):
         self.assertEqual(self.k.text, self.LIST[-60:])
 
 
+    def test_bloom_knows_its_own_words(self):
+        t = bloom_typing.Typing(lambda at: "", Keyboard(), Keyboard())
+        t.wrote("1. One thing\n2. Another thing", False)
+        t.wrote("and more", True)
+        self.assertTrue(t.mine("1. One thing\r2. Another thing\rand more\r"))
+        self.assertFalse(t.mine("Shopping for Friday\r1. One thing\r2. Another thing"))
+
+
 class OnePiece(unittest.TestCase):
     def put(self, text, program="notepad", kind="Document", takes=True):
         k, out = Keyboard(program=program), []
@@ -229,6 +237,36 @@ class OnePiece(unittest.TestCase):
     def test_a_typed_step_keeps_quotes_and_spaces(self):
         for line, want in (('type "it\'s  a \\"test\\""', 'it\'s  a "test"'), ("type print('a', \"b\")", "print('a', \"b\")"), ('type "one\\ntwo"', "one\ntwo")):
             self.assertEqual(screen_pilot.parse_commands(line)[0].args["text"], want)
+
+
+class Theirs(unittest.TestCase):
+    """Bloom once marked everything in a document that was open already, and pressed Backspace."""
+
+    def remove(self, answer, mine=False, name="Text editor"):
+        from tests.test_bloom import Screen, work
+        s, asked = Screen(), []
+        s.marked = "Important words the person wrote a long time ago"
+        s.focused = lambda: (Item("Document", name, 0, 0, 9, 9), s.marked)
+        job = mock.Mock(ask=lambda q, key="": asked.append(q) or answer, notes=[])
+        job.stop.is_set.return_value = False
+        w = work(s, [], job)
+        w.frame, w.w.mine, w.w.ask_first = w.w.capture(), lambda t: mine, False
+        with mock.patch.object(w.w.hands, "check"):
+            out = w._do(screen_pilot.PilotCommand("press", {"keys": "backspace"}, "x"))
+            typed = w._do(screen_pilot.PilotCommand("type", {"text": "new words"}, "x"))
+        return out, typed, s, asked
+
+    def test_their_text_stays_without_a_yes(self):
+        out, typed, s, asked = self.remove(False)
+        self.assertIn("I did not remove it", out)
+        self.assertIn("I did not remove it", typed)
+        self.assertEqual((s.keys_, s.text, len(asked)), ([], "", 2))
+
+    def test_a_yes_and_own_words(self):
+        self.assertEqual(self.remove(True)[2].keys_, ["backspace"])
+        out, _, s, asked = self.remove(False, mine=True)
+        self.assertEqual((s.keys_, asked), (["backspace"], []))
+        self.assertEqual(self.remove(False, name="Search")[3], [])
 
 
 if __name__ == "__main__":

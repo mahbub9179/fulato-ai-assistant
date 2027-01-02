@@ -77,6 +77,9 @@ class Screen:
     def focused(self):
         return Item("Edit", "Message", 0, 0, 1, 1, password=self.password), self.text
 
+    def selection(self):
+        return getattr(self, "marked", "")
+
     def foreground(self):
         return 1
 
