@@ -2,11 +2,11 @@ import { HomeButton } from './HomeButton'
 import { safeDoc } from './clean'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle, AppWindow, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
+  AlertTriangle, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
   ExternalLink, FilePlus2, FileSpreadsheet, FileText, Folder, FolderOpen, GitCompare, Globe, Heading1, Heading2,
-  Image as ImageIcon, Italic, LayoutGrid, List, ListOrdered, Loader2, Lock, Maximize, Monitor, Paperclip,
+  Image as ImageIcon, Italic, List, ListOrdered, Loader2, Lock, Maximize, Monitor, Paperclip,
   Pencil, PenLine, Pilcrow, Play, Plus, Presentation, Quote, Redo2, RotateCcw, Save, ScanText, Scissors, Search, Send,
-  Sparkles, Square, Star, Table, Trash2, Underline, Undo2, Upload, Wand2, Workflow, X, ZoomIn, ZoomOut,
+  Sparkles, Square, Table, Trash2, Underline, Undo2, Upload, Wand2, Workflow, X, ZoomIn, ZoomOut,
   AlignLeft, ArrowRight,
 } from 'lucide-react'
 import { sure, askText } from './ConfirmDialog'
@@ -26,7 +26,6 @@ const ENVS: { id: WsId; label: string; short: string; icon: any; admin?: boolean
   { id: 'research', label: 'Research', short: 'Research', icon: Globe, hint: 'Researched reports with real, cited sources' },
   { id: 'visual', label: 'Pictures', short: 'Pictures', icon: ImageIcon, hint: 'Ask questions about pictures, screenshots and diagrams' },
   { id: 'code', label: 'Code', short: 'Code', icon: Code2, admin: true, hint: 'Open a project, read, edit and test code' },
-  { id: 'apps', label: 'App Launcher', short: 'Apps', icon: LayoutGrid, admin: true, hint: 'Open the apps on this PC' },
 ]
 
 const STATUS: Record<string, [string, string]> = {
@@ -201,7 +200,6 @@ export function Workspace() {
           {open === 'docs' && <DocumentStudio {...props} />}
           {open === 'code' && <DevStudio {...props} />}
           {open === 'research' && <ResearchStudio {...props} />}
-          {open === 'apps' && <AppLauncher {...props} />}
           {open === 'visual' && <VisualStudio {...props} />}
         </main>
         {/* always mounted, so a tool button can send even while the panel is hidden */}
@@ -240,10 +238,6 @@ const STUDIO_PROMPTS: Record<WsId, [string, string][]> = {
     ['Review for bugs', 'Review this file for bugs, security risks, or edge cases.'],
     ['Write unit tests', 'Write clean unit tests for this file.'],
   ],
-  apps: [
-    ['Suggest productivity apps', 'Which installed apps can help with writing or spreadsheets?'],
-    ['Check running workflow', 'Explain which workspace tools match my current goal.'],
-  ],
 }
 
 // ── the AI panel: same brain, same models, context from the open environment ──────────────────
@@ -269,7 +263,7 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
     abort.current = new AbortController()
     try {
       const r = await api('/api/ws/ai', { method: 'POST', signal: abort.current.signal,
-        body: JSON.stringify({ kind: id === 'apps' ? 'apps' : id, prompt, model, ...c, images: pics }) })
+        body: JSON.stringify({ kind: id, prompt, model, ...c, images: pics }) })
       say(id, { role: 'ai', text: r.text || '(empty answer)', model: r.model, ms: r.ms })
       setPics([])
     } catch (e: any) {
@@ -1584,64 +1578,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
   )
 }
 
-// ── 5. App Launcher (admin, this PC) ────────────────────────────────────────────────────────
-type App = { name: string; category: string; icon: string; path: string }
-function AppLauncher({ setCtx, setApply }: EnvProps) {
-  const [apps, setApps] = useState<App[] | null>(null)
-  const [q, setQ] = useState('')
-  const [favs, setFavs] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('ws.fav.apps') || '[]') } catch { return [] } })
-  const [err, setErr] = useState('')
-  const load = () => api('/api/ws/apps').then((r) => setApps(r.apps)).catch((e) => setErr(String(e.message || e)))
-  useEffect(() => { load() }, [])
-  useEffect(() => { setApply([]) }, [])
-  setCtx(() => ({ context: apps ? `Installed Windows apps (${apps.length}):\n` + apps.slice(0, 120).map((a) => `${a.name} (${a.category})`).join(', ') : '' }))
-  const launch = async (a: App) => {
-    try { await post('/api/ws/apps/launch', { path: a.path, name: a.name }); toast(`Opening ${a.name}`) }
-    catch (e: any) { toast(String(e.message || e), false) }
-  }
-  const fav = (name: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    const next = favs.includes(name) ? favs.filter((x) => x !== name) : [name, ...favs].slice(0, 12)
-    setFavs(next); localStorage.setItem('ws.fav.apps', JSON.stringify(next))
-  }
-  const shown = (apps || []).filter((a) => !q.trim() || a.name.toLowerCase().includes(q.toLowerCase()) || a.category.toLowerCase().includes(q.toLowerCase()))
-  const cats = [...new Set(shown.map((a) => a.category))]
-  const pinned = shown.filter((a) => favs.includes(a.name))
-  const Grid = ({ items }: { items: App[] }) => (
-    <div className="ws-grid">
-      {items.map((a) => (
-        <button key={a.path} onClick={() => launch(a)} title={`${a.name}\n${a.path}`}
-          className="studio-card group relative flex flex-col items-center gap-1.5 p-2.5 text-center">
-          <span className={`absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 ${favs.includes(a.name) ? '!opacity-100 text-amber-400' : 'text-[var(--text-3)]'}`}
-            onClick={(e) => fav(a.name, e)} title="Pin"><Star size={11} fill={favs.includes(a.name) ? 'currentColor' : 'none'} /></span>
-          {a.icon ? <img src={mediaUrl(a.icon)} alt="" className="w-9 h-9 object-contain" loading="lazy" />
-            : <span className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] grid place-items-center text-sm font-semibold text-[var(--accent-hi)]">{a.name[0]}</span>}
-          <span className="text-[11.5px] leading-tight line-clamp-2">{a.name}</span>
-        </button>
-      ))}
-    </div>
-  )
-  return (
-    <div className="flex-1 min-h-0 flex flex-col">
-      <Bar>
-        <div className="studio-input flex items-center h-9 px-3 gap-2 flex-1 max-w-md">
-          <Search size={14} className="text-[var(--text-3)]" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search installed apps…" className="bg-transparent outline-none text-[13.5px] w-full" autoFocus />
-        </div>
-        <span className="text-[12px] text-[var(--text-3)] ml-auto">{apps ? `${apps.length} apps on this PC` : 'Scanning Start Menu…'}</span>
-      </Bar>
-      <div className="studio-canvas flex-1 min-h-0 overflow-y-auto scroll-thin p-4">
-        {err && <p className="text-[13px] text-rose-400 p-2">{err}</p>}
-        {apps === null && !err && <div className="flex items-center gap-2 text-[var(--text-3)] p-4"><Loader2 size={15} className="animate-spin" />Reading installed apps…</div>}
-        {pinned.length > 0 && <><div className="ws-h">Pinned</div><Grid items={pinned} /></>}
-        {cats.map((c) => <div key={c}><div className="ws-h">{c}</div><Grid items={shown.filter((a) => a.category === c)} /></div>)}
-        {apps && !shown.length && <Empty icon={AppWindow} title="No matching apps" text="Try another name." />}
-      </div>
-    </div>
-  )
-}
-
-// ── 6. Pictures ──────────────────────────────────────────────────────────────────
+// ── 5. Pictures ──────────────────────────────────────────────────────────────────
 let visSel: string[] = []
 function VisualStudio({ setCtx, setApply, send }: EnvProps) {
   const { files, load } = useFiles('image')

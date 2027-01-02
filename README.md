@@ -62,11 +62,11 @@ FULATO is free and open source. It needs an AI to think with, and you choose whi
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/agents.png" alt="Plugins, skills, agents and apps"></td>
+    <td width="50%"><img src="docs/images/agents.png" alt="Plugins, skills and agents"></td>
     <td width="50%"><img src="docs/images/models.png" alt="Optional AI providers"></td>
   </tr>
   <tr>
-    <td align="center"><b>Add-ons</b>: plugins, skills, agents and apps in one place</td>
+    <td align="center"><b>Add-ons</b>: plugins, skills and agents in one place</td>
     <td align="center"><b>Models</b>: offline by default, online providers optional</td>
   </tr>
   <tr>

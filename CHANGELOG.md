@@ -6,6 +6,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Removed
 - **Video Studio is no longer inside FULATO.** It lives on as a free program of its own, [Fulato Studio](https://github.com/mahbub9179/fulato-studio), and the menu links to it. Nothing of yours is deleted: old videos and projects stay in `data/studio`.
+- The two lists of installed apps. Say or type "Open ..." and FULATO opens any app by its name.
 - The old Electron desktop app (the desktop app has been Tauri for a while), the "build your own" tutorials and the separate Pro look with its weather and system panels.
 
 ### Changed
@@ -14,7 +15,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - "Allow PC control" asks first and says what FULATO can then do.
 - Clearer words in the whole app, and the free keys come first in Settings > API Keys.
 - **One simple look:** the chat is the home page for everybody, with one short side menu.
-- **Plugins, Skills, Agents and Apps are in one place:** Settings > Add-ons.
+- **Plugins, Skills and Agents are in one place:** Settings > Add-ons.
 - **Play, Next, volume, Mute and Lock** appear above the message box only while something plays on the PC or the sound is off.
 - The app is much smaller: the phone and desktop screens load less code, and the installer no longer downloads video libraries.
 
@@ -48,6 +49,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The chosen tab on the sign-in page had dark text on blue in light mode.
 - Meetings could write the microphone's words into the meeting opened before.
 - On phones the buttons in Settings covered the name and photo of the account, and the text at the top of Add-ons was squeezed away.
+- The photo on the owner's profile was hidden in light mode.
 - In light mode the camera button on the profile photo and the samples of the dark theme were white.
 - The greeting no longer says "Good night" to somebody who just sat down to work.
 

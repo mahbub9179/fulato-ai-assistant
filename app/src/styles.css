@@ -227,7 +227,6 @@ button:focus:not(:focus-visible) { outline: none; }
 .ws-chip:disabled { opacity: .4; cursor: not-allowed; }
 .ws-sep { width: 1px; height: 18px; background: rgba(148, 163, 184, .16); margin: 0 4px; flex-shrink: 0; }
 .ws-h { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #64748b; margin: 14px 4px 6px; }
-.ws-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 4px; }
 .ws-doc:empty::before { content: attr(data-placeholder); color: #475569; }
 .ws-doc h1, .ws-doc h2 { font-size: 1.35em; font-weight: 650; margin: 1em 0 .4em; color: #fff; }
 .ws-doc h3 { font-size: 1.12em; font-weight: 600; margin: .9em 0 .3em; color: #f1f5f9; }

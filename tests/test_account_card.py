@@ -1,5 +1,6 @@
 """The account card shows who is signed in, and PC control is only switched on after a question."""
 import json
+import os
 import time
 
 from tests.browser import Page
@@ -7,6 +8,8 @@ from tests.page import PageTest
 
 CLICK = ("(t)=>{const b=[...document.querySelectorAll('button')].filter(b=>b.checkVisibility()&&"
          "b.textContent.trim()===t).pop();b&&b.click();return !!b}")
+
+OUT = os.environ.get("FULATO_TEST_SHOTS", "")  # a folder: keep the pictures of the profile
 
 
 class AccountCard(PageTest):
@@ -49,6 +52,26 @@ class AccountCard(PageTest):
         time.sleep(0.5)
         self.assertGreater(pg.run(f"({name}).getBoundingClientRect().width"), 60)
         pg.close()
+
+    def test_the_owner_profile_shows_the_photo_in_both_themes(self):
+        self.api("/api/auth/profile", {"first": "Mahbub", "last": "Owner"})
+        self.addCleanup(self.api, "/api/auth/profile", {"first": "Test", "last": "Admin"})
+        for theme in ("light", "dark"):
+            pg = Page(self.b, 1366, 800, scripts=(self.signed_in(), f"localStorage.setItem('fulato.theme','{theme}')"))
+            pg.open(f"http://127.0.0.1:{self.port}/")
+            self.until(pg, "!!document.querySelector('button[title$=\"view profile\"]')")
+            pg.run("document.querySelector('button[title$=\"view profile\"]').click()")
+            img = "[...document.querySelectorAll('img.object-top')].find(i=>i.checkVisibility())"
+            self.until(pg, f"({img})?.naturalWidth>0")
+            time.sleep(0.6)
+            # nothing solid may lie over the photo
+            covers = pg.run(f"[...({img}).parentElement.children].filter(e=>e.tagName==='DIV'&&"
+                            "!/^(rgba\\(0, 0, 0, 0\\)|transparent)$/.test(getComputedStyle(e).backgroundColor)).length")
+            self.assertEqual(covers, 0, theme)
+            self.assertEqual(pg.run(f"(()=>{{const c=({img}).closest(\".overflow-y-auto\");return c.scrollHeight-c.clientHeight}})()"), 0, "the card fits the window")
+            if OUT:
+                open(f"{OUT}/owner-{theme}.png", "wb").write(pg.shot())
+            pg.close()
 
 
 if __name__ == "__main__":

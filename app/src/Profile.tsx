@@ -59,15 +59,15 @@ export function ProfileModal({ on, close, name, photo }: { on: boolean; close: (
         {/* Desktop full-height portrait */}
         <div className="hidden md:block relative overflow-hidden rounded-l-2xl">
           <img src={photo} alt={name} draggable={false} className="absolute inset-0 w-full h-full object-cover object-top" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-transparent to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#0a0a0a]" />
+          {/* The name stays white on the photo in both themes, so its shade is not a theme color */}
+          <div className="absolute inset-0" style={{ background: 'linear-gradient(to top, rgba(10,10,10,.88), rgba(10,10,10,0) 42%)' }} />
           <div className="absolute left-8 bottom-8">
-            <div className="text-[11px] tracking-[0.4em] uppercase text-slate-300/85">{PROFILE.hello}</div>
-            <div className="mt-1 text-5xl font-black tracking-tight text-white uppercase">{name}</div>
+            <div className="text-[11px] tracking-[0.4em] uppercase !text-white/85">{PROFILE.hello}</div>
+            <div className="mt-1 text-5xl font-black tracking-tight !text-white uppercase">{name}</div>
           </div>
         </div>
 
-        <div className="flex flex-col p-4 sm:p-6 md:p-9 md:pl-6">
+        <div className="flex flex-col p-4 sm:p-6 md:p-8 md:pl-7">
           {/* Mobile compact full-face portrait header */}
           <div className="flex md:hidden items-center gap-4 pb-3.5 pr-8">
             <img
@@ -89,7 +89,7 @@ export function ProfileModal({ on, close, name, photo }: { on: boolean; close: (
           </div>
 
           <div className="hidden md:block text-[11px] font-semibold tracking-[0.45em] text-[#facc15]">WHAT I DO</div>
-          <h2 className="hidden md:block mt-3 text-[52px] leading-[0.98] font-black tracking-tight">
+          <h2 className="hidden md:block mt-2 text-[46px] leading-[0.98] font-black tracking-tight">
             {PROFILE.headline.map((w, i) => (
               <div key={w} className={i === PROFILE.headline.length - 1 ? 'text-[#facc15]' : 'text-white'}>{w}</div>
             ))}
@@ -97,10 +97,10 @@ export function ProfileModal({ on, close, name, photo }: { on: boolean; close: (
           <ol className="mt-1 md:mt-6 border-t border-white/10">
             {PROFILE.services.map(([title, sub], i) => (
               <motion.li key={title} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.04 * i + 0.05 }}
-                className="flex items-start gap-3 md:gap-5 py-1.5 sm:py-2 md:py-3.5 border-b border-white/10">
+                className="flex items-start gap-3 md:gap-5 py-1.5 sm:py-2 md:py-2.5 border-b border-white/10">
                 <span className="w-5 md:w-6 pt-0.5 text-[11px] md:text-sm font-bold text-[#facc15] shrink-0">{String(i + 1).padStart(2, '0')}</span>
                 <span className="min-w-0">
-                  <span className="block text-[13.5px] sm:text-[14.5px] md:text-[17px] font-semibold text-white leading-tight">{title}</span>
+                  <span className="block text-[13.5px] sm:text-[14.5px] md:text-[16px] font-semibold text-white leading-tight">{title}</span>
                   <span className="block text-[11.5px] md:text-[13px] text-slate-400 leading-snug">{sub}</span>
                 </span>
               </motion.li>

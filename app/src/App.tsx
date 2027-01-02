@@ -1425,7 +1425,7 @@ function describe(t: string, apps: boolean) {
 function envFor(t: { label: string; prompt: string; apps: boolean; image: boolean }, admin: boolean): WsId | null {
   const s = `${t.label} ${t.prompt}`
   if (t.image || /image|picture|photo|visual/i.test(t.label)) return 'visual'
-  if (t.apps) return admin ? 'apps' : null
+  if (t.apps) return null
   if (/pdf|doc|file/i.test(s)) return 'docs'
   if (/code|develop|program|build/i.test(s)) return admin ? 'code' : null
   if (/research|search|news/i.test(s)) return 'research'

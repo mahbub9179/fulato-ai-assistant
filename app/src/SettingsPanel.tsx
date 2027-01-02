@@ -1,6 +1,6 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { AppWindow, LayoutGrid, ShieldCheck, AlarmClock, Bot, Brain, Check, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, Keyboard, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
+import { LayoutGrid, ShieldCheck, AlarmClock, Bot, Brain, Check, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, Keyboard, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -13,7 +13,6 @@ import { applyThemeAnimated, getGlass, getTheme, setGlass, ThemeMode } from './t
 import { playClickSound, playToggleSound } from './sounds'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, NEEDS_APK, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
-import AppsPanel from './AppsPanel'
 import { ProviderLogo } from './ProviderLogos'
 import { getPilotWakeName, setPilotWakeName, getPilotModel, setPilotModel } from './FlowerPilot'
 import { exportSyncEnvelope, importSyncEnvelope } from './sync'
@@ -1141,15 +1140,14 @@ const ADDONS = [
   { id: 'plugins', label: 'Plugins', icon: Plug },
   { id: 'skills', label: 'Skills', icon: Sparkles },
   { id: 'agents', label: 'Agents', icon: Bot },
-  { id: 'apps', label: 'Apps', icon: AppWindow },
 ] as const
 type AddonId = (typeof ADDONS)[number]['id']
 
-/** Everything that gives FULATO more to work with, in one place. Apps open programs on the PC, so only an admin sees them. */
+/** Everything that gives FULATO more to work with, in one place. */
 function Addons({ say, start }: { say: (t: string) => void; start: AddonId }) {
   const standalone = isStandaloneConn(useStore((s) => s.conn))
   const isAdmin = useStore((s) => s.user?.role === 'admin')
-  const parts = ADDONS.filter((a) => (standalone ? a.id === 'plugins' : a.id !== 'apps' || isAdmin))
+  const parts = ADDONS.filter((a) => !standalone || a.id === 'plugins')
   const [on, setOn] = useState<AddonId>(parts.some((a) => a.id === start) ? start : 'plugins')
   return (
     <div className="space-y-5">
@@ -1166,7 +1164,6 @@ function Addons({ say, start }: { say: (t: string) => void; start: AddonId }) {
       {on === 'plugins' && <PluginsPanel say={say} mcpSlot={!standalone && isAdmin ? <McpServers /> : null} />}
       {on === 'skills' && <Skills say={say} />}
       {on === 'agents' && <Agents say={say} />}
-      {on === 'apps' && <AppsPanel />}
     </div>
   )
 }
@@ -1176,7 +1173,7 @@ export default function SettingsPanel({ onClose, onAdmin, initial = 'general' }:
   const conn = useStore((s) => s.conn)
   const standalone = isStandaloneConn(conn)
   const tabs = standalone ? TABS.filter((t) => t.id === 'general' || t.id === 'apis' || t.id === 'addons' || t.id === 'local') : TABS
-  const part = ADDONS.some((a) => a.id === initial) ? initial as AddonId : 'plugins'  // 'skills', 'agents', 'apps' open that part of Add-ons
+  const part = ADDONS.some((a) => a.id === initial) ? initial as AddonId : 'plugins'  // 'skills' and 'agents' open that part of Add-ons
   const first = ADDONS.some((a) => a.id === initial) ? 'addons' : initial
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>((tabs.some((t) => t.id === first) ? first : 'general') as any)
   const [msg, setMsg] = useState('')
