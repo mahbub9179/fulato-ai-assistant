@@ -1,6 +1,6 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { AppWindow, LayoutGrid, ShieldCheck, AlarmClock, ArrowRight, Bot, Brain, Check, CheckCircle2, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Infinity as InfinityIcon, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
+import { AppWindow, LayoutGrid, ShieldCheck, AlarmClock, ArrowRight, Bot, Brain, Check, CheckCircle2, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Infinity as InfinityIcon, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, Keyboard, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -23,7 +23,7 @@ import { PluginLogo } from './PluginLogos'
 
 type ApiModel = { value: string; label: string; group: string }
 type S = {
-  name: string; pc_access: boolean; pc_access_locked: boolean; call_names: string[]; allow_commands: boolean; companion: boolean; companion_minutes: number; interrupt?: boolean; screen_helper: boolean; screen_minutes: number; user_title: string; reply_language?: string; mode: string; lan: boolean
+  name: string; pc_access: boolean; pc_access_locked: boolean; call_names: string[]; allow_commands: boolean; companion: boolean; companion_minutes: number; interrupt?: boolean; anywhere?: boolean; screen_helper: boolean; screen_minutes: number; user_title: string; reply_language?: string; mode: string; lan: boolean
   llm: string; en_voice: string; voice_rate: number; voice_gain: number; premium_voice: boolean; mic_on: boolean
   online: { llm?: string; voices?: boolean; bn_voice?: string; en_voice?: string }
   choices: { en_voices: string[]; online_voices: { bn: string[]; en: string[] }; models: string[]; api_models: ApiModel[] }
@@ -2079,7 +2079,7 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
   }
   useEffect(() => { api<S>('/api/settings').then((v) => { setS(v); setNames((v.call_names || []).join(', ')) }).catch((e) => say(String(e))); loadPair().catch(() => {}) }, [])
   const up = (p: Partial<S>) => setS((o) => (o ? { ...o, ...p } : o))
-  const payload = (x: S, n: string) => ({ ...(x.pc_access ? { pc_access: true } : {}), call_names: n.split(',').map((w) => w.trim()).filter(Boolean), companion: x.companion, companion_minutes: x.companion_minutes, interrupt: x.interrupt !== false, screen_helper: x.screen_helper, screen_minutes: x.screen_minutes, allow_commands: x.allow_commands, user_title: x.user_title,
+  const payload = (x: S, n: string) => ({ ...(x.pc_access ? { pc_access: true } : {}), call_names: n.split(',').map((w) => w.trim()).filter(Boolean), companion: x.companion, companion_minutes: x.companion_minutes, interrupt: x.interrupt !== false, anywhere: x.anywhere !== false, screen_helper: x.screen_helper, screen_minutes: x.screen_minutes, allow_commands: x.allow_commands, user_title: x.user_title,
     mode: x.mode, lan: x.lan, llm: x.llm, en_voice: x.en_voice, online: x.online,
     voice_rate: x.voice_rate ?? 8, voice_gain: x.voice_gain ?? 100, premium_voice: !!x.premium_voice })
   // What was last loaded or saved; the Save bar appears as soon as anything differs from it.
@@ -2363,6 +2363,20 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
           />
         </div>
       </Section>
+
+      {local && (
+        <Section icon={Keyboard} title="In any app" subtitle="Shortcuts that work in Word, Chrome, WhatsApp and every other program while FULATO is open.">
+          <div className="stg-card p-4 divide-y divide-[var(--border-1)]">
+            <SwitchRow title="Use FULATO in other apps" desc="Reads only the text you selected, and only when you press a shortcut." on={s.anywhere !== false} set={(v) => up({ anywhere: v })} label="Use FULATO in other apps" />
+            {([['Alt+Space', 'Select text first: FULATO rewrites, translates or answers it, and puts the result back.'], ['Ctrl+Alt+D', 'Dictation: say it, and FULATO writes it where your cursor is. Press again to stop.']] as const).map(([k, what]) => (
+              <div key={k} className={`flex items-start gap-3 py-2.5 text-[12.5px] ${s.anywhere === false ? 'opacity-50' : ''}`}>
+                <kbd className="shrink-0 w-[92px] text-center rounded-md border border-[var(--border-1)] bg-[var(--surface-2)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-1)]">{k}</kbd>
+                <span className="text-[var(--text-2)] leading-snug pt-0.5">{what}</span>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
 
       {local && (
         <Section
@@ -2806,7 +2820,8 @@ function Apis({ say }: { say: (t: string) => void }) {
     <div className="space-y-5">
       {!d.member && <McpServers />}
       <Section title="AI providers (optional)">
-        <p className="text-[12px] text-[var(--text-3)] leading-snug">Private per account. Tap <b className="text-[var(--text-2)]">Get key</b> to copy a key, then tap <b className="text-[var(--text-2)]">Add key</b>.</p>
+        <p className="text-[12px] text-[var(--text-3)] leading-snug">Private per account. Tap <b className="text-[var(--text-2)]">Get key</b> to copy a key, then tap <b className="text-[var(--text-2)]">Add key</b>.{' '}
+          <button type="button" className="text-[var(--accent-hi)] hover:underline" onClick={() => window.dispatchEvent(new CustomEvent('fulato:open-setup'))}>Show me step by step</button></p>
         {!f ? (<>
           <div className="grid gap-4 min-w-0">
             {([['free', 'Free API', 'Free tier (no card required)'], ['paid', 'Paid API', 'Pay as you go or trial credits']] as const).map(([tier, title, sub]) => (

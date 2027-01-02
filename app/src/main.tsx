@@ -12,12 +12,14 @@ import { moveWindow, WindowButtons } from './WindowBar'
 import FreshPage from './FreshPage'
 
 const Quick = lazy(() => import('./Quick'))
+const Dictate = lazy(() => import('./Dictate'))
 const quick = new URLSearchParams(location.search).has('quick')  // the desktop app's small window
+const dictate = new URLSearchParams(location.search).has('dictate')  // its label while it writes what is said
 
 initTheme()
 moveWindow()
 createRoot(document.getElementById('root')!).render(
   <MotionConfig reducedMotion="user">
-    {quick ? <Suspense><Quick /></Suspense> : <><App /><FreshPage /><WindowButtons /></>}
+    {dictate ? <Suspense><Dictate /></Suspense> : quick ? <Suspense><Quick /></Suspense> : <><App /><FreshPage /><WindowButtons /></>}
   </MotionConfig>,
 )

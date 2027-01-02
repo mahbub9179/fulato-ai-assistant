@@ -538,7 +538,7 @@ class Assistant:
         return {"name": c["name"], "wake_words": c.get("wake_words", []), "user_title": c.get("user_title", ""),
                 "reply_language": c.get("reply_language", "auto"),
                 "languages": c.get("languages", []), "mode": c.get("mode", "auto"), "lan": c.get("lan", False),
-                "pc_access": c.get("pc_access", True), "allow_commands": c.get("allow_commands", False), "companion": c.get("companion", False), "companion_minutes": c.get("companion_minutes", 60), "screen_helper": c.get("screen_helper", False), "screen_minutes": c.get("screen_minutes", 8), "name_locked": True, "pc_access_locked": c.get("pc_access_locked", False), "call_names": c.get("call_names", []), "mic_on": c.get("mic_on", True), "interrupt": c.get("interrupt", True), "voice_rate": c.get("voice_rate", 8), "voice_gain": c.get("voice_gain", 100), "premium_voice": c.get("premium_voice", False),
+                "pc_access": c.get("pc_access", True), "allow_commands": c.get("allow_commands", False), "companion": c.get("companion", False), "companion_minutes": c.get("companion_minutes", 60), "screen_helper": c.get("screen_helper", False), "screen_minutes": c.get("screen_minutes", 8), "name_locked": True, "pc_access_locked": c.get("pc_access_locked", False), "call_names": c.get("call_names", []), "mic_on": c.get("mic_on", True), "interrupt": c.get("interrupt", True), "anywhere": c.get("anywhere", True), "voice_rate": c.get("voice_rate", 8), "voice_gain": c.get("voice_gain", 100), "premium_voice": c.get("premium_voice", False),
                 "llm": c["llm"].get("main"), "online": c.get("online", {}),
                 "en_voice": c["tts"]["en"].get("voice"),
                 "choices": {"en_voices": KOKORO_VOICES, "online_voices": ONLINE_VOICES, "models": self.models(), "api_models": providers.all_models()}}
@@ -553,7 +553,7 @@ class Assistant:
         c = self.cfg
         lan_before = c.get("lan", False)
         # The name, its spellings and the wake words are locked: only the admin changes them in config/assistant.json.
-        for k in ("lan", "allow_commands", "companion", "screen_helper", "premium_voice", "interrupt"):
+        for k in ("lan", "allow_commands", "companion", "screen_helper", "premium_voice", "interrupt", "anywhere"):
             if k in new:
                 c[k] = bool(new[k])
         if "user_title" in new:

@@ -1,8 +1,8 @@
-/** System-wide Quick Bar (Alt+Space or Ctrl+Alt+J in the desktop app): instant prompt + clipboard/text actions. */
+/** System-wide Quick Bar (Alt+Space or Ctrl+Alt+J in the desktop app): works on the text selected in any program, and puts the answer back there. */
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { Check, Copy, CornerUpLeft, Languages, Lightbulb, ListChecks, Loader2, Maximize2, Mic, Send, SpellCheck, Square, Wand2, X } from 'lucide-react'
-import { connectLive, post, useStore } from './api'
+import { Check, ClipboardPaste, Copy, CornerUpLeft, Languages, Lightbulb, ListChecks, Loader2, Maximize2, Mic, Send, SpellCheck, Square, Wand2, X } from 'lucide-react'
+import { api, connectLive, post, useStore } from './api'
 import { Logo } from './brand'
 import { chatModel } from './ModelPicker'
 
@@ -14,10 +14,10 @@ const openMain = async () => {
 }
 
 const TEXT_ACTIONS: { id: string; label: string; icon: any; prompt: (s: string) => string }[] = [
-  { id: 'rewrite', label: 'Rewrite', icon: Wand2, prompt: (s) => `Rewrite this more clearly and naturally, keeping the same language and meaning:\n\n${s}` },
+  { id: 'rewrite', label: 'Rewrite', icon: Wand2, prompt: (s) => `Rewrite this more clearly and naturally, keeping the same language and meaning. Return only the new text:\n\n${s}` },
   { id: 'grammar', label: 'Fix grammar', icon: SpellCheck, prompt: (s) => `Fix grammar, spelling, and punctuation in the same language. Return only the corrected text:\n\n${s}` },
-  { id: 'reply', label: 'Reply', icon: CornerUpLeft, prompt: (s) => `Draft a concise, polite reply in the same language to this message:\n\n${s}` },
-  { id: 'translate', label: 'Translate', icon: Languages, prompt: (s) => `Translate this naturally (if English translate clearly; if non-English translate to English):\n\n${s}` },
+  { id: 'reply', label: 'Reply', icon: CornerUpLeft, prompt: (s) => `Draft a concise, polite reply in the same language to this message. Return only the reply:\n\n${s}` },
+  { id: 'translate', label: 'Translate', icon: Languages, prompt: (s) => `Translate this naturally (if it is in English, into the language I usually write to you in; otherwise into English). Return only the translation:\n\n${s}` },
   { id: 'summarize', label: 'Summarize', icon: ListChecks, prompt: (s) => `Summarize this in 3 concise bullet points in the same language:\n\n${s}` },
   { id: 'explain', label: 'Explain', icon: Lightbulb, prompt: (s) => `Explain this simply and clearly in the same language:\n\n${s}` },
 ]
@@ -28,21 +28,28 @@ export default function Quick() {
   const [text, setText] = useState('')
   const [err, setErr] = useState('')
   const [copied, setCopied] = useState(false)
+  const [taken, setTaken] = useState<{ text: string; app: string; can_paste: boolean; admin_app?: boolean }>({ text: '', app: '', can_paste: false })
+  const since = useRef(0)  // answers older than the last opening belong to another text
   const box = useRef<HTMLTextAreaElement>(null)
   const end = useRef<HTMLDivElement>(null)
 
   useEffect(() => connectLive(), [])
   useEffect(() => {
     const focus = () => box.current?.focus()
+    const opened = () => {
+      focus(); setErr('')
+      since.current = Date.now() / 1000
+      api('/api/anywhere').then(setTaken).catch(() => setTaken({ text: '', app: '', can_paste: false }))  // a member, or not signed in yet
+    }
+    opened()
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') hide() }
-    focus()
     addEventListener('focus', focus)
     addEventListener('keydown', esc)
-    addEventListener('fulato:quick-open', focus)
+    addEventListener('fulato:quick-open', opened)
     return () => {
       removeEventListener('focus', focus)
       removeEventListener('keydown', esc)
-      removeEventListener('fulato:quick-open', focus)
+      removeEventListener('fulato:quick-open', opened)
     }
   }, [])
   useEffect(() => {
@@ -71,26 +78,38 @@ export default function Quick() {
 
   const runTextAction = async (act: (typeof TEXT_ACTIONS)[number]) => {
     if (busy) return
-    let source = text.trim()
+    let source = text.trim() || taken.text
     if (!source) {
       try {
         source = (await navigator.clipboard.readText()).trim()
       } catch {
-        setErr('Type or copy text first, then click an action.')
+        setErr('Select, type or copy text first, then click an action.')
         return
       }
     }
     if (!source) {
-      setErr('Type or copy text first, then click an action.')
+      setErr('Select, type or copy text first, then click an action.')
       return
     }
     await sendPrompt(act.prompt(source), false)
   }
 
+  const ask = () => sendPrompt(taken.text && text.trim() ? `${text.trim()}\n\n${taken.text}` : text, !taken.text)
+  const putBack = async () => {
+    if (!answer) return
+    hide()
+    const r = await post('/api/anywhere/paste', { text: answer }).catch((e) => ({ ok: false, error: String(e.message || e) }))
+    if (!r.ok) {
+      navigator.clipboard.writeText(answer).catch(() => {})
+      for (const cmd of ['show', 'set_focus']) await tauri(cmd, { label: 'quick' })
+      setErr(`${r.error || 'The answer could not be pasted.'} It is on the clipboard: press Ctrl+V where you want it.`)
+    }
+  }
+
   const mic = () => post('/api/listen', {}).then(() => set({ listenUntil: Date.now() + 12000 })).catch((e) => setErr(String(e.message || e)))
   const stop = () => { set({ listenUntil: 0 }); post('/api/stop', {}).catch(() => {}) }
   const last = msgs.slice(-4)
-  const answer = [...msgs].reverse().find((m) => m.type === 'reply')?.text
+  const answer = [...msgs].reverse().find((m) => m.type === 'reply' && (!taken.text || m.t >= since.current))?.text
   const status = needSignin ? 'Sign in needed' : !connected ? 'Connecting…' : halted ? 'Emergency stop is on' : listening ? 'Listening…' : busy ? 'Thinking…' : talking ? 'Speaking…' : 'Alt+Space'
 
   return (
@@ -102,14 +121,15 @@ export default function Quick() {
         <div className="flex-1" />
         {answer && (
           <>
-            <button
-              type="button"
-              className="no-drag btn btn-primary !h-7 !px-2.5 text-[11px] shrink-0"
-              title="Copy answer and return to your app"
-              onClick={() => { navigator.clipboard.writeText(answer); hide() }}
-            >
-              <Check size={12} />Copy &amp; Hide
-            </button>
+            {taken.can_paste ? (
+              <button type="button" disabled={busy} className="no-drag btn btn-primary !h-7 !px-2.5 text-[11px] shrink-0 max-w-[170px]" title="Put the answer where the cursor or the selected text is" onClick={putBack}>
+                <ClipboardPaste size={12} className="shrink-0" /><span className="truncate">Paste in {taken.app || 'the app'}</span>
+              </button>
+            ) : (
+              <button type="button" className="no-drag btn btn-primary !h-7 !px-2.5 text-[11px] shrink-0" title="Copy answer and return to your app" onClick={() => { navigator.clipboard.writeText(answer); hide() }}>
+                <Check size={12} />Copy &amp; Hide
+              </button>
+            )}
             <button
               className="no-drag ws-icon"
               title={copied ? 'Copied' : 'Copy latest answer'}
@@ -135,7 +155,7 @@ export default function Quick() {
                 disabled={!connected || busy}
                 onClick={() => runTextAction(a)}
                 className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium bg-[var(--surface-2)] hover:bg-[#2f7cf6]/12 hover:border-[#2f7cf6]/40 text-[var(--text-2)] hover:text-[#2f7cf6] border border-[var(--border-1)] transition-colors disabled:opacity-45"
-                title={`${a.label} text in box or clipboard`}
+                title={`${a.label} the selected text, or the text in the box or on the clipboard`}
               >
                 <Icon size={12} strokeWidth={1.9} />
                 <span>{a.label}</span>
@@ -145,6 +165,14 @@ export default function Quick() {
         </div>
       )}
 
+      {!needSignin && taken.text && (
+        <div className="shrink-0 flex items-start gap-2 px-3.5 py-2 border-b border-[var(--border-1)] bg-[var(--surface-1)] text-[12px]">
+          <p dir="auto" className="bn flex-1 min-w-0 line-clamp-2 text-[var(--text-2)]"><b className="font-semibold text-[var(--text-1)]">Selected{taken.app ? ` in ${taken.app}` : ''}:</b> {taken.text}</p>
+          <button type="button" className="ws-icon !w-6 !h-6" aria-label="Do not use the selected text" title="Do not use the selected text" onClick={() => setTaken({ ...taken, text: '' })}><X size={12} /></button>
+        </div>
+      )}
+      {taken.admin_app && <p className="shrink-0 px-3.5 py-2 text-[12px] text-[var(--text-3)] border-b border-[var(--border-1)]">That program runs as administrator, so Windows keeps its text from FULATO.</p>}
+
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-3.5 py-3 space-y-2.5 text-[13.5px] leading-relaxed">
         {needSignin ? (
           <div className="text-center py-8 space-y-3">
@@ -153,7 +181,7 @@ export default function Quick() {
           </div>
         ) : !last.length && !partial ? (
           <p className="text-center text-[var(--text-3)] py-8 text-[12.5px]">
-            Ask anything, or pick an action above to transform your text or clipboard in any app.
+            Ask anything, or pick an action above. Select text in any app before you press Alt+Space and FULATO works on it.
           </p>
         ) : (
           last.map((m, i) =>
@@ -175,7 +203,7 @@ export default function Quick() {
       </div>
 
       {!needSignin && (
-        <form className="shrink-0 flex items-end gap-1.5 p-2.5 border-t border-[var(--border-1)]" onSubmit={(e) => { e.preventDefault(); sendPrompt(text, true) }}>
+        <form className="shrink-0 flex items-end gap-1.5 p-2.5 border-t border-[var(--border-1)]" onSubmit={(e) => { e.preventDefault(); ask() }}>
           <textarea
             ref={box}
             value={text}
@@ -183,8 +211,8 @@ export default function Quick() {
             dir="auto"
             rows={1}
             aria-label="Message"
-            placeholder="Ask FULATO or paste text…"
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendPrompt(text, true) } }}
+            placeholder={taken.text ? 'What should I do with the selected text?' : 'Ask FULATO or paste text…'}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); ask() } }}
             className="bn studio-input flex-1 min-w-0 h-10 max-h-28 px-3 py-2 text-[14px] resize-none"
           />
           <button

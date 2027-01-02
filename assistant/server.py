@@ -315,8 +315,8 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 if not ok:
                     bad_tokens.setdefault(ip, []).append(time.time())
                     return JSONResponse({"error": "pair code needed"}, status_code=401)
-            if path == "/api/listen" and local and not request.headers.get("x-session"):
-                pass  # the desktop app's hotkey on this PC (no account): start listening
+            if path in ("/api/listen", "/api/anywhere/grab", "/api/anywhere/dictate") and request.method == "POST" and local and not request.headers.get("x-session"):
+                pass  # the desktop app's hotkeys on this PC (no account): nothing is given back to the caller
             elif not is_public(path):
                 sess = request.headers.get("x-session") or (  # an <img> tag can't send headers
                     request.query_params.get("session") if (path.startswith("/api/ws/apps/icon/") or path == "/api/auth/photo" or (path.startswith("/api/ws/files/") and path.endswith("/raw"))) and request.method == "GET"
@@ -937,7 +937,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return s
 
     # Settings that open this PC to the network or to remote commands stay with the admin; everything else is for all.
-    ADMIN_SETTINGS = {"lan", "allow_commands", "pc_access", "pc_access_locked"}
+    ADMIN_SETTINGS = {"lan", "allow_commands", "pc_access", "pc_access_locked", "anywhere"}
 
     @app.post("/api/settings")
     def set_settings(new: dict, request: Request):
@@ -1176,6 +1176,36 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def listen():
         asst.listen_now()
         return {"ok": True}
+
+    # ── FULATO in any program on this PC: the shortcuts, and the small window that shows what they took ──
+    from .anywhere import Anywhere
+    anywhere = asst.anywhere = Anywhere(asst)
+
+    def at_this_pc(request: Request):
+        if not request.state.local or not is_admin(request):
+            return JSONResponse({"error": "This works only for the owner, at the PC itself."}, status_code=403)
+
+    @app.post("/api/anywhere/grab")
+    def anywhere_grab(request: Request):
+        if request.state.local:
+            anywhere.grab()
+        return {"ok": True}
+
+    @app.post("/api/anywhere/dictate")
+    def anywhere_dictate(request: Request):
+        return {"on": bool(request.state.local and anywhere.dictate())}
+
+    @app.get("/api/anywhere")
+    def anywhere_taken(request: Request):
+        return at_this_pc(request) or anywhere.taken()
+
+    @app.get("/api/anywhere/dictation")
+    def anywhere_dictation(request: Request):
+        return at_this_pc(request) or anywhere.talk
+
+    @app.post("/api/anywhere/paste")
+    def anywhere_paste(body: dict, request: Request):
+        return at_this_pc(request) or anywhere.paste(body.get("text"))
 
     @app.post("/api/cancel")
     def cancel_cmd(request: Request):

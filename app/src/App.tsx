@@ -222,6 +222,11 @@ export default function App() {
   }, [])
 
   useEffect(() => { if (conn) loadSite() }, [conn])
+  useEffect(() => {  // an account without any AI yet: the one-minute start, once
+    if (!user?.id || !conn) return
+    const t = setTimeout(() => { import('./SetupWizard').then((m) => m.needsStart(user.id)).then((yes) => { if (yes) setWizard(true) }).catch(() => {}) }, 700)
+    return () => clearTimeout(t)
+  }, [user?.id, conn])
   useEffect(() => { if (isNative) { pickActiveLocalModel() } }, [])
   useEffect(() => (conn && !needSignin ? connectLive() : undefined), [conn, needSignin])
   useEffect(() => { document.title = brand }, [brand])
@@ -279,7 +284,8 @@ export default function App() {
       <FloatingAssistant />
       <Suspense fallback={null}>
         <AnimatePresence>
-          {wizard && <SetupWizard key="wiz" onClose={() => setWizard(false)} onOpenKeys={() => { setWizard(false); setPanel('apis') }} />}
+          {wizard && <SetupWizard key="wiz" onClose={() => setWizard(false)} onOpenKeys={() => { setWizard(false); setPanel('apis') }}
+            onAsk={(text) => window.dispatchEvent(new CustomEvent('fulato:send-prompt', { detail: text }))} />}
         </AnimatePresence>
       </Suspense>
     </div>
