@@ -14,6 +14,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - **Pilot on the PC:** shorter pause before it acts, Google's current live voice model first, and the quickest model of any key for the other providers.
 - Chat answers in the phone app and from Claude on the PC appear word by word.
 - **Phone design:** a new side menu with search, chats by day and account; short suggestions that stay on one line; Meetings has the same Home and Back buttons as the other pages.
+- **New opening and icon:** the living flower opens its petals and blinks while FULATO starts, on the phone and the PC, in light or dark; the app icon is white with the smiling flower, and follows the phone's own icon colors on Android 13 and newer.
 - Less lag: light and dark switch at once on phones, opening a long chat does not animate every message, and menus no longer blur what is behind them on phones.
 
 ### Fixed

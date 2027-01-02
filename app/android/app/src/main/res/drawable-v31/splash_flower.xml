@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Opening: the petals come out one after the other, then the flower blinks -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:drawable="@drawable/splash_flower_parts">
+    <target android:name="petal0"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="scaleX" android:valueFrom="0.45" android:valueTo="1" android:valueType="floatType" android:duration="380" android:startOffset="0" android:interpolator="@android:anim/overshoot_interpolator" />
+        <objectAnimator android:propertyName="scaleY" android:valueFrom="0.45" android:valueTo="1" android:valueType="floatType" android:duration="380" android:startOffset="0" android:interpolator="@android:anim/overshoot_interpolator" />
+    </set></aapt:attr></target>
+    <target android:name="petal1"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="scaleX" android:valueFrom="0.45" android:valueTo="1" android:valueType="floatType" android:duration="380" android:startOffset="55" android:interpolator="@android:anim/overshoot_interpolator" />
+        <objectAnimator android:propertyName="scaleY" android:valueFrom="0.45" android:valueTo="1" android:valueType="floatType" android:duration="380" android:startOffset="55" android:interpolator="@android:anim/overshoot_interpolator" />
+    </set></aapt:attr></target>
+    <target android:name="petal2"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="scaleX" android:valueFrom="0.45" android:valueTo="1" android:valueType="floatType" android:duration="380" android:startOffset="110" android:interpolator="@android:anim/overshoot_interpolator" />
+        <objectAnimator android:propertyName="scaleY" android:valueFrom="0.45" android:valueTo="1" android:valueType="floatType" android:duration="380" android:startOffset="110" android:interpolator="@android:anim/overshoot_interpolator" />
+    </set></aapt:attr></target>
+    <target android:name="petal3"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="scaleX" android:valueFrom="0.45" android:valueTo="1" android:valueType="floatType" android:duration="380" android:startOffset="165" android:interpolator="@android:anim/overshoot_interpolator" />
+        <objectAnimator android:propertyName="scaleY" android:valueFrom="0.45" android:valueTo="1" android:valueType="floatType" android:duration="380" android:startOffset="165" android:interpolator="@android:anim/overshoot_interpolator" />
+    </set></aapt:attr></target>
+    <target android:name="petal4"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="scaleX" android:valueFrom="0.45" android:valueTo="1" android:valueType="floatType" android:duration="380" android:startOffset="220" android:interpolator="@android:anim/overshoot_interpolator" />
+        <objectAnimator android:propertyName="scaleY" android:valueFrom="0.45" android:valueTo="1" android:valueType="floatType" android:duration="380" android:startOffset="220" android:interpolator="@android:anim/overshoot_interpolator" />
+    </set></aapt:attr></target>
+    <target android:name="flower"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="rotation" android:valueFrom="-40" android:valueTo="0" android:valueType="floatType" android:duration="620" android:startOffset="0" android:interpolator="@android:anim/decelerate_interpolator" />
+    </set></aapt:attr></target>
+    <target android:name="eyes"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="scaleY" android:valueFrom="1" android:valueTo="0.1" android:valueType="floatType" android:duration="90" android:startOffset="700" android:interpolator="@android:anim/linear_interpolator" />
+        <objectAnimator android:propertyName="scaleY" android:valueFrom="0.1" android:valueTo="1" android:valueType="floatType" android:duration="110" android:startOffset="790" android:interpolator="@android:anim/linear_interpolator" />
+    </set></aapt:attr></target>
+</animated-vector>

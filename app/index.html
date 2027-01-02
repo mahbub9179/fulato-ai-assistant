@@ -3,12 +3,32 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#060a12" />
+    <meta name="theme-color" content="#ffffff" />
     <title>FULATO</title>
     <link rel="icon" href="./icon.png" />
+    <style>
+      /* The opening flower: on the screen before any script, gone as soon as the app draws itself */
+      html{background:#fff}html[data-theme=dark]{background:#080b11}
+      #opening{position:fixed;inset:0;display:grid;place-items:center}
+      #opening svg{overflow:visible;animation:fo-rest 3.2s ease-in-out .9s infinite}
+      #opening .turn{animation:fo-turn .62s cubic-bezier(.2,.8,.3,1) both}
+      #opening .p{transform-origin:0 0;animation:fo-petal .42s cubic-bezier(.3,1.5,.5,1) both}
+      #opening .eyes{transform-origin:0 -3px;animation:fo-blink 3.4s .7s infinite}
+      html[data-phone] #opening .turn,html[data-phone] #opening .p{animation:none}
+      @keyframes fo-turn{from{transform:rotate(-40deg)}}
+      @keyframes fo-petal{from{transform:scale(.45)}}
+      @keyframes fo-rest{50%{transform:translateY(-5px) rotate(4deg)}}
+      @keyframes fo-blink{0%,7%,100%{transform:none}3%{transform:scaleY(.1)}}
+      @media (prefers-reduced-motion:reduce){#opening *{animation:none!important}}
+    </style>
+    <script>
+      (function (d) { if (window.androidBridge) d.dataset.phone = ''  // Android has just shown the petals opening; do not repeat it
+        var t; try { t = localStorage.getItem('fulato.theme') } catch (e) {}
+        d.dataset.theme = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light' })(document.documentElement)
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div id="opening"><svg viewBox="-92 -92 184 184" width="96" height="96" aria-label="FULATO"><g class="turn"><g transform="rotate(0)"><ellipse class="p" style="animation-delay:0ms" cy="-45" rx="28" ry="44" fill="#7eecd8"/></g><g transform="rotate(72)"><ellipse class="p" style="animation-delay:55ms" cy="-45" rx="28" ry="44" fill="#2ccdb2"/></g><g transform="rotate(144)"><ellipse class="p" style="animation-delay:110ms" cy="-45" rx="28" ry="44" fill="#38b6f6"/></g><g transform="rotate(216)"><ellipse class="p" style="animation-delay:165ms" cy="-45" rx="28" ry="44" fill="#4184f6"/></g><g transform="rotate(288)"><ellipse class="p" style="animation-delay:220ms" cy="-45" rx="28" ry="44" fill="#6c6ef5"/></g><circle r="31" fill="#fff"/><g class="eyes" fill="#14152b"><ellipse cx="-11" cy="-3" rx="5" ry="7.6"/><ellipse cx="11" cy="-3" rx="5" ry="7.6"/></g><path d="M-6 10Q0 16 6 10" fill="none" stroke="#14152b" stroke-width="3.2" stroke-linecap="round"/></g></svg></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

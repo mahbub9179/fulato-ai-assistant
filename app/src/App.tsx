@@ -299,7 +299,7 @@ export default function App() {
           animate={{ scale: [1, 1.04, 1], opacity: [0.9, 1, 0.9] }}
           transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
         >
-          <Logo size={56} />
+          <Logo size={96} />
         </motion.div>
         <div className="flex items-center gap-2 text-[14px] text-[var(--text-2)] font-medium">
           <Loader2 size={16} className="animate-spin text-[var(--accent-hi)]" />
