@@ -299,11 +299,11 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             },
             {
                 "name": "type_text",
-                "description": "Types text, in any language, where the cursor is. Not for searching, also not for 'write X and search': that is search_in. Call it ONCE for each order; it is never lost. To correct what you wrote before, use how=instead: it removes the wrong text itself, so do not press keys for that.",
+                "description": "Types text, in any language, where the cursor is. Not for searching, also not for 'write X and search': that is search_in. Call it ONCE for each order with ALL of the text, also for a list, a letter or a program of many lines: real line ends and indents inside `text`. Never line by line, never in parts, and do not use the clipboard for it. It arrives letter for letter. To correct what you wrote before, use how=instead: it removes the wrong text itself, so do not press keys for that.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "text": {"type": "STRING", "description": "Exact text to type."},
+                        "text": {"type": "STRING", "description": "The complete text, spelled correctly in the language and script the person wants, with its own punctuation and digits. Code: exactly as it must stand in the file, with indents."},
                         "press_enter": {"type": "BOOLEAN", "description": "true ONLY when the person asked to run, send, search or press Enter. 'Write X' means false."},
                         "how": {"type": "STRING", "enum": ["add", "instead", "again"], "description": "add = new text. instead = the person corrects you or says it is wrong: the text you wrote last is removed and this one takes its place. again = they ask for the same text a second time."},
                     },
@@ -569,6 +569,9 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "- Long work: go on step by step until the whole goal is reached. Do not stop half way.\n"
         "- When something is added or corrected while you work -> change_task(instruction). When they say stop -> stop_actions(). Never start the same task twice.\n"
         "- When a result says NOT DONE YET, ask exactly that, wait for the person's own words, then answer(yes=true|false). Never say yes for them.\n"
+        "- WRITING: you write like a careful native speaker of every language and an experienced programmer in every programming language. When they ask for a text, a list or "
+        "code, think of the complete result first, check its spelling and order, then one type_text with all of it. In the language they name, otherwise the one they speak, in its own "
+        "script. Dictated words: as they said them, with correct spelling; filler sounds stay out. Never mix scripts inside a word. The result says whether all of it stands there; then it is done.\n"
         "- Type with how='instead' when they say 'no', 'wrong' or repeat it differently.\n\n"
         "SPEAK\n"
         "- In the language of the person, always. After an action 3 to 8 words, then silence. NEVER ask repetitive follow-up questions like 'What next?'.\n"

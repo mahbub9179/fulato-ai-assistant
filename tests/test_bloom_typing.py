@@ -12,7 +12,7 @@ class Keyboard:
     """A pretend field that the keys really change."""
 
     def __init__(self, program="notepad", title="Untitled", text="", readable=True):
-        self.program, self.title, self.text, self.readable, self.pressed = program, title, text, readable, []
+        self.program, self.title, self.text, self.readable, self.pressed, self.marked = program, title, text, readable, [], False
 
     def foreground(self):
         return 5
@@ -28,6 +28,10 @@ class Keyboard:
 
     def keys(self, combo):
         self.pressed.append(combo)
+        if combo == "ctrl+a":
+            self.marked = True
+        if combo in ("delete", "backspace") and self.marked:
+            self.text, self.marked = "", False
         if combo == "esc":
             self.text = ""
         if combo == "enter":
@@ -153,6 +157,78 @@ class Way(unittest.TestCase):
         m = self.bloom(program="windowsterminal", title="powershell.exe", text="wrong", readable=False)
         m._run_live_tool("press_key", {"keys": "ctrl+u"})
         self.assertEqual(self.k.text, "")
+
+    LIST = "1. Think like a human\n2. Perform physical tasks\n3. Make own decisions\n4. Work without internet\n5. Feel sorry for mistakes\n6. Be creative"
+
+    def test_a_long_text_is_reported_as_whole(self):
+        """Bloom was told only the first 80 letters, took the rest for missing and wrote it again."""
+        m = self.bloom()
+        out = self.say(m, self.LIST)
+        self.assertIn("WHOLE text, 6 lines", out)
+        self.assertIn("6. Be creative", out)
+        self.assertIn("do not write any part of it again", out)
+
+    def test_no_part_of_a_list_is_written_again(self):
+        m = self.bloom()
+        self.say(m, self.LIST)
+        self.assertIn("already", self.say(m, " Work without internet\n5. Feel sorry for mistakes\n6. Be creative"))
+        self.assertIn("already", self.say(m, "2. Perform physical tasks"))
+        self.assertEqual(self.k.text, self.LIST)
+
+    def test_lines_that_came_one_by_one_do_not_come_back_together(self):
+        m = self.bloom()
+        for line in ("8. Feel sorry", "9. Keep secrets", "10. Be creative"):
+            self.say(m, line, enter=True)
+        self.assertIn("already", self.say(m, "9. Keep secrets\n10. Be creative"))
+
+    def test_code_may_have_the_same_line_twice(self):
+        m = self.bloom()
+        for line in ("if a:", "    return None", "if b:"):
+            self.say(m, line, enter=True)
+        self.say(m, "    return None", enter=True)
+        self.assertEqual(self.k.text.count("return None"), 2)
+
+    def test_after_the_field_was_emptied_it_is_written_again(self):
+        m = self.bloom()
+        self.say(m, self.LIST)
+        self.k.text = ""
+        self.say(m, self.LIST[-60:])
+        self.assertEqual(self.k.text, self.LIST[-60:])
+
+
+class OnePiece(unittest.TestCase):
+    def put(self, text, program="notepad", kind="Document", takes=True):
+        k, out = Keyboard(program=program), []
+        k.focused = lambda: (Item(kind, "", 0, 0, 9, 9), k.text)
+        k.write = lambda t, soft=False, stop=None: out.append(("keys", t))
+
+        class Paper:
+            @staticmethod
+            def paste(t):
+                out.append(("paste", t))
+                if takes:
+                    k.text += t
+        with mock.patch.object(bloom_typing.time, "sleep"):
+            bloom_typing.put(text, False, None, k, k, Paper)
+        return [o[0] for o in out]
+
+    def test_which_way(self):
+        self.assertEqual(self.put("1. one\n2. two"), ["paste"])
+        self.assertEqual(self.put("Привет, мир"), ["paste"])
+        self.assertEqual(self.put("song"), ["keys"])
+        self.assertEqual(self.put("git commit -m 'x'", program="windowsterminal"), ["keys"])
+        self.assertEqual(self.put("does not take it", takes=False), ["paste", "keys"])
+
+    def test_letter_for_letter(self):
+        code = "def f():\n    return 1\n\n\nprint(f())"
+        self.assertTrue(bloom_typing.stands(code, "x\r\n" + code.replace("\n", "\r\n")))
+        self.assertFalse(bloom_typing.stands(code, code.replace("    return", "return")))
+        self.assertFalse(bloom_typing.stands("2. Perform", "2. rrrform"))
+        self.assertTrue(bloom_typing.stands("a\nb", "a b"))
+
+    def test_a_typed_step_keeps_quotes_and_spaces(self):
+        for line, want in (('type "it\'s  a \\"test\\""', 'it\'s  a "test"'), ("type print('a', \"b\")", "print('a', \"b\")"), ('type "one\\ntwo"', "one\ntwo")):
+            self.assertEqual(screen_pilot.parse_commands(line)[0].args["text"], want)
 
 
 if __name__ == "__main__":

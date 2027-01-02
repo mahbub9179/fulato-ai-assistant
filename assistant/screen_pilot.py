@@ -35,7 +35,7 @@ from typing import Any
 import numpy as np
 
 from . import model_speed, providers, safety
-from . import bloom_gate, bloom_jobs, bloom_local, bloom_scene, bloom_store
+from . import bloom_gate, bloom_jobs, bloom_local, bloom_scene, bloom_store, bloom_typing
 from .bloom_core import STEP_NAMES, BloomCore
 from .bloom_voice import EchoGate
 
@@ -377,7 +377,10 @@ def parse_commands(text: str) -> list[PilotCommand]:
             if len(nums) >= 4:
                 out.append(PilotCommand("drag", {"x1": nums[0], "y1": nums[1], "x2": nums[2], "y2": nums[3]}, s))
         elif op == "type":
-            val = " ".join(rest).replace("\\n", "\n")
+            val = s[4:].strip()  # as it stands there: splitting it into words would lose quotes, spaces and signs
+            if len(val) > 1 and val[0] == val[-1] and val[0] in "\"'":
+                val = val[1:-1].replace('\\"', '"')
+            val = val.replace("\\n", "\n").replace("\\t", "\t")
             out.append(PilotCommand("type", {"text": val}, s))
         elif op == "open_url" and rest:
             url = " ".join(rest).strip()
@@ -2353,10 +2356,11 @@ class ScreenPilotManager(BloomCore):
             if how == "instead" and not _foreground_is_elevated() and (why := self.typing.take_back()):
                 return why
             out = self._direct(name, [cmd] + ([PilotCommand("press", {"keys": "enter"}, "enter")] if enter else []),
-                               f'Typed "{txt[:80]}"' + (" in place of the text before" if how == "instead" else "") + (" and pressed Enter" if enter else ""))
+                               f'Typed {bloom_typing.account(txt)}' + (" in place of the text before" if how == "instead" else "") + (" and pressed Enter" if enter else ""))
             if out.startswith("Typed"):
-                self.typing.wrote(txt, enter)
-                out += " If the person says it is wrong: type_text with the right text and how=instead."
+                self.typing.wrote(txt, enter, how == "instead")
+                out += (" Look at the field and put it right with how=instead." if "NOT EXACT" in out else
+                        " All of it is written; do not write any part of it again. If the person says it is wrong: type_text with the right text and how=instead.")
             return out
 
         if name == "press_key":

@@ -302,69 +302,30 @@ def web_research(query: str = "", url: str = "") -> str:
 
 
 # ── 2. Clipboard Tool ────────────────────────────────────────────────────────
-def _win_clipboard_read() -> str:
-    if os.name != "nt":
-        return "Clipboard read is only supported on Windows."
-    CF_UNICODETEXT = 13
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
-    if not user32.OpenClipboard(0):
-        return "Could not open clipboard."
-    try:
-        h_data = user32.GetClipboardData(CF_UNICODETEXT)
-        if not h_data:
-            return "(clipboard is empty)"
-        ptr = kernel32.GlobalLock(h_data)
-        if not ptr:
-            return "(clipboard unavailable)"
-        try:
-            return ctypes.wstring_at(ptr)[:4000]
-        finally:
-            kernel32.GlobalUnlock(h_data)
-    finally:
-        user32.CloseClipboard()
-
-
-def _win_clipboard_write(text: str) -> bool:
-    if os.name != "nt":
-        return False
-    CF_UNICODETEXT = 13
-    GMEM_MOVEABLE = 0x0002
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
-    data = (text + "\0").encode("utf-16-le")
-    if not user32.OpenClipboard(0):
-        return False
-    try:
-        user32.EmptyClipboard()
-        h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-        if not h_mem:
-            return False
-        ptr = kernel32.GlobalLock(h_mem)
-        if not ptr:
-            return False
-        ctypes.memmove(ptr, data, len(data))
-        kernel32.GlobalUnlock(h_mem)
-        user32.SetClipboardData(CF_UNICODETEXT, h_mem)
-        return True
-    finally:
-        user32.CloseClipboard()
-
-
 def clipboard_tool(action: str, text: str = "") -> str:
+    from . import bloom_paste
     act = (action or "read").strip().lower()
     if act == "read":
-        return _win_clipboard_read()
+        try:
+            return bloom_paste.read()[:4000] or "(clipboard is empty)"
+        except OSError as e:
+            return str(e)
     if act in ("write", "copy", "set"):
-        ok = _win_clipboard_write(text or "")
+        try:
+            ok = bloom_paste.copy(text or "")
+        except OSError:
+            ok = False
         return f"Copied {len(text or '')} chars to clipboard." if ok else "Could not write to clipboard."
     if act == "paste":
         from .screen_pilot import _foreground_is_elevated
         if _foreground_is_elevated():
             return "Blocked by Windows UIPI: active window is running as Administrator."
         if text:
-            if not _win_clipboard_write(text):
-                return "Could not write to clipboard."
+            try:
+                bloom_paste.paste(text)
+            except OSError as e:
+                return str(e)
+            return "Pasted all of the text."
         import pyautogui
         time.sleep(0.03)
         pyautogui.hotkey("ctrl", "v")

@@ -23,6 +23,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 - **Bloom knows your desk:** which programs are open, on which monitor, which one you are using and what was done a moment ago. "Search old songs" searches in the program in front instead of opening a new page, and "put it on monitor 1" moves the window at once.
+- **Bloom writes letter for letter** in every script, also lists and program code. A text goes in as one piece, is compared with the field afterwards, and what you had copied before stays in your clipboard.
 - **Bloom plans larger orders** in steps, works by names and looks at the screen again before it says that something is done.
 - **Bloom listens while it works.** Say "stop", or "no, the blue one", and it does that at once. Esc twice stops everything.
 - **Bloom writes to people:** "tell Sam in Telegram that I am coming later" opens the chat, types the text and asks before it is sent. It knows the name also when it is written in another script.

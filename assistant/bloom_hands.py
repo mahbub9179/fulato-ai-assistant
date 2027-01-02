@@ -198,13 +198,12 @@ def strokes(text: str, soft_lines: bool) -> list[list[tuple[int, int, int]]]:
 
 
 def write(text: str, soft_lines: bool = False, stop: threading.Event | None = None) -> None:
-    groups = strokes(text, soft_lines)
-    pace = 0.008 if len(groups) < 300 else 0.002
-    for i in range(0, len(groups), 4):
+    """Key by key. Each one waits for the last: a program that is busy, mostly with a new line, mixes up letters that pile up."""
+    for g in strokes(text, soft_lines):
         if stop and stop.is_set():
             raise Stopped
-        _send_keys([k for g in groups[i:i + 4] for k in g])
-        time.sleep(pace * 2)
+        _send_keys(g)
+        time.sleep(0.06 if g[0][0] else 0.007)
 
 
 KEY_NAMES = {"equal": "=", "equals": "=", "minus": "-", "plus": "+", "escape": "esc", "return": "enter", "control": "ctrl",

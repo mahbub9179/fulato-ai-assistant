@@ -334,7 +334,7 @@ class BloomCore:
             capture=lambda: sp.capture_screen(max_width=1280, quality=76, monitor=front()),
             think=think,
             parse=parse or sp.parse_commands, other=other, hands=self._hands(job), keys=bloom_hands.keys,
-            write=lambda t, chat: bloom_hands.write(t, chat, job.stop),
+            write=lambda t, chat: bloom_typing.put(t, chat, job.stop),
             step=step or (lambda s: self._emit(phase="step", step=s)), ask_first=bloom_store.options()["ask_first"])
         return bloom_screen.ScreenWork(task, job, w)
 

@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from . import bloom_gate, screen_map
+from . import bloom_gate, bloom_typing, screen_map
 from .bloom_hands import Hands, TookOver
 from .bloom_jobs import Job
 
@@ -326,14 +326,19 @@ class ScreenWork:
         self.w.sleep(0.12)
         now = self.w.smap.focused()
         label = f'Typed "{text[:36]}{"…" if len(text) > 36 else ""}"'
-        want = " ".join(text.split())
-        have = " ".join(now[1].split()) if now else ""
-        if have and want[:200] in have:
+        for _ in range(6):
+            if not now or not now[1] or bloom_typing.stands(text, now[1]):
+                break
+            self.w.sleep(0.1)
+            now = self.w.smap.focused()
+        if now and now[1] and text.strip() and bloom_typing.stands(text, now[1]):
             self.idle = 0
-            self._note(c, label, "it stands in the field")
+            self._note(c, label, "it stands in the field, letter for letter")
         elif now and now[1] == was and now[0].kind == "Edit":
             self.idle += 1
             self._note(c, label, "the text is NOT in the field. Click the right field first")
+        elif now and now[1] and now[0].kind in ("Edit", "Document") and len(now[1]) < 19000 and now[1] != was:
+            self._note(c, label, f'NOT EXACT: the field has other letters than ordered. It ends with "{now[1][-80:]}"')
         else:
             self._note(c, label, "done; check the picture")
         return None
