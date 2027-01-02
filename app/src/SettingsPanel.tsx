@@ -14,6 +14,7 @@ import { applyThemeAnimated, getGlass, getTheme, setGlass, ThemeMode } from './t
 import { playClickSound, playToggleSound } from './sounds'
 import { APP_VERSION, applyPcUpdate, checkAppUpdate, installedApp, isNewerVersion, NEEDS_APK, UpdateInfo } from './updater'
 import LocalModelsPanel from './LocalModelsPanel'
+import BloomPanel, { PhoneReach } from './BloomPanel'
 import { ProviderLogo } from './ProviderLogos'
 import { getPilotWakeName, setPilotWakeName, getPilotModel, setPilotModel } from './FlowerPilot'
 import { exportSyncEnvelope, importSyncEnvelope } from './sync'
@@ -2075,6 +2076,7 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
   if (!isAdmin) return (
     <div className="space-y-6">
       <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
+      <PhoneReach />
       <MemoryList />
       {!standalone && <PluginsQuickBanner goPlugins={goPlugins} />}
       <SyncCard />
@@ -2099,6 +2101,10 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
   return (
     <div className="space-y-6">
       <ReplyLanguageCard value={s.reply_language || 'auto'} onChange={(v) => up({ reply_language: v })} say={say} onOpenTranslate={onOpenTranslate} />
+      <Section icon={Sparkles} title="Bloom" subtitle="How it behaves, what it learned and what it did.">
+        <PhoneReach />
+        <BloomPanel Toggle={Toggle} />
+      </Section>
 
       <Section
         icon={Sparkles}

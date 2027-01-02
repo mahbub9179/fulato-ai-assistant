@@ -251,7 +251,7 @@ export async function api<T = any>(path: string, opts: RequestInit = {}, conn?: 
   if (!c) throw new Error('not connected')
   if (isStandaloneConn(c)) return standaloneApi<T>(path, opts)
   const headers: Record<string, string> = { 'X-Token': await deviceToken(c), 'X-Session': getSession() }
-  if (opts.body && !(opts.body instanceof FormData)) headers['Content-Type'] = 'application/json'
+  if (opts.body && !(opts.body instanceof FormData) && !(opts.body instanceof Blob)) headers['Content-Type'] = 'application/json'
   let r: Response
   try {
     r = await fetch(c.base + path, { ...opts, headers: { ...headers, ...(opts.headers as any) } })
@@ -462,6 +462,15 @@ export function mediaUrl(path: string) {
 
 export function toast(text: string, ok = true) {
   useStore.getState().set({ toast: { text, ok, t: Date.now() } })
+}
+
+/** A file from the PC, in memory. */
+export async function fetchFile(path: string): Promise<Blob> {
+  const c = useStore.getState().conn
+  if (!c || isStandaloneConn(c)) throw new Error('Connect to your PC first.')
+  const r = await fetch(c.base + path, { headers: { 'X-Token': await deviceToken(c), 'X-Session': getSession() } })
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The download did not work.')
+  return r.blob()
 }
 
 /** Downloads a file the assistant makes (a POST), in a browser or the desktop app. */

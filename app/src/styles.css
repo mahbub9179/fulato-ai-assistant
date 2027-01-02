@@ -1525,7 +1525,30 @@ html[data-theme="light"] .pilot-toggle.is-on {
   .fl-mark * { animation: none !important; transition: none !important; }
 }
 
-/* ── Skydive-Minimal Floating Top-Center FULATO Flower Orb ────────────────── */
+/* ── Bloom's floating flower ────────────────── */
+.bloom-ask {
+  position: fixed;
+  left: 50%;
+  translate: -50% 0;
+  bottom: max(28px, calc(env(safe-area-inset-bottom) + 20px));
+  z-index: 95;
+  width: min(440px, calc(100vw - 24px));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-1);
+  box-shadow: 0 18px 48px rgba(2, 6, 23, 0.38);
+  color: var(--text-1);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.bloom-ask p { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.bloom-ask div { display: flex; gap: 8px; }
 .pilot-orb-wrap {
   position: fixed;
   top: 14px;
@@ -1823,7 +1846,7 @@ html[data-theme="light"] .stg-range {
 .pilot-orb-mini.is-active { background: #2563eb; color: #ffffff; }
 .pilot-orb-mini.is-stop { background: #e11d48; color: #ffffff; }
 
-/* Light theme glass finish for Skydive Flower Orb */
+/* Light theme */
 html[data-theme="light"] .pilot-orb-pill {
   background: rgba(255, 255, 255, 0.86);
   border-color: rgba(15, 23, 42, 0.1);

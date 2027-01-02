@@ -1,30 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Capacitor } from '@capacitor/core'
 import { motion, AnimatePresence } from 'framer-motion'
 import { KeyRound, Sparkles, ShieldCheck, Square, X, ArrowRight } from 'lucide-react'
 import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { Logo, type FlowerMood } from './brand'
 import { getActiveStandalonePilotConfig } from './standalone'
+import { PilotOverlay } from './bloom'
+import { BloomAsks } from './BloomPanel'
 import { playPilotClose, playPilotOpen } from './sounds'
 
 export type PilotMode = 'drive' | 'dry-run'
 export type PilotEngine = 'pc' | 'android' | 'client'
-
-interface PilotOverlayBridge {
-  start(opts: {
-    providerKind: string
-    apiKey: string
-    baseUrl: string
-    model: string
-    models?: string[]
-    wakeName: string
-  }): Promise<{ running: boolean; overlay?: boolean; needsOverlayPermission?: boolean }>
-  stop(): Promise<{ running: boolean }>
-  status(): Promise<{ running: boolean; canDrawOverlays?: boolean }>
-}
-
-const PilotOverlay = registerPlugin<PilotOverlayBridge>('PilotOverlay')
 
 const WAKE_KEY = 'fulato.pilot_wake_v2'
 const MODEL_KEY = 'fulato.pilot_model_v1'
@@ -130,8 +117,8 @@ function speakBrowser(text: string, onStart: () => void, onEnd: () => void) {
 }
 
 /**
- * Universal Skydive-style floating FULATO Flower Bloom:
- * - 'pc': Local Windows Admin -> native WPF Always-On-Top overlay + 32-tool PC backend
+ * FULATO Bloom, the floating flower:
+ * - 'pc': Local Windows Admin -> native WPF Always-On-Top overlay + PC backend
  * - 'android': Native Android app (everyone) -> system-wide always-on-top PilotOverlayService
  * - 'client': Browser Members & Web Standalone -> private browser mic + own AI account + speechSynthesis
  */
@@ -157,6 +144,8 @@ export function PilotIsland({
   const [transcribing, setTranscribing] = useState(false)
   const [speaking, setSpeaking] = useState(false)
   const [audioLevel, setAudioLevel] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const [step, setStep] = useState('')
   const [wakeName, setWakeName] = useState<string>(() => getPilotWakeName())
   const [pilotModel, setPilotModelState] = useState<string>(() => getPilotModel())
 
@@ -518,6 +507,13 @@ export function PilotIsland({
         setTranscribing(Boolean(m.active))
       } else if (m.phase === 'speaking') {
         setSpeaking(Boolean(m.active))
+      } else if (m.phase === 'paused') {
+        setPaused(Boolean(m.active))
+      } else if (m.phase === 'job' && m.job) {
+        const on = m.job.state === 'working' || m.job.state === 'asking'
+        setStep(on ? String(m.job.step || '') : '')
+        if (!on) setPaused(false)
+        if (!m.job.background) setSt((old) => ({ ...old, running: on, status: on ? 'acting' : 'idle', nx: null, ny: null }))
       } else if (m.phase === 'start') {
         setSt({ running: true, run_id: m.run_id || '', status: 'thinking', nx: null, ny: null })
       } else if (m.phase === 'step' && m.step) {
@@ -574,7 +570,7 @@ export function PilotIsland({
     ? 'Speaking…'
     : st.running
       ? st.status === 'acting'
-        ? 'Working…'
+        ? paused ? 'Your turn' : step || 'Working…'
         : 'Thinking…'
       : transcribing
         ? 'Thinking…'
@@ -616,10 +612,12 @@ export function PilotIsland({
     window.dispatchEvent(new CustomEvent('fulato:open-settings', { detail: 'apis' }))
   }
 
-  if (nativeOverlay && !needsApiKey) return null
+  // the questions stay visible in the app too, also when the flower floats outside of it
+  const asks = <BloomAsks />
+  if (nativeOverlay && !needsApiKey) return createPortal(asks, document.body)
 
   return createPortal(
-    <AnimatePresence>
+    <>{asks}<AnimatePresence>
       {open && needsApiKey && (
         <motion.div
           key="pilot-key-backdrop"
@@ -802,7 +800,7 @@ export function PilotIsland({
           </div>
         </motion.div>
       )}
-    </AnimatePresence>,
+    </AnimatePresence></>,
     document.body,
   )
 }

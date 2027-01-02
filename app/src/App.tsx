@@ -25,7 +25,8 @@ import { backgroundAsk } from './pictureAsk'
 import { ConfirmHost, ask, askSignOut } from './ConfirmDialog'
 import { closeSelect } from './Select'
 import FloatingAssistant from './FloatingAssistant'
-import { PilotIsland, type PilotEngine, type PilotMode } from './FlowerPilot'
+import { getPilotModel, getPilotWakeName, PilotIsland, type PilotEngine, type PilotMode } from './FlowerPilot'
+import { doTasksFromPc } from './bloom'
 import { playCancelSound, playSendSound, playToggleSound } from './sounds'
 import { applyThemeAnimated } from './theme'
 import { missedRoutine, RoutineResult } from './Routines'
@@ -2006,6 +2007,7 @@ function Composer({ big = false }: { big?: boolean }) {
   const isLocalConn = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(conn?.base || '')
   const pilotEngine: PilotEngine = isNative ? 'android' : (!standalone && (local || isLocalHost || isLocalConn || isAdmin)) ? 'pc' : 'client'
   const canPilot = true
+  useEffect(() => doTasksFromPc(() => ({ model: getPilotModel(), wake: getPilotWakeName() })), [])
 
   const slashCommands = useMemo(() => [
     { cmd: '/briefing', label: 'Daily Briefing', desc: 'Open live morning digest & routines', icon: Sparkles, action: () => openAutopilot() },
