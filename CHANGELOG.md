@@ -30,6 +30,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - **Bloom for people who do not see the screen:** turn on Settings > Bloom > "Explain everything aloud", or just say that you cannot see. Bloom then describes what is open, says what every step did, reads messages back before they are sent, and gives short sounds while it listens, works or has a question. It can do the same things for everybody; only how much it says is different.
 - **"Read this to me":** Bloom reads pages, documents, chats, lists, fields and buttons in their exact words, part by part, without looking at a picture. Passwords are never read.
 - **Ctrl + Alt + B** starts and stops Bloom from any program.
+- **Bloom corrects what it wrote:** say "no, cd" and the wrong word is removed before the right one is written, in documents, chats and terminals. The same text is no longer written or run twice, and Enter is pressed only when you ask for it.
 - **For your YouTube channel:** Bloom finds your most viewed videos and writes titles, description and tags for the next one.
 - **Bloom checks every step.** It looks whether the click did something, tries another way when it did not, and says so when a task is not done. It finds buttons by their name, on every monitor.
 - **Bloom asks first** before it sends, deletes or pays, by voice and with Yes and No on the screen. Every message and every payment is asked about by itself. It never types into password fields.

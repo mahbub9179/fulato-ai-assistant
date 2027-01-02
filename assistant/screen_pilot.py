@@ -2357,19 +2357,33 @@ class ScreenPilotManager(BloomCore):
             return done
 
         if name == "type_text":
-            txt = str(args.get("text") or "")
+            txt, enter = self.typing.mean(str(args.get("text") or "")), bool(args.get("press_enter", False))
+            how = str(args.get("how") or "add").strip().lower()
+            if how != "again" and self.typing.twice(txt):
+                if enter and not self.typing.last.entered:  # it stands there already, only Enter is missing
+                    self.typing.last.entered = True
+                    return self._direct(name, [PilotCommand("press", {"keys": "enter"}, "enter")], "The text stood there already. Pressed Enter")
+                return f'It stands there already; it was not written a second time. Do not call this again for "{txt[:60]}".'
             cmd = PilotCommand("type", {"text": txt}, txt)
             gate, reason = evaluate_safety(cmd, self._listen_mode)
             if gate == "confirm" and not self._ok("type", f'Type "{txt[:60]}"?'):
                 return "Not typed."
             if gate not in ("allow", "confirm"):
                 return f"Blocked by safety gate: {reason}"
-            enter = bool(args.get("press_enter", False))
-            return self._direct(name, [cmd] + ([PilotCommand("press", {"keys": "enter"}, "enter")] if enter else []),
-                                f"Typed {len(txt)} characters" + (" and pressed Enter" if enter else ""))
+            if how == "instead" and not _foreground_is_elevated() and (why := self.typing.take_back()):
+                return why
+            out = self._direct(name, [cmd] + ([PilotCommand("press", {"keys": "enter"}, "enter")] if enter else []),
+                               f'Typed "{txt[:80]}"' + (" in place of the text before" if how == "instead" else "") + (" and pressed Enter" if enter else ""))
+            if out.startswith("Typed"):
+                self.typing.wrote(txt, enter)
+                out += " If the person says it is wrong: type_text with the right text and how=instead."
+            return out
 
         if name == "press_key":
             keys = str(args.get("keys") or "").strip().lower()
+            if keys.replace(" ", "") in ("ctrl+u", "control+u") and self.typing.shell():
+                out = self._direct(name, [PilotCommand("press", {"keys": "esc"}, "esc")], "Pressed esc")  # Ctrl+U does nothing there
+                return "The line is empty now." if out.startswith("Pressed") else out  # too small a change for the look at the screen
             return self._direct(name, [PilotCommand("press", {"keys": keys}, keys)], f"Pressed {keys}")
 
         if name == "scroll_screen":

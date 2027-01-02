@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import (accounts, bloom_aloud, bloom_fast, bloom_gate, bloom_hands, bloom_jobs, bloom_learn, bloom_local, bloom_read, bloom_screen, bloom_share, bloom_store, safety,
+from . import (accounts, bloom_aloud, bloom_fast, bloom_gate, bloom_hands, bloom_jobs, bloom_learn, bloom_local, bloom_read, bloom_screen, bloom_share, bloom_store, bloom_typing, safety,
                screen_map)
 
 from . import bloom_speech
@@ -52,6 +52,7 @@ class BloomCore:
         self._recorder: bloom_learn.Recorder | None = None
         self._esc_end: threading.Event | None = None
         self.reader = bloom_read.Reader()
+        self.typing = bloom_typing.Typing(self._heard_since)
         self._company: threading.Event | None = None
         self._mic_off = None
         self._line_lost = False
@@ -198,10 +199,14 @@ class BloomCore:
     def live_call(self, name: str, args: dict[str, Any]) -> str:
         """One tool call of the live voice. Comes back when it is done, or sooner when the person has to say something."""
         out = self._live_call(name, args)
+        if name in bloom_jobs.SCREEN and name != "type_text":
+            self.typing.touched()
         if name in SHOWS and not out.startswith("NOT DONE YET") and not safety.halted() and bloom_store.options()["see"]:
             if name in ("open_app", "open_url"):
                 self._until_front(str(args.get("app") or ""))
             out += bloom_fast.seen()
+            if name in ("open_app", "focus_window", "click_on") and self.typing.terminal():
+                out += bloom_typing.HINT
         return out
 
     @staticmethod

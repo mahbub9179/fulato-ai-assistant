@@ -312,14 +312,15 @@ LIVE_TOOLS: list[dict[str, Any]] = [
             },
             {
                 "name": "type_text",
-                "description": "Type or paste text (supports Bengali, English, Unicode, code) into the currently focused window, optionally pressing Enter.",
+                "description": "Types text, in any language, where the cursor is. Call it ONCE for each order; it is never lost. To correct what you wrote before, use how=instead: it removes the wrong text itself, so do not press keys for that.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "text": {"type": "STRING", "description": "Exact text to type."},
-                        "press_enter": {"type": "BOOLEAN", "description": "Set true to press Enter right after typing."},
+                        "press_enter": {"type": "BOOLEAN", "description": "true ONLY when the person asked to run, send, search or press Enter. 'Write X' means false."},
+                        "how": {"type": "STRING", "enum": ["add", "instead", "again"], "description": "add = new text. instead = the person corrects you or says it is wrong: the text you wrote last is removed and this one takes its place. again = they ask for the same text a second time."},
                     },
-                    "required": ["text"],
+                    "required": ["text", "how"],
                 },
             },
             {
@@ -590,7 +591,7 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "   - Watch a local video or listen to audio -> analyze_media(path='...', question='...').\n"
         "   - Play a song or video on YouTube directly -> play_youtube(query='...').\n"
         "   - Open/close any Windows app -> open_app(...) / close_app(...).\n"
-        "   - Type into the active window -> type_text(text='...', press_enter=true|false).\n"
+        "   - Type into the active window -> type_text(text='...', how='add'). When they say 'no', 'wrong', 'not that, ...' or repeat it differently: how='instead'.\n"
         "   - Open any website -> open_url(url='https://...').\n"
         "   - Read/explain ANY monitor (1st, 2nd, 3rd... or all monitors at once) -> read_screen(question='...', monitor=0|1|2|3).\n"
         "   - Things without a name on ANY monitor (a second AI looks at pictures; slow) -> do_on_screen(task='<full end-to-end goal>', monitor=0|1|2|3).\n"
@@ -609,7 +610,8 @@ def _build_system_instruction(wake_name: str = "") -> str:
         "the picture, the names below and what was said before, and use the one that sounds like it and makes sense. Never search "
         "for or type a name that looks misheard while a fitting one is known. When two fit, ask which in a few words. When the "
         "person repeats or corrects something, the newest words count; do not hold on to what you heard first. Do not tell a person "
-        "that they said it wrong. A sentence that stops in the middle is not finished: wait for the rest before you act.\n"
+        "that they said it wrong. A sentence that stops in the middle is not finished: wait for the rest before you act. "
+        "Single letters are letters: 'see dee' is cd, 'double-u' is w. Think what makes sense in the program in front before you type.\n"
         "13. READING: to say what stands on the screen, in a chat, a mail or a page, call read_aloud; it is exact and instant. read_screen looks at a "
         "picture: for photos, charts and windows that give no text. Read the words as they are; do not leave out or invent anything.\n"
         f"{bloom_speech.ALOUD if bloom_store.options()['aloud'] else ''}\n"
