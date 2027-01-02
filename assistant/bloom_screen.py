@@ -68,6 +68,8 @@ class ScreenWork:
         self.frame: Any = None
         self.n = 0
         self.typed = ""
+        self.brisk = False  # go on as soon as something changed; the next step waits for what it needs itself
+        self.to = ""   # the person a message is for, when that is known
         self.sent = self.asked_unsent = False
         self.sent_texts: list[str] = []  # what has gone out in this task
         self.turns = TURNS
@@ -86,6 +88,8 @@ class ScreenWork:
         while time.monotonic() < end:
             self.job.check()
             now = self.w.look(*self._area())
+            if self.brisk and before is not None and differs(before, now) >= 0.4:
+                return now
             calm = differs(last, now) < 1.0
             # nothing yet: a slow program gets a little longer before "nothing happened"
             if calm and (before is None or differs(before, now) >= 0.4 or time.monotonic() - began > 0.55):
@@ -329,7 +333,7 @@ class ScreenWork:
 
     def _chat(self, f) -> bool:
         h = self.w.smap.foreground()
-        return bloom_gate.enter_sends(self.w.smap.window_program(h), self.w.smap.window_title(h), f[0].name if f else "", "x")
+        return bool(self.to) or bloom_gate.enter_sends(self.w.smap.window_program(h), self.w.smap.window_title(h), f[0].name if f else "", "x")
 
     def _key(self, c) -> str | None:
         keys = str(c.args.get("keys") or "").lower()
@@ -339,12 +343,12 @@ class ScreenWork:
             f = self.w.smap.focused()
             h = self.w.smap.foreground()
             title, text = self.w.smap.window_title(h), (f[1] if f else "")
-            sends = keys == "ctrl+enter" or bloom_gate.enter_sends(self.w.smap.window_program(h), title, f[0].name if f else "", text or "x")
+            sends = keys == "ctrl+enter" or bool(self.to) or bloom_gate.enter_sends(self.w.smap.window_program(h), title, f[0].name if f else "", text or "x")
             if sends and f and bloom_gate.SEARCHY.search(f[0].name or ""):
                 sends = False
             if sends:
                 short = " ".join(text.split())[:80]
-                q = (f'Send "{short}"' if short else "Send the message") + (f" in {title[:50]}?" if title else "?")
+                q = f'Send to {self.to}: "{short or self.typed[:80]}"?' if self.to else (f'Send "{short}"' if short else "Send the message") + (f" in {title[:50]}?" if title else "?")
                 if not self._allowed("send", short or title, q):
                     return "I did not send it. The text is still there for you."
                 self._went_out()

@@ -9,12 +9,17 @@ from unittest import mock
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
-from assistant import gemini_live_pilot, pilot_coder, pilot_skills, providers, screen_pilot, workspace
+from assistant import config, gemini_live_pilot, pilot_coder, pilot_skills, providers, screen_pilot, workspace
 
 
 class PilotSkillsTests(unittest.TestCase):
     def setUp(self):
         pilot_skills.memory.clear()
+        own = tempfile.TemporaryDirectory()  # never the history of the person on this PC
+        self.addCleanup(own.cleanup)
+        p = mock.patch.object(config, "DATA", Path(own.name))
+        p.start()
+        self.addCleanup(p.stop)
 
     def tearDown(self):
         pilot_skills.memory.clear()
@@ -208,7 +213,7 @@ class PilotSkillsTests(unittest.TestCase):
         decls = gemini_live_pilot.LIVE_TOOLS[0]["functionDeclarations"]
         names = [d["name"] for d in decls]
         self.assertEqual(len(names), len(set(names)), "duplicate tool names in LIVE_TOOLS")
-        self.assertEqual(len(names), 45, f"expected 45 tools, got {len(names)}: {names}")
+        self.assertEqual(len(names), 51, f"expected 51 tools, got {len(names)}: {names}")
         self.assertIn("use_plugin", names)
         for expected in (
             "web_research", "clipboard", "list_windows", "snap_window", "read_document",

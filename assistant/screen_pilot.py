@@ -140,6 +140,9 @@ Expert tools available via `tool <name> <json_args>` (single-line valid JSON):
   download_file {"url":"...","filename":"","folder":""} | upload_file_dialog {"path":"..."}
   install_app {"query":"...","install":false} | open_settings {"section":"wifi|display|sound|apps|updates|..."}
   play_youtube {"query":"..."} | analyze_media {"path":"...","question":"..."}
+  click_on {"name":"...","also":"other spellings with |"} — press anything that has a name, at once; prefer it to click
+  open_chat {"app":"...","person":"...","also":"..."} | message_person {"app":"...","person":"...","also":"...","text":"..."} — asks before sending
+  most_viewed_videos {"channel":"","mine":true} | video_seo {"about":"...","mine":true,"language":"..."}
 
 Rules:
 - ALWAYS reply in `say` and `done` using the EXACT same language the user spoke (Bengali -> natural Bengali; English -> English; etc.).
@@ -1280,19 +1283,21 @@ def _call_gui_grounder(models: list[str], task: str, frame: ScreenFrame, history
         {"role": "system", "content": _GUI_GROUNDING_PROMPT},
         {"role": "user", "content": user_prompt, "images": [frame.jpeg_b64]},
     ]
-    last_err = None
-    for model in models:
-        if not providers.is_api_model(model):
-            continue
-        try:
-            res = providers.chat(model, msgs, tools=[], temperature=0.1, timeout=25)
-            content = (getattr(getattr(res, "message", None), "content", "") or "").strip()
-            if content:
-                return content, model
-        except Exception as exc:
-            last_err = exc
-            log.warning("Bloom GUI grounder %s failed: %s", model, exc)
-    raise RuntimeError(str(last_err or "No vision API model available."))
+    from . import bloom_fast
+
+    def ask(model: str) -> str:
+        res = providers.chat(model, msgs, tools=[], temperature=0.1, timeout=20, fast=True, max_tokens=700)
+        return (getattr(getattr(res, "message", None), "content", "") or "").strip()
+    online = [m for m in models if providers.is_api_model(m)]
+    if not online:
+        raise RuntimeError("No vision API model available.")
+    try:
+        return bloom_fast.race(online, ask)
+    except RuntimeError as exc:
+        log.warning("no online model found the next step: %s", exc)
+        if not bloom_local.model():
+            raise
+        return bloom_local.think(_GUI_GROUNDING_PROMPT, user_prompt, frame.jpeg_b64), LOCAL
 
 
 _APP_PROCESS_NAMES: dict[str, list[str]] = {

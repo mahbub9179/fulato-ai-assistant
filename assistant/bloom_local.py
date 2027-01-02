@@ -52,11 +52,11 @@ def model() -> str:
     return name
 
 
-def think(system: str, user: str, jpeg_b64: str) -> str:
+def think(system: str, user: str, jpeg_b64: str, length: int = 300) -> str:
     name = model()
     if not name:
         raise RuntimeError("There is no model on this PC that can see pictures. Get one in Settings, Offline models.")
-    r = _client().chat(model=name, think=False, keep_alive="20m", options={"temperature": 0.1, "num_predict": 300, "num_ctx": 8192},
+    r = _client().chat(model=name, think=False, keep_alive="20m", options={"temperature": 0.1, "num_predict": length, "num_ctx": 8192},
                        messages=[{"role": "system", "content": system},
                                  {"role": "user", "content": user, **({"images": [jpeg_b64]} if jpeg_b64 else {})}])
     return (r.message.content or "").strip()

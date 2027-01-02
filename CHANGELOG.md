@@ -23,6 +23,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 - **Bloom listens while it works.** Say "stop", or "no, the blue one", and it does that at once. Esc twice stops everything.
+- **Bloom writes to people:** "tell Sam in Telegram that I am coming later" opens the chat, types the text and asks before it is sent. It knows the name also when it is written in another script.
+- **Much quicker:** Bloom presses buttons, contacts and menus by their name, without asking an AI to look at a picture, and does several steps in one go. When a picture is needed, it asks several models one after the other in short steps and takes the first answer.
+- **For your YouTube channel:** Bloom finds your most viewed videos and writes titles, description and tags for the next one.
 - **Bloom checks every step.** It looks whether the click did something, tries another way when it did not, and says so when a task is not done. It finds buttons by their name, on every monitor.
 - **Bloom asks first** before it sends, deletes or pays, by voice and with Yes and No on the screen. Every message and every payment is asked about by itself. It never types into password fields.
 - **Your mouse comes first:** move it and Bloom waits until you stop.

@@ -10,6 +10,28 @@ def _t(name: str, description: str, required: tuple = (), /, **props) -> dict:
 
 
 TOOLS = [
+    _t("click_on", "FASTEST way to press anything that has a name: a button, a menu, a tab, a link, a contact, a chat, a file. "
+       "Finds it by its name in the window in front, at once.", ("name",), name=("s", "The name, as it stands on the screen if you know it."),
+       also=("s", "The same name in other spellings and scripts, with | between them, e.g. Ivan|Iwan|Иван."), how=("s", "single, double or right.")),
+    _t("open_chat", "Opens the chat with a person in Telegram, WhatsApp, Messenger, Discord, Instagram or another chat program, and starts "
+       "that program first when needed.", ("app", "person"), app=("s", "The chat program. Empty for the one in front."),
+       person=("s", "Name of the contact or group."), also=("s", "Other spellings and scripts of the name, with | between them.")),
+    _t("message_person", "Writes a message to a person in a chat program, from start to end: opens the program, the chat, types the text and "
+       "asks before it is sent. Call it at once when the person says 'tell Sam that ...'.", ("app", "person", "text"),
+       app=("s", "The chat program. Empty for the one in front."), person=("s", "Name of the contact or group."),
+       also=("s", "Other spellings and scripts of the name, with | between them."),
+       text=("s", "The message in the words the person would write, first person, in the language they want.")),
+    _t("do_steps", "Does several steps in a row at once, in ANY program, without looking in between. One step per line: click \"name\" ; "
+       "double_click \"name\" ; right_click \"name\" ; type \"text\" ; press ctrl+k ; scroll -400 ; wait 500 ; open_app \"name\" ; "
+       "open_url \"https://...\". Use names from the screen and the keyboard shortcuts you know of the program (Premiere Pro, "
+       "DaVinci Resolve, Photoshop, Excel, VS Code, a browser). It stops at the first step that does not work and says which.",
+       ("steps",), steps=("s", "The steps, one per line.")),
+    _t("most_viewed_videos", "The most viewed videos of a YouTube channel.", (), channel=("s", "Name, @handle or link. Empty for the "
+       "person's own channel, once it is known."), mine=("b", "true when this is the person's own channel.")),
+    _t("video_seo", "Writes titles, description and tags for a new YouTube video, in the manner of the most viewed videos of the channel, "
+       "and saves them in a file.", ("about",), about=("s", "What the new video is about, in full."),
+       channel=("s", "Name, @handle or link. Empty for the person's own channel."), mine=("b", "true when it is the person's own channel."),
+       language=("s", "Language of the title and description.")),
     _t("answer", "Passes on what the person answered to a yes-or-no question a running task asked. Only after the person has "
        "really spoken; never answer for them.", ("yes",), yes=("b", "true only when the person clearly agreed.")),
     _t("change_task", "The person adds or changes something while a task is running on the screen ('no, the other one', 'make it "
