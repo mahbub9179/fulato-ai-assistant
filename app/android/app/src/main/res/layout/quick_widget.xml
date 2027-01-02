@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:padding="4dp">
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="60dp" android:orientation="horizontal" android:gravity="center_vertical"
+        android:background="@drawable/quick_bar" android:paddingStart="10dp" android:paddingEnd="6dp">
+        <LinearLayout
+            android:id="@+id/quick_ask" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="@string/quick_ask">
+            <ImageView android:layout_width="36dp" android:layout_height="36dp" android:src="@drawable/quick_flower" android:importantForAccessibility="no" />
+            <TextView
+                android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp"
+                android:text="@string/quick_ask" android:textColor="@color/quick_text" android:textSize="16sp" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <ImageView
+            android:id="@+id/quick_translate" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
+            android:src="@drawable/quick_translate" android:contentDescription="@string/quick_translate" />
+        <ImageView
+            android:id="@+id/quick_talk" android:layout_width="48dp" android:layout_height="48dp" android:padding="13dp"
+            android:background="@drawable/quick_round" android:src="@drawable/quick_mic" android:contentDescription="@string/quick_talk" />
+    </LinearLayout>
+</LinearLayout>

@@ -4,7 +4,7 @@ import {
   AlarmClock, ArrowDown, AudioLines, Rocket, Brain, Check, Clapperboard, Copy, Download, Eye, GitCompare, KeyRound, Languages, LayoutDashboard, Menu,
   Code2, FileText, Film, Image as ImageIcon, LayoutGrid, Loader2, Lock, Mail, MessageSquare, Mic, MicOff, MoreHorizontal, MonitorCog, PanelLeftClose,
   PanelLeftOpen, PanelRightClose, PanelRightOpen, PenLine, Pin, Play, Plug, Plus, RefreshCw, Search, Send, Settings, SkipForward, Sparkles, Square,
-  SquarePen, Trash2, Volume1, Volume2, VolumeX, X, ShieldCheck, Shield, LogOut, Megaphone, Sun, Moon, ChevronRight,
+  SquarePen, Trash2, Volume1, Volume2, VolumeX, X, ShieldCheck, Shield, Share2, LogOut, Megaphone, Sun, Moon, ChevronRight,
 } from 'lucide-react'
 import { Fragment, Suspense, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -29,6 +29,7 @@ import { playCancelSound, playSendSound, playToggleSound } from './sounds'
 import { applyThemeAnimated } from './theme'
 import { missedRoutine, RoutineResult } from './Routines'
 import { keepInStep, rememberPc } from './pcsync'
+import { useShareCard } from './shareCardStore'
 
 const SettingsPanel = lazy(() => import('./SettingsPanel'))
 const AdminPanel = lazy(() => import('./Admin'))
@@ -39,13 +40,17 @@ const Autopilot = lazy(() => import('./Autopilot').then((m) => ({ default: m.Aut
 const Translate = lazy(() => import('./Translate').then((m) => ({ default: m.Translate })))
 const Compare = lazy(() => import('./Compare'))
 const Meetings = lazy(() => import('./Meetings'))
+const ShareCard = lazy(() => import('./ShareCard'))
 const VoiceLive = lazy(() => import('./VoiceLive'))
 // The pages opened most are fetched once the first screen stands still, so the first tap on them does not wait
 window.setTimeout(() => { for (const load of [() => import('./SettingsPanel'), () => import('./Translate'), () => import('./Meetings')]) load().catch(() => {}) }, 4000)
 
-type SharedPayload = { mimeType?: string; subject?: string; text?: string; fileName?: string; fileKind?: string; imageDataUrl?: string; imageDataUrls?: string[] }
+const dataUrlOf = (b: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(r.error); r.readAsDataURL(b) })
+type SharedPayload = { open?: string; attached?: boolean; mimeType?: string; subject?: string; text?: string; fileName?: string; fileKind?: string; imageDataUrl?: string; imageDataUrls?: string[] }
 const ShareReceiver = registerPlugin<{
   consumePending(): Promise<{ item: SharedPayload | null }>
+  file(): Promise<{ data: string }>
+  readPdf(o: { data?: string }): Promise<{ text: string; pages: number; pictures: string[] }>
   addListener(eventName: 'shared', cb: (item: SharedPayload) => void): Promise<{ remove: () => void }>
 }>('ShareReceiver')
 
@@ -277,6 +282,7 @@ export default function App() {
         {wsOpen && <Workspace />}
         {apOpen && <Autopilot />}
         {trOpen && <Translate />}
+        <ShareCardHost />
         {cmpOpen && <Compare />}
         {mtgOpen && <Meetings />}
       </Suspense>
@@ -1594,6 +1600,11 @@ function when(t: number) {
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
+function ShareCardHost() {
+  const open = useShareCard((s) => !!s.text)
+  return open ? <ShareCard /> : null
+}
+
 function ReplyActions({ text, model, t, prevUserText }: { text: string; model?: string; t: number; prevUserText?: string }) {
   const [copied, setCopied] = useState(false)
   const [speaking, setSpeaking] = useState(false)
@@ -1682,6 +1693,10 @@ function ReplyActions({ text, model, t, prevUserText }: { text: string; model?: 
       <button type="button" onClick={exportMd} className="reply-action-btn" title="Download as Markdown (.md)">
         <Download size={12.5} />
         <span className="hidden sm:inline">.md</span>
+      </button>
+      <button type="button" onClick={() => useShareCard.setState({ text, question: prevUserText || '' })} className="reply-action-btn" title="Share as a picture">
+        <Share2 size={12.5} />
+        <span className="hidden sm:inline">Picture</span>
       </button>
       <span className="text-[11px] text-[var(--text-4)] ml-1 truncate">{when(t)}{model ? ` · ${model.replace(/^api:[^/]+\//, '')}` : ''}</span>
     </div>
@@ -2061,6 +2076,14 @@ function Composer({ big = false }: { big?: boolean }) {
     let handle: { remove: () => void } | null = null
     const accept = (item: SharedPayload | null | undefined) => {
       if (!item) return
+      for (const page of [useTranslate, useAutopilot, useCompare, useMeetings]) page.setState({ open: false })
+      useWs.getState().set({ open: null })
+      if (item.open) {  // the home-screen bar or the menu of the icon
+        setVoiceLiveOpen(item.open === 'talk')
+        if (item.open === 'translate') openTranslate()
+        if (item.open === 'ask') setTimeout(() => inputRef.current?.focus(), 200)
+        return
+      }
       const incoming = [
         ...(Array.isArray(item.imageDataUrls) ? item.imageDataUrls : []),
         ...(item.imageDataUrl ? [item.imageDataUrl] : []),
@@ -2074,11 +2097,18 @@ function Composer({ big = false }: { big?: boolean }) {
           return merged
         })
       }
-      setSharedItem(item)
+      if (item.fileKind) {
+        const name = item.fileName || (item.fileKind === 'pdf' ? 'document.pdf' : 'file.txt')
+        const reading = isStandaloneConn(useStore.getState().conn) && item.fileKind === 'pdf' ? readPdf(name) : ShareReceiver.file()
+          .then(({ data }) => addFilesRef.current([new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type: item.mimeType || '' })]))
+        reading.catch((e) => { setSharedItem(null); toast(String(e?.message || e), false) })
+      }
+      setSharedItem({ ...item, attached: !!item.fileKind || incoming.length > 0 })
       setTimeout(() => inputRef.current?.focus(), 40)
     }
-    ShareReceiver.consumePending().then((res) => accept(res?.item)).catch(() => {})
-    ShareReceiver.addListener('shared', (item) => accept(item)).then((h) => { handle = h }).catch(() => {})
+    const take = () => { ShareReceiver.consumePending().then((res) => accept(res?.item)).catch(() => {}) }  // once, also when this page is made anew later
+    take()
+    ShareReceiver.addListener('shared', take).then((h) => { handle = h }).catch(() => {})
     return () => { handle?.remove?.() }
   }, [])
   useEffect(() => {
@@ -2093,6 +2123,15 @@ function Composer({ big = false }: { big?: boolean }) {
   }, [listenUntil])
   useEffect(() => { if (state === 'thinking' || state === 'speaking') set({ listenUntil: 0 }) }, [state])
 
+  /** On the phone alone: the text of the PDF, or its first pages as pictures for a model that can see. */
+  const readPdf = async (name: string, data?: string) => {
+    const r = await ShareReceiver.readPdf({ data })
+    if (r.text) setDocs((d) => [...d, { name, ext: '.pdf', text: r.text.slice(0, 24000), chars: r.text.length }].slice(0, 3))
+    else if (r.pictures.length) {
+      setPics((p) => [...p, ...r.pictures].slice(0, 4))
+      if (r.pages > r.pictures.length) toast(`The first ${r.pictures.length} of ${r.pages} pages are attached`)
+    } else throw new Error(`No readable page found in ${name}`)
+  }
   const addFiles = async (files: FileList | File[] | null) => {
     const all = Array.from(files || [])
     if (!all.length) return
@@ -2115,6 +2154,9 @@ function Composer({ big = false }: { big?: boolean }) {
           const raw = await f.text()
           const clipped = raw.length > 24000 ? raw.slice(0, 24000) + '\n…[truncated]' : raw
           setDocs((d) => [...d, { name: f.name, ext, text: clipped, chars: clipped.length }].slice(0, 3))
+        } else if (standalone && ext === '.pdf' && isNative && Capacitor.isPluginAvailable('ShareReceiver')) {
+          if (f.size > 15 * 2 ** 20) throw new Error(`${f.name} is too large (15 MB at most)`)
+          await readPdf(f.name, (await dataUrlOf(f)).split(',')[1])
         } else if (!standalone) {
           const fd = new FormData()
           fd.append('file', f, f.name)
@@ -2132,6 +2174,9 @@ function Composer({ big = false }: { big?: boolean }) {
       }
     }
   }
+
+  const addFilesRef = useRef(addFiles)
+  addFilesRef.current = addFiles
 
   const cancel = () => {
     try { abortRef.current?.abort() } catch {}
@@ -2306,7 +2351,7 @@ function Composer({ big = false }: { big?: boolean }) {
       {sharedItem && (
         <div className="mx-2.5 mt-2 rounded-xl border border-[#2f8cff]/30 bg-[#2f8cff]/8 px-3 py-2 text-[12px] text-[var(--text-1)] space-y-1.5">
           <div className="flex items-start gap-2">
-            <span className="flex-1 min-w-0 truncate font-medium">
+            <span className="flex-1 min-w-0 truncate font-medium text-[var(--text-1)]">
               Shared{sharedItem.fileName ? `: ${sharedItem.fileName}` : sharedItem.subject ? `: ${sharedItem.subject}` : ' into FULATO'}
             </span>
             <button type="button" className="text-[var(--text-3)] hover:text-[var(--text-1)]" aria-label="Dismiss shared item" onClick={() => setSharedItem(null)}><X size={13} /></button>
@@ -2325,7 +2370,7 @@ function Composer({ big = false }: { big?: boolean }) {
                 onClick={() => {
                   const payload = sharedItem.text
                     ? `${prefix}\n\n${sharedItem.text}`
-                    : `${prefix} ${sharedItem.fileName || 'this shared item'}`
+                    : sharedItem.attached ? prefix.replace(/:$/, '.') : `${prefix} ${sharedItem.fileName || 'this shared item'}`
                   setText(payload)
                   setSharedItem(null)
                   setTimeout(() => inputRef.current?.focus(), 30)

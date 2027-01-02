@@ -4,4 +4,8 @@
     <string name="title_activity_main">FULATO</string>
     <string name="package_name">io.github.offlineassistant.app</string>
     <string name="custom_url_scheme">io.github.offlineassistant.app</string>
+    <string name="quick_ask">Ask FULATO</string>
+    <string name="quick_talk">Talk</string>
+    <string name="quick_translate">Translate</string>
+    <string name="quick_about">Ask, talk or translate in one tap</string>
 </resources>

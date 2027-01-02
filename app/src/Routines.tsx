@@ -35,7 +35,7 @@ export function RoutineResult({ alert, onClose }: { alert: Alert; onClose: () =>
     return () => removeEventListener('keydown', esc)
   }, [])
   return (
-    <div className="fixed inset-0 z-[60] grid place-items-end sm:place-items-center bg-black/50 p-3" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+    <div data-ws-modal className="fixed inset-0 z-[60] grid place-items-end sm:place-items-center bg-black/50 p-3" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div role="dialog" aria-modal="true" aria-label={alert.title || 'Routine'} initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }}
         className="w-full max-w-[460px] max-h-[80dvh] flex flex-col rounded-2xl bg-[var(--surface-solid)] text-[var(--text-1)] border border-[var(--border-1)] shadow-2xl">
         <div className="flex items-center gap-3 px-4 pt-4">

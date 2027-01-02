@@ -191,7 +191,10 @@ type VaultData = {
   cloudSession: CloudSession | null
   pcKnown?: Record<string, number>  // chat id -> its time when phone and PC were last the same
   pcMemory?: string[]  // the memory both had then
+  owner?: string  // whose chats and memory these are
+  others?: Record<string, Personal>  // of the other accounts that were signed in on this phone
 }
+type Personal = Pick<VaultData, 'history' | 'memories' | 'memoryPaused' | 'pcKnown' | 'pcMemory'>
 
 let _vault: VaultData | null = null
 let _vaultReady: Promise<void> | null = null
@@ -300,9 +303,11 @@ export async function initStandaloneVault(): Promise<void> {
           memoryPaused: parsed?.memoryPaused === true,
           pcKnown: parsed?.pcKnown && typeof parsed.pcKnown === 'object' ? parsed.pcKnown : {},
           pcMemory: Array.isArray(parsed?.pcMemory) ? parsed.pcMemory : [],
+          owner: typeof parsed?.owner === 'string' ? parsed.owner : '',
+          others: parsed?.others && typeof parsed.others === 'object' ? parsed.others : {},
         }
       }
-      if (needsKeystoreMigration) {
+      if (needsKeystoreMigration || (_vault.cloudSession?.user.id || _vault.activeUserId || _vault.owner) !== _vault.owner) {
         await persistVault()
       }
     } catch {
@@ -356,8 +361,32 @@ function persistVault(): Promise<void> {
   _saving = _saving.then(writeVault, writeVault)
   return _saving
 }
+const accountId = () => _vault?.owner || _vault?.activeUserId || 'default'
+
+/** Chats and memory belong to the account that is signed in. When another one signs in on the same phone, those of the first
+ *  are put aside and come back with it. */
+function settleOwner(): void {
+  const now = _vault?.cloudSession?.user.id || _vault?.activeUserId
+  if (!_vault || !now || _vault.owner === now) return
+  const others = { ..._vault.others }
+  if (_vault.owner) {
+    others[_vault.owner] = { history: _vault.history, memories: _vault.memories, memoryPaused: _vault.memoryPaused, pcKnown: _vault.pcKnown, pcMemory: _vault.pcMemory }
+    Object.assign(_vault, { history: [], memories: [], memoryPaused: false, pcKnown: {}, pcMemory: [] }, others[now])
+    delete others[now]
+  } else {  // kept until now without a name: they are of whoever is signed in
+    for (const k of ['standalone.chats', 'custom_instructions', 'saved_prompts', 'translate.prefs']) {
+      const old = `fulato.${k}.v1.default`, mine = `fulato.${k}.v1.${now}`, v = localStorage.getItem(old)
+      if (v === null) continue
+      try { if (localStorage.getItem(mine) === null) localStorage.setItem(mine, v); localStorage.removeItem(old) } catch {}
+    }
+  }
+  _vault.owner = now
+  _vault.others = others
+}
+
 async function writeVault(): Promise<void> {
   if (!_vault) return
+  settleOwner()
   const payload = JSON.stringify(_vault)
   if (isNative) {
     try {
@@ -396,7 +425,7 @@ type StandaloneThread = {
 type StandaloneChatStore = { active_id: string; threads: StandaloneThread[]; deleted?: Record<string, number> }
 
 function standaloneChatKey(): string {
-  const uid = _vault?.activeUserId || 'default'
+  const uid = accountId()
   return `fulato.standalone.chats.v1.${uid}`
 }
 
@@ -473,7 +502,7 @@ export async function pcParts(): Promise<{ owner: string; parts: PcParts }> {
   const store = loadStandaloneChatStore(), known = _vault?.pcKnown || {}
   const full = store.threads.filter((t) => t.messages?.length)
   return {
-    owner: _vault?.activeUserId || 'default',
+    owner: accountId(),
     parts: {
       threads: full.filter((t) => known[t.id] !== t.updated_at).map((t) => ({ ...t, messages: t.messages.map((m) => ({ type: m.type, text: m.text, t: m.t, ...(m.model ? { model: m.model } : {}) })) as Msg[] })),
       index: Object.fromEntries(full.map((t) => [t.id, t.updated_at])),
@@ -1111,7 +1140,7 @@ async function callProviderChat(
 ): Promise<string> {
   const customInstr = (() => {
     try {
-      const uid = _vault?.activeUserId || 'default'
+      const uid = accountId()
       const ci = JSON.parse(localStorage.getItem(`fulato.custom_instructions.v1.${uid}`) || '{}')
       const parts: string[] = []
       if (ci?.about_me) parts.push(`About the user: ${String(ci.about_me).trim()}`)
@@ -2051,7 +2080,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
   }
   if (pathname === '/api/custom-instructions') {
-    const uid = _vault?.activeUserId || 'default'
+    const uid = accountId()
     const key = `fulato.custom_instructions.v1.${uid}`
     if (method === 'POST') {
       const next = {
@@ -2069,7 +2098,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
   }
   if (pathname === '/api/prompts' || pathname.startsWith('/api/prompts/')) {
-    const uid = _vault?.activeUserId || 'default'
+    const uid = accountId()
     const key = `fulato.saved_prompts.v1.${uid}`
     const loadList = (): any[] => { try { const a = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(a) ? a : [] } catch { return [] } }
     const saveList = (a: any[]) => { try { localStorage.setItem(key, JSON.stringify(a.slice(0, 60))) } catch {} }
@@ -2091,7 +2120,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
   }
   if (pathname === '/api/translate/prefs') {
-    const uid = _vault?.activeUserId || 'default'
+    const uid = accountId()
     const key = `fulato.translate.prefs.v1.${uid}`
     const def = { source: 'auto', target: 'en', recent: ['en', 'bn', 'ar', 'es', 'fr'] }
     let cur = { ...def }

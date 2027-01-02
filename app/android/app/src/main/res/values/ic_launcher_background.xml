@@ -2,4 +2,6 @@
 <resources>
     <color name="ic_launcher_background">#FFFFFF</color>
     <color name="opening_background">#FFFFFF</color>
+    <color name="quick_back">#FFFFFF</color>
+    <color name="quick_text">#1B2233</color>
 </resources>
