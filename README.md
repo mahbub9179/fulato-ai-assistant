@@ -30,6 +30,8 @@ It runs on your PC, understands **all languages and voices**, talks back and con
 | 🖥️ **PC control** | Opens apps, files and websites, plays music, controls volume and media, types text, takes screenshots, locks the PC. |
 | 👀 **Screen helper** | Looks at your screen and answers questions about it. |
 | ⏰ **Reminders, alarms, notes** | "Remind me at 6 PM to call Sam." Alerts arrive on the PC and the phone, and can go to Telegram. |
+| 🌅 **Routines** | A morning digest with weather, reminders and calendar, or a routine of your own. They run at their time and can be read aloud. |
+| ⌨️ **In any Windows program** | Mark text and press Alt+Space to ask about it, then put the answer back in one click. Ctrl+Alt+D types what you say. |
 | 🗂️ **Workspaces** | Writing, documents, research, code and design studios. Create and edit Excel, PowerPoint, Word and PDF files, with a preview before any edit is saved. |
 | 🎬 **Editing videos** | That is a free program of its own: [Fulato Studio](https://github.com/mahbub9179/fulato-studio). |
 | 🔎 **Ask your files** | Searches your own documents by meaning, in any language, and answers with the file it came from, or says when the answer is not there. |
@@ -40,6 +42,9 @@ It runs on your PC, understands **all languages and voices**, talks back and con
 | 💻 **Code and voice in the workspace** | Coloured code in the editor and in answers, speak-to-type, and Listen to hear an answer read aloud. |
 | 🧩 **Skills and agents** | Install skills from GitHub, teach new ones, or pick a specialist agent (code reviewer, data analyst and more). |
 | 📱 **Phone app** | Android app works standalone with any Free or Paid API key (no PC required), or pairs securely over HTTPS with your PC for PC control and offline models. |
+| 🔄 **Phone and PC together** | Chats and memory stay the same on both, over your own Wi-Fi, without a cloud. |
+| 👆 **Quick on the phone** | Home-screen bar to ask, talk or translate, "Ask FULATO" for marked text in any app, and PDFs shared from other apps. |
+| 🖼️ **Share as a picture** | Turn an answer into a clean picture for a post or a story, in any language. |
 | 👥 **Accounts** | Owner, admins and customer accounts. Each account's chats, memory and keys are private. Customers can never control your PC. |
 | 🛡️ **Safety first** | Emergency stop, per-device pairing, owner approval for risky actions, encrypted secrets and an audit log. |
 

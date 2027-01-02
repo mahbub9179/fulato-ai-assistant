@@ -145,7 +145,7 @@ export default function Quick() {
       </header>
 
       {!needSignin && (
-        <div className="shrink-0 flex items-center gap-1.5 px-3 py-2 border-b border-[var(--border-1)] bg-[var(--surface-solid)] overflow-x-auto no-scrollbar">
+        <div className="shrink-0 flex flex-wrap items-center gap-1 px-3 py-2 border-b border-[var(--border-1)] bg-[var(--surface-solid)]">
           {TEXT_ACTIONS.map((a) => {
             const Icon = a.icon
             return (
@@ -154,7 +154,7 @@ export default function Quick() {
                 type="button"
                 disabled={!connected || busy}
                 onClick={() => runTextAction(a)}
-                className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium bg-[var(--surface-2)] hover:bg-[#2f7cf6]/12 hover:border-[#2f7cf6]/40 text-[var(--text-2)] hover:text-[#2f7cf6] border border-[var(--border-1)] transition-colors disabled:opacity-45"
+                className="shrink-0 inline-flex items-center gap-1 px-[7px] py-1.5 rounded-lg text-[11.5px] font-medium bg-[var(--surface-2)] hover:bg-[#2f7cf6]/12 hover:border-[#2f7cf6]/40 text-[var(--text-2)] hover:text-[#2f7cf6] border border-[var(--border-1)] transition-colors disabled:opacity-45"
                 title={`${a.label} the selected text, or the text in the box or on the clipboard`}
               >
                 <Icon size={12} strokeWidth={1.9} />
@@ -213,7 +213,7 @@ export default function Quick() {
             aria-label="Message"
             placeholder={taken.text ? 'What should I do with the selected text?' : 'Ask FULATO or paste text…'}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); ask() } }}
-            className="bn studio-input flex-1 min-w-0 h-10 max-h-28 px-3 py-2 text-[14px] resize-none"
+            className="bn studio-input flex-1 min-w-0 min-h-10 max-h-28 px-3 py-2 text-[14px] !leading-[22px] resize-none [field-sizing:content]"
           />
           <button
             type="button"

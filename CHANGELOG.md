@@ -15,6 +15,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The app is much smaller: the phone and desktop screens load less code, and the installer no longer downloads video libraries.
 
 ### Added
+- **Ready in a minute:** on the first start a short guide opens the page of a free key, checks the key you paste and shows what you can ask.
+- **FULATO in any Windows program:** mark text and press Alt+Space. FULATO takes it, and one click puts the answer back in its place. Ctrl+Alt+D types what you say, wherever the cursor is. Both can be switched off in Settings > General.
+- **Routines run by themselves:** the Morning Digest and the others start at their time, also a little later when the PC was off, and tell you the result. Write your own: what to do, when, on which days.
+- **Phone and PC stay the same:** a phone that was connected once brings its chats and memory to the PC and takes what it is missing, over your own Wi-Fi, with no cloud in between. Deleted chats stay deleted on both.
+- **On the phone:** a bar for the home screen (ask, talk, translate), the same choices when you hold the icon, "Ask FULATO" in the menu of marked text in any app, and shared PDFs are really read: their text on Android 15 and newer, the first pages as pictures otherwise.
+- **Share an answer as a picture:** five looks, three shapes, any language.
 - **Pilot on the phone opens a chat with a person by name:** "Go to WhatsApp and open Rahim" is one step now, for WhatsApp, Telegram and Messages, and "call ..." opens the dialer. The phone asks for the contacts permission the first time a name is used; contacts are read on the phone only.
 - Pilot on the phone can do several separate things from one request.
 
@@ -27,7 +33,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - **New opening and icon:** the living flower opens its petals and blinks while FULATO starts, on the phone and the PC, in light or dark; the app icon is white with the smiling flower, and follows the phone's own icon colors on Android 13 and newer.
 - Less lag: light and dark switch at once on phones, opening a long chat does not animate every message, and menus no longer blur what is behind them on phones.
 
+### Security
+- Notes belong to the account that wrote them. Before, every account on the PC could read and delete the owner's notes.
+- On a phone with more than one account, chats and memory are kept apart.
+
 ### Fixed
+- The phone forgot its personal memory and the reply language when the app was closed.
+- Autopilot on a phone scrolls as one page.
 - Replaced Google voice and picture models that are switched off in January and March 2027.
 - The chosen tab on the sign-in page had dark text on blue in light mode.
 - Meetings could write the microphone's words into the meeting opened before.

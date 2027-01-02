@@ -159,9 +159,11 @@ class SecurityHardeningTests(unittest.TestCase):
 
     def test_windows_close_to_exit_and_android_keystore(self):
         tauri_src = (ROOT / "app" / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
-        # Closing the main window always ends the program; only the small quick window may hide itself instead
+        # Closing the main window always ends the program; only the small quick window and the dictation label may hide themselves instead
         quick = tauri_src[tauri_src.index("fn toggle_quick_window"):tauri_src.index("fn bridge_script")]
-        self.assertEqual((tauri_src.count("prevent_close()"), quick.count("prevent_close()")), (2, 1))
+        label = tauri_src[tauri_src.index("fn dictate_hotkey"):]
+        label = label[:label.index("\n}")]
+        self.assertEqual((tauri_src.count("prevent_close()"), quick.count("prevent_close()"), label.count("prevent_close()")), (3, 1, 1))
         closing = tauri_src[tauri_src.index("let close_state = Arc::clone"):tauri_src.index("let boot_handle")]
         self.assertIn("quit(&close_app, &close_state)", closing)
         quit_fn = tauri_src[tauri_src.index("fn quit("):tauri_src.index("fn spawn_backend_once")]
