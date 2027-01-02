@@ -63,26 +63,17 @@ export type Msg = { type: 'user' | 'reply'; text: string; source?: string; t: nu
 export type Conn = { base: string; token: string; fingerprint?: string }
 export type User = { id: string; first: string; last: string; email: string; role: 'admin' | 'user'; provider?: string; photo_v?: number; online_admin?: boolean }
 export const nextAlerts: Alert[] = []
-export type Alert = { kind: string; text: string; id: string; t: number; failed?: string }
-export type VideoJob = {
-  id: string; name: string; input: string; output: string; style: string; opts: Record<string, any>
-  status: 'queued' | 'running' | 'done' | 'error' | 'cancelled'; step: string; error?: string
-  created: number; finished?: number; duration_in?: number; duration_out?: number
-  parent?: string; request?: string; version?: number
-}
+export type Alert = { kind: string; text: string; id: string; t: number; failed?: string; title?: string }
 export type Task = { label: string; short: string; prompt: string }
 export type Site = {
   brand: string; tagline: string; headline: string; subline: string; owner_name: string; owner_role: string
   announcement: string; signup_open: boolean; tasks: Task[]; sign_in_with: string[]; photo_v: number
-  features?: { video_studio?: boolean }
 }
 export const DEFAULT_SITE: Site = {
   brand: 'FULATO', tagline: 'Your personal assistant', headline: 'How can I help you today?',
   subline: 'Talk or type. I can open apps, read and fix documents, research, write and much more.',
-  owner_name: 'Mahbub', owner_role: 'Admin', announcement: '', signup_open: true, tasks: [], sign_in_with: [], photo_v: 0, features: { video_studio: false },
+  owner_name: 'Mahbub', owner_role: 'Admin', announcement: '', signup_open: true, tasks: [], sign_in_with: [], photo_v: 0,
 }
-/** Video Studio is shown to everyone once the admin turns it on; the admin always sees it to keep improving it. */
-export const videoOn = (s: Site, u?: { role?: string; online_admin?: boolean } | null) => !!s.features?.video_studio || u?.role === 'admin' || !!u?.online_admin
 export const getSession = () => localStorage.getItem('session') || ''
 export function setSession(token: string, user: User | null) {
   if (token) localStorage.setItem('session', token)
@@ -92,7 +83,7 @@ export function setSession(token: string, user: User | null) {
 export async function signOut() {
   try { await post('/api/auth/logout', {}) } catch {}
   // nothing of this account may stay on screen for whoever signs in next
-  useStore.getState().set({ msgs: [], partial: '', approvals: [], video: null, thumbs: [] })
+  useStore.getState().set({ msgs: [], partial: '', approvals: [], thumbs: [] })
   if (isNative) { try { await Wake.stop() } catch {} }
   setSession('', null)
 }
@@ -144,7 +135,7 @@ type Store = {
   msgs: Msg[]
   stats: Record<string, number>
   toast: { text: string; ok: boolean; t: number } | null
-  audio: { volume: number; muted: boolean } | null
+  audio: { volume: number; muted: boolean; playing?: boolean } | null
   listenUntil: number
   pcAccess: boolean
   pcLocked: boolean
@@ -158,11 +149,8 @@ type Store = {
   partial: string
   alert: Alert | null
   scheduleTick: number
-  video: VideoJob | null
-  studio: boolean
   toolsOpen: boolean
   about: '' | 'about' | 'profile'
-  studioEvt: { project: string; export: any; t: number } | null
   halted: boolean
   sos: boolean
   approvals: Approval[]
@@ -198,11 +186,8 @@ export const useStore = create<Store>((set) => ({
   partial: '',
   alert: null,
   scheduleTick: 0,
-  video: null,
-  studio: false,
   toolsOpen: false,
   about: '',
-  studioEvt: null,
   halted: false,
   sos: false,
   approvals: [],
@@ -266,7 +251,7 @@ export async function api<T = any>(path: string, opts: RequestInit = {}, conn?: 
   if (!c) throw new Error('not connected')
   if (isStandaloneConn(c)) return standaloneApi<T>(path, opts)
   const headers: Record<string, string> = { 'X-Token': await deviceToken(c), 'X-Session': getSession() }
-  if (opts.body && !(opts.body instanceof FormData)) headers['Content-Type'] = 'application/json'
+  if (opts.body && !(opts.body instanceof FormData) && !(opts.body instanceof Blob)) headers['Content-Type'] = 'application/json'
   let r: Response
   try {
     r = await fetch(c.base + path, { ...opts, headers: { ...headers, ...(opts.headers as any) } })
@@ -275,7 +260,7 @@ export async function api<T = any>(path: string, opts: RequestInit = {}, conn?: 
     try {
       r = await fetch(c.base + path, { ...opts, headers: { ...headers, ...(opts.headers as any) } })
     } catch {
-      throw new Error('Local engine is starting — please try again in a second.')
+      throw new Error('FULATO is starting. Try again in a second.')
     }
   }
   if (!r.ok) {
@@ -300,6 +285,24 @@ export const post = (path: string, body: unknown, signal?: AbortSignal) =>
   api(path, { method: 'POST', body: JSON.stringify(body), ...(signal ? { signal } : {}) })
 
 /** Live events from the assistant over a WebSocket, reconnecting on its own. */
+/** Words of a reply on their way are put on the screen about 16 times a second, however fast they arrive. */
+let waiting = '', partialTimer = 0
+export function addPartial(text: string) {
+  waiting += text
+  if (partialTimer) return
+  partialTimer = window.setTimeout(() => {
+    partialTimer = 0
+    const more = waiting
+    waiting = ''
+    if (more) useStore.getState().set({ partial: useStore.getState().partial + more })
+  }, 60)
+}
+export function dropPartial() {
+  window.clearTimeout(partialTimer)
+  partialTimer = 0
+  waiting = ''
+}
+
 export function connectLive(): () => void {
   let ws: WebSocket | null = null
   let stop = false
@@ -357,28 +360,30 @@ export function connectLive(): () => void {
       else if (m.type === 'site') { localStorage.setItem('site', JSON.stringify(m.site)); st.set({ site: m.site }) }
       else if (m.type === 'users') st.set({ usersTick: Date.now() })
       else if (m.type === 'mic') st.set({ micOn: !!m.on })
-      else if (m.type === 'partial') st.set({ partial: useStore.getState().partial + m.text })
+      else if (m.type === 'partial') addPartial(m.text)
       else if (m.type === 'cancelled') {
+        dropPartial()
         const cur = useStore.getState()
         st.set({ partial: '', state: cur.mic && cur.micOn ? 'listening' : 'idle' })
       }
       else if (m.type === 'schedule') st.set({ scheduleTick: Date.now() })
+      else if (m.type === 'chats') {  // the phone brought something
+        window.dispatchEvent(new Event('fulato:chats-changed'))
+        window.dispatchEvent(new Event('fulato:memory-changed'))
+        if (m.active) api('/api/chats').then((r) => r.active_id ? api(`/api/chats/${r.active_id}`) : { messages: [] }).then((r) => { if (useStore.getState().state !== 'thinking') st.set({ msgs: r.messages }) }).catch(() => {})
+      }
       else if (m.type === 'alert') {
-        const a: Alert = { kind: m.kind, text: m.text, id: m.id, t: Date.now(), failed: m.failed }
+        const a: Alert = { kind: m.kind, text: m.text, id: m.id, t: Date.now(), failed: m.failed, title: m.title }
         if (st.alert && st.alert.id !== a.id) { nextAlerts.push(a); st.set({ scheduleTick: Date.now() }) } // two at the same time: one after the other
         else st.set({ alert: a, scheduleTick: Date.now() })
       }
-      else if (m.type === 'video') st.set({ video: m.job })
-      else if (m.type === 'video_done') st.set({ video: m.job, studio: true })
-      else if (m.type === 'hello') { st.set({ halted: !!m.halted, sos: !!m.sos }); if ('work' in m) window.dispatchEvent(new CustomEvent('fulato-live', { detail: { type: 'studio_hello' } })) }
+      else if (m.type === 'hello') st.set({ halted: !!m.halted, sos: !!m.sos })
       else if (m.type === 'halt') st.set({ halted: !!m.on, ...(m.on ? { approvals: [] } : {}) })
       else if (m.type === 'sos') st.set({ sos: !!m.active, ...(m.active ? { halted: true, approvals: [] } : { halted: false }) })
       else if (m.type === 'approval') st.set({ approvals: [...useStore.getState().approvals, { ...m, t: Date.now() }] })
       else if (m.type === 'approval_done') st.set({ approvals: useStore.getState().approvals.filter((a) => a.id !== m.id) })
-      else if (/^(studio_|ai_)/.test(m.type)) window.dispatchEvent(new CustomEvent('fulato-live', { detail: m }))  // an AI app at work: studio/together.tsx
-      else if (m.type === 'studio') st.set({ studioEvt: { project: m.project, export: m.export, t: Date.now() } })
       else if (m.type === 'update_installed') {
-        st.set({ status: `Updated to v${m.version || ''} — reloading…` })
+        st.set({ status: `Updated to v${m.version || ''}, reloading…` })
         setTimeout(() => { try { window.location.reload() } catch {} }, 1500)
       }
       else if (m.type === 'user' && m.images) {
@@ -387,6 +392,7 @@ export function connectLive(): () => void {
         st.add({ ...m, thumbs })
       } else if (m.type === 'user' || m.type === 'reply') {
         if (m.type === 'reply') {
+          dropPartial()
           st.set({ partial: '' })
           playReceiveSound()
         }
@@ -415,8 +421,7 @@ export async function loadSite(conn?: Conn) {
     if (!c || isStandaloneConn(c)) {
       const o = await onlineSettings()
       useStore.getState().set({ site: { ...DEFAULT_SITE, signup_open: true, announcement: o?.announcement || '',
-        headline: o?.headline || DEFAULT_SITE.headline, tagline: o?.tagline || DEFAULT_SITE.tagline, subline: o?.subline || DEFAULT_SITE.subline,
-        features: { video_studio: o?.video_studio ?? true } } })
+        headline: o?.headline || DEFAULT_SITE.headline, tagline: o?.tagline || DEFAULT_SITE.tagline, subline: o?.subline || DEFAULT_SITE.subline } })
       return
     }
     const r = await fetch(c.base + '/api/site')
@@ -447,7 +452,7 @@ export function myPhotoUrl(v = 0) {
   return `${c.base}/api/auth/photo?token=${encodeURIComponent(c.token)}&session=${encodeURIComponent(getSession())}&v=${v}`
 }
 
-/** Any GET under /api/video/ as a URL a <video>, <audio> or <img> tag can load. */
+/** Any GET of a file as a URL a <video>, <audio> or <img> tag can load. */
 export function mediaUrl(path: string) {
   const c = useStore.getState().conn
   if (!c) return ''
@@ -455,15 +460,17 @@ export function mediaUrl(path: string) {
   return `${c.base}${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(c.token)}&session=${encodeURIComponent(getSession())}`
 }
 
-/** A URL a <video> tag can play (it can't send headers, so the session goes in the query). */
-export function videoUrl(id: string, which: 'file' | 'source', v = 0) {
-  const c = useStore.getState().conn
-  if (!c) return ''
-  return `${c.base}/api/video/${id}/${which}?token=${encodeURIComponent(c.token)}&session=${encodeURIComponent(getSession())}&v=${v}`
-}
-
 export function toast(text: string, ok = true) {
   useStore.getState().set({ toast: { text, ok, t: Date.now() } })
+}
+
+/** A file from the PC, in memory. */
+export async function fetchFile(path: string): Promise<Blob> {
+  const c = useStore.getState().conn
+  if (!c || isStandaloneConn(c)) throw new Error('Connect to your PC first.')
+  const r = await fetch(c.base + path, { headers: { 'X-Token': await deviceToken(c), 'X-Session': getSession() } })
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The download did not work.')
+  return r.blob()
 }
 
 /** Downloads a file the assistant makes (a POST), in a browser or the desktop app. */

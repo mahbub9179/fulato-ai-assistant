@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hold the FULATO icon -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="talk" android:enabled="true" android:icon="@drawable/short_talk" android:shortcutShortLabel="@string/quick_talk">
+        <intent android:action="io.github.offlineassistant.app.OPEN" android:targetPackage="io.github.offlineassistant.app" android:targetClass="io.github.offlineassistant.app.MainActivity">
+            <extra android:name="what" android:value="talk" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="translate" android:enabled="true" android:icon="@drawable/short_translate" android:shortcutShortLabel="@string/quick_translate">
+        <intent android:action="io.github.offlineassistant.app.OPEN" android:targetPackage="io.github.offlineassistant.app" android:targetClass="io.github.offlineassistant.app.MainActivity">
+            <extra android:name="what" android:value="translate" />
+        </intent>
+    </shortcut>
+</shortcuts>

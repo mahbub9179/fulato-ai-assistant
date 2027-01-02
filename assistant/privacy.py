@@ -97,7 +97,7 @@ def export(user: dict, chat: list[dict], out: Path) -> Path:
         if photo.is_file():
             z.write(photo, "photo.webp")
         z.writestr("README.txt", "This is a copy of what FULATO keeps about your account.\nNot inside: your password, API keys, "
-                                 "sign-in tokens, and the Video Studio's videos (save those from the Studio).\n")
+                                 "sign-in tokens, and the files of the former Video Studio (they stay in data/studio on the PC).\n")
     return out
 
 

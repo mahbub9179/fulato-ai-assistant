@@ -51,11 +51,6 @@ class Assistant:
         self.hub.emit("status", text=msg)
 
     def load(self) -> None:
-        try:  # first of all: the editor can be used while the models still load, and an export started meanwhile must be seen
-            from . import studio
-            studio.start(self.hub)
-        except Exception:
-            log.exception("studio start")
         try:
             from .brain import Brain
             self.status("Starting the AI brain...")
@@ -72,7 +67,7 @@ class Assistant:
                     self.speaker = None
                 if self.use_mic:
                     # Keep offline STT/VAD completely unloaded on boot (0 GPU VRAM, ~1 GB RAM saved).
-                    # Screen Pilot manages its own lightweight mic stream; legacy PC wake-word
+                    # Bloom manages its own lightweight mic stream; legacy PC wake-word
                     # listener is loaded lazily only if the user explicitly turns it on.
                     self.listener = None
                     self.cfg["mic_on"] = False
@@ -90,6 +85,13 @@ class Assistant:
             self.ready.set()
             self.hub.emit("state", state="idle")
             self.status("Ready")
+            try:
+                from . import screen_pilot
+                if self.speaker:
+                    screen_pilot.pilot.set_speaker(self.speaker)
+                screen_pilot.pilot.ready(lambda: self.set_mic(False))
+            except Exception:
+                log.exception("Bloom could not get ready")
             threading.Thread(target=self._pc_worker, daemon=True, name="pc-worker").start()
             tools._ctx["say_later"] = lambda t: self.pc_queue.put((t, "__say__", None))
             from .companion import Companion
@@ -100,8 +102,6 @@ class Assistant:
             Planner(self).start()
             from .tasks import Engine
             self.tasks = Engine(self)
-            from . import video
-            video.start(self)
             if self.cfg.get("auto_update", True):
                 def _bg_update():
                     from . import updater
@@ -545,7 +545,7 @@ class Assistant:
         return {"name": c["name"], "wake_words": c.get("wake_words", []), "user_title": c.get("user_title", ""),
                 "reply_language": c.get("reply_language", "auto"),
                 "languages": c.get("languages", []), "mode": c.get("mode", "auto"), "lan": c.get("lan", False),
-                "pc_access": c.get("pc_access", True), "allow_commands": c.get("allow_commands", False), "companion": c.get("companion", False), "companion_minutes": c.get("companion_minutes", 60), "screen_helper": c.get("screen_helper", False), "screen_minutes": c.get("screen_minutes", 8), "name_locked": True, "pc_access_locked": c.get("pc_access_locked", False), "call_names": c.get("call_names", []), "mic_on": c.get("mic_on", True), "interrupt": c.get("interrupt", True), "voice_rate": c.get("voice_rate", 8), "voice_gain": c.get("voice_gain", 100), "premium_voice": c.get("premium_voice", False),
+                "pc_access": c.get("pc_access", True), "allow_commands": c.get("allow_commands", False), "companion": c.get("companion", False), "companion_minutes": c.get("companion_minutes", 60), "screen_helper": c.get("screen_helper", False), "screen_minutes": c.get("screen_minutes", 8), "name_locked": True, "pc_access_locked": c.get("pc_access_locked", False), "call_names": c.get("call_names", []), "mic_on": c.get("mic_on", True), "interrupt": c.get("interrupt", True), "anywhere": c.get("anywhere", True), "voice_rate": c.get("voice_rate", 8), "voice_gain": c.get("voice_gain", 100), "premium_voice": c.get("premium_voice", False),
                 "llm": c["llm"].get("main"), "online": c.get("online", {}),
                 "en_voice": c["tts"]["en"].get("voice"),
                 "choices": {"en_voices": KOKORO_VOICES, "online_voices": ONLINE_VOICES, "models": self.models(), "api_models": providers.all_models()}}
@@ -560,7 +560,7 @@ class Assistant:
         c = self.cfg
         lan_before = c.get("lan", False)
         # The name, its spellings and the wake words are locked: only the admin changes them in config/assistant.json.
-        for k in ("lan", "allow_commands", "companion", "screen_helper", "premium_voice", "interrupt"):
+        for k in ("lan", "allow_commands", "companion", "screen_helper", "premium_voice", "interrupt", "anywhere"):
             if k in new:
                 c[k] = bool(new[k])
         if "user_title" in new:

@@ -17,7 +17,7 @@ public class SystemThemePlugin extends Plugin {
     @PluginMethod
     public void apply(PluginCall call) {
         final boolean dark = Boolean.TRUE.equals(call.getBoolean("dark", false));
-        final int color = Color.parseColor(dark ? "#0d121b" : "#ffffff");
+        final int color = Color.parseColor(dark ? "#121212" : "#ffffff");
         getActivity().runOnUiThread(() -> {
             android.view.Window w = getActivity().getWindow();
             w.getDecorView().setBackgroundColor(color);

@@ -121,6 +121,72 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// The hotkey for the small window: first take the text selected in the program in front (the small window
+/// must not have the focus yet), then open it.
+fn quick_hotkey(app: &AppHandle) {
+    let open = app
+        .get_webview_window("quick")
+        .map(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false))
+        .unwrap_or(false);
+    let app = app.clone();
+    thread::spawn(move || {
+        if !open {
+            call_engine("/api/anywhere/grab");
+        }
+        let on_main = app.clone();
+        let _ = app.run_on_main_thread(move || toggle_quick_window(&on_main));
+    });
+}
+
+/// The hotkey for writing by voice in any program: the engine listens and types, and a small label that never takes
+/// the focus shows that it does. Pressed again, it stops.
+fn dictate_hotkey(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let answer = call_engine("/api/anywhere/dictate");
+        if answer.is_empty() {
+            let on_main = app.clone();
+            let _ = app.run_on_main_thread(move || show_main_window(&on_main)); // still starting
+            return;
+        }
+        if !answer.contains("\"on\":true") {
+            return;
+        }
+        if let Some(win) = app.get_webview_window("dictate") {
+            let _ = win.show();
+            let _ = win.eval("window.dispatchEvent(new CustomEvent('fulato:dictate-open'));");
+            return;
+        }
+        let Ok(target) = url::Url::parse(&format!("{ENGINE_URL}/?dictate=1")) else {
+            return;
+        };
+        let mut builder = WebviewWindowBuilder::new(&app, "dictate", WebviewUrl::External(target))
+            .title("FULATO dictation")
+            .inner_size(380.0, 64.0)
+            .resizable(false)
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .focusable(false)
+            .initialization_script(bridge_script("dictate"))
+            .on_new_window(|_, _| NewWindowResponse::Deny);
+        if let Ok(Some(screen)) = app.primary_monitor() {
+            let (w, h) = (screen.size().width as f64 / screen.scale_factor(), screen.size().height as f64 / screen.scale_factor());
+            builder = builder.position((w - 380.0) / 2.0, h - 64.0 - 72.0);
+        }
+        if let Ok(win) = builder.build() {
+            let hidden = win.clone();
+            win.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = hidden.hide();
+                }
+            });
+        }
+    });
+}
+
 /// The small window over other programs. The hotkey opens it (and starts listening) or hides it again.
 fn toggle_quick_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("quick") {
@@ -299,6 +365,24 @@ fn ping_engine() -> bool {
         Ok(n) if n > 0 => http_status_ok(&String::from_utf8_lossy(&buf[..n])),
         _ => false,
     }
+}
+
+/// Asks the engine on this PC and waits for its whole answer ("" when it is not there).
+fn call_engine(path: &str) -> String {
+    let addr: SocketAddr = ([127, 0, 0, 1], PORT).into();
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+        return String::new();
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(3000)));
+    let req = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    let mut answer = Vec::new();
+    if stream.write_all(req.as_bytes()).is_ok() {
+        let _ = stream.take(4096).read_to_end(&mut answer);
+    }
+    String::from_utf8_lossy(&answer).replace(": ", ":")
 }
 
 #[allow(dead_code)]
@@ -572,9 +656,13 @@ pub fn run() {
         }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
+                .with_handler(|app, shortcut, event| {
                     if event.state == ShortcutState::Pressed {
-                        toggle_quick_window(app);
+                        if shortcut.key == Code::KeyD {
+                            dictate_hotkey(app);
+                        } else {
+                            quick_hotkey(app);
+                        }
                     }
                 })
                 .build(),
@@ -613,6 +701,8 @@ pub fn run() {
             let ctrl_alt_j = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyJ);
             let _ = app.global_shortcut().register(alt_space);
             let _ = app.global_shortcut().register(ctrl_alt_j);
+            let ctrl_alt_d = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyD);
+            let _ = app.global_shortcut().register(ctrl_alt_d);
 
             let close_app = handle.clone();
             let close_state = Arc::clone(&state_for_setup);

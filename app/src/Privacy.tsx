@@ -1,4 +1,4 @@
-/** Settings → Privacy & Security Center: Hard SOS Lockdown, tamper-evident audit log, devices, data export, and backups. */
+/** Settings → Privacy & Security Center: lockdown, security log, devices, data export, and backups. */
 import { useEffect, useState } from 'react'
 import { Archive, Check, ChevronDown, ChevronUp, Download, Loader2, Lock, LogOut, MonitorSmartphone, RotateCcw, ShieldAlert, ShieldCheck, Trash2, Unlock } from 'lucide-react'
 import { api, downloadPost, isNative, post, useStore } from './api'
@@ -60,7 +60,7 @@ export function PrivacyTab({ say }: { say: (t: string) => void }) {
       await post('/api/admin/sos', { reason: sosReason.trim() || 'Activated from Security Center' })
       useStore.getState().set({ sos: true, halted: true, approvals: [] })
       setSosReason('')
-      say('Hard SOS Lockdown activated')
+      say('Lockdown is on')
       load()
     } catch (e: any) {
       setErr(String(e?.message || e))
@@ -100,22 +100,22 @@ export function PrivacyTab({ say }: { say: (t: string) => void }) {
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[14px] font-semibold text-[var(--text-1)] flex items-center gap-2">
               {sec.sos_active ? <ShieldAlert size={16} className="text-rose-500" /> : <ShieldCheck size={16} className="text-emerald-500" />}
-              Security Center &amp; Hard SOS
+              Security
             </h3>
             <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
               sec.sos_active ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300 animate-pulse' : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
             }`}>
-              {sec.sos_active ? 'SOS LOCKED' : 'Protected'}
+              {sec.sos_active ? 'Locked' : 'Protected'}
             </span>
           </div>
 
           <div className="stg-card p-4 space-y-3.5">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px]">
               {[
-                ['SOS Status', sec.sos_active ? 'LOCKED' : 'Clear', sec.sos_active ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-300'],
-                ['Secrets Vault', sec.dpapi_sealed ? 'Sealed' : 'Unsealed', 'text-emerald-600 dark:text-emerald-300'],
-                ['Public Sign-Up', sec.signup_closed ? 'Closed' : 'Open', sec.signup_closed ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'],
-                ['Audit Chain', sec.audit_chain.ok ? `Valid (${sec.audit_chain.count})` : 'Tampered!', sec.audit_chain.ok ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-500'],
+                ['Lockdown', sec.sos_active ? 'On' : 'Off', sec.sos_active ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-300'],
+                ['Saved keys', sec.dpapi_sealed ? 'Encrypted' : 'Not encrypted', 'text-emerald-600 dark:text-emerald-300'],
+                ['Public sign-up', sec.signup_closed ? 'Closed' : 'Open', sec.signup_closed ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'],
+                ['Activity log', sec.audit_chain.ok ? 'Unchanged' : 'Was changed', sec.audit_chain.ok ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-500'],
               ].map(([lbl, val, tone]) => (
                 <div key={lbl} className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] px-3 py-2">
                   <div className="text-[10.5px] text-[var(--text-3)]">{lbl}</div>
@@ -127,7 +127,7 @@ export function PrivacyTab({ say }: { say: (t: string) => void }) {
             {sec.sos_active ? (
               <form onSubmit={liftSos} className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 space-y-2.5">
                 <div className="text-[12.5px] font-semibold text-rose-600 dark:text-rose-200 flex items-center gap-1.5">
-                  <Lock size={13} />Hard SOS Lockdown is active
+                  <Lock size={13} />Lockdown is on
                 </div>
                 {sec.sos_info?.reason && (
                   <p className="text-[12px] text-[var(--text-2)]">Reason: {sec.sos_info.reason}</p>
@@ -142,21 +142,21 @@ export function PrivacyTab({ say }: { say: (t: string) => void }) {
                     onChange={(e) => setUnlockPw(e.target.value)}
                   />
                   <button type="submit" disabled={!!busy || !unlockPw.trim()} className="btn btn-primary !h-9 !px-4 text-xs shrink-0">
-                    {busy === 'unlock' ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}Unlock System
+                    {busy === 'unlock' ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}Unlock
                   </button>
                 </div>
               </form>
             ) : (
               <div className="rounded-xl border border-rose-500/25 bg-rose-500/5 p-3.5 space-y-2.5">
                 <p className="text-[12px] text-[var(--text-2)] leading-snug">
-                  Trigger Hard SOS Lockdown to freeze PC automation, revoke all other sessions, disconnect LAN &amp; E2EE phones, and block remote API access until unlocked with your Admin password on this PC. Shortcut: <kbd className="px-1.5 py-0.5 rounded bg-[var(--surface-3)] font-mono text-[10.5px]">Ctrl+Shift+Backspace</kbd>.
+                  Lost a phone, or something looks wrong? This stops PC actions, signs out every other device and blocks access from outside until you enter your admin password on this PC. Shortcut: <kbd className="px-1.5 py-0.5 rounded bg-[var(--surface-3)] font-mono text-[10.5px]">Ctrl+Shift+Backspace</kbd>.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     maxLength={160}
                     className="field flex-1 !text-[12.5px]"
-                    placeholder="Optional reason (e.g. Suspected compromise)"
+                    placeholder="Reason, if you like (e.g. lost phone)"
                     value={sosReason}
                     onChange={(e) => setSosReason(e.target.value)}
                   />
@@ -166,7 +166,7 @@ export function PrivacyTab({ say }: { say: (t: string) => void }) {
                     onClick={triggerSos}
                     className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50 cursor-pointer"
                   >
-                    {busy === 'sos' ? <Loader2 size={13} className="animate-spin" /> : <Lock size={13} />}Activate Hard SOS
+                    {busy === 'sos' ? <Loader2 size={13} className="animate-spin" /> : <Lock size={13} />}Lock everything
                   </button>
                 </div>
               </div>
@@ -177,7 +177,7 @@ export function PrivacyTab({ say }: { say: (t: string) => void }) {
               onClick={() => setShowAudit((v) => !v)}
               className="w-full flex items-center justify-between text-[12px] font-medium text-[var(--text-2)] hover:text-[var(--text-1)] pt-1 border-t border-[var(--border-1)]"
             >
-              <span>Tamper-Evident Security Audit Log ({sec.audit_chain.count})</span>
+              <span>Security log ({sec.audit_chain.count})</span>
               {showAudit ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
             </button>
 
@@ -254,9 +254,12 @@ export function PrivacyTab({ say }: { say: (t: string) => void }) {
               role="switch"
               aria-checked={studio}
               onClick={() => setStudio((v) => !v)}
-              className="flex items-center justify-between gap-3 w-full text-left py-1 cursor-pointer"
+              className="flex items-center justify-between gap-3 w-full text-left rounded-xl border border-[var(--border-1)] px-3 py-2.5 hover:border-[var(--border-2)] transition-colors"
             >
-              <span className="text-[12.5px] text-[var(--text-2)]">Include Video Studio projects and clips (much bigger)</span>
+              <span className="min-w-0">
+                <span className="block text-[13px] font-medium text-[var(--text-1)]">Include old videos</span>
+                <span className="block mt-0.5 text-[12px] text-[var(--text-3)] leading-snug">Projects and videos from the earlier Video Studio. The backup gets much bigger.</span>
+              </span>
               <span className={`shrink-0 h-6 w-11 rounded-full relative transition-colors ${studio ? 'bg-[#2563eb]' : 'bg-slate-500/35'}`}>
                 <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all flex items-center justify-center ${studio ? 'left-[22px]' : 'left-0.5'}`}>
                   {studio && <Check size={11} className="text-[#2563eb]" />}

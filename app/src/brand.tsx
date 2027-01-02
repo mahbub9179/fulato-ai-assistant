@@ -8,7 +8,7 @@ export type FlowerMood = 'calm' | 'think' | 'dance' | 'glad'
 
 const PETALS = ['#7eecd8', '#2ccdb2', '#38b6f6', '#4184f6', '#6c6ef5']
 
-/** The living FULATO flower mark: five luminous petals with blinking eyes, a gentle smile, and mood-based motion. */
+/** The FULATO flower: five petals, eyes that blink and a smile. It moves with the assistant's state. */
 export function Logo({
   size = 32,
   mood = 'calm',
@@ -47,25 +47,33 @@ export function Logo({
 
 export function greeting(d = new Date(), forcedPhase?: string) {
   if (forcedPhase === 'morning') return 'Good morning'
-  if (forcedPhase === 'noon') return 'Good noon'
+  if (forcedPhase === 'noon') return 'Good afternoon'
   if (forcedPhase === 'afternoon') return 'Good afternoon'
   if (forcedPhase === 'evening') return 'Good evening'
-  if (forcedPhase === 'night') return 'Good night'
+  if (forcedPhase === 'night') return 'Good evening'
   const h = d.getHours()
   if (h >= 5 && h < 12) return 'Good morning'
-  if (h >= 12 && h < 15) return 'Good noon'
+  if (h >= 12 && h < 15) return 'Good afternoon'
   if (h >= 15 && h < 17) return 'Good afternoon'
   if (h >= 17 && h < 20) return 'Good evening'
-  return 'Good night'
+  return 'Good evening'
+}
+
+export function phaseOf(h: number) {
+  if (h >= 5 && h < 12) return 'morning'
+  if (h >= 12 && h < 15) return 'noon'
+  if (h >= 15 && h < 17) return 'afternoon'
+  if (h >= 17 && h < 20) return 'evening'
+  return 'night'
 }
 
 export function phaseSubtitle(phase: string): string {
   switch (phase) {
-    case 'morning': return 'Fresh morning — ready to create something great?'
-    case 'noon': return 'Hope your midday is going great. What’s next?'
+    case 'morning': return 'What can I do for you this morning?'
+    case 'noon': return 'What’s next today?'
     case 'afternoon': return 'How can I help you this afternoon?'
-    case 'evening': return 'Winding down or building something new this evening?'
-    case 'night': return 'Working late? I’m right here whenever you need me.'
+    case 'evening': return 'How can I help you this evening?'
+    case 'night': return 'Working late? Tell me what you need.'
     default: return 'How can I help you today?'
   }
 }

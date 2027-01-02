@@ -4,35 +4,128 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Removed
+- **Video Studio is no longer inside FULATO.** It lives on as a free program of its own, [Fulato Studio](https://github.com/mahbub9179/fulato-studio), and the menu links to it. Nothing of yours is deleted: old videos and projects stay in `data/studio`.
+- The two lists of installed apps. Say or type "Open ..." and FULATO opens any app by its name.
+- The old Electron desktop app (the desktop app has been Tauri for a while), the "build your own" tutorials and the separate Pro look with its weather and system panels.
+
+### Changed
+- **The account card shows who is signed in.** Before, every admin saw the owner's name and photo.
+- Questions like "Delete this?" are asked in FULATO's own window instead of the browser's.
+- **New menus of choices:** every list to pick from has FULATO's own look. It opens at the field on the PC and from the bottom on the phone; long lists can be searched.
+- "Allow PC control" asks first and says what FULATO can then do.
+- Clearer words in the whole app, and the free keys come first in Settings > API Keys.
+- **Pilot is now called Bloom.** The voice assistant that sees the screen and works in other programs has a new name; your wake name, model and settings stay as they were.
+- **One simple look:** the chat is the home page for everybody, with one short side menu.
+- **A calmer design on the PC and the phone:** plain greys instead of blue-black, one blue for the buttons that act, thin lines instead of boxes in boxes, and the letters of your own system. The flower is the only colorful thing on the screen.
+- **The first page is a plain list** of things to start. On the phone it also shows your last three chats to continue.
+- **The tools at the side carry their names,** and the chats in the list are grouped by day.
+- Copy, Read aloud and Answer again are small buttons under an answer; Remember this, Save as a file, Share as a picture, the time and the model are behind the three dots.
+- **Plugins, Skills and Agents are in one place:** Settings > Add-ons.
+- **Play, Next and volume** are a small remote control on the phone, shown only while something plays on the PC or its sound is off. On the PC the row is gone: the keyboard, Windows and Bloom do the same.
+- Bloom's flower on the phone is smaller and fits the size of the screen.
+- The app is much smaller: the phone and desktop screens load less code, and the installer no longer downloads video libraries.
+
+### Added
+- **Bloom knows your desk:** which programs are open, on which monitor, which one you are using and what was done a moment ago. "Search old songs" searches in the program in front instead of opening a new page, and "put it on monitor 1" moves the window at once.
+- **Bloom writes letter for letter** in every script, also lists and program code. A text goes in as one piece, is compared with the field afterwards, and what you had copied before stays in your clipboard.
+- **Your own text is safe:** Bloom asks before it removes or writes over marked text that it did not write itself.
+- **Bloom works with tables exactly:** it answers questions about Excel, CSV, JSON and SQLite files with a real query instead of guessing, draws charts, finds odd values, and carries results into another program.
+- **Bloom finds the answer inside your files,** many PDF, Word, PowerPoint and text files at once, and names the file and the place.
+- **Bloom puts folders in order** after a yes, finds files that are there twice, packs and unpacks. Nothing is overwritten, and removing goes to the Recycle Bin.
+- **Lists from web pages** become a table or an Excel file, also over several pages. Exchange rates, coins, weather, time, earthquakes and holidays come live from open sources.
+- **Bloom remembers** what you tell it about you, and where a project stopped and what comes next. You can ask for it, change it and have it forgotten.
+- **Bloom reads the chat before it answers,** writes the way you write there, and hears how something is said.
+- **Better coding:** Bloom reads how a project hangs together, repairs the cause, runs the tests and does not say "done" before it is shown. It can also only explain a project, and it works with a model on your PC when there is no online one.
+- **More for pictures, sound and video:** cut, join, even loudness, remove silence, subtitles, a size limit in MB, crop, watermark and more. The original always stays.
+- **Bloom checks the PC:** speed, security, network, crashes and autostart, with what helps. It changes nothing.
+- **Bloom plans larger orders** in steps, works by names and looks at the screen again before it says that something is done.
+- **Bloom listens while it works.** Say "stop", or "no, the blue one", and it does that at once. Esc twice stops everything.
+- **Bloom writes to people:** "tell Sam in Telegram that I am coming later" opens the chat, types the text and asks before it is sent. It knows the name also when it is written in another script.
+- **Much quicker:** Bloom presses buttons, contacts and menus by their name, without asking an AI to look at a picture, and does several steps in one go. When a picture is needed, it asks several models one after the other in short steps and takes the first answer.
+- **Bloom hears better:** quiet microphones are made louder without changing the sound in the middle of a word, a short pause no longer cuts a sentence in two, and a slow line no longer swallows words.
+- **Bloom corrects a misheard name itself:** it compares the name with what is on the screen and with your chats, and searches only when the chat is not in sight.
+- **Bloom for people who do not see the screen:** turn on Settings > Bloom > "Explain everything aloud", or just say that you cannot see. Bloom then describes what is open, says what every step did, reads messages back before they are sent, and gives short sounds while it listens, works or has a question. It can do the same things for everybody; only how much it says is different.
+- **"Read this to me":** Bloom reads pages, documents, chats, lists, fields and buttons in their exact words, part by part, without looking at a picture. Passwords are never read.
+- **Ctrl + Alt + B** starts and stops Bloom from any program.
+- **Bloom corrects what it wrote:** say "no, cd" and the wrong word is removed before the right one is written, in documents, chats and terminals. The same text is no longer written or run twice, and Enter is pressed only when you ask for it.
+- **For your YouTube channel:** Bloom finds your most viewed videos and writes titles, description and tags for the next one.
+- **Bloom checks every step.** It looks whether the click did something, tries another way when it did not, and says so when a task is not done. It finds buttons by their name, on every monitor.
+- **Bloom asks first** before it sends, deletes or pays, by voice and with Yes and No on the screen. Every message and every payment is asked about by itself. It never types into password fields.
+- **Your mouse comes first:** move it and Bloom waits until you stop.
+- **Bloom shows you where:** it draws circles and arrows on the screen when you ask how something works.
+- **Teach it a task:** do it once while Bloom watches, later one sentence is enough. Passwords and card numbers are never kept.
+- **Long work runs in the background** and Bloom tells you when it is ready.
+- **Bloom without the internet:** an AI that can see, on your PC, hears, sees and clicks. Slower, and nothing leaves the PC.
+- **What Bloom did:** a list in Settings > General, with undo for files and other things that can be taken back.
+- **Bloom in any app on the phone** (APK from GitHub): it reads the screen, taps, types and scrolls, reads notifications aloud and answers them. Both are off until you turn them on in Android's settings.
+- **PC and phone together:** send files both ways, and tell the PC what the phone should do.
+- **Ready in a minute:** on the first start a short guide opens the page of a free key, checks the key you paste and shows what you can ask.
+- **FULATO in any Windows program:** mark text and press Alt+Space. FULATO takes it, and one click puts the answer back in its place. Ctrl+Alt+D types what you say, wherever the cursor is. Both can be switched off in Settings > General.
+- **Routines run by themselves:** the Morning Digest and the others start at their time, also a little later when the PC was off, and tell you the result. Write your own: what to do, when, on which days.
+- **Phone and PC stay the same:** a phone that was connected once brings its chats and memory to the PC and takes what it is missing, over your own Wi-Fi, with no cloud in between. Deleted chats stay deleted on both.
+- **On the phone:** a bar for the home screen (ask, talk, translate), the same choices when you hold the icon, "Ask FULATO" in the menu of marked text in any app, and shared PDFs are really read: their text on Android 15 and newer, the first pages as pictures otherwise.
+- **Share an answer as a picture:** five looks, three shapes, any language.
+- **Bloom on the phone opens a chat with a person by name:** "Go to WhatsApp and open Rahim" is one step now, for WhatsApp, Telegram and Messages, and "call ..." opens the dialer. The phone asks for the contacts permission the first time a name is used; contacts are read on the phone only.
+- Bloom on the phone can do several separate things from one request.
+
+### Improved
+- **Every API answers sooner:** the quickest suitable model of each key is chosen by family and version, so new models are picked up by themselves; models think less before short answers; a model that is over its limit or switched off is not asked first again; connections are kept open.
+- **Bloom on the phone:** it sends the request while the pause after your words is still running, listens with less waiting, sends smaller sound files, knows your apps ahead of time and asks a second model when the first one is slow.
+- **Bloom on the PC:** shorter pause before it acts, Google's current live voice model first, and the quickest model of any key for the other providers.
+- Chat answers in the phone app and from Claude on the PC appear word by word.
+- **Phone design:** a new side menu with search, chats by day and account; short suggestions that stay on one line; Meetings has the same Home and Back buttons as the other pages.
+- **New opening and icon:** the living flower opens its petals and blinks while FULATO starts, on the phone and the PC, in light or dark; the app icon is white with the smiling flower, and follows the phone's own icon colors on Android 13 and newer.
+- The model menu is never cut off: it was hidden in Translate and half visible in Autopilot on the PC.
+- Less lag: light and dark switch at once on phones, opening a long chat does not animate every message, and menus no longer blur what is behind them on phones.
+
+### Security
+- Notes belong to the account that wrote them. Before, every account on the PC could read and delete the owner's notes.
+- On a phone with more than one account, chats and memory are kept apart.
+
+### Fixed
+- FULATO and Autopilot can answer about tomorrow's weather and the next days. Before, they only got today's.
+- The phone forgot its personal memory and the reply language when the app was closed.
+- Autopilot on a phone scrolls as one page.
+- Replaced Google voice and picture models that are switched off in January and March 2027.
+- The chosen tab on the sign-in page had dark text on blue in light mode.
+- Meetings could write the microphone's words into the meeting opened before.
+- On phones the buttons in Settings covered the name and photo of the account, and the text at the top of Add-ons was squeezed away.
+- The photo on the owner's profile was hidden in light mode.
+- In light mode the camera button on the profile photo and the samples of the dark theme were white.
+- The greeting no longer says "Good night" to somebody who just sat down to work.
+
 ## [1.8.1] - 2026-12-31
 
 ### Added
-- **Universal Chat File Attachments:** Drag-and-drop or attach PDF, DOCX, PPTX, XLSX, CSV, TXT, and code files directly in chat (`/api/extract-file` on PC + offline text extraction on Android standalone) with clean filename pills in user messages.
-- **Rich Markdown, Tables, Syntax Highlighting & Live Artifact Preview:** Full XSS-safe Markdown rendering (headings, lists, blockquotes, responsive GFM tables, inline code pills, color-coded code syntax highlighting with stateful Copy buttons) plus a 1-click sandboxed Live Preview modal for HTML and SVG artifacts with Desktop/Mobile viewport switching and download.
-- **Real-Time SSE Token-by-Token Streaming & Universal 16+ Provider Compatibility:** Live SSE token streaming across OpenAI-compatible API providers, reasoning-model parameter adaptation (`o1`/`o3`/`o4`/`gpt-5`), automatic HTTP 400/422 recovery, and `reasoning_content` fallback on both PC and Android.
-- **Multi-Thread Chat History, `/` Slash Command Palette, Reply Actions & Quick Starters:** Persistent per-account chat threads (auto-title, pin, search, delete), 12+ keyboard-navigable `/` commands, Copy/Retry/Speak/Save/Export `.md` reply actions, and 1-tap starter pills.
-- **Custom Instructions & Saved Prompt Library:** Per-account *"About you"* and *"How FULATO should respond"* instructions injected across PC and Android standalone, plus custom `/slash` prompt templates.
-- **Encrypted Device Sync & Hard SOS Lockdown:** AES-256-GCM PBKDF2-SHA256 encrypted export/import sync across devices (`assistant/sync.py`), plus Hard SOS Lockdown (`Ctrl+Shift+Backspace`), tamper-evident HMAC-SHA256 audit log, and CSRF hardening.
-- **Hands-Free Live Voice Conversation Mode:** Full-screen luminous Voice Orb (`VoiceLive`) with continuous listen → reply → speak → listen loop and tap-to-interrupt barge-in across desktop and mobile.
-- **Live Plugins Hub, Daily Briefing, Compare Models, Live Meeting Copilot & Local Folder Brain:** 1-click OAuth 2.0 + PKCE Plugins Hub (opening cleanly in the system browser with a centered Cancel modal), Daily Briefing & Routines, multi-model Compare Best Answer synthesis, Live Meeting Copilot, Local Folder Brain, E2EE Phone-to-PC remote relay, global `Alt+Space` Quick Bar, Android Share receiver, and editable personal long-term memory.
-- **100% Free & Unlimited Default Mode:** Full unlimited access for BYOK (16+ API providers) and offline local AI with optional feature-flagged billing (`FULATO_BILLING_ENABLED=0` by default).
+- Attach PDF, Word, PowerPoint, Excel, CSV, text and code files to a chat, by button or by dropping them in. On the phone, text files are read on the phone itself.
+- Answers show headings, lists, tables and colored code with a Copy button. HTML and SVG can be previewed in a closed-off window.
+- Answers appear word by word with every provider. Models that refuse a setting are asked again without it.
+- Chats are saved per account, with a title, search, pin and delete. Type `/` for commands. Every answer can be copied, asked again, read aloud or exported.
+- Custom instructions ("About you" and "How FULATO should respond") and your own saved prompts.
+- Encrypted export and import of your data between devices.
+- Lockdown: signs out every other device and blocks access from outside until the admin password is entered on the PC (Ctrl+Shift+Backspace). The security log shows when somebody changed it.
+- Voice conversation: FULATO listens, answers and listens again. Tap to interrupt.
+- Plugins for Gmail, Calendar, Drive, GitHub, Notion, Slack and Telegram, a daily briefing, model comparison, meeting notes, search in your own folders, and a small window with Alt+Space.
+- Sharing text and pictures from other Android apps to FULATO.
 
 ### Improved
-- **Flagship Desktop & Mobile UI/UX:** Redesigned Top Bar (`Chat | Pro` segmented switcher, top-bar Settings button, Light/Dark circular ripple View Transition), ChatGPT/Claude-style Left Sidebar (`New chat`, inline search, full-height `Recent chats`, single-row footer, zero duplicate tools with Right Rail), full Light/Dark theme parity on mobile and Pro split-chat, silky spring animations for Settings, and studio-grade layered harmonic Web Audio UI sounds.
-- **Assistant & Pilot Accuracy:** Expanded conversation context (`history[-20:]`), first-try multilingual/phonetic comprehension, improved Gemini Live & Android VAD thresholds with audio gain/normalization, 4-turn rolling Android Pilot context, and automatic first-owner localhost admin claim on fresh installs.
+- New top bar and side menu, and the light theme on the phone.
+- FULATO remembers more of the conversation, and Pilot understands accents and mixed languages better.
+- On a new installation the first person who signs in on the PC becomes its admin.
 
 ## [1.8.0] - 2026-12-28
 
 ### Added
-- **FULATO Screen Pilot (Windows PC, Web & Android):** Skydive-style live voice and screen assistant powered by real-time Gemini Live WebSocket plus universal support across all 16 configured Free and Paid AI providers, with 33 autonomous desktop/office/media/research/coding tools (`coding_agent`, `web_research`, `read_document`, `create_spreadsheet`, `create_presentation`, `process_media`, `clipboard`, `list_windows`, `snap_window`, `pc_diagnostics`, `build_blueprint`, and more).
-- **Full Multi-Monitor Screen Pilot:** Automatically detects and captures all connected displays (including negative-coordinate left/secondary monitors) with per-monitor labeled screenshots and accurate Win32 absolute cursor positioning.
-- **Always-On-Top Floating Flower Overlays:** Native Windows WPF DirectX floating FULATO Flower orb and native Android `PilotOverlayService` that stay active over other apps when minimized, with subtle UI sound effects, wake-name configuration, proactive smart advisor suggestions, and an animated API-key setup modal when no key is configured yet.
-- **Built-in `build-your-own-x` Engineering Skill & Blueprints:** Bundled complete CC0 1.0 catalog (31 systems, 383 curated tutorials across 42 language labels) with structured architecture blueprints and search tools for both the AI Assistant and Screen Pilot / Coding Agent.
-- **Automatic Location & Live Weather Hero:** Automatically detects the user's city and live weather/temperature on PC, Web, and Android standalone, animating the Home Hero sky for rain, thunderstorms (lightning flash & bolt), snow, fog, clouds, clear sun/moon, cold frost shimmer, and warm solar radiance.
-- **Pro Mode, Multi-Line Composer & Instant Cancel:** Added desktop Pro Mode toggle (full-screen Chat view + collapsible right Workspace Tools rail when OFF), auto-growing multi-line composer with rotating placeholders, instant Cancel/Stop during generation, direct Video Studio launcher card, and a decluttered TitleBar.
+- **Pilot:** a voice assistant that sees the screen and works in other programs, on Windows and Android. It works with every provider you have a key for.
+- Pilot knows all connected monitors.
+- The flower stays on top of other programs while Pilot runs.
+- A catalog of step-by-step programming tutorials (removed again in the next version).
+- Weather of your city on the home page (removed again in the next version).
+- The message box grows with the text, and an answer can be stopped while it is written.
 
 ### Improved
-- **Ultra-Light API-First Resource Optimization:** Made Ollama, offline speech recognition, offline neural voices, and background-removal warm-up strictly lazy/on-demand in API mode, and automatically evicts idle Ollama VRAM on API-first boot or Online/Auto mode switches so FULATO runs smoothly on low-spec PCs with minimal RAM/CPU and 0 GPU VRAM.
+- Local models and offline speech start only when they are needed, so FULATO uses little memory on small PCs.
 
 ## [1.7.0] - 2026-12-27
 
@@ -54,7 +147,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - 131 text designs in 18 groups, and a library of ready moving graphics whose words and colors you change.
 - Packs: looks, LUTs, text designs, effects and motion scenes from other people, from a file or from GitHub.
 - Voices for more languages, and your own ElevenLabs or OpenAI voices if you want them. The key stays encrypted on your PC.
-- For the admin of a PC: scenes made from code, and Connect AI. Claude Code, Codex, Cursor and other apps edit in the Video Studio while
+- For the admin of a PC: scenes made from code, and a connection for other programs that edit in the Video Studio while
   you watch; every change can be undone, and one button stops them. The Emergency Stop stops them too.
 - For the admin of a PC: notes and approval. A draft can be shown to somebody else as one file or as a link in your own network.
 - Autosave every 30 seconds, and a choice of versions after an unexpected end.
@@ -248,7 +341,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 - Every release now ships `SHA256SUMS.txt` and a signed build provenance (`FULATO.intoto.jsonl`, Sigstore).
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md` and this changelog.
-- Phase 0 audit report: `docs/AUDIT-2026-12-05.md`.
 
 ### Changed
 - `main` is protected: changes land through pull requests that pass the tests; no force pushes or deletion.

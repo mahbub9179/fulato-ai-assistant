@@ -244,8 +244,14 @@ def cancel_schedule(which: str) -> str:
 
 
 # ── notes ────────────────────────────────────────────────────────────────────
+def _mine_note(n: dict) -> bool:
+    """A member's notes carry their account; the ones without belong to the owner. Nobody sees the other's."""
+    from .tools import is_member
+    return n.get("uid", "") == (_uid() if is_member() else "")
+
+
 def notes() -> list[dict]:
-    return _read(NOTES, [])
+    return [n for n in _read(NOTES, []) if _mine_note(n)]
 
 
 def add_note(text: str) -> str:
@@ -255,8 +261,10 @@ def add_note(text: str) -> str:
         text: The note, in the user's own words.
     """
     with _lock:
-        ns = notes() + [{"id": secrets.token_hex(3), "text": str(text)[:2000], "t": time.time(), "done": False}]
-        _write(NOTES, ns[-500:])
+        from .tools import is_member
+        new = {"id": secrets.token_hex(3), "text": str(text)[:2000], "t": time.time(), "done": False, **({"uid": _uid()} if is_member() else {})}
+        kept = (notes() + [new])[-500:]
+        _write(NOTES, [n for n in _read(NOTES, []) if not _mine_note(n)] + kept)
     _changed()
     return "Noted."
 
@@ -281,8 +289,8 @@ def delete_note(which: str) -> str:
     """
     w = str(which).strip().lower()
     with _lock:
-        ns = notes()
-        keep = [n for n in ns if not (n["id"] == w or w in n["text"].lower())]
+        ns = _read(NOTES, [])
+        keep = [n for n in ns if not (_mine_note(n) and (n["id"] == w or w in n["text"].lower()))]
         _write(NOTES, keep)
     _changed()
     return f"Deleted {len(ns) - len(keep)} note(s)." if len(keep) != len(ns) else "No such note."
@@ -446,6 +454,11 @@ class Planner(threading.Thread):
                 self._tick(first)
             except Exception:
                 log.exception("planner tick failed")
+            try:
+                from . import briefing
+                briefing.tick(self.asst)
+            except Exception:
+                log.exception("routines tick failed")
             first = False
             time.sleep(5)
 

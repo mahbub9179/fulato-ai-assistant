@@ -1,4 +1,4 @@
-"""FULATO Screen Pilot Expert Skills: web research, Office/PDF generation & reading,
+"""FULATO Bloom Expert Skills: web research, Office/PDF generation & reading,
 image/video/PDF media processing, clipboard & window control, hybrid Windows UI Automation,
 local knowledge RAG, reminders/notes, PC diagnostics, and thread-safe session memory.
 
@@ -10,6 +10,7 @@ import base64
 import ctypes
 import html as html_mod
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -33,7 +34,7 @@ log = logging.getLogger("assistant.pilot_skills")
 
 # ── Session Memory ───────────────────────────────────────────────────────────
 class PilotMemory:
-    """Thread-safe short-term working memory shared across Pilot calls & Coder."""
+    """Thread-safe short-term working memory shared across Bloom calls & Coder."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -271,22 +272,21 @@ def web_research(query: str = "", url: str = "") -> str:
         if not _is_safe_public_url(u):
             return f"Blocked unsafe or private URL: {u}"
         try:
-            r = requests.get(
-                u,
-                timeout=12,
-                headers={"User-Agent": "FULATO/1.7 (Research Assistant)"},
-            )
+            from . import bloom_web
+            r = bloom_web.get(u)
             if not r.ok:
                 return f"URL fetch failed with HTTP {r.status_code}: {u}"
             ctype = (r.headers.get("content-type") or "").lower()
             if "html" in ctype or "<html" in r.text[:400].lower():
                 title, text = _extract_html_text(r.text)
+                if len(text) < 200 and (whole := bloom_web.rendered(u)):  # empty until its scripts have run
+                    title, text = _extract_html_text(whole)
                 out = (f"Title: {title}\nURL: {u}\n\n{text}" if title else f"URL: {u}\n\n{text}")
             else:
                 out = f"URL: {u}\n\n{r.text}"
             memory.note_url(u)
             memory.note_action(f"Researched URL {u}")
-            return out[:3200]
+            return out[:9000]
         except Exception as exc:
             return f"Could not fetch URL {u}: {exc}"
 
@@ -302,69 +302,30 @@ def web_research(query: str = "", url: str = "") -> str:
 
 
 # ── 2. Clipboard Tool ────────────────────────────────────────────────────────
-def _win_clipboard_read() -> str:
-    if os.name != "nt":
-        return "Clipboard read is only supported on Windows."
-    CF_UNICODETEXT = 13
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
-    if not user32.OpenClipboard(0):
-        return "Could not open clipboard."
-    try:
-        h_data = user32.GetClipboardData(CF_UNICODETEXT)
-        if not h_data:
-            return "(clipboard is empty)"
-        ptr = kernel32.GlobalLock(h_data)
-        if not ptr:
-            return "(clipboard unavailable)"
-        try:
-            return ctypes.wstring_at(ptr)[:4000]
-        finally:
-            kernel32.GlobalUnlock(h_data)
-    finally:
-        user32.CloseClipboard()
-
-
-def _win_clipboard_write(text: str) -> bool:
-    if os.name != "nt":
-        return False
-    CF_UNICODETEXT = 13
-    GMEM_MOVEABLE = 0x0002
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
-    data = (text + "\0").encode("utf-16-le")
-    if not user32.OpenClipboard(0):
-        return False
-    try:
-        user32.EmptyClipboard()
-        h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-        if not h_mem:
-            return False
-        ptr = kernel32.GlobalLock(h_mem)
-        if not ptr:
-            return False
-        ctypes.memmove(ptr, data, len(data))
-        kernel32.GlobalUnlock(h_mem)
-        user32.SetClipboardData(CF_UNICODETEXT, h_mem)
-        return True
-    finally:
-        user32.CloseClipboard()
-
-
 def clipboard_tool(action: str, text: str = "") -> str:
+    from . import bloom_paste
     act = (action or "read").strip().lower()
     if act == "read":
-        return _win_clipboard_read()
+        try:
+            return bloom_paste.read()[:4000] or "(clipboard is empty)"
+        except OSError as e:
+            return str(e)
     if act in ("write", "copy", "set"):
-        ok = _win_clipboard_write(text or "")
+        try:
+            ok = bloom_paste.copy(text or "")
+        except OSError:
+            ok = False
         return f"Copied {len(text or '')} chars to clipboard." if ok else "Could not write to clipboard."
     if act == "paste":
         from .screen_pilot import _foreground_is_elevated
         if _foreground_is_elevated():
             return "Blocked by Windows UIPI: active window is running as Administrator."
         if text:
-            if not _win_clipboard_write(text):
-                return "Could not write to clipboard."
+            try:
+                bloom_paste.paste(text)
+            except OSError as e:
+                return str(e)
+            return "Pasted all of the text."
         import pyautogui
         time.sleep(0.03)
         pyautogui.hotkey("ctrl", "v")
@@ -372,117 +333,12 @@ def clipboard_tool(action: str, text: str = "") -> str:
     return f"Unknown clipboard action: {action}. Use read, write, or paste."
 
 
-# ── 3. Window Management & Snapping ──────────────────────────────────────────
-def list_windows_tool() -> str:
-    if os.name != "nt":
-        return "Window listing is only supported on Windows."
-    user32 = ctypes.windll.user32
-    fg = user32.GetForegroundWindow()
-    titles: list[str] = []
-    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-
-    def _cb(hwnd, _):
-        if user32.IsWindowVisible(hwnd):
-            ln = user32.GetWindowTextLengthW(hwnd)
-            if ln > 0:
-                buf = ctypes.create_unicode_buffer(ln + 1)
-                user32.GetWindowTextW(hwnd, buf, ln + 1)
-                t = buf.value.strip()
-                if t and t not in ("Program Manager", "Settings"):
-                    mark = "[ACTIVE] " if hwnd == fg else ""
-                    titles.append(f"{mark}{t}")
-        return True
-
-    user32.EnumWindows(WNDENUMPROC(_cb), 0)
-    if not titles:
-        return "No visible windows found."
-    return "\n".join(titles[:30])
-
-
-def snap_window_tool(title: str = "", layout: str = "left") -> str:
-    if os.name != "nt":
-        return "Window snapping is only supported on Windows."
-    from .screen_pilot import _focus_windows_window
-    import pyautogui
-
-    lay = (layout or "left").strip().lower()
-    if (title or "").strip():
-        msg = _focus_windows_window(title.strip(), "maximize" if lay == "maximize" else "minimize" if lay == "minimize" else "focus")
-        if msg.startswith("No open window"):
-            return msg
-        if lay in ("maximize", "minimize"):
-            return msg
-        time.sleep(0.12)
-        memory.note_app(title.strip())
-    if lay == "left":
-        pyautogui.hotkey("win", "left")
-        return f"Snapped {title or 'active window'} to the left half."
-    if lay == "right":
-        pyautogui.hotkey("win", "right")
-        return f"Snapped {title or 'active window'} to the right half."
-    if lay == "maximize":
-        pyautogui.hotkey("win", "up")
-        return f"Maximized {title or 'active window'}."
-    if lay == "minimize":
-        pyautogui.hotkey("win", "down")
-        return f"Minimized {title or 'active window'}."
-    if lay == "restore":
-        pyautogui.hotkey("win", "down")
-        return f"Restored {title or 'active window'}."
-    return f"Unknown snap layout: {layout}. Use left, right, maximize, minimize, or restore."
-
-
 # ── 4. Hybrid Windows UI Automation Inspector ────────────────────────────────
 def inspect_ui_elements(max_elements: int = 40) -> str:
-    """Enumerate visible interactive controls in the active Windows foreground window
-    with exact normalized 0..1000 center coordinates. Silently returns '' on error/timeout."""
-    if os.name != "nt":
-        return ""
-    limit = max(5, min(60, int(max_elements)))
-    ps_script = f"""
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms | Out-Null
-Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'
-$hwnd = [Win32.Native]::GetForegroundWindow()
-if ($hwnd -eq [IntPtr]::Zero) {{ exit 0 }}
-$root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-if (-not $root) {{ exit 0 }}
-$scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$sw = [Math]::Max(1, $scr.Width)
-$sh = [Math]::Max(1, $scr.Height)
-$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsOffscreenProperty, $false)
-$items = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-$allowed = @('Button','Edit','Document','ListItem','MenuItem','TabItem','Hyperlink','CheckBox','ComboBox','TreeItem')
-$count = 0
-foreach ($el in $items) {{
-  if ($count -ge {limit}) {{ break }}
-  try {{
-    $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\\.',''
-    if ($allowed -notcontains $ct) {{ continue }}
-    if (-not $el.Current.IsEnabled) {{ continue }}
-    $name = ($el.Current.Name -replace '[\\r\\n]+',' ').Trim()
-    if (-not $name) {{ continue }}
-    if ($name.Length -gt 44) {{ $name = $name.Substring(0, 44) }}
-    $r = $el.Current.BoundingRectangle
-    if ($r.Width -lt 6 -or $r.Height -lt 6 -or [double]::IsInfinity($r.Left) -or [double]::IsInfinity($r.Top)) {{ continue }}
-    $cx = [int][Math]::Round([Math]::Max(0, [Math]::Min(1000, (($r.Left + $r.Width / 2.0) / $sw) * 1000)))
-    $cy = [int][Math]::Round([Math]::Max(0, [Math]::Min(1000, (($r.Top + $r.Height / 2.0) / $sh) * 1000)))
-    "[$ct] `"$name`" @ ($cx, $cy)"
-    $count++
-  }} catch {{}}
-}}
-"""
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    try:
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True,
-            text=True,
-            creationflags=flags,
-            timeout=1.8,
-        )
-        return (r.stdout or "").strip()
-    except Exception:
-        return ""
+    """The buttons, fields and links of the front window with their places (0..1000) on its monitor."""
+    from . import screen_map, screen_pilot
+    m = screen_pilot.front_monitor()
+    return screen_map.listing(screen_map.items(), m["left"], m["top"], m["width"], m["height"], max(5, min(60, int(max_elements))))[0]
 
 
 # ── 5. Universal Document Reader ─────────────────────────────────────────────
@@ -551,7 +407,7 @@ def read_document_tool(path: str, max_chars: int = 4500) -> str:
     memory.note_file(str(p))
     memory.note_action(f"Read {p.name}")
     if len(out) > cap:
-        return out[:cap] + f"\n\n[truncated at {cap} chars; total {len(out)}]"
+        return out[:cap] + f"\n\n[truncated at {cap} chars; total {len(out)}; find_in_files(question, where={p.name}) finds what stands in the rest]"
     return out
 
 
@@ -742,7 +598,31 @@ def process_media_tool(
 ) -> str:
     act = (action or "").strip().lower()
     opts = params if isinstance(params, dict) else {}
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    from . import bloom_data, bloom_jobs, bloom_media
+    act = bloom_media._NAMES.get(act, act)
+    if act in bloom_media.ACTIONS:
+        names = [str(x) for x in opts.get("paths") or []] if isinstance(opts.get("paths"), list) else []
+        names = names or [x.strip() for x in re.split(r"[|\n]", str(path or "")) if x.strip()]
+        if len(names) == 1 and not _find_existing_file(names[0]) and "," in names[0]:
+            names = [x.strip() for x in names[0].split(",") if x.strip()]
+        files = [_find_existing_file(x) for x in names]
+        if not files or None in files:
+            return f"Input file not found: {names[files.index(None)] if files else path}"
+        if _is_protected_path(files[0].parent) and act != "info":
+            return f"Blocked modifying protected Windows system directory: {files[0].parent}"
+        job = bloom_jobs.here()
+        try:
+            told, made = bloom_media.work(act, files, opts, output_name, job.stop if job else None, job.note if job else lambda s: None)
+        except (ValueError, RuntimeError, OSError) as exc:
+            return f"That did not work: {exc}"
+        for m in made:
+            memory.note_file(str(m))
+            if job:
+                job.undo.append({"kind": "made", "path": str(m)})
+        memory.note_action(f"{act} {files[0].name}")
+        if len(made) == 1:
+            _open_if_wanted(made[0], open_file)
+        return told
 
     if act == "merge_pdf":
         raw_list = opts.get("paths")
@@ -761,7 +641,7 @@ def process_media_tool(
         out_dir = resolved[0].parent
         if _is_protected_path(out_dir):
             return f"Blocked writing to protected Windows system directory: {out_dir}"
-        out_path = out_dir / _safe_filename(output_name or "merged", "merged", ".pdf")
+        out_path = bloom_data.free(out_dir / _safe_filename(output_name or "merged", "merged", ".pdf"))
         from pypdf import PdfWriter
         writer = PdfWriter()
         for pdf_p in resolved:
@@ -791,7 +671,7 @@ def process_media_tool(
         writer = PdfWriter()
         for idx in range(start_p - 1, end_p):
             writer.add_page(reader.pages[idx])
-        out_path = src.parent / _safe_filename(output_name or f"{src.stem}_p{start_p}-{end_p}", f"{src.stem}_split", ".pdf")
+        out_path = bloom_data.free(src.parent / _safe_filename(output_name or f"{src.stem}_p{start_p}-{end_p}", f"{src.stem}_split", ".pdf"))
         with open(out_path, "wb") as f:
             writer.write(f)
         writer.close()
@@ -804,88 +684,14 @@ def process_media_tool(
         from . import picture_ask
         b64 = base64.b64encode(src.read_bytes()).decode("ascii")
         out_b64 = picture_ask.cut(b64, color=str(opts.get("bg_color") or ""))
-        out_path = src.parent / _safe_filename(output_name or f"{src.stem}_nobg", f"{src.stem}_nobg", ".png")
+        out_path = bloom_data.free(src.parent / _safe_filename(output_name or f"{src.stem}_nobg", f"{src.stem}_nobg", ".png"))
         out_path.write_bytes(base64.b64decode(out_b64.split(",", 1)[-1]))
         memory.note_file(str(out_path))
         memory.note_action(f"Removed background -> {out_path.name}")
         _open_if_wanted(out_path, open_file)
         return f"Saved background-removed image: {out_path}"
 
-    if act in ("convert", "resize", "compress"):
-        from PIL import Image
-        img = Image.open(str(src))
-        if act == "resize":
-            w = int(opts.get("width") or 0)
-            h = int(opts.get("height") or 0)
-            if w <= 0 and h <= 0:
-                return "resize needs width and/or height in params."
-            ow, oh = img.size
-            if w > 0 and h <= 0:
-                h = max(1, int(round(oh * (w / ow))))
-            elif h > 0 and w <= 0:
-                w = max(1, int(round(ow * (h / oh))))
-            img = img.resize((w, h), Image.Resampling.LANCZOS)
-            fmt_ext = src.suffix.lower() or ".png"
-            out_path = src.parent / _safe_filename(output_name or f"{src.stem}_{w}x{h}", f"{src.stem}_resized", fmt_ext)
-            save_kw: dict[str, Any] = {}
-        elif act == "convert":
-            target_fmt = str(opts.get("format") or "webp").strip().lower().lstrip(".")
-            if target_fmt == "jpg":
-                target_fmt = "jpeg"
-            fmt_ext = ".jpg" if target_fmt == "jpeg" else f".{target_fmt}"
-            out_path = src.parent / _safe_filename(output_name or src.stem, src.stem, fmt_ext)
-            if target_fmt in ("jpeg", "jpg") and img.mode in ("RGBA", "P"):
-                img = img.convert("RGB")
-            save_kw = {"format": target_fmt.upper(), "quality": int(opts.get("quality") or 88)} if target_fmt in ("jpeg", "webp") else {"format": target_fmt.upper()}
-        else:  # compress
-            q = max(15, min(95, int(opts.get("quality") or 78)))
-            target_fmt = "webp" if src.suffix.lower() == ".webp" else "jpeg"
-            fmt_ext = ".webp" if target_fmt == "webp" else ".jpg"
-            if target_fmt == "jpeg" and img.mode in ("RGBA", "P"):
-                img = img.convert("RGB")
-            out_path = src.parent / _safe_filename(output_name or f"{src.stem}_compressed", f"{src.stem}_compressed", fmt_ext)
-            save_kw = {"format": target_fmt.upper(), "quality": q, "optimize": True}
-        img.save(str(out_path), **save_kw)
-        img.close()
-        memory.note_file(str(out_path))
-        memory.note_action(f"{act} image -> {out_path.name}")
-        _open_if_wanted(out_path, open_file)
-        return f"Saved processed image: {out_path} ({out_path.stat().st_size // 1024} KB)"
-
-    if act in ("extract_audio", "trim_video", "compress_video", "video_to_gif"):
-        ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
-            return "ffmpeg is not installed or not on PATH."
-        if act == "extract_audio":
-            out_path = src.parent / _safe_filename(output_name or f"{src.stem}_audio", f"{src.stem}_audio", ".mp3")
-            cmd = [ffmpeg, "-y", "-i", str(src), "-vn", "-q:a", "2", str(out_path)]
-        elif act == "trim_video":
-            start = str(opts.get("start") or "0")
-            dur = opts.get("duration")
-            end = opts.get("end")
-            out_path = src.parent / _safe_filename(output_name or f"{src.stem}_trim", f"{src.stem}_trim", src.suffix or ".mp4")
-            cmd = [ffmpeg, "-y", "-ss", start, "-i", str(src)]
-            if dur:
-                cmd += ["-t", str(dur)]
-            elif end:
-                cmd += ["-to", str(end)]
-            cmd += ["-c", "copy", str(out_path)]
-        elif act == "compress_video":
-            out_path = src.parent / _safe_filename(output_name or f"{src.stem}_small", f"{src.stem}_small", ".mp4")
-            cmd = [ffmpeg, "-y", "-i", str(src), "-vcodec", "libx264", "-crf", "28", "-preset", "fast", "-acodec", "aac", str(out_path)]
-        else:  # video_to_gif
-            dur = str(opts.get("duration") or "10")
-            out_path = src.parent / _safe_filename(output_name or src.stem, src.stem, ".gif")
-            cmd = [ffmpeg, "-y", "-i", str(src), "-t", dur, "-vf", "fps=12,scale=480:-1:flags=lanczos", str(out_path)]
-        r = subprocess.run(cmd, capture_output=True, text=True, creationflags=flags, timeout=120)
-        if r.returncode != 0 or not out_path.is_file():
-            return f"ffmpeg {act} failed: {(r.stderr or '')[-240:]}"
-        memory.note_file(str(out_path))
-        memory.note_action(f"{act} -> {out_path.name}")
-        _open_if_wanted(out_path, open_file)
-        return f"Saved {out_path} ({out_path.stat().st_size // 1024} KB)"
-
-    return f"Unknown media action: {action}"
+    return f"Unknown media action: {action}. Possible: {', '.join(bloom_media.ACTIONS)}, remove_bg, merge_pdf, split_pdf."
 
 
 # ── 9. Reminders, Alarms, Scheduled Tasks & Notes ────────────────────────────
@@ -990,30 +796,6 @@ def pc_diagnostics_tool() -> str:
         top3 = ", ".join(f"{name} ({mem / 1e6:.0f} MB)" for mem, name in procs[:3])
         parts.append(f"Top RAM apps: {top3}")
     return " | ".join(parts)
-
-
-# ── 12. Build-Your-Own-X Engineering Blueprints & 383 Curated Guides ─────────
-def build_x_lookup_tool(
-    query: str = "",
-    topic: str = "",
-    language: str = "",
-    category: str = "",
-    mode: str = "blueprint",
-) -> str:
-    """Query the bundled CC0 build-your-own-x knowledge base (31 systems, 383 guides)."""
-    from . import build_x
-
-    m = (mode or "blueprint").strip().lower()
-    q = (query or "").strip()
-    t = (topic or "").strip()
-    lang = (language or "").strip()
-    cat = (category or "").strip()
-
-    if m == "categories" or (not q and not t and not cat and not lang):
-        return build_x.format_categories()
-    if m == "search" or (q and not t):
-        return build_x.format_search(query=q, language=lang, category=cat, limit=12)
-    return build_x.format_blueprint(topic=t or q or cat, language=lang, max_refs=10)
 
 
 # ── 13. Live User App Plugins (Google Workspace, GitHub, Notion, Slack, Telegram) ─

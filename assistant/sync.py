@@ -167,6 +167,31 @@ def merge_account_payload(uid: str, payload: dict) -> dict:
     }
 
 
+# ── the phone and this PC, kept the same by themselves (the phone asks; pinned TLS on the home network) ──
+def merge_memory(base: list, phone: list, pc: list) -> list[str]:
+    """Three-way: what either side added is added, what either side forgot since last time is forgotten on both."""
+    low = lambda xs: {" ".join(str(x).split()).lower() for x in xs if isinstance(x, str) and x.strip()}
+    was, on_phone, on_pc = low(base), low(phone), low(pc)
+    forgotten, seen, out = (was - on_phone) | (was - on_pc), set(), []
+    for item in [*pc, *phone]:
+        clean = " ".join(str(item).split())[:500] if isinstance(item, str) else ""
+        if clean and clean.lower() not in seen and clean.lower() not in forgotten and not tools.is_secret_fact(clean):
+            seen.add(clean.lower())
+            out.append(clean)
+    return out[-200:]
+
+
+def merge_device(uid: str, body: dict) -> dict:
+    get = lambda k, kind: body.get(k) if isinstance(body.get(k), kind) else kind()
+    out = chats.merge_device(uid, get("threads", list), get("index", dict), get("deleted", dict))
+    before = tools.memories()
+    memory = merge_memory(get("memory_base", list)[:400], get("memory", list)[:400], before)
+    if memory != before:
+        tools._save_memories(memory)
+    out.update(memory=memory, memory_changed=memory != before, at=_record_sync(uid))
+    return out
+
+
 # ── Full Chat + Prompts + Custom Instructions + Memory Encrypted Bundle ──────
 def _derive_bundle_key(passphrase: str, salt: bytes, iters: int = BUNDLE_PBKDF2_ITERS) -> bytes:
     pw = str(passphrase or "").encode("utf-8")

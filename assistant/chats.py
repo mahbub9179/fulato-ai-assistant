@@ -84,9 +84,12 @@ def _load(uid: str) -> dict:
                 "updated_at": float(t.get("updated_at") or time.time()),
                 "messages": valid_msgs,
             })
+        gone = raw.get("deleted")
+        old = time.time() - 180 * 86400
         return {
             "active_id": str(raw.get("active_id") or ""),
             "threads": valid_threads,
+            "deleted": {str(k): float(v) for k, v in gone.items() if isinstance(v, (int, float)) and v > old} if isinstance(gone, dict) else {},
         }
     except Exception:
         return default
@@ -266,11 +269,77 @@ def delete_thread(uid: str, tid: str) -> dict:
         data["threads"] = [t for t in data["threads"] if t["id"] != tid]
         if len(data["threads"]) == before:
             raise KeyError("Conversation not found")
+        data.setdefault("deleted", {})[tid] = time.time()  # so that the phone deletes it too instead of bringing it back
         was_active = data.get("active_id") == tid
         if was_active:
             data["active_id"] = ""
         _save(uid, data)
         return {"ok": True, "deleted": tid, "was_active": was_active, "active_id": data["active_id"]}
+
+
+def merge_messages(a: list[dict], b: list[dict]) -> list[dict]:
+    """Every message of both, once, in the order they were written."""
+    seen, out = set(), []
+    for m in sorted([*a, *b], key=lambda m: m["t"]):
+        key = (m["type"], round(m["t"], 2), m["text"])
+        if key not in seen:
+            seen.add(key)
+            out.append(m)
+    return out[-MAX_MESSAGES:]
+
+
+def _num(v, default: float = 0.0) -> float:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else default
+
+
+def _from_device(t) -> dict | None:
+    if not isinstance(t, dict) or not isinstance(t.get("messages"), list):
+        return None
+    tid = "".join(c for c in str(t.get("id") or "") if c.isalnum() or c in "-_")[:40]
+    now, msgs = time.time(), []
+    for m in t["messages"][-MAX_MESSAGES:]:
+        if isinstance(m, dict) and m.get("type") in ("user", "reply") and str(m.get("text") or "").strip():
+            msgs.append({"type": m["type"], "text": str(m["text"])[:60_000], "t": min(_num(m.get("t")), now + 60), "model": str(m.get("model") or "")[:120]})
+    if not tid or not msgs:
+        return None
+    return {"id": tid, "title": _clean_title(str(t.get("title") or "")), "pinned": bool(t.get("pinned")), "created_at": min(_num(t.get("created_at"), now), now),
+            "updated_at": min(_num(t.get("updated_at"), now), now + 60), "messages": msgs}
+
+
+def merge_device(uid: str, threads: list, index: dict, deleted: dict) -> dict:
+    """Brings this account's chats and a phone's together. index: what the phone has (id -> when changed); threads: those it
+    changed since last time. Gives back what the phone is missing, what to delete there, and whether the open chat changed."""
+    changed, active = set(), False
+    with _lock:
+        data = _load(uid)
+        gone, mine = data.setdefault("deleted", {}), {t["id"]: t for t in data["threads"]}
+        for tid, at in list(deleted.items())[:2000]:
+            if isinstance(at, (int, float)) and tid in mine and mine[tid]["updated_at"] <= at:
+                active |= data["active_id"] == tid
+                data["active_id"] = "" if data["active_id"] == tid else data["active_id"]
+                gone[tid] = min(float(at), time.time())
+                del mine[tid]
+        for raw in threads[:MAX_THREADS]:
+            new = _from_device(raw)
+            if not new or gone.get(new["id"], 0) >= new["updated_at"]:
+                continue
+            gone.pop(new["id"], None)
+            old = mine.get(new["id"])
+            if old:
+                both = merge_messages(old["messages"], new["messages"])
+                if both == old["messages"] and new["title"] == old["title"]:
+                    if new["updated_at"] != old["updated_at"]:
+                        changed.add(new["id"])
+                    continue
+                newest = new if new["updated_at"] > old["updated_at"] else old
+                new = {**old, "title": newest["title"], "messages": both, "updated_at": max(new["updated_at"], old["updated_at"])}
+            active |= data["active_id"] == new["id"]
+            mine[new["id"]] = new
+            changed.add(new["id"])
+        data["threads"] = list(mine.values())
+        data = _save(uid, data)
+        back = [t for t in data["threads"] if t["messages"] and (t["id"] in changed or abs(_num(index.get(t["id"])) - t["updated_at"]) > 0.001)]
+        return {"threads": back, "deleted": {k: v for k, v in gone.items() if k in index}, "active_changed": active, "active_id": data["active_id"]}
 
 
 def to_brain_history(messages: list[dict]) -> list[dict]:

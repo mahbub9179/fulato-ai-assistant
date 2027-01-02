@@ -2,7 +2,7 @@
  *  This file only asks: who may do what is decided in the database (supabase/online_admin.sql). */
 import { CLOUD_AUTH_KEY, CLOUD_AUTH_URL, type CloudSession, sessionFrom } from './cloudAuth'
 
-export type OnlineSettings = { announcement: string; tagline: string; headline: string; subline: string; video_studio: boolean }
+export type OnlineSettings = { announcement: string; tagline: string; headline: string; subline: string }
 export type OnlineUser = {
   id: string; email: string; first: string; last: string; created: string; last_sign_in: string | null
   confirmed: boolean; disabled: boolean; admin: boolean
@@ -37,7 +37,7 @@ async function call<T>(path: string, token: string, method = 'GET', body?: unkno
 /** Public: read by every app, signed in or not. Null when it can't be read. */
 export async function onlineSettings(): Promise<OnlineSettings | null> {
   try {
-    const rows = await call<OnlineSettings[]>('/rest/v1/app_settings?select=announcement,tagline,headline,subline,video_studio', '')
+    const rows = await call<OnlineSettings[]>('/rest/v1/app_settings?select=announcement,tagline,headline,subline', '')
     return rows?.[0] || null
   } catch { return null }
 }

@@ -1,6 +1,5 @@
 """Account isolation: conversation events (including streamed answer pieces) reach only the account that is talking,
-every account has its own private API keys, model list, memory and conversation history, and customers only see
-their own video jobs. Owner = the first admin account (the PC owner); A and B are customers; X is a second admin."""
+every account has its own private API keys, model list, memory and conversation history. Owner = the first admin account (the PC owner); A and B are customers; X is a second admin."""
 import asyncio
 import json
 import tempfile
@@ -10,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from assistant import accounts, providers, tools, video, workspace
+from assistant import accounts, providers, tools, workspace
 from assistant.brain import Brain
 from assistant.server import Hub
 
@@ -140,23 +139,6 @@ class Routing(unittest.TestCase):
         self.flush()
         self.assertEqual(self.s["adm2"].closed, 4000)
         self.assertNotIn(self.s["adm2"], self.hub.admins)
-
-    def test_video_export_progress_reaches_only_the_project_owner(self):
-        from assistant import studio
-        old, studio._hub = studio._hub, self.hub
-        try:
-            def render():  # the export runs on a background thread, where no account is "talking"
-                with as_user(None):
-                    studio._emit({"owner": "memA"}, project="p1", export={"pct": 50})
-            t = threading.Thread(target=render)
-            t.start()
-            t.join()
-            self.flush()
-        finally:
-            studio._hub = old
-        self.assertEqual([e.get("project") for e in self.s["memA"].got], ["p1"])
-        for other in ("own1", "adm2", "memB"):
-            self.assertEqual(self.s[other].got, [], other)
 
     def test_api_key_checks_are_rate_limited_for_members(self):
         src = Path(__file__).resolve().parent.parent.joinpath("assistant", "server.py").read_text(encoding="utf-8")
@@ -312,72 +294,6 @@ class PrivateState(unittest.TestCase):
             self.assertEqual(Brain.ask(fake, "X says"), "X says")
         with as_user(OWNER, True):
             self.assertEqual(Brain.ask(fake, "owner says 2"), "owner says 1 | owner says 2")
-
-    def test_customers_see_only_their_own_video_jobs(self):
-        jobs = [{"id": "j1", "uid": "memA", "status": "done"}, {"id": "j2", "uid": "own1", "status": "done"}]
-        with mock.patch.object(video, "jobs", return_value=jobs):
-            with as_user(A, True):
-                self.assertEqual(video.get("last")["id"], "j1")
-                self.assertIsNone(video.get("j2"))
-            with as_user(B, True):
-                self.assertIsNone(video.get("last"))
-            with as_user(OWNER, True):
-                self.assertEqual(video.get("j1")["id"], "j1")
-
-
-class StudioMedia(unittest.TestCase):
-    """One account must never reach another account's video files, by id, by path or through a project."""
-    def setUp(self):
-        from assistant import studio
-        self.studio, self.tmp = studio, tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name)
-        self.patches = [mock.patch.object(studio, "PROJECTS", root / "projects"),
-                        mock.patch.object(studio, "MEDIA", root / "media.json"),
-                        mock.patch("assistant.studio_files.probe", return_value={"duration": 5.0, "has_audio": True})]
-        for p in self.patches:
-            p.start()
-        (root / "projects").mkdir()
-        self.clip = root / "clip.mp4"
-        self.clip.write_bytes(b"x")
-
-    def tearDown(self):
-        for p in self.patches:
-            p.stop()
-        self.tmp.cleanup()
-
-    def test_same_file_added_by_two_accounts_gives_two_items(self):
-        a = self.studio.add_media(self.clip, "memA")
-        b = self.studio.add_media(self.clip, "memB")
-        self.assertNotEqual(a["id"], b["id"])
-        self.assertEqual(self.studio.add_media(self.clip, "memA")["id"], a["id"])
-
-    def test_media_ids_are_private(self):
-        mid = self.studio.add_media(self.clip, "memA")["id"]
-        self.assertTrue(self.studio.may_use(mid, "memA", False))
-        self.assertFalse(self.studio.may_use(mid, "memB", False))
-        self.assertTrue(self.studio.may_use(mid, "own1", True))
-        self.assertFalse(self.studio.may_use("nothere", "memA", False))
-
-    def test_a_project_cannot_borrow_another_accounts_file(self):
-        mine = self.studio.add_media(self.clip, "memB")["id"]
-        theirs = self.studio.add_media(self.clip, "memA")["id"]
-        pr = self.studio.create("memB")
-        saved = self.studio.save(pr["id"], {"clips": [{"media": theirs}, {"media": mine}]}, "memB", False)
-        self.assertEqual([c["media"] for c in saved["clips"]], [mine])
-        self.assertFalse(self.studio.may_use(theirs, "memB", False))
-
-    def test_server_guards_paths_and_media_routes(self):
-        src = Path(__file__).resolve().parent.parent.joinpath("assistant", "studio_routes.py").read_text(encoding="utf-8")
-        self.assertIn('raise studio.Problem("Upload the file to add it.")', src)
-        self.assertIn("path = own_upload(request, path)", src)
-        # every route that serves one media file checks who owns it before the next route starts
-        routes = src.split("@app.")[1:]
-        media = [r for r in routes if r.split("\n")[0].find('/api/video/studio/media/{mid}/') >= 0]
-        self.assertGreaterEqual(len(media), 7)
-        for r in media:
-            self.assertIn("own_media(request, mid)", r, r.split("\n")[0])
-        self.assertEqual(src.count("dest = upload_dir(request) /"), 2)
-
 
 if __name__ == "__main__":
     unittest.main()

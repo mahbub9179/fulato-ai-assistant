@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The flower of app/src/brand.tsx, in parts that can move -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp" android:height="288dp" android:viewportWidth="288" android:viewportHeight="288">
+    <group android:name="flower" android:translateX="144" android:translateY="144" android:scaleX="0.413" android:scaleY="0.413">
+        <group android:rotation="0"><group android:name="petal0"><path android:fillColor="#7eecd8" android:pathData="M-28,-45a28,44 0 1,0 56,0a28,44 0 1,0 -56,0" /></group></group>
+        <group android:rotation="72"><group android:name="petal1"><path android:fillColor="#2ccdb2" android:pathData="M-28,-45a28,44 0 1,0 56,0a28,44 0 1,0 -56,0" /></group></group>
+        <group android:rotation="144"><group android:name="petal2"><path android:fillColor="#38b6f6" android:pathData="M-28,-45a28,44 0 1,0 56,0a28,44 0 1,0 -56,0" /></group></group>
+        <group android:rotation="216"><group android:name="petal3"><path android:fillColor="#4184f6" android:pathData="M-28,-45a28,44 0 1,0 56,0a28,44 0 1,0 -56,0" /></group></group>
+        <group android:rotation="288"><group android:name="petal4"><path android:fillColor="#6c6ef5" android:pathData="M-28,-45a28,44 0 1,0 56,0a28,44 0 1,0 -56,0" /></group></group>
+        <group android:name="face">
+            <path android:fillColor="#ffffff" android:pathData="M-31,0a31,31 0 1,0 62,0a31,31 0 1,0 -62,0" />
+            <group android:name="eyes" android:pivotY="-3">
+                <path android:fillColor="#14152b" android:pathData="M-16,-3a5,7.6 0 1,0 10,0a5,7.6 0 1,0 -10,0" />
+                <path android:fillColor="#14152b" android:pathData="M6,-3a5,7.6 0 1,0 10,0a5,7.6 0 1,0 -10,0" />
+            </group>
+            <path android:pathData="M-6,10Q0,16 6,10" android:strokeColor="#14152b" android:strokeWidth="3.2" android:strokeLineCap="round" />
+        </group>
+    </group>
+</vector>

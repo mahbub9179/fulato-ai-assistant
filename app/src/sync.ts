@@ -1,6 +1,6 @@
 /** Zero-knowledge AES-256-GCM sync envelope client (Task T1).
  *  Wire-compatible with Python `assistant/sync.py` so PC and Android exchange
- *  encrypted memory & preference bundles seamlessly without ever exposing passphrases.
+ *  encrypted memory & preference bundles without showing the passphrase.
  */
 import { api, isStandaloneConn, post, useStore } from './api'
 

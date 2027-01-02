@@ -24,7 +24,7 @@ from .config import ROOT
 
 log = logging.getLogger(__name__)
 
-APP_VERSION = "1.8.1"
+APP_VERSION = "1.9.0"
 REPO = "mahbub9179/fulato-ai-assistant"
 LATEST_WEB = f"https://github.com/{REPO}/releases/latest"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -135,7 +135,7 @@ def check_update(force: bool = False) -> dict:
     }
     try:
         # Try GitHub API first if available (gives release notes & exact asset list),
-        # then seamlessly fall back to rate-limit-free /releases/latest redirect on 403/rate-limit.
+        # then fall back to rate-limit-free /releases/latest redirect on 403/rate-limit.
         r = requests.get(LATEST_API, headers=UA, timeout=10)
         if r.status_code == 200:
             rel = r.json()

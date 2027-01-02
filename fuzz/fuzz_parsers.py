@@ -1,4 +1,4 @@
-"""Fuzz test for the parsers that read text typed or pasted by any account: the video request reader, the
+"""Fuzz test for the parsers that read text typed or pasted by any account: the spoken yes and no, the
 document exporters (HTML to text, Markdown and Word) and the id and provider-error checks.
 
 It looks for crashes, hangs (slow regular expressions) and broken output (a Word file that is not valid XML,
@@ -19,7 +19,7 @@ import atheris
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 with atheris.instrument_imports():
-    from assistant import video, workspace
+    from assistant import bloom_gate, workspace
 
 HEX_ID = re.compile(r"[a-f0-9]{8,32}")
 
@@ -45,10 +45,7 @@ def TestOneInput(data: bytes) -> None:
     pick = fdp.ConsumeIntInRange(0, 5)
     text = fdp.ConsumeUnicodeNoSurrogates(4096)
     if pick == 0:
-        opts = video.opts_from_request(text)
-        assert isinstance(opts, dict)
-        assert len(opts.get("title", "")) <= 60
-        video.style_from(text)
+        assert bloom_gate.said(text) in (True, False, None)
     elif pick == 1:
         assert isinstance(workspace.html_to_text(text), str)
     elif pick == 2:

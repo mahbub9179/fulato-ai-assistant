@@ -313,7 +313,7 @@ PC_MODEL_CATALOG: list[dict] = [
         "sha256": "Verified by Ollama manifest digest",
         "category": "lightweight",
         "badges": ["Ultra-Light", "Any PC / CPU"],
-        "notes": "Runs smoothly on virtually any PC — including CPU-only laptops with 4-8 GB RAM and no dedicated GPU.",
+        "notes": "Runs smoothly on almost any PC, also laptops without a graphics card, with 4-8 GB RAM and no dedicated GPU.",
     },
 ]
 

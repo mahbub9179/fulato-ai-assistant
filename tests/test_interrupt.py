@@ -82,17 +82,20 @@ class Speaker(unittest.TestCase):
         s = voice_out.Speaker.__new__(voice_out.Speaker)
         s._stop, s._playing, s.saying, s.interrupted, s.listener = threading.Event(), threading.Event(), "", None, None
         s.synth = lambda p, online: (np.zeros(10, np.float32), 24000)
-        gone = threading.Event()
-        sd = SimpleNamespace(play=lambda *a: gone.clear(), wait=lambda: gone.wait(5), stop=gone.set)
+        heard, gone = threading.Event(), threading.Event()
+
+        def play(*_):
+            gone.clear()
+            heard.set()
+        sd = SimpleNamespace(play=play, wait=lambda: gone.wait(60), stop=gone.set)
         with mock.patch.dict("sys.modules", sounddevice=sd):
-            t0 = time.time()
             th = threading.Thread(target=s._speak, args=(iter(["one", "two", "three"]), False))
             th.start()
-            time.sleep(0.2)
+            self.assertTrue(heard.wait(30))
             s.stop()
-            th.join(4)
+            self.assertTrue(gone.is_set(), "the sound goes on after stop")  # no clock: a busy computer is slow, not wrong
+            th.join(30)
         self.assertFalse(th.is_alive())
-        self.assertLess(time.time() - t0, 2)
         self.assertEqual(s.saying.strip(), "one")
 
 

@@ -15,6 +15,7 @@ import re
 import secrets
 import ssl
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -30,7 +31,7 @@ from pydantic import BaseModel
 from . import accounts, tools
 from .accounts import Problem
 from .config import DATA, ROOT
-from . import checks, devices, mcp_client, safety, screen_pilot, secure, tls
+from . import bloom_local, bloom_share, bloom_store, checks, devices, mcp_client, safety, screen_pilot, secure, tls
 
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 UI_DIST = ROOT / "app" / "dist"
@@ -53,7 +54,7 @@ class Hub:
 
     # Events that belong to one conversation. They only ever go to the account that is talking, never to everyone:
     # streamed answer pieces ("partial") and the thinking/speaking state used to reach every signed-in account.
-    PRIVATE = {"user", "reply", "partial", "state", "video", "video_done", "studio"}
+    PRIVATE = {"user", "reply", "partial", "state"}
 
     @staticmethod
     def talker() -> str:
@@ -101,7 +102,7 @@ class Hub:
                 asyncio.run_coroutine_threadsafe(ws.close(code=code), self.loop)
 
     def drop_remote(self, code: int = 4403) -> int:
-        """Disconnect every non-local WebSocket immediately (used by Hard SOS Lockdown)."""
+        """Disconnect every non-local WebSocket immediately (used by the lockdown)."""
         socks = [ws for ws in list(self.clients) if ws not in self.local_admins]
         for ws in socks:
             self.forget(ws)
@@ -255,15 +256,17 @@ def create_app(hub: Hub, asst) -> FastAPI:
                    "/api/apis")
     OWNER_WRITES = ("/api/skills", "/api/agents", "/api/plugins/oauth/apps")  # /api/providers: every account manages its own keys
 
+    BLOOM_OWNER = tuple("/api/pilot/" + p for p in ("bloom", "offline", "options", "answer", "undo", "history", "learn", "lessons",
+                                                    "jobs", "files", "phone-ack"))
+
     def admin_only(path: str, method: str) -> bool:
         if (
             path.startswith(("/api/admin/", "/api/mcp"))
             or path.startswith(("/api/knowledge/folders", "/api/remote/devices", "/api/remote/pair", "/api/remote/revoke"))
             or path.startswith("/api/tls/")
+            or path.startswith(BLOOM_OWNER)
             or path == "/api/pair"
         ):
-            return True
-        if any(path == p or path.startswith(p + "/") for p in studio_more.ADMIN_ONLY):
             return True
         if any(path == p or path.startswith(p + "/") for p in OWNER_PATHS):
             return method != "GET" or path in ("/api/apps", "/api/apis")
@@ -293,7 +296,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
             request.state.local = local
             if safety.sos_active() and not local:
                 return JSONResponse(
-                    {"error": "System is in Hard SOS Lockdown. Unlock on the host PC."},
+                    {"error": "FULATO is locked. Unlock it on the PC."},
                     status_code=423,
                 )
             origin_hdr = request.headers.get("origin")
@@ -317,11 +320,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 if not ok:
                     bad_tokens.setdefault(ip, []).append(time.time())
                     return JSONResponse({"error": "pair code needed"}, status_code=401)
-            if path == "/api/listen" and local and not request.headers.get("x-session"):
-                pass  # the desktop app's hotkey on this PC (no account): start listening
+            if path in ("/api/listen", "/api/anywhere/grab", "/api/anywhere/dictate") and request.method == "POST" and local and not request.headers.get("x-session"):
+                pass  # the desktop app's hotkeys on this PC (no account): nothing is given back to the caller
             elif not is_public(path):
-                sess = request.headers.get("x-session") or (  # a <video> tag can't send headers
-                    request.query_params.get("session") if (path.startswith(("/api/video/", "/api/ws/apps/icon/")) or path == "/api/auth/photo" or (path.startswith("/api/ws/files/") and path.endswith("/raw"))) and request.method == "GET"
+                sess = request.headers.get("x-session") or (  # an <img> tag can't send headers
+                    request.query_params.get("session") if (path.startswith("/api/ws/apps/icon/") or path == "/api/auth/photo" or (path.startswith("/api/ws/files/") and path.endswith("/raw"))) and request.method == "GET"
                     else None)
                 user = await asyncio.to_thread(accounts.session_user, sess)
                 if not user:
@@ -330,10 +333,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
                     return JSONResponse({"error": "Only an admin can change this. Ask the admin, or sign in "
                                                   "with an admin account."}, status_code=403)
                 if path.startswith("/api/pilot") and not local and user.get("role") != "admin":
-                    return JSONResponse({"error": "Only an admin can use Screen Pilot remotely."}, status_code=403)
-                if (path.startswith("/api/video/") and user.get("role") != "admin"
-                        and not await asyncio.to_thread(accounts.feature, "video_studio")):
-                    return JSONResponse({"error": "Video Studio is not available yet."}, status_code=403)
+                    return JSONResponse({"error": "Only an admin can use Bloom remotely."}, status_code=403)
                 request.state.user = user
                 tools.set_who(user, remote=not local)
         return await call_next(request)
@@ -747,13 +747,6 @@ def create_app(hub: Hub, asst) -> FastAPI:
     async def _startup():
         hub.loop = asyncio.get_running_loop()
 
-        def later():  # folders somebody asked to be watched, once the rest is up
-            from . import studio_kit
-            studio_kit.watch_run()
-        t = threading.Timer(6, later)
-        t.daemon = True
-        t.start()
-
     @app.get("/api/ping")
     def ping():
         return {"app": "offline-assistant", "name": hub.name}
@@ -909,25 +902,49 @@ def create_app(hub: Hub, asst) -> FastAPI:
 
     @app.post("/api/sync/export")
     def sync_export(body: dict, request: Request):
+        """Everything of this account in one encrypted file; with include_memory/include_prefs only those, as a small envelope."""
         from . import sync as sync_mod
+        uid, secret = uid_of(request), str(body.get("passphrase") or "")
+        tok = tools.set_who(request.state.user, not request.state.local)  # whose memory it is
         try:
-            bundle = sync_mod.export_account_sync(uid_of(request), str(body.get("passphrase") or ""))
-            return {"ok": True, "bundle": bundle}
+            if "include_memory" in body or "include_prefs" in body:
+                part = sync_mod.build_account_payload(uid, include_memory=bool(body.get("include_memory", True)), include_prefs=bool(body.get("include_prefs", True)))
+                return {"envelope": sync_mod.encrypt_envelope(part, secret)}
+            return {"ok": True, "bundle": sync_mod.export_account_sync(uid, secret)}
         except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
+        finally:
+            tools._WHO.reset(tok)
 
     @app.post("/api/sync/import")
     def sync_import(body: dict, request: Request):
         from . import sync as sync_mod
+        uid, secret = uid_of(request), str(body.get("passphrase") or "")
+        tok = tools.set_who(request.state.user, not request.state.local)  # whose memory it is
         try:
-            counts = sync_mod.import_account_sync(
-                uid_of(request),
-                body.get("bundle") or {},
-                str(body.get("passphrase") or ""),
-            )
-            return {"ok": True, "imported": counts}
+            if body.get("envelope"):
+                return sync_mod.merge_account_payload(uid, sync_mod.decrypt_envelope(body["envelope"], secret))
+            return {"ok": True, "imported": sync_mod.import_account_sync(uid, body.get("bundle") or {}, secret)}
         except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
+        finally:
+            tools._WHO.reset(tok)
+
+    @app.post("/api/sync/device")
+    def sync_device(body: dict, request: Request):
+        """A phone with this account brings its chats and memory, and takes what it is missing."""
+        from . import chats, sync as sync_mod
+        uid = uid_of(request)
+        tok = tools.set_who(request.state.user, not request.state.local)
+        try:
+            out = sync_mod.merge_device(uid, body)
+        finally:
+            tools._WHO.reset(tok)
+        if out["active_changed"] and asst.brain:
+            asst.brain.load_account_history(uid, chats.to_brain_history(chats.get_active_messages(uid)))
+        if body.get("threads") or body.get("deleted") or out["memory_changed"]:
+            hub.emit("chats", to=uid, active=out["active_changed"])
+        return out
 
     @app.get("/api/weather")
     async def weather(city: str = "", lat: float | None = None, lon: float | None = None):
@@ -949,7 +966,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         return s
 
     # Settings that open this PC to the network or to remote commands stay with the admin; everything else is for all.
-    ADMIN_SETTINGS = {"lan", "allow_commands", "pc_access", "pc_access_locked"}
+    ADMIN_SETTINGS = {"lan", "allow_commands", "pc_access", "pc_access_locked", "anywhere"}
 
     @app.post("/api/settings")
     def set_settings(new: dict, request: Request):
@@ -1115,11 +1132,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
     from . import planner
 
     @app.get("/api/schedule")
-    def schedule_list():
+    def schedule_list(request: Request):
         now = time.time()
         its = planner.mine()
         return {"items": sorted(its, key=lambda i: (i["status"] != "waiting", i["at"] if i["status"] == "waiting" else -i["at"])),
-                "runs": planner.runs(), "notes": planner.notes()[::-1], "telegram": planner.tg_public(),
+                "runs": planner.runs(), "notes": planner.notes()[::-1], "telegram": planner.tg_public() if is_admin(request) else {"ready": False, "bot": "", "chats": [], "default": ""},
                 "now": now, "tz_offset": int(datetime.datetime.now().astimezone().utcoffset().total_seconds() // 60),
                 "tz_name": time.strftime("%Z")}
 
@@ -1178,12 +1195,6 @@ def create_app(hub: Hub, asst) -> FastAPI:
             return fail(Problem(wsp.safe_error(e)))
         return planner.tg_public()
 
-    # ── Video Studio and video edits ──────────────────────────────────────────
-    from . import studio_more, studio_routes
-    srv = asst.cfg.get("server") or {}
-    studio_more.attach(app, asst, hub, int(srv.get("port", 8765)), tls_port_for(asst.cfg), is_local, lan_ips, lambda e: wsfail(e))
-    studio_routes.attach(app, asst, fail, lambda e: wsfail(e), lambda request: need_admin(request))
-
     @app.post("/api/mic")
     def mic(body: dict):
         asst.set_mic(bool(body.get("on", True)))
@@ -1194,6 +1205,36 @@ def create_app(hub: Hub, asst) -> FastAPI:
     def listen():
         asst.listen_now()
         return {"ok": True}
+
+    # ── FULATO in any program on this PC: the shortcuts, and the small window that shows what they took ──
+    from .anywhere import Anywhere
+    anywhere = asst.anywhere = Anywhere(asst)
+
+    def at_this_pc(request: Request):
+        if not request.state.local or not is_admin(request):
+            return JSONResponse({"error": "This works only for the owner, at the PC itself."}, status_code=403)
+
+    @app.post("/api/anywhere/grab")
+    def anywhere_grab(request: Request):
+        if request.state.local:
+            anywhere.grab()
+        return {"ok": True}
+
+    @app.post("/api/anywhere/dictate")
+    def anywhere_dictate(request: Request):
+        return {"on": bool(request.state.local and anywhere.dictate())}
+
+    @app.get("/api/anywhere")
+    def anywhere_taken(request: Request):
+        return at_this_pc(request) or anywhere.taken()
+
+    @app.get("/api/anywhere/dictation")
+    def anywhere_dictation(request: Request):
+        return at_this_pc(request) or anywhere.talk
+
+    @app.post("/api/anywhere/paste")
+    def anywhere_paste(body: dict, request: Request):
+        return at_this_pc(request) or anywhere.paste(body.get("text"))
 
     @app.post("/api/cancel")
     def cancel_cmd(request: Request):
@@ -1208,7 +1249,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         screen_pilot.pilot.stop("Stopped")
         return {"ok": True}
 
-    # ── Screen Pilot (local PC users + remote Admin live screen & voice control) ──
+    # ── Bloom (local PC users + remote Admin live screen & voice control) ──
     @app.get("/api/pilot/status")
     def pilot_status():
         return screen_pilot.pilot.status()
@@ -1239,7 +1280,11 @@ def create_app(hub: Hub, asst) -> FastAPI:
             asst.set_mic(False)
             if asst.speaker:
                 screen_pilot.pilot.set_speaker(asst.speaker)
-        return screen_pilot.pilot.set_listening(on=on, wake_name=wake_name, mode=mode, model=model, user=user)
+        r = screen_pilot.pilot.set_listening(on=on, wake_name=wake_name, mode=mode, model=model, user=user)
+        if on and r.get("ok") and user and user.get("role") == "admin":
+            bloom_store.last_start({"session": accounts.session_key(request.headers.get("x-session")), "wake_name": wake_name,
+                                    "mode": mode, "model": model})
+        return r
 
     @app.post("/api/pilot/wake")
     def pilot_wake(request: Request):
@@ -1247,6 +1292,90 @@ def create_app(hub: Hub, asst) -> FastAPI:
             screen_pilot.pilot.set_speaker(asst.speaker)
         user = getattr(request.state, "user", None)
         return screen_pilot.pilot.wake_now(user=user)
+
+    # ── Bloom's switches, history, learned tasks and files (they belong to the owner of the PC) ──
+    def bloom_state() -> dict:
+        p = screen_pilot.pilot
+        return {"options": bloom_store.options(), "history": bloom_store.history()[:60], "jobs": [j.public() for j in p.board.running()],
+                "lessons": [{"id": r["id"], "name": r["name"], "at": r["at"], "steps": len(r["steps"])} for r in bloom_store.lessons()],
+                "learning": p.learning(), "files": bloom_share.waiting(), "windows": os.name == "nt"}
+
+    @app.get("/api/pilot/bloom")
+    def bloom_get():
+        return bloom_state()
+
+    @app.get("/api/pilot/offline")
+    def bloom_offline():
+        return bloom_local.status()
+
+    @app.post("/api/pilot/options")
+    def bloom_options(new: dict):
+        before = bloom_store.options()
+        now = bloom_store.set_options(new)
+        screen_pilot.pilot.options_changed(before, now)
+        return bloom_state()
+
+    @app.post("/api/pilot/answer")
+    def bloom_answer(body: dict):
+        return screen_pilot.pilot.answer(body.get("yes") is True, str(body.get("id") or ""))
+
+    @app.post("/api/pilot/undo")
+    def bloom_undo(body: dict):
+        return {"text": screen_pilot.pilot.undo(str(body.get("id") or "")), **bloom_state()}
+
+    @app.post("/api/pilot/history/clear")
+    def bloom_clear():
+        bloom_store.clear()
+        return bloom_state()
+
+    @app.post("/api/pilot/learn")
+    def bloom_learn(body: dict):
+        p = screen_pilot.pilot
+        text = p.learn_start(str(body.get("name") or "")) if body.get("on") else p.learn_stop()
+        return {"text": text, **bloom_state()}
+
+    @app.post("/api/pilot/lessons/{lid}/run")
+    def bloom_lesson_run(lid: str):
+        if not bloom_store.lesson(lid):
+            return JSONResponse({"error": "That task is gone."}, status_code=404)
+        return screen_pilot.pilot.run_lesson(lid)
+
+    @app.delete("/api/pilot/lessons/{lid}")
+    def bloom_lesson_delete(lid: str):
+        bloom_store.delete_lesson(lid)
+        return bloom_state()
+
+    @app.post("/api/pilot/jobs/{jid}/stop")
+    def bloom_job_stop(jid: str):
+        for j in screen_pilot.pilot.board.running():
+            if j.id == jid:
+                j.stop.set()
+        return bloom_state()
+
+    @app.get("/api/pilot/files/{fid}")
+    def bloom_file(fid: str):
+        p = bloom_share.path_of(fid)
+        return FileResponse(p, filename=p.name) if p else JSONResponse({"error": "That file is no longer offered."}, status_code=404)
+
+    @app.post("/api/pilot/files")
+    async def bloom_file_in(request: Request):
+        target = bloom_share.place_for(urllib.parse.unquote(request.headers.get("x-file-name", "")))
+        part, size = target.with_name(target.name + ".part"), 0
+        try:
+            with part.open("wb") as f:
+                async for block in request.stream():
+                    size += len(block)
+                    if size > bloom_share.LIMIT:
+                        return JSONResponse({"error": "That file is larger than 500 MB."}, status_code=413)
+                    f.write(block)
+            part.replace(target)
+        finally:
+            part.unlink(missing_ok=True)
+        return {"name": target.name, "size": size, "folder": str(target.parent)}
+
+    @app.post("/api/pilot/phone-ack")
+    def bloom_phone_ack(body: dict):
+        return {"ok": bloom_share.ack(str(body.get("id") or ""), str(body.get("text") or ""))}
 
     # ── component catalog (admin only: every /api/admin/ path is) ───────────
     def cat_call(fn, *a, **k):
@@ -1421,7 +1550,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         t = time.time()
         try:
             r = providers.chat(f"api:{pid}/{body.get('model', '')}", [{"role": "user", "content": "Say hi in 3 words."}], [])
-            return {"ok": True, "reply": r.message.content[:300] or "(it answered — thinking only)", "ms": int((time.time() - t) * 1000)}
+            return {"ok": True, "reply": r.message.content[:300] or "(it answered without text)", "ms": int((time.time() - t) * 1000)}
         except Exception as e:
             return {"ok": False, "error": wsp.safe_error(e)}
 
@@ -1903,37 +2032,6 @@ def create_app(hub: Hub, asst) -> FastAPI:
         finally:
             tools._WHO.reset(tok)
 
-    @app.post("/api/sync/export")
-    def sync_export(body: dict, request: Request):
-        from . import sync as sync_mod
-        tok = tools.set_who(request.state.user, not request.state.local)
-        try:
-            uid = uid_of(request)
-            payload = sync_mod.build_account_payload(
-                uid,
-                include_memory=bool(body.get("include_memory", True)),
-                include_prefs=bool(body.get("include_prefs", True)),
-            )
-            envelope = sync_mod.encrypt_envelope(payload, str(body.get("passphrase") or ""))
-            return {"envelope": envelope}
-        except ValueError as e:
-            return wsfail(e)
-        finally:
-            tools._WHO.reset(tok)
-
-    @app.post("/api/sync/import")
-    def sync_import(body: dict, request: Request):
-        from . import sync as sync_mod
-        tok = tools.set_who(request.state.user, not request.state.local)
-        try:
-            uid = uid_of(request)
-            payload = sync_mod.decrypt_envelope(body.get("envelope") or {}, str(body.get("passphrase") or ""))
-            return sync_mod.merge_account_payload(uid, payload)
-        except ValueError as e:
-            return wsfail(e)
-        finally:
-            tools._WHO.reset(tok)
-
     # Live Meeting & Lecture Copilot (Task T6 — strictly per account)
     @app.get("/api/meetings")
     def meetings_list(request: Request):
@@ -2251,9 +2349,28 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 bool(body.get("enabled")),
                 str(body.get("time") or ""),
                 str(body.get("topic") or ""),
+                body.get("day"),
             )
         except ValueError as e:
             return wsfail(e)
+
+    @app.post("/api/routines/own")
+    def routines_own(body: dict, request: Request):
+        from . import briefing
+        try:
+            return briefing.save_own(uid_of(request), body)
+        except ValueError as e:
+            return wsfail(e)
+
+    @app.delete("/api/routines/own/{rid}")
+    def routines_own_delete(rid: str, request: Request):
+        from . import briefing
+        return briefing.delete_own(uid_of(request), rid)
+
+    @app.post("/api/routines/seen")
+    def routines_seen(request: Request):
+        from . import briefing
+        return briefing.seen(uid_of(request))
 
     @app.post("/api/routines/prefs")
     def routines_prefs(body: dict, request: Request):
@@ -2271,20 +2388,13 @@ def create_app(hub: Hub, asst) -> FastAPI:
     @app.post("/api/routines/run")
     def routines_run(body: dict, request: Request):
         from . import briefing
-        rid = str(body.get("id") or "").strip()
-        uid = uid_of(request)
-        tok = tools.set_who(request.state.user, not request.state.local)
-        try:
-            if rid == "morning_digest":
-                b = briefing.build_daily_briefing(uid)
-                st = briefing.record_run(uid, rid, "done", b["summary_text"])
-                return {"briefing": b, "state": st}
-            st = briefing.record_run(uid, rid, "done", "Routine started")
-            return {"state": st}
+        if (r := limited(request)):
+            return r
+        try:  # made in the background; the result comes as an alert and into the history
+            started = briefing.start(asst, request.state.user, str(body.get("id") or "").strip(), not request.state.local)
+            return {"started": started, **briefing.get_state(uid_of(request))}
         except ValueError as e:
             return wsfail(e)
-        finally:
-            tools._WHO.reset(tok)
 
     @app.post("/api/ws/research")
     def ws_research(body: dict, request: Request):
@@ -2626,7 +2736,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         adm = user.get("role") == "admin"
         await sock.send_text(json.dumps({"type": "hello", "name": hub.name, "local": local,
                                          "state": hub.state if adm or hub.state in ("starting", "error") else "idle",
-                                         "halted": safety.halted(), "sos": safety.sos_active(), **({"work": studio_more.work.state()} if adm else {}),
+                                         "halted": safety.halted(), "sos": safety.sos_active(),
                                          "status": hub.status if adm else "Ready", "recent": hub.recent_for(user)},
                                         ensure_ascii=False))
         try:

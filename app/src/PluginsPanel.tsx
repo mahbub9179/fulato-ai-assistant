@@ -1,8 +1,7 @@
-/** Live App Plugins Hub with 1-Click Automatic OAuth 2.0 + PKCE Connect & Live Data Preview. */
+/** Plugins: connect an app by signing in, then look at what it returns. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Check, Copy, ExternalLink, Eye, KeyRound, Loader2, Plug, RefreshCw,
-  Search, Settings2, ShieldCheck, Sparkles, Unlink, X, Zap,
+  Check, Copy, ExternalLink, Eye, KeyRound, Loader2, LogIn, Plug, RefreshCw, Search, Settings2, ShieldCheck, Unlink, X,
 } from 'lucide-react'
 import { api, isNative, isStandaloneConn, post, toast, useStore } from './api'
 import { cloudGooglePluginAuthUrl } from './cloudAuth'
@@ -382,22 +381,22 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
 
   return (
     <div className="space-y-5">
-      {/* Hero Banner — 1-Click Automatic Google Workspace Connect */}
+      {/* Google in one sign-in */}
       <div className="stg-hero-card p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0 flex-1">
+          <div className="flex items-start gap-3 min-w-0 flex-1 basis-64">
             <div className="w-11 h-11 rounded-2xl bg-[var(--surface-solid)] border border-[var(--border-1)] grid place-items-center shadow-sm shrink-0">
               <PluginLogo id="google_suite" size={24} />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[15px] font-semibold text-[var(--text-1)] tracking-tight">Live App Plugins</h3>
+                <h3 className="text-[15px] font-semibold text-[var(--text-1)] tracking-tight">Connect your apps</h3>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#2f7cf6]/12 text-[#2f7cf6]">
-                  <Sparkles size={11} />{connectedCount} / {items.length} Connected
+                  {connectedCount} of {items.length} connected
                 </span>
               </div>
               <p className="text-[12.5px] text-[var(--text-2)] mt-0.5 leading-relaxed">
-                Sign in with one click to give Chat, Autopilot, Daily Briefing, and Screen Pilot live access to Gmail, Calendar, Drive, GitHub, Notion, Slack, and Telegram.
+                FULATO can then read your mail, calendar and files when you ask. You choose which ones.
               </p>
             </div>
           </div>
@@ -411,13 +410,13 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
               >
                 {busyId === 'oauth:google_suite' || waitingOauth === 'google_suite'
                   ? <Loader2 size={14} className="animate-spin" />
-                  : <Zap size={14} />}
+                  : <Plug size={14} />}
                 <span>
                   {waitingOauth === 'google_suite'
                     ? 'Waiting for Google…'
                     : googleConnected === 3
-                      ? 'Reconnect Google Suite'
-                      : '1-Click Connect Google'}
+                      ? 'Reconnect Google'
+                      : 'Connect Google'}
                 </span>
               </button>
               {isAdmin && (
@@ -425,7 +424,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                   type="button"
                   onClick={() => setShowOauthSetup((v) => !v)}
                   className="btn !h-9 !px-3 text-[12px]"
-                  title="Configure OAuth Client IDs once for permanent 1-click sign-in across all plugins"
+                  title="Configure OAuth Client IDs once for one-click sign-in across all plugins"
                 >
                   <Settings2 size={13} /><span>OAuth Apps</span>
                 </button>
@@ -435,8 +434,8 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px] text-[var(--text-3)]">
-          <span className="inline-flex items-center gap-1.5"><ShieldCheck size={13} className="text-emerald-500" />PKCE OAuth 2.0 + encrypted refresh tokens</span>
-          <span className="inline-flex items-center gap-1.5"><Check size={13} className="text-[#2f7cf6]" />Gmail is strictly draft-only (never auto-sends)</span>
+          <span className="inline-flex items-center gap-1.5"><ShieldCheck size={13} className="text-emerald-500" />Access is stored encrypted on this PC</span>
+          <span className="inline-flex items-center gap-1.5"><Check size={13} className="text-[#2f7cf6]" />Gmail: only drafts, nothing is sent by itself</span>
         </div>
         {waitingOauth && (
           <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11.5px] text-[var(--text-2)] leading-relaxed">
@@ -449,7 +448,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
           <div className="rounded-xl border border-[#2f7cf6]/30 bg-[var(--surface-solid)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-[13px] font-semibold text-[var(--text-1)]">1-Click OAuth App Setup (Set Once, Works Forever)</div>
+                <div className="text-[13px] font-semibold text-[var(--text-1)]">Sign-in apps (set up once)</div>
                 <p className="text-[11.5px] text-[var(--text-3)] mt-0.5">
                   Register a free OAuth App once so clicking <b>Connect</b> on any plugin signs in automatically and auto-refreshes tokens permanently.
                 </p>
@@ -489,7 +488,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                     </div>
                     <input
                       className="field !min-h-8 !h-8 font-mono !text-[11.5px]"
-                      placeholder={app.configured ? `Saved (${app.client_id_hint}) — paste to replace` : 'Client ID'}
+                      placeholder={app.configured ? `Saved (${app.client_id_hint}), paste to replace` : 'Client ID'}
                       value={draft.cid}
                       onChange={(e) => setOauthDrafts((p) => ({ ...p, [app.id]: { ...draft, cid: e.target.value } }))}
                     />
@@ -613,7 +612,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                         </span>
                       ) : p.oauth_ready ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#2f7cf6]/12 text-[#2f7cf6]">
-                          <Zap size={9} />Auto OAuth
+                          Sign-in ready
                         </span>
                       ) : (
                         <span className="stg-badge !text-[10.5px]">{p.access_badge || 'Plugin'}</span>
@@ -651,7 +650,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                       className="btn btn-primary w-full !h-9 text-[12px]"
                       onClick={() => launchOAuth(p.id, true)}
                     >
-                      <Zap size={13} />Continue with Google (1-Click)
+                      <LogIn size={13} />Continue with Google
                     </button>
                   )}
 
@@ -710,7 +709,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                           disabled={busyId === `app:${p.oauth_provider}` || provDraft.cid.trim().length < 6}
                           onClick={() => saveOAuthAppAndConnect(p.oauth_provider!, p.id)}
                         >
-                          {busyId === `app:${p.oauth_provider}` ? <Loader2 size={12} className="animate-spin" /> : <Zap size={12} />}
+                          {busyId === `app:${p.oauth_provider}` ? <Loader2 size={12} className="animate-spin" /> : <Plug size={12} />}
                           Save &amp; Connect
                         </button>
                       </div>
@@ -778,7 +777,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                   ) : pv.error ? (
                     <div className="text-[11.5px] text-rose-500 dark:text-rose-300">{pv.error}</div>
                   ) : !pv.rows?.length ? (
-                    <div className="text-[11.5px] text-[var(--text-3)]">Connected — no recent items returned.</div>
+                    <div className="text-[11.5px] text-[var(--text-3)]">Connected. Nothing recent to show.</div>
                   ) : (
                     <ul className="divide-y divide-[var(--border-1)]">
                       {pv.rows.map((r, i) => (
@@ -830,7 +829,7 @@ export function PluginsPanel({ say, mcpSlot }: { say: (t: string) => void; mcpSl
                         disabled={isWaiting || busyId === p.id}
                         onClick={() => smartConnect(p)}
                       >
-                        {isWaiting || busyId === p.id ? <Loader2 size={12} className="animate-spin" /> : (p.oauth_ready || p.auto_import_hint ? <Zap size={12} /> : <Plug size={12} />)}
+                        {isWaiting || busyId === p.id ? <Loader2 size={12} className="animate-spin" /> : (p.oauth_ready || p.auto_import_hint ? <Plug size={12} /> : <Plug size={12} />)}
                         <span>{connectBtnLabel}</span>
                       </button>
                       {p.setup_url && (

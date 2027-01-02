@@ -92,14 +92,12 @@ class TestLightweightApiFirstMode(unittest.TestCase):
         fake_brain = MagicMock()
         fake_brain.is_api_first.return_value = True
         with (
-            patch("assistant.studio.start"),
             patch("assistant.brain.Brain", return_value=fake_brain),
             patch("assistant.voice_out.Speaker", return_value=MagicMock()),
             patch("assistant.voice_in.Listener") as mock_listener,
             patch("assistant.picture_ask.warm") as mock_pic_warm,
             patch("assistant.planner.Planner"),
             patch("assistant.tasks.Engine"),
-            patch("assistant.video.start"),
             patch.object(asst, "online", return_value=True),
             patch.object(threading.Thread, "start"),
         ):

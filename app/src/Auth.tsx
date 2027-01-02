@@ -122,14 +122,14 @@ export default function AuthScreen() {
   return (
     <div className="h-full overflow-y-auto scroll-thin pt-safe pb-safe bg-[var(--bg)]">
       <div className="min-h-full grid lg:grid-cols-[1.05fr_1fr]">
-        <aside className="hero-banner hidden lg:flex flex-col justify-between p-12 border-r border-[var(--border-1)] bg-[#0b0d12]">
+        <aside className="hero-banner hidden lg:flex flex-col justify-between p-12 border-r border-[var(--border-1)] bg-[#0d0d0c]">
           <div className="flex items-center gap-3">
             <Logo size={32} />
             <span className="hero-title font-semibold tracking-[0.12em] text-[17px]">{site.brand}</span>
           </div>
           <div className="max-w-md space-y-6">
             <div>
-              <h1 dir="auto" className="hero-title bn text-[36px] xl:text-[42px] font-medium leading-[1.1] tracking-[-0.02em]">{site.headline}</h1>
+              <h1 dir="auto" className="hero-title bn text-[36px] xl:text-[42px] font-medium !leading-[1.15] tracking-[-0.02em]">{site.headline}</h1>
               <p dir="auto" className="hero-sub bn mt-3 text-[15px] leading-relaxed">{site.subline}</p>
             </div>
             <ul className="space-y-3 text-[13.5px]">
@@ -139,7 +139,7 @@ export default function AuthScreen() {
               </li>
               <li className="flex items-center gap-3">
                 <span className="hero-pill w-8 h-8 rounded-lg grid place-items-center shrink-0 border border-white/15"><ShieldCheck size={15} strokeWidth={1.5} /></span>
-                <span className="hero-sub">Your private AI workspace</span>
+                <span className="hero-sub">Your private workspace</span>
               </li>
               <li className="flex items-center gap-3">
                 <span className="hero-pill w-8 h-8 rounded-lg grid place-items-center shrink-0 border border-white/15"><Globe size={15} strokeWidth={1.5} /></span>
@@ -173,7 +173,7 @@ export default function AuthScreen() {
                   aria-selected={mode === 'in'}
                   onClick={() => switchMode('in')}
                   className={`h-9 rounded-md text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${
-                    mode === 'in' ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-3)] hover:text-[var(--text-1)]'
+                    mode === 'in' ? 'bg-[var(--surface-3)] text-[var(--text-1)]' : 'text-[var(--text-3)] hover:text-[var(--text-1)]'
                   }`}
                 >
                   Sign in
@@ -184,7 +184,7 @@ export default function AuthScreen() {
                   aria-selected={mode === 'up'}
                   onClick={() => switchMode('up')}
                   className={`h-9 rounded-md text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${
-                    mode === 'up' ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-3)] hover:text-[var(--text-1)]'
+                    mode === 'up' ? 'bg-[var(--surface-3)] text-[var(--text-1)]' : 'text-[var(--text-3)] hover:text-[var(--text-1)]'
                   }`}
                 >
                   Create account

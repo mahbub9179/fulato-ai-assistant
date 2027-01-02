@@ -3,7 +3,7 @@
 Everything is stored on this PC in data/:
   users.json     accounts (passwords are PBKDF2-SHA256 hashes with a random salt, never stored as text)
   sessions.json  sign-in sessions (only a SHA-256 of each token is stored)
-  site.json      text, photo and features the admin can change; the app updates live
+  site.json      text and photo the admin can change; the app updates live
   usage.json     commands per day, for the admin dashboard
 
 No password is ever written down, shown, logged or sent anywhere in readable form: only a salted hash is kept,
@@ -71,13 +71,10 @@ DEFAULT_SITE = {
     "tasks": [
         {"label": "Write anything", "short": "Write", "prompt": "Help me write "},
         {"label": "PDF & Documents", "short": "PDF & Docs", "prompt": "Fix this PDF: "},
-        {"label": "Edit a video", "short": "Edit Video", "prompt": "Edit my video: "},
         {"label": "Write code", "short": "Code", "prompt": "Write code that "},
         {"label": "Research a topic", "short": "Research", "prompt": "Research "},
         {"label": "Open my apps", "short": "Apps", "prompt": ""},
     ],
-    # parts of the app the admin can switch off for customers
-    "features": {"video_studio": True},
     "oauth": {
         "google": {"client_id": "", "client_secret": ""},
         "facebook": {"client_id": "", "client_secret": ""},
@@ -241,7 +238,7 @@ CLOUD_AUTH_KEY = "sb_publishable_Y0ARvZnNtVYtyma42_Zryw_g4zNeLQU"
 
 def _cloud_verify(email: str, password: str) -> dict | None:
     """Verify an email + password against FULATO Cloud Auth (Supabase) so accounts created
-    on fulato.com or Android also sign in seamlessly on Windows PC (even after reinstall)."""
+    on fulato.com or Android also sign in on Windows PC (even after reinstall)."""
     if not email or not password or "@" not in email:
         return None
     try:
@@ -385,6 +382,21 @@ def session_user(token: str | None) -> dict | None:
             u["last_seen"] = now
             _save_users(us)
         return u
+
+
+def session_key(token: str | None) -> str:
+    """Names a sign-in without giving the token away."""
+    return _token_key(token) if token and len(token) <= 100 else ""
+
+
+def user_of_key(key: str) -> dict | None:
+    """The account of a sign-in that is still open, or None after signing out."""
+    with _lock:
+        s = _read(SESSIONS, {}).get(key or "-")
+        if not s or s.get("expires", 0) < time.time():
+            return None
+        u = _find(users(), uid=s["uid"])
+        return None if not u or u.get("disabled") else u
 
 
 def end_session(token: str | None) -> None:
@@ -546,8 +558,6 @@ def site() -> dict:
             for p in out["oauth"]:
                 out["oauth"][p].update({kk: secure.unseal(str(vv)) for kk, vv in (v.get(p) or {}).items()
                                         if kk in ("client_id", "client_secret")})
-        elif k == "features" and isinstance(v, dict):
-            out["features"].update({kk: bool(vv) for kk, vv in v.items() if kk in out["features"]})
         elif k in out:
             out[k] = v
     return out
@@ -560,7 +570,7 @@ def refresh_online() -> bool:
     """Read what the online admin set for every FULATO app (public, no account sent). True when something changed."""
     import requests
     r = requests.get(f"{CLOUD_AUTH_URL}/rest/v1/app_settings",
-                     params={"select": "announcement,tagline,headline,subline,video_studio"},
+                     params={"select": "announcement,tagline,headline,subline"},
                      headers={"apikey": CLOUD_AUTH_KEY}, timeout=10)
     if not r.ok:
         return False
@@ -568,7 +578,6 @@ def refresh_online() -> bool:
     if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
         return False
     new = {k: str(rows[0].get(k) or "").strip()[:LIMITS[k]] for k in ("announcement", "tagline", "headline", "subline")}
-    new["video_studio"] = rows[0].get("video_studio") is not False
     if new == _read(ONLINE, {}):
         return False
     with _lock:
@@ -577,20 +586,13 @@ def refresh_online() -> bool:
 
 
 def _site_with_online() -> dict:
-    """This PC's settings, with the online ones where this PC's admin set nothing. Online can hide Video Studio from
-    members, never open it."""
+    """This PC's settings, with the online ones where this PC's admin set nothing."""
     s, o = site(), _read(ONLINE, {})
     s["announcement"] = s["announcement"] or str(o.get("announcement") or "")
     for k in ("tagline", "headline", "subline"):
         if s[k] == DEFAULT_SITE[k] and o.get(k):
             s[k] = str(o[k])
-    if o.get("video_studio") is False:
-        s["features"]["video_studio"] = False
     return s
-
-
-def feature(name: str) -> bool:
-    return bool(_site_with_online()["features"].get(name))
 
 
 def public_site() -> dict:
@@ -598,8 +600,7 @@ def public_site() -> dict:
     o = s.pop("oauth")
     s["sign_in_with"] = [p for p, c in o.items() if c["client_id"] and c["client_secret"]]
     s["photo_v"] = int(PHOTO.stat().st_mtime) if PHOTO.exists() else 0
-    if not s["features"]["video_studio"]:  # nothing about video editing shows while it is off
-        s["tasks"] = [t for t in s["tasks"] if "video" not in (t["label"] + t["prompt"]).lower()]
+    s["tasks"] = [t for t in s["tasks"] if t["prompt"].strip() != "Edit my video:"]  # saved by a version that still had the editor
     return s
 
 
@@ -623,8 +624,6 @@ def save_site(new: dict) -> dict:
                 cur[k] = v
         if "signup_open" in new:
             cur["signup_open"] = bool(new["signup_open"])
-        if isinstance(new.get("features"), dict):
-            cur["features"].update({k: bool(v) for k, v in new["features"].items() if k in cur["features"]})
         if isinstance(new.get("tasks"), list):
             tasks = []
             for t in new["tasks"][:8]:

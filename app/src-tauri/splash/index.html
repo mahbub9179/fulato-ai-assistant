@@ -13,8 +13,8 @@
       min-height: 100vh;
       overflow: hidden;
       font-family: "Inter Variable", "Segoe UI", system-ui, sans-serif;
-      color: #eef0f5;
-      background: #0b0d12;
+      color: #14152b;
+      background: #ffffff;
     }
     body {
       display: flex;
@@ -35,8 +35,8 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      background: rgba(7, 12, 22, 0.8);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(120, 130, 150, 0.1);
+      border: 1px solid rgba(120, 130, 150, 0.18);
       border-radius: 999px;
       padding: 6px 10px;
       margin-right: 6px;
@@ -66,8 +66,8 @@
       text-align: center;
     }
     .orb {
-      width: 88px;
-      height: 88px;
+      width: 96px;
+      height: 96px;
       margin-bottom: 20px;
       display: grid;
       place-items: center;
@@ -76,10 +76,10 @@
       font-size: 16px;
       font-weight: 500;
       letter-spacing: 0.02em;
-      color: #eef0f5;
+      color: inherit;
     }
     #sub {
-      color: #7a8296;
+      color: #667085;
       font-size: 13px;
       margin-top: 8px;
       font-weight: 400;
@@ -90,7 +90,7 @@
       height: 2px;
       margin-top: 16px;
       border-radius: 999px;
-      background: rgba(238, 240, 245, 0.12);
+      background: rgba(120, 130, 150, 0.22);
       overflow: hidden;
       position: relative;
     }
@@ -110,6 +110,19 @@
     @media (prefers-reduced-motion: reduce) {
       .bar::after { animation: none !important; left: 25%; width: 50%; }
     }
+    #opening svg{overflow:visible;animation:fo-rest 3.2s ease-in-out .9s infinite}
+    #opening .turn{animation:fo-turn .62s cubic-bezier(.2,.8,.3,1) both}
+    #opening .p{transform-origin:0 0;animation:fo-petal .42s cubic-bezier(.3,1.5,.5,1) both}
+    #opening .eyes{transform-origin:0 -3px;animation:fo-blink 3.4s .7s infinite}
+    @keyframes fo-turn{from{transform:rotate(-40deg)}}
+    @keyframes fo-petal{from{transform:scale(.45)}}
+    @keyframes fo-rest{50%{transform:translateY(-5px) rotate(4deg)}}
+    @keyframes fo-blink{0%,7%,100%{transform:none}3%{transform:scaleY(.1)}}
+    @media (prefers-reduced-motion:reduce){#opening *{animation:none!important}}
+    @media (prefers-color-scheme: dark) {
+      html, body { color: #eef0f5; background: #0b0d12; }
+      #sub { color: #98a1b3; }
+    }
   </style>
 </head>
 <body class="drag">
@@ -121,18 +134,11 @@
     </div>
   </div>
   <div class="wrap">
-    <div class="orb">
-      <svg width="88" height="88" viewBox="0 0 64 64" aria-label="FULATO">
-        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#58e0c8" fill-opacity="0.92" />
-        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#2ccdb2" fill-opacity="0.92" transform="rotate(72 32 32)" />
-        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#38b6f6" fill-opacity="0.92" transform="rotate(144 32 32)" />
-        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#4184f6" fill-opacity="0.92" transform="rotate(216 32 32)" />
-        <ellipse cx="32" cy="19.5" rx="9.2" ry="13.5" fill="#6c6ef5" fill-opacity="0.92" transform="rotate(288 32 32)" />
-        <circle cx="32" cy="32" r="4.6" fill="#ffffff" />
-      </svg>
+    <div class="orb" id="opening">
+      <svg viewBox="-92 -92 184 184" width="96" height="96" aria-label="FULATO"><g class="turn"><g transform="rotate(0)"><ellipse class="p" style="animation-delay:0ms" cy="-45" rx="28" ry="44" fill="#7eecd8"/></g><g transform="rotate(72)"><ellipse class="p" style="animation-delay:55ms" cy="-45" rx="28" ry="44" fill="#2ccdb2"/></g><g transform="rotate(144)"><ellipse class="p" style="animation-delay:110ms" cy="-45" rx="28" ry="44" fill="#38b6f6"/></g><g transform="rotate(216)"><ellipse class="p" style="animation-delay:165ms" cy="-45" rx="28" ry="44" fill="#4184f6"/></g><g transform="rotate(288)"><ellipse class="p" style="animation-delay:220ms" cy="-45" rx="28" ry="44" fill="#6c6ef5"/></g><circle r="31" fill="#fff"/><g class="eyes" fill="#14152b"><ellipse cx="-11" cy="-3" rx="5" ry="7.6"/><ellipse cx="11" cy="-3" rx="5" ry="7.6"/></g><path d="M-6 10Q0 16 6 10" fill="none" stroke="#14152b" stroke-width="3.2" stroke-linecap="round"/></g></svg>
     </div>
     <div id="title">Starting FULATO</div>
-    <div id="sub">Loading voice and AI models…</div>
+    <div id="sub">Getting everything ready…</div>
     <div class="bar" aria-hidden="true"></div>
   </div>
   <script>

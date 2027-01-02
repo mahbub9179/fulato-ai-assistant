@@ -24,15 +24,14 @@ OLLAMA = "http://127.0.0.1:11434"
 CHAT_CTX = 8192
 KEEP = "3h"  # the model stays on the graphics card this long after an answer, so the next one starts at once
 # Looking the same thing up twice in a row only costs time: the answer is already there.
-_LOOKUPS = {"web_answer", "use_skill", "find_skill", "get_weather", "search_my_documents",
-            "search_build_guides", "get_build_blueprint"}
+_LOOKUPS = {"web_answer", "use_skill", "find_skill", "get_weather", "search_my_documents"}
 _SEARCHY = re.compile(r"(?i)news|headline|search|look up|google|latest|breaking|খবর|সংবাদ|শিরোনাম|খোঁজ|সার্চ")
 
 
 # web_search opens a page on the PC: offered only when the person asks for one, never as the model's own idea.
 _OPEN_SEARCH = re.compile(r"(?i)\b(search|google|browser|look up)\b|খোঁজ|খুঁজ|সার্চ|গুগল|ব্রাউজার|खोज|सर्च|गूगल|busca|recherche|suche|"
                           r"ابحث|بحث|поиск|найди|搜索|検索|검색")
-# With a picture the model looks and talks; it once answered a photo by starting a video edit.
+# With a picture the model looks and talks; it never starts something else because of one.
 _WITH_PICTURE = {tools.web_answer, tools.search_my_documents, tools.create_document, tools.add_note, tools.set_reminder,
                  tools.remember}
 ANSWER_ROOM = 900  # tokens kept free for the answer itself
@@ -312,9 +311,7 @@ class Brain:
                     stop()
                 name, args = tc.function.name, dict(tc.function.arguments or {})
                 fn = tools.REGISTRY.get(name)
-                if fn and fn in tools._VIDEO and not tools.video_on():
-                    out = "Video editing is not available yet."
-                elif fn and safety.halted() and fn not in tools.CUSTOMER:
+                if fn and safety.halted() and fn not in tools.CUSTOMER:
                     out = "Emergency stop is on: PC actions are blocked until the owner turns it off."
                 elif name in _LOOKUPS and before == (name, args):
                     out = "You already did exactly this; its result is above. Do not call it again: answer the user now."
@@ -390,11 +387,8 @@ class Brain:
             "shut down, a bad plan), warn them plainly and suggest the better way.\n"
             "- To read a book or document aloud use read_aloud. To play a song use play_youtube (online) or "
             "play_local_music.\n"
-            + ("- To edit a video call edit_video at once with the name the user said (it finds the file by itself on "
-               "Desktop, Videos, Downloads, Documents); never ask where it is first. Styles: vlog (ব্লগ), 2d (cartoon), "
-               "cinematic, reel, podcast, clean. For any change to the last edit (music, captions, colour, speed, "
-               "vertical, title, another style) call change_video_edit with the user's words.\n"
-               if tools.video_on() else "- Video editing is not available yet; if asked, say it is coming soon.\n")
+            "- FULATO does not edit videos itself. For that there is the separate free program Fulato Studio "
+            "(fulato.com/studio).\n"
             + ("" if member else __import__("assistant.mcp_client", fromlist=["x"]).prompt_line())
             + ("" if member else "- To do something on a website for the user (fill a search, read a page, click through "
                "it) use browser_open, then browser_click / browser_type with the numbers it lists, and browser_read "
@@ -435,7 +429,7 @@ class Brain:
             "Removing or recolouring the background is done by the app when the user writes \"remove background\"; for any "
             "other change to a picture say plainly that you cannot do it here. Never look up how to do it.\n"
             "- If something needs the internet and fails, say so simply.\n"
-            "- For long jobs (editing a video, building something) work step by step with the tools and give a short "
+            "- For long jobs (a report, building something) work step by step with the tools and give a short "
             "summary at the end.\n"
             + self._skill_text()
             + (__import__("assistant.connectors", fromlist=["x"]).connected_prompt_line(tools.who()["uid"] or "owner")

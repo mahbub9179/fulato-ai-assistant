@@ -1,9 +1,10 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Activity, Ban, Camera, Check, Crown, KeyRound, LayoutDashboard, Loader2, LogIn, Plus, RotateCcw, Save, Search,
-  ShieldCheck, Trash2, UserPlus, Users, Wand2, Package, Smartphone, OctagonX,
+  Activity, Ban, Camera, Check, Crown, KeyRound, LayoutDashboard, Loader2, LogIn, OctagonX, Package, PanelTop, Plus, RotateCcw, Save, Search,
+  ShieldCheck, Smartphone, Trash2, UserPlus, Users,
 } from 'lucide-react'
+import { sure } from './ConfirmDialog'
 import { useEffect, useMemo, useState } from 'react'
 import { api, photoUrl, post, toast, useStore, type Task } from './api'
 import CatalogTab from './Catalog'
@@ -20,7 +21,7 @@ type Dash = {
 const TABS = [
   { id: 'dash', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'users', label: 'Users', icon: Users },
-  { id: 'content', label: 'Content', icon: Wand2 },
+  { id: 'content', label: 'Content', icon: PanelTop },
   { id: 'signin', label: 'Sign-in', icon: LogIn },
   { id: 'catalog', label: 'Catalog', icon: Package },
   { id: 'devices', label: 'Devices', icon: Smartphone },
@@ -45,7 +46,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', k)
   }, [])
   return (
-    <motion.div className="fixed inset-0 z-50 bg-[#050912]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
+    <motion.div className="fixed inset-0 z-50 bg-[#090908]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <header className="win-pad flex items-center gap-3 px-4 sm:px-6 h-14 border-b border-[var(--color-line)] shrink-0">
         <HomeButton onClick={onClose} />
@@ -54,7 +55,7 @@ export default function AdminPanel({ onClose }: { onClose: () => void }) {
         <nav className="hidden sm:flex items-center gap-1 lg:ml-4 min-w-0 overflow-x-auto no-scrollbar p-0.5">
           {TABS.map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)}
-              className={`flex items-center gap-2 px-2.5 lg:px-3.5 h-9 rounded-lg text-sm whitespace-nowrap shrink-0 transition ${tab === t.id ? 'bg-[#2f8cff]/15 !text-[var(--text-1)] ring-1 ring-[#2f8cff]/50' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>
+              className={`flex items-center gap-2 px-2.5 lg:px-3.5 h-9 rounded-lg text-sm whitespace-nowrap shrink-0 transition ${tab === t.id ? 'bg-[var(--surface-3)] !text-[var(--text-1)]' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>
               <t.icon size={15} className="hidden lg:block" />{t.label}
             </button>
           ))}
@@ -117,7 +118,7 @@ function Dashboard({ onUsers }: { onUsers: () => void }) {
             {d.chart.map((c) => (
               <div key={c.day} className="flex-1 flex flex-col items-center gap-1.5 min-w-0 group">
                 <span className="text-[10px] text-slate-400 opacity-0 group-hover:opacity-100 tabular-nums">{c.n}</span>
-                <div className="w-full rounded-t-md bg-gradient-to-t from-[#1d4ed8] to-[#38bdf8] transition-all" style={{ height: `${Math.max(3, (c.n / max) * 120)}px`, opacity: c.n ? 1 : 0.25 }} />
+                <div className="w-full rounded-t-md bg-[var(--accent)] transition-all" style={{ height: `${Math.max(3, (c.n / max) * 120)}px`, opacity: c.n ? 1 : 0.25 }} />
                 <span className="text-[9px] text-slate-500 truncate w-full text-center">{c.day.slice(3)}</span>
               </div>
             ))}
@@ -192,7 +193,7 @@ function Initials({ u, size = 'w-9 h-9 text-xs' }: { u: AUser; size?: string }) 
   return (
     <span className={`relative ${size} rounded-full grid place-items-center font-semibold shrink-0 ${u.role === 'admin' ? 'bg-emerald-500/20 text-emerald-200' : 'bg-[#2f8cff]/20 text-sky-200'}`}>
       {(u.first[0] || '') + (u.last[0] || '')}
-      {u.online && <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#0b1220]" />}
+      {u.online && <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#0f0f0f]" />}
     </span>
   )
 }
@@ -226,7 +227,7 @@ function UsersTab() {
     try { await post(`/api/admin/users/${u.id}`, body); toast(ok); load() } catch (e) { err(e) }
   }
   const remove = async (u: AUser) => {
-    if (!confirm(`Delete ${u.first} ${u.last} (${u.email})? This can't be undone.`)) return
+    if (!(await sure(`Delete ${u.first} ${u.last} (${u.email})? This can't be undone.`))) return
     try { await api(`/api/admin/users/${u.id}`, { method: 'DELETE' }); toast('Account deleted'); load() } catch (e) { err(e) }
   }
   const saveEdit = async () => {
@@ -250,7 +251,7 @@ function UsersTab() {
       </div>
 
       <div className="card overflow-hidden">
-        <div className="hidden md:grid grid-cols-[minmax(0,2fr)_90px_110px_80px_auto] gap-3 px-4 py-2.5 text-[11px] uppercase tracking-wider text-slate-500 border-b border-[var(--color-line)]">
+        <div className="hidden md:grid grid-cols-[minmax(0,2fr)_90px_110px_80px_auto] gap-3 px-4 py-2.5 text-[12px] text-slate-500 border-b border-[var(--color-line)]">
           <span>User</span><span>Role</span><span>Last active</span><span>Commands</span><span className="text-right">Actions</span>
         </div>
         {shown.map((u) => (
@@ -282,7 +283,7 @@ function UsersTab() {
       <AnimatePresence>
         {edit && (
           <motion.div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setEdit(null)}>
-            <motion.div className="glass w-full max-w-md p-5 grid gap-3 !bg-[#0a1222]" initial={{ scale: 0.97 }} animate={{ scale: 1 }} onClick={(e) => e.stopPropagation()}>
+            <motion.div className="glass w-full max-w-md p-5 grid gap-3 !bg-[#0f0f0f]" initial={{ scale: 0.97 }} animate={{ scale: 1 }} onClick={(e) => e.stopPropagation()}>
               <div className="text-white font-medium">{edit.id ? 'Edit account' : 'Add an account'}</div>
               <div className="grid grid-cols-2 gap-2">
                 <input className="field" placeholder="First name" value={edit.first || ''} onChange={(e) => setEdit({ ...edit, first: e.target.value })} />
@@ -313,7 +314,7 @@ function IconBtn({ children, title, onClick, danger }: { children: any; title: s
 // ── content (everything the app shows) ───────────────────────────────────────
 type SiteForm = {
   brand: string; tagline: string; headline: string; subline: string; owner_name: string; owner_role: string
-  announcement: string; signup_open: boolean; tasks: Task[]; photo_v: number; features: { video_studio: boolean }
+  announcement: string; signup_open: boolean; tasks: Task[]; photo_v: number
   oauth: Record<string, { client_id: string; client_secret: string; has_secret?: boolean }>; oauth_redirects: Record<string, string>
 }
 
@@ -334,7 +335,7 @@ export function SaveBar({ dirty, onSave, onReset }: { dirty: boolean; onSave: ()
     <AnimatePresence>
       {dirty && (
         <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
-          className="sticky top-0 z-20 flex items-center gap-2 rounded-xl border border-[#2f8cff]/50 bg-[#0b1a33]/95 backdrop-blur px-3 py-2 shadow-[0_10px_30px_-12px_#2f8cff]">
+          className="sticky top-0 z-20 flex items-center gap-2 rounded-xl border border-[var(--border-2)] bg-[var(--surface-solid)] px-3 py-2 shadow-lg">
           <span className="w-2 h-2 rounded-full bg-amber-300 animate-pulse" />
           <span className="text-sm text-slate-100 flex-1">Unsaved changes</span>
           <button className="btn !h-9" onClick={onReset}><RotateCcw size={14} />Discard</button>
@@ -417,7 +418,7 @@ function SignInTab() {
   const { s, setS, dirty, save, reset } = useSiteForm()
   if (!s) return <Loading />
   const setO = (p: string, v: Partial<SiteForm['oauth'][string]>) => setS({ ...s, oauth: { ...s.oauth, [p]: { ...s.oauth[p], ...v } } })
-  const doSave = () => save({ signup_open: s.signup_open, features: { video_studio: !!s.features?.video_studio }, oauth: Object.fromEntries(Object.entries(s.oauth).map(([p, c]) => [p, { client_id: c.client_id, client_secret: c.client_secret }])) })
+  const doSave = () => save({ signup_open: s.signup_open, oauth: Object.fromEntries(Object.entries(s.oauth).map(([p, c]) => [p, { client_id: c.client_id, client_secret: c.client_secret }])) })
   const guide: Record<string, [string, string, string]> = {
     google: ['Google', 'https://console.cloud.google.com/apis/credentials', 'Google Cloud Console → APIs & Services → Credentials → Create OAuth client ID → Web application. Add the redirect URL below under "Authorized redirect URIs".'],
     facebook: ['Facebook', 'https://developers.facebook.com/apps', 'Meta for Developers → Create app → add "Facebook Login". Put the redirect URL below in "Valid OAuth Redirect URIs". Use the App ID and App Secret.'],
@@ -431,17 +432,6 @@ function SignInTab() {
           Anyone can create an account (first name, last name, email, password)
         </label>
         <p className="text-[11px] text-slate-500">Turn this off to allow only the accounts you add in Users.</p>
-      </Card>
-      <Card title="Video Studio">
-        <label className="flex items-center gap-3 text-sm text-slate-200">
-          <input type="checkbox" className="w-4 h-4" checked={!!s.features?.video_studio}
-            onChange={(e) => setS({ ...s, features: { ...s.features, video_studio: e.target.checked } })} />
-          Customers can use Video Studio
-        </label>
-        <p className="text-[11px] text-slate-500">
-          {s.features?.video_studio ? 'On: every account sees Video Studio and can edit videos.'
-            : 'Off: only admins see Video Studio. Customers do not see it, its files or downloads, and voice video commands are off for them.'}
-        </p>
       </Card>
       {Object.entries(guide).map(([p, [name, url, how]]) => {
         const c = s.oauth[p]
@@ -474,11 +464,11 @@ function DevicesTab() {
   const load = () => api('/api/admin/devices').then((r) => { setList(r.devices); useStore.getState().set({ halted: !!r.halted }) }).catch(err)
   useEffect(() => { load() }, [])
   const revoke = async (d: Device) => {
-    if (!confirm(`Remove "${d.name}"? It must pair again with a new code.`)) return
+    if (!(await sure(`Remove "${d.name}"? It must pair again with a new code.`))) return
     try { setList((await api(`/api/admin/devices/${d.id}`, { method: 'DELETE' })).devices); toast('Device removed', true) } catch (e) { err(e) }
   }
   const revokeAll = async () => {
-    if (!confirm('Sign out every paired phone and browser, and make a new pair code?')) return
+    if (!(await sure('Sign out every paired phone and browser, and make a new pair code?'))) return
     try { await post('/api/admin/devices/revoke_all', {}); setList([]); toast('All devices removed. The pair code changed.', true) } catch (e) { err(e) }
   }
   const halt = async (on: boolean) => {

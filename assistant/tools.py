@@ -401,9 +401,26 @@ def toggle_mute() -> str:
     return "Muted." if on else f"Unmuted. Volume {round(ev.GetMasterVolumeLevelScalar() * 100)} percent."
 
 
+def _playing() -> bool:
+    """Is a program on this PC making sound right now? Our own voice does not count."""
+    from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+    for s in AudioUtilities.GetAllSessions():
+        try:
+            if s.ProcessId and s.ProcessId != os.getpid() and s._ctl.QueryInterface(IAudioMeterInformation).GetPeakValue() > 0.0005:
+                return True
+        except Exception:  # the program just closed
+            continue
+    return False
+
+
 def audio_state() -> dict:
     ev = _volume()
-    return {"volume": round(ev.GetMasterVolumeLevelScalar() * 100), "muted": bool(ev.GetMute())}
+    out = {"volume": round(ev.GetMasterVolumeLevelScalar() * 100), "muted": bool(ev.GetMute()), "playing": False}
+    try:
+        out["playing"] = _playing()
+    except Exception:  # no sound device that tells it: the buttons just stay away
+        pass
+    return out
 
 
 def get_datetime() -> str:
@@ -765,7 +782,7 @@ _NEWSY = re.compile(r"(?i)news|headline|today|latest|breaking|খবর|সং�
 
 
 def get_weather(city: str) -> str:
-    """Current weather and today's forecast for a city (needs internet). If the user did not say where, ask
+    """Current weather and the forecast for today and the next days for a city (needs internet). If the user did not say where, ask
     which city first; never guess a city.
 
     Args:
@@ -785,7 +802,7 @@ def get_weather(city: str) -> str:
         p = g["results"][0]
         w = get(f"https://api.open-meteo.com/v1/forecast?latitude={p['latitude']}&longitude={p['longitude']}"
                 "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m"
-                "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1")
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=4")
     except Exception as e:
         log.warning("weather failed: %s", e)
         return f"WEATHER SERVICE FAILED ({e}). Tell the user you could not get the weather right now."
@@ -794,7 +811,10 @@ def get_weather(city: str) -> str:
     return (f"Weather in {p['name']}, {p.get('country', '')} at {c['time'].replace('T', ' ')} local time (Open-Meteo): "
             f"{sky}, {c['temperature_2m']}°C (feels {c['apparent_temperature']}°C), humidity {c['relative_humidity_2m']}%, "
             f"wind {c['wind_speed_10m']} km/h, rain now {c['precipitation']} mm. Today: {d['temperature_2m_min'][0]}–"
-            f"{d['temperature_2m_max'][0]}°C, chance of rain {d['precipitation_probability_max'][0]}%.")
+            f"{d['temperature_2m_max'][0]}°C, chance of rain {d['precipitation_probability_max'][0]}%."
+            + "".join(f" {'Tomorrow' if i == 1 else 'Then'} ({d['time'][i]}): {_WMO.get(d['weather_code'][i], 'unknown sky')}, "
+                      f"{d['temperature_2m_min'][i]}–{d['temperature_2m_max'][i]}°C, chance of rain "
+                      f"{d['precipitation_probability_max'][i]}%." for i in range(1, len(d["time"]))))
 
 
 _WX_CACHE: dict = {}
@@ -958,7 +978,7 @@ def use_skill(name: str) -> str:
     in your skill list, then follow the steps it gives.
 
     Args:
-        name: The skill id from your skill list, for example "video-edit".
+        name: The skill id from your skill list, for example "web-research".
     """
     return _ctx["skills"].read(name) if _ctx["skills"] else "Skills are not loaded."
 
@@ -1144,39 +1164,11 @@ def call_api(api: str, path: str = "", method: str = "GET", query: str = "", bod
     return providers.call_api(api, path, method, query, body)
 
 
-def search_build_guides(query: str = "", language: str = "", category: str = "") -> str:
-    """Search the bundled build-your-own-x engineering catalog (31 systems, 383 curated tutorials across 42 languages).
-    Call with empty query and category to list all 31 categories.
-
-    Args:
-        query: Keywords like "llm", "database", "compiler", "dns", "git", "ray tracer".
-        language: Optional programming language filter like "Python", "Rust", "Go", "C", "JavaScript".
-        category: Optional category name or slug like "database", "operating-system", "web-server".
-    """
-    from . import build_x
-    if not (query or "").strip() and not (category or "").strip() and not (language or "").strip():
-        return build_x.format_categories()
-    return build_x.format_search(query=query, language=language, category=category, limit=12)
-
-
-def get_build_blueprint(topic: str, language: str = "") -> str:
-    """Get a complete from-scratch engineering blueprint (core components, milestones, verification checks,
-    and matching curated guides) for any of the 31 build-your-own-x systems or subtopics.
-
-    Args:
-        topic: System or concept like "database", "llm", "compiler", "git", "docker", "browser", "dns".
-        language: Optional preferred programming language like "Python", "Rust", "TypeScript", "Go", "C".
-    """
-    from . import build_x
-    return build_x.format_blueprint(topic=topic, language=language, max_refs=10)
-
-
 TOOLS = [open_app, switch_to_window, window_action, press_keys, close_window, open_folder, find_files, open_file, type_text, open_website, web_search,
          web_answer, play_youtube, play_local_music, media_control, set_volume, change_volume, mute,
          get_datetime, system_status, take_screenshot, look_at_screen, lock_pc, power, remember, forget,
          use_skill, read_skill_file, run_command, read_text_file, write_text_file, learn_skill,
-         add_skill_from_github, ask_agent, call_api, read_aloud, get_weather, find_skill,
-         search_build_guides, get_build_blueprint]
+         add_skill_from_github, ask_agent, call_api, read_aloud, get_weather, find_skill]
 REGISTRY = {f.__name__: f for f in TOOLS}
 REGISTRY["toggle_mute"] = toggle_mute
 ONLINE_ONLY = {web_search, web_answer, play_youtube, get_weather}
@@ -1187,7 +1179,7 @@ QUICK_ACTIONS = {"toggle_mute", "take_screenshot", "lock_pc", "change_volume", "
 
 # Allowed even when "Computer access" is off in Settings: they only read or talk.
 SAFE = {get_datetime, system_status, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
-        learn_skill, ask_agent, call_api, find_skill, search_build_guides, get_build_blueprint}
+        learn_skill, ask_agent, call_api, find_skill}
 # Run programs or change files: only with "Let skills run programs" on in Settings.
 POWER = {run_command, write_text_file}
 ONLINE_ONLY = ONLINE_ONLY | {add_skill_from_github, call_api}
@@ -1234,7 +1226,6 @@ def use_plugin(plugin: str, action: str, params_json: str = "{}") -> str:
         return f"Plugin error: {e}"
 
 
-from .video import change_video_edit, edit_video, video_jobs_status  # noqa: E402
 from .office import create_document  # noqa: E402
 from .knowledge import search_my_documents  # noqa: E402
 from .mcp_client import mcp_call, mcp_tools  # noqa: E402
@@ -1261,10 +1252,6 @@ TOOLS += _BROWSER
 REGISTRY.update({f.__name__: f for f in _BROWSER})
 ONLINE_ONLY |= set(_BROWSER) - {REGISTRY["browser_close"]}
 
-_VIDEO = [edit_video, change_video_edit, video_jobs_status]
-TOOLS += _VIDEO
-REGISTRY.update({f.__name__: f for f in _VIDEO})
-SAFE |= {video_jobs_status}
 # tools that change or send something: an answer that already used one is never repeated by itself after an error
 CHANGES = (set(TOOLS) - SAFE) | set(_PLAN) | {create_document, remember, forget}
 
@@ -1289,33 +1276,21 @@ def is_member() -> bool:
     return not who()["admin"]
 
 
-def video_on() -> bool:
-    """Video editing is for every account unless the admin switches it off for customers (Admin → Sign-in → Video Studio)."""
-    if not is_member():
-        return True
-    try:
-        from .accounts import feature
-        return feature("video_studio")
-    except Exception:
-        return False
-
-
 # What a customer account may use. Nothing here touches the owner's PC (no apps, keys, mouse, files, screen,
 # commands, power, PC speakers), the owner's credentials (call_api, Telegram) or the shared skill library.
 CUSTOMER = {get_datetime, web_answer, get_weather, remember, forget, use_skill, read_skill_file,
-            find_skill, search_build_guides, get_build_blueprint, ask_agent, set_reminder, list_schedule, cancel_schedule, add_note, list_notes, delete_note,
-            video_jobs_status, create_document, search_my_documents, list_connected_plugins, use_plugin}
+            find_skill, ask_agent, set_reminder, list_schedule, cancel_schedule, add_note, list_notes, delete_note,
+            create_document, search_my_documents, list_connected_plugins, use_plugin}
 
 
 def tools_for(online: bool, pc_access: bool = True, commands: bool = True) -> list:
     """Owner and admins: every tool the Settings allow. Customers: only the CUSTOMER allowlist, whatever the
     Settings say, so a signed-in account can never control the owner's computer."""
-    video = video_on()
     from .safety import halted
     if is_member() or halted():  # emergency stop: nobody may act on the PC until the owner turns it off
-        return [t for t in TOOLS if t in CUSTOMER and (online or t not in ONLINE_ONLY) and (video or t not in _VIDEO)]
+        return [t for t in TOOLS if t in CUSTOMER and (online or t not in ONLINE_ONLY)]
     return [t for t in TOOLS if (online or t not in ONLINE_ONLY) and (pc_access or t in SAFE)
-            and (commands and pc_access or t not in POWER) and (video or t not in _VIDEO)]
+            and (commands and pc_access or t not in POWER)]
 
 
 # Actions that change the PC. Asked for from another device, the owner must allow them on this PC first.

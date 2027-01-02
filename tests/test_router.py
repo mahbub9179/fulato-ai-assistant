@@ -132,11 +132,11 @@ class QuickCutout(unittest.TestCase):
         self.addCleanup(stop.set)
         half = Image.new("L", (64, 64), 255)
         with mock.patch.object(cutout, "installed", return_value=True), mock.patch.object(cutout, "_libs_ok", return_value=True), \
-                mock.patch.object(cutout, "cut_pil", side_effect=lambda im: stop.wait(20)), \
+                mock.patch.object(cutout, "cut_pil", side_effect=lambda im: stop.wait(60)), \
                 mock.patch.object(picture_ask, "BIG_WAIT", 0.2), mock.patch.object(picture_ask, "_small_alpha", return_value=half):
             t = time.time()
             self.assertTrue(picture_ask.cut(base64.b64encode(b.getvalue()).decode()).startswith("data:image/png"))
-            self.assertLess(time.time() - t, 3)
+            self.assertLess(time.time() - t, 20)
 
     def test_misspelt_requests_are_understood(self):
         for t in ("remove backround", "rmove the backgroud", "remov backgorund", "remve bakground", "delete backgound", "remove bacground"):

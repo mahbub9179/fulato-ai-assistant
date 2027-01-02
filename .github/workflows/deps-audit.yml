@@ -26,7 +26,7 @@ jobs:
           no-deps: true
           # Only look the pinned versions up; do not install them (several are Windows-only).
           internal-be-careful-extra-flags: --disable-pip
-          # Known advisories, each written up in AGENTS.md section 7 with why it cannot be fixed yet. Only these exact
+          # Known advisories, each with the reason why it cannot be fixed yet. Only these exact
           # ids are skipped: any new advisory, or any other package, still fails this job. Remove an id when it is fixed.
           #   pillow 13.0.0: no fixed version yet; only ImageMath division is affected and FULATO never uses ImageMath.
           ignore-vulns: >-

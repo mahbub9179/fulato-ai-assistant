@@ -1,29 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Capacitor } from '@capacitor/core'
 import { motion, AnimatePresence } from 'framer-motion'
-import { KeyRound, Sparkles, ShieldCheck, Square, X, ArrowRight } from 'lucide-react'
+import {
+  ArrowRight, Cloud, KeyRound, ShieldCheck, Square, X,
+} from 'lucide-react'
 import { api, isStandaloneConn, post, toast, useStore } from './api'
 import { Logo, type FlowerMood } from './brand'
 import { getActiveStandalonePilotConfig } from './standalone'
+import { PilotOverlay } from './bloom'
+import { BloomAsks } from './BloomPanel'
 import { playPilotClose, playPilotOpen } from './sounds'
 
 export type PilotMode = 'drive' | 'dry-run'
 export type PilotEngine = 'pc' | 'android' | 'client'
-
-interface PilotOverlayBridge {
-  start(opts: {
-    providerKind: string
-    apiKey: string
-    baseUrl: string
-    model: string
-    wakeName: string
-  }): Promise<{ running: boolean; overlay?: boolean; needsOverlayPermission?: boolean }>
-  stop(): Promise<{ running: boolean }>
-  status(): Promise<{ running: boolean; canDrawOverlays?: boolean }>
-}
-
-const PilotOverlay = registerPlugin<PilotOverlayBridge>('PilotOverlay')
 
 const WAKE_KEY = 'fulato.pilot_wake_v2'
 const MODEL_KEY = 'fulato.pilot_model_v1'
@@ -129,8 +119,8 @@ function speakBrowser(text: string, onStart: () => void, onEnd: () => void) {
 }
 
 /**
- * Universal Skydive-style floating FULATO Flower Pilot:
- * - 'pc': Local Windows Admin -> native WPF Always-On-Top overlay + 32-tool PC backend
+ * FULATO Bloom, the floating flower:
+ * - 'pc': Local Windows Admin -> native WPF Always-On-Top overlay + PC backend
  * - 'android': Native Android app (everyone) -> system-wide always-on-top PilotOverlayService
  * - 'client': Browser Members & Web Standalone -> private browser mic + own AI account + speechSynthesis
  */
@@ -156,6 +146,8 @@ export function PilotIsland({
   const [transcribing, setTranscribing] = useState(false)
   const [speaking, setSpeaking] = useState(false)
   const [audioLevel, setAudioLevel] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const [step, setStep] = useState('')
   const [wakeName, setWakeName] = useState<string>(() => getPilotWakeName())
   const [pilotModel, setPilotModelState] = useState<string>(() => getPilotModel())
 
@@ -184,7 +176,8 @@ export function PilotIsland({
   const effectiveEngine: PilotEngine =
     engine === 'android' && androidFallbackClient ? 'client' : engine
 
-  const effectiveModel = pilotModel && pilotModel !== 'auto' ? pilotModel : (modelId || 'auto')
+  // "Auto" is the quickest suitable model of the key, not the heavier one that is chosen for the chat
+  const effectiveModel = pilotModel || 'auto'
   const effectiveModelRef = useRef(effectiveModel)
   effectiveModelRef.current = effectiveModel
 
@@ -200,7 +193,7 @@ export function PilotIsland({
     wasOpenRef.current = open
   }, [open, engine, androidFallbackClient, needsApiKey])
 
-  // Sync wake name & Pilot AI model changes from Settings → General live
+  // Sync wake name & Bloom AI model changes from Settings → General live
   useEffect(() => {
     const onWake = (e: Event) => {
       const next = typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent).detail : getPilotWakeName()
@@ -213,7 +206,7 @@ export function PilotIsland({
       const next = typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent).detail : getPilotModel()
       setPilotModelState(next)
       if (openRef.current && engine === 'pc') {
-        const m = next && next !== 'auto' ? next : (modelId || 'auto')
+        const m = next || 'auto'
         post('/api/pilot/listen', { on: true, wake_name: getPilotWakeName(), mode, model: m }).catch(() => {})
       }
     }
@@ -227,7 +220,7 @@ export function PilotIsland({
 
   // Engine lifecycle: 'pc' | 'android' | 'client'
   // IMPORTANT: Never stop native PC/Android overlays on component unmount or tab close —
-  // only stop when the user explicitly toggles Pilot OFF (open transitions true -> false).
+  // only stop when the user explicitly toggles Bloom OFF (open transitions true -> false).
   useEffect(() => {
     const wasOpen = prevOpenEngineRef.current
     prevOpenEngineRef.current = open
@@ -280,7 +273,7 @@ export function PilotIsland({
       if (open) {
         if (!Capacitor.isPluginAvailable('PilotOverlay')) {
           setAndroidFallbackClient(true)
-          toast('Install the latest FULATO APK for floating cross-app Pilot — using in-app Pilot for now.')
+          toast('Update FULATO to use Bloom over other apps. For now it works inside FULATO.')
           return
         }
         const w = getPilotWakeName()
@@ -299,28 +292,29 @@ export function PilotIsland({
           apiKey: cfg.apiKey || '',
           baseUrl: cfg.baseUrl || '',
           model: cfg.model || '',
+          models: cfg.models,
           wakeName: w,
         })
           .then((res) => {
             if (res?.needsOverlayPermission) {
-              toast('Allow "Display over other apps" for FULATO, then tap Pilot again.', false)
+              toast('Allow "Display over other apps" for FULATO, then tap Bloom again.', false)
               onCloseRef.current()
               return
             }
             setMicReady(Boolean(res?.running))
             setNativeOverlay(Boolean(res?.overlay))
             if (res?.running) {
-              toast('FULATO Pilot is floating over your screen — stays active even if you minimize the app.')
+              toast('Bloom is on your screen and stays there when you leave FULATO.')
             }
           })
           .catch((err: any) => {
             const msg = String(err?.message || '')
             if (/not implemented/i.test(msg)) {
               setAndroidFallbackClient(true)
-              toast('Install the latest FULATO APK for floating cross-app Pilot — using in-app Pilot for now.')
+              toast('Update FULATO to use Bloom over other apps. For now it works inside FULATO.')
               return
             }
-            toast(msg || 'Could not start Android Pilot overlay', false)
+            toast(msg || 'Could not start Android Bloom overlay', false)
             onCloseRef.current()
           })
       } else if (wasOpen) {
@@ -371,7 +365,7 @@ export function PilotIsland({
             cmdText = spoken.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '').trim()
             if (!cmdText) return
           }
-          if (/^(stop|cancel|close pilot|থামো)$/i.test(cmdText)) {
+          if (/^(stop|cancel|close (?:bloom|pilot)|থামো)$/i.test(cmdText)) {
             onCloseRef.current()
             return
           }
@@ -394,7 +388,7 @@ export function PilotIsland({
                   clientSpeakingRef.current = false
                   setSpeaking(false)
                   setSt({ running: false, run_id: '', status: 'idle', nx: null, ny: null })
-                  if (!cancelled && openRef.current) restartTimer = window.setTimeout(startClientListen, 400)
+                  if (!cancelled && openRef.current) restartTimer = window.setTimeout(startClientListen, 120)
                 },
               )
             }
@@ -407,13 +401,13 @@ export function PilotIsland({
         sr.onerror = (ev: any) => {
           setHearing(false)
           if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
-            toast('Allow microphone permission in your browser to talk to Pilot.', false)
+            toast('Allow microphone permission in your browser to talk to Bloom.', false)
           }
         }
         sr.onend = () => {
           setHearing(false)
           if (!cancelled && openRef.current && !clientBusyRef.current && !clientSpeakingRef.current) {
-            restartTimer = window.setTimeout(startClientListen, 500)
+            restartTimer = window.setTimeout(startClientListen, 150)
           }
         }
         clientRecRef.current = sr
@@ -515,6 +509,13 @@ export function PilotIsland({
         setTranscribing(Boolean(m.active))
       } else if (m.phase === 'speaking') {
         setSpeaking(Boolean(m.active))
+      } else if (m.phase === 'paused') {
+        setPaused(Boolean(m.active))
+      } else if (m.phase === 'job' && m.job) {
+        const on = m.job.state === 'working' || m.job.state === 'asking'
+        setStep(on ? String(m.job.step || '') : '')
+        if (!on) setPaused(false)
+        if (!m.job.background) setSt((old) => ({ ...old, running: on, status: on ? 'acting' : 'idle', nx: null, ny: null }))
       } else if (m.phase === 'start') {
         setSt({ running: true, run_id: m.run_id || '', status: 'thinking', nx: null, ny: null })
       } else if (m.phase === 'step' && m.step) {
@@ -571,7 +572,7 @@ export function PilotIsland({
     ? 'Speaking…'
     : st.running
       ? st.status === 'acting'
-        ? 'Working…'
+        ? paused ? 'Your turn' : step || 'Working…'
         : 'Thinking…'
       : transcribing
         ? 'Thinking…'
@@ -613,10 +614,12 @@ export function PilotIsland({
     window.dispatchEvent(new CustomEvent('fulato:open-settings', { detail: 'apis' }))
   }
 
-  if (nativeOverlay && !needsApiKey) return null
+  // the questions stay visible in the app too, also when the flower floats outside of it
+  const asks = <BloomAsks />
+  if (nativeOverlay && !needsApiKey) return createPortal(asks, document.body)
 
   return createPortal(
-    <AnimatePresence>
+    <>{asks}<AnimatePresence>
       {open && needsApiKey && (
         <motion.div
           key="pilot-key-backdrop"
@@ -665,16 +668,16 @@ export function PilotIsland({
             </div>
 
             <h2 id="pilot-key-title" className="pilot-key-title">
-              Connect an API Key to Activate Pilot
+              Connect an API Key to Activate Bloom
             </h2>
             <p className="pilot-key-sub">
-              FULATO Pilot uses your AI API key for real-time voice, live screen vision across all monitors, and hands-free automation.
+              FULATO Bloom uses your AI API key for real-time voice, live screen vision across all monitors, and hands-free automation.
             </p>
 
             <div className="pilot-key-steps">
               {[
                 {
-                  icon: Sparkles,
+                  icon: Cloud,
                   title: '1. Pick a Free Provider',
                   desc: 'Google Gemini, Groq, or OpenRouter (free tier available)',
                 },
@@ -685,7 +688,7 @@ export function PilotIsland({
                 },
                 {
                   icon: KeyRound,
-                  title: '3. Tap Pilot Anywhere',
+                  title: '3. Tap Bloom Anywhere',
                   desc: 'Instant floating voice & screen control',
                 },
               ].map((step, i) => {
@@ -749,7 +752,7 @@ export function PilotIsland({
           exit={{ opacity: 0, y: -22, x: '-50%', scale: 0.88 }}
           transition={{ type: 'spring', stiffness: 260, damping: 26 }}
           className="pilot-orb-wrap"
-          aria-label="FULATO Screen Pilot"
+          aria-label="FULATO Bloom"
         >
           <button
             type="button"
@@ -761,7 +764,7 @@ export function PilotIsland({
                 post('/api/pilot/wake', {}).catch(() => {})
               }
             }}
-            title={st.running || speaking ? 'Click to stop' : 'Listening — drag anywhere'}
+            title={st.running || speaking ? 'Click to stop' : 'Listening. Drag me anywhere'}
           >
             <span
               className="pilot-orb-ring"
@@ -791,7 +794,7 @@ export function PilotIsland({
                   <Square size={10} />
                 </button>
               ) : (
-                <button type="button" onClick={onClose} className="pilot-orb-mini" title="Close Pilot" aria-label="Close Pilot">
+                <button type="button" onClick={onClose} className="pilot-orb-mini" title="Close Bloom" aria-label="Close Bloom">
                   <X size={11} />
                 </button>
               )}
@@ -799,7 +802,7 @@ export function PilotIsland({
           </div>
         </motion.div>
       )}
-    </AnimatePresence>,
+    </AnimatePresence></>,
     document.body,
   )
 }

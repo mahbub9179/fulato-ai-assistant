@@ -26,7 +26,7 @@ export default function OnlineAdmin({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', k)
   }, [])
   return (
-    <motion.div role="dialog" aria-label="Online admin" className="fixed inset-0 z-50 bg-[#050912]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
+    <motion.div role="dialog" aria-label="Online admin" className="fixed inset-0 z-50 bg-[#090908]/97 backdrop-blur-xl flex flex-col pt-safe pb-safe"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <header className="win-pad flex items-center gap-3 px-4 sm:px-6 h-14 border-b border-[var(--color-line)] shrink-0">
         <HomeButton onClick={onClose} />
@@ -180,7 +180,7 @@ function Content() {
   const save = async () => {
     try {
       const v = await adminSave(await cloudToken(), s)
-      const next = { announcement: v.announcement, tagline: v.tagline, headline: v.headline, subline: v.subline, video_studio: v.video_studio }
+      const next = { announcement: v.announcement, tagline: v.tagline, headline: v.headline, subline: v.subline }
       setBase(next); setS(next); loadSite(useStore.getState().conn || undefined); toast('Saved ✓')
     } catch (e) { err(e) }
   }
@@ -196,12 +196,6 @@ function Content() {
       <Card title="Home screen">
         <p className="text-xs text-slate-400">An empty box keeps the standard text. A PC where the admin wrote their own text keeps it.</p>
         {text('headline', 'Headline', 90)}{text('tagline', 'Tagline', 80)}{text('subline', 'Sub-headline', 220)}
-      </Card>
-      <Card title="Video Studio">
-        <label className="flex items-center gap-3 text-sm text-slate-200 min-h-11">
-          <input type="checkbox" className="w-5 h-5" checked={s.video_studio} onChange={(e) => setS({ ...s, video_studio: e.target.checked })} />
-          Members can use Video Studio</label>
-        <p className="text-xs text-slate-400">Off hides it from members on every phone and PC. On shows it on phones, and leaves the choice to the admin of each PC.</p>
       </Card>
       <p className="text-xs text-slate-400">Phones show changes the next time the app opens. PCs show them within about 10 minutes.</p>
     </div>

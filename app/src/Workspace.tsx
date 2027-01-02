@@ -2,29 +2,30 @@ import { HomeButton } from './HomeButton'
 import { safeDoc } from './clean'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle, AppWindow, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
-  ExternalLink, FilePlus2, FileSpreadsheet, FileText, Folder, FolderOpen, GitCompare, Globe, Heading1, Heading2,
-  Image as ImageIcon, Italic, LayoutGrid, List, ListOrdered, Loader2, Lock, Maximize, Monitor, Paperclip,
-  Pencil, PenLine, Pilcrow, Play, Plus, Presentation, Quote, Redo2, RotateCcw, Save, ScanText, Scissors, Search, Send,
-  Sparkles, Square, Star, Table, Trash2, Underline, Undo2, Upload, Wand2, Workflow, X, ZoomIn, ZoomOut,
+  AlertTriangle, AlignLeft, ArrowRight, ArrowUpRight, Bold, Camera, Check, ChevronRight, Clipboard, Code2, Combine, Copy, Download,
+  ExternalLink, FilePlus2, FileSpreadsheet, FileText, Folder, FolderOpen, GitCompare, Globe, Heading1, Heading2, Image as ImageIcon, Italic,
+  List, ListOrdered, Loader2, Lock, Maximize, MessageSquare, Monitor, Paperclip, PenLine, Pencil, Pilcrow, Play, Plus, Presentation, Quote,
+  Redo2, RotateCcw, Save, ScanText, Scissors, Search, Send, Square, Table, Trash2, Underline, Undo2, Upload, Workflow, Wrench, X, ZoomIn,
+  ZoomOut,
 } from 'lucide-react'
+import { sure, askText } from './ConfirmDialog'
+import { Select } from './Select'
 import { api, getSession, isStandaloneConn, mediaUrl, myPhotoUrl, photoUrl, post, toast, useStore } from './api'
 import { Logo } from './brand'
 import { chatModel } from './ModelPicker'
 import { highlight, langOf, MAX_HIGHLIGHT } from './highlight'
 import { MicButton, SpeakButton } from './voice'
-import { useWs, openWorkspace, type WsId, type WsTurn as Turn, type WsInfo as Info, type WsModel as Model } from './overlays'
+import { useWs, openWorkspace, type WsId, type WsInfo as Info } from './overlays'
 export { useWs, openWorkspace, type WsId }
 
 // ── shared state: one store for all six environments, kept while the app is open ─────────────
 
 const ENVS: { id: WsId; label: string; short: string; icon: any; admin?: boolean; hint: string }[] = [
-  { id: 'write', label: 'Writing Studio', short: 'Writing', icon: PenLine, hint: 'Write, edit and polish documents' },
-  { id: 'docs', label: 'Document Studio', short: 'Document', icon: FileText, hint: 'Read, search and ask about PDF, Word, PowerPoint and Excel files' },
-  { id: 'research', label: 'Research Studio', short: 'Research', icon: Globe, hint: 'Researched reports with real, cited sources' },
-  { id: 'visual', label: 'Visual Intelligence', short: 'Visual', icon: ImageIcon, hint: 'Ask questions about pictures, screenshots and diagrams' },
-  { id: 'code', label: 'Development Studio', short: 'Code', icon: Code2, admin: true, hint: 'Open a project, read and edit code with AI help' },
-  { id: 'apps', label: 'App Launcher', short: 'Apps', icon: LayoutGrid, admin: true, hint: 'Open the apps on this PC' },
+  { id: 'write', label: 'Writing', short: 'Writing', icon: PenLine, hint: 'Write, edit and polish documents' },
+  { id: 'docs', label: 'Documents', short: 'Documents', icon: FileText, hint: 'Read, search and ask about PDF, Word, PowerPoint and Excel files' },
+  { id: 'research', label: 'Research', short: 'Research', icon: Globe, hint: 'Researched reports with real, cited sources' },
+  { id: 'visual', label: 'Pictures', short: 'Pictures', icon: ImageIcon, hint: 'Ask questions about pictures, screenshots and diagrams' },
+  { id: 'code', label: 'Code', short: 'Code', icon: Code2, admin: true, hint: 'Open a project, read, edit and test code' },
 ]
 
 const STATUS: Record<string, [string, string]> = {
@@ -32,7 +33,6 @@ const STATUS: Record<string, [string, string]> = {
   needs_install: ['Needs install', 'text-amber-500'], needs_permission: ['Admin only', 'text-[var(--text-3)]'],
   in_development: ['In development', 'text-[var(--text-3)]'], unsupported: ['Not supported', 'text-[var(--text-4)]'],
 }
-const cap = (k: string) => useWs.getState().info?.capabilities?.[k] || 'available'
 function CapTag({ k }: { k: string }) {
   const s = useWs((st) => st.info?.capabilities?.[k])
   if (!s || s === 'available') return null
@@ -93,9 +93,9 @@ function StudioAvatar() {
   const conn = useStore((s) => s.conn)
   const ownerPhoto = photoUrl(site, conn)
   if (user?.photo_v) return <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className="w-8 h-8 rounded-full object-cover ring-1 ring-[var(--border-2)] shrink-0" />
-  if (!user || user.role === 'admin') return <img src={ownerPhoto} alt="" draggable={false} className="w-8 h-8 rounded-full object-cover ring-1 ring-[var(--border-2)] shrink-0" />
+  if (!user || (user.role === 'admin' && user.first.trim().toLowerCase() === site.owner_name.trim().split(/\s+/)[0].toLowerCase())) return <img src={ownerPhoto} alt="" draggable={false} className="w-8 h-8 rounded-full object-cover ring-1 ring-[var(--border-2)] shrink-0" />
   return (
-    <span className="w-8 h-8 rounded-full grid place-items-center bg-[#2563eb] text-white text-[12px] font-semibold shrink-0">
+    <span className="w-8 h-8 rounded-full grid place-items-center bg-[#2563eb] !text-white text-[12px] font-semibold shrink-0">
       {(user.first[0] || '') + (user.last[0] || '')}
     </span>
   )
@@ -182,10 +182,10 @@ export function Workspace() {
             className={`h-9 px-3 rounded-xl text-[13px] font-medium flex items-center gap-1.5 border transition-colors ${
               panel ? 'studio-soft-btn' : 'ws-btn !h-9 !rounded-xl'
             }`}
-            title="AI assistant panel"
+            title="Assistant"
             aria-pressed={panel}
           >
-            <Sparkles size={15} strokeWidth={1.75} />
+            <MessageSquare size={15} strokeWidth={1.75} />
             <span className="hidden sm:inline">Assistant</span>
           </button>
           <div className="hidden sm:flex">
@@ -200,7 +200,6 @@ export function Workspace() {
           {open === 'docs' && <DocumentStudio {...props} />}
           {open === 'code' && <DevStudio {...props} />}
           {open === 'research' && <ResearchStudio {...props} />}
-          {open === 'apps' && <AppLauncher {...props} />}
           {open === 'visual' && <VisualStudio {...props} />}
         </main>
         {/* always mounted, so a tool button can send even while the panel is hidden */}
@@ -239,10 +238,6 @@ const STUDIO_PROMPTS: Record<WsId, [string, string][]> = {
     ['Review for bugs', 'Review this file for bugs, security risks, or edge cases.'],
     ['Write unit tests', 'Write clean unit tests for this file.'],
   ],
-  apps: [
-    ['Suggest productivity apps', 'Which installed apps can help with writing or spreadsheets?'],
-    ['Check running workflow', 'Explain which workspace tools match my current goal.'],
-  ],
 }
 
 // ── the AI panel: same brain, same models, context from the open environment ──────────────────
@@ -268,7 +263,7 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
     abort.current = new AbortController()
     try {
       const r = await api('/api/ws/ai', { method: 'POST', signal: abort.current.signal,
-        body: JSON.stringify({ kind: id === 'apps' ? 'apps' : id, prompt, model, ...c, images: pics }) })
+        body: JSON.stringify({ kind: id, prompt, model, ...c, images: pics }) })
       say(id, { role: 'ai', text: r.text || '(empty answer)', model: r.model, ms: r.ms })
       setPics([])
     } catch (e: any) {
@@ -286,7 +281,6 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
   return (
     <div className="flex flex-col min-h-0 h-full">
       <div className="h-12 shrink-0 flex items-center gap-2 px-3.5 border-b border-[var(--border-1)]">
-        <Sparkles size={16} className="text-[var(--accent-hi)] shrink-0" />
         <span className="text-[14px] font-semibold text-[var(--text-1)] flex-1">Assistant</span>
         <button
           type="button"
@@ -312,9 +306,6 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-3.5 py-4 space-y-3 flex flex-col">
         {!turns.length && (
           <div className="my-auto py-6 px-3 flex flex-col items-center text-center">
-            <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-hi)] grid place-items-center mb-3.5">
-              <Sparkles size={22} strokeWidth={1.75} />
-            </div>
             <h3 className="text-[16.5px] font-semibold text-[var(--text-1)]">Ask or tell FULATO</h3>
             <p className="mt-1.5 text-[12.5px] text-[var(--text-3)] leading-relaxed max-w-[290px]">
               Ask anything. With &lsquo;Use current work&rsquo; on, the assistant sees what is open here{id === 'write' ? ' and the text you selected' : ''}. You can also ask unrelated questions.
@@ -327,7 +318,7 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
                   onClick={() => run(prompt)}
                   className="studio-soft-btn h-9 px-3.5 rounded-xl text-[12.5px] font-medium flex items-center justify-center gap-1.5"
                 >
-                  <Sparkles size={13} />
+                  <ArrowRight size={13} className="opacity-60" />
                   <span className="truncate">{label}</span>
                 </button>
               ))}
@@ -398,7 +389,7 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
             <input ref={fileIn} type="file" accept="image/*" hidden onChange={(e) => { addPic(e.target.files?.[0]); e.target.value = '' }} />
             <button className="ws-icon" title="Attach a picture" onClick={() => fileIn.current?.click()}><Paperclip size={15} /></button>
             <MicButton onText={(w) => setText((old) => (old.trim() ? old.trimEnd() + ' ' : '') + w)} />
-            <select
+            <Select
               value={model}
               onChange={(e) => { set({ model: e.target.value }); localStorage.setItem('ws.model.' + (useStore.getState().user?.id || 'none'), e.target.value) }}
               className="studio-input flex-1 min-w-0 h-8 text-[12px] px-2"
@@ -415,7 +406,7 @@ function AiPanel({ id, ctx, apply, bindSend, onClose }: { id: WsId; ctx: () => C
                   ))}
                 </optgroup>
               ))}
-            </select>
+            </Select>
             {busy ? (
               <button className="ws-btn !h-8 !rounded-lg text-rose-400" onClick={() => abort.current?.abort()}>
                 <Square size={13} />Stop
@@ -497,7 +488,7 @@ function Side({
   return (
     <aside className="studio-side hidden lg:flex w-[260px] shrink-0 border-r flex-col min-h-0">
       <div className="h-12 shrink-0 flex items-center justify-between px-3.5 border-b border-[var(--border-1)]">
-        <span className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-3)]">{title}</span>
+        <span className="text-[12px] font-medium text-[var(--text-3)]">{title}</span>
         {action}
       </div>
       {(onSearch || primaryAction) && (
@@ -538,9 +529,7 @@ function Empty({ icon: I, title, text, children }: { icon: any; title: string; t
   return (
     <div className="flex-1 grid place-items-center p-6 text-center">
       <div className="max-w-lg">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-hi)] grid place-items-center mb-4">
-          <I size={26} strokeWidth={1.75} />
-        </div>
+        <I size={28} strokeWidth={1.5} className="mx-auto mb-4 text-[var(--text-3)]" />
         <h2 className="text-[20px] font-semibold text-[var(--text-1)]">{title}</h2>
         <p className="mt-2 text-[13.5px] text-[var(--text-3)] leading-relaxed">{text}</p>
         {children && <div className="mt-5 flex flex-wrap justify-center gap-2.5">{children}</div>}
@@ -596,7 +585,7 @@ function MobileList({ children }: { children: React.ReactNode }) {
   return <div className="lg:hidden shrink-0 flex gap-1.5 overflow-x-auto no-scrollbar px-3 py-2 border-b border-[var(--border-1)]">{children}</div>
 }
 
-// ── 1. Writing Studio ───────────────────────────────────────────────────────────────────────
+// ── 1. Writing ───────────────────────────────────────────────────────────────────────
 type Doc = { id: string; title: string; updated?: number; words?: number }
 const wsDraft: { id: string | null; title: string; html: string } = { id: null, title: 'Untitled document', html: '' }
 
@@ -644,10 +633,10 @@ function WritingStudio({ setCtx, setApply, send }: EnvProps) {
     setApply([
       { label: 'Insert', run: (t) => { ed.current?.focus(); const r = sel.current; if (r) { const s = getSelection()!; s.removeAllRanges(); s.addRange(r); s.collapseToEnd() }
         document.execCommand('insertHTML', false, cleanHtml(t)); changed() } },
-      { label: 'Replace selection', run: (t) => {
+      { label: 'Replace selection', run: async (t) => {
         const r = sel.current
         if (!r || r.collapsed) return toast('Select the text to replace first', false)
-        if (!confirm('Replace the selected text with this answer?')) return
+        if (!(await sure('Replace the selected text with this answer?'))) return
         ed.current?.focus(); const s = getSelection()!; s.removeAllRanges(); s.addRange(r)
         document.execCommand('insertHTML', false, cleanHtml(t)); changed() } },
     ])
@@ -659,7 +648,6 @@ function WritingStudio({ setCtx, setApply, send }: EnvProps) {
     ['Expand', 'Expand this with more useful detail.'],
     ['Summarize', 'Summarize this in a short paragraph.'],
     ['Fix grammar', 'Correct the grammar, spelling and punctuation only.'],
-    ['Translate to Bengali', 'Translate into natural Bengali.'],
     ['Translate to English', 'Translate into natural English.'],
     ['Professional', 'Make the tone professional and polite.'],
     ['Friendly', 'Make the tone warm and friendly.'],
@@ -694,7 +682,7 @@ function WritingStudio({ setCtx, setApply, send }: EnvProps) {
             sub={`${d.words} words · ${ago(d.updated)}`}
             onClick={() => openDoc(d)}
             onDelete={async () => {
-              if (confirm(`Delete "${d.title}"? It moves to the workspace trash.`)) {
+              if (await sure(`Delete "${d.title}"? It moves to the workspace trash.`)) {
                 await api(`/api/ws/docs/${d.id}`, { method: 'DELETE' })
                 if (d.id === id) fresh()
                 list()
@@ -758,10 +746,10 @@ function WritingStudio({ setCtx, setApply, send }: EnvProps) {
         </Bar>
 
         <div className="studio-canvas flex-1 min-h-0 overflow-y-auto scroll-thin px-3 sm:px-6 py-4 sm:py-6">
-          {/* Elevated AI action strip */}
+          {/* Writing actions */}
           <div className="studio-ai-strip max-w-[820px] mx-auto px-3 py-2 mb-4 flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-hi)] text-[12px] font-semibold shrink-0">
-              <Sparkles size={13} />AI
+              Edit
             </span>
             {tools.map(([l, p]) => (
               <button key={l} className="ws-chip" onMouseDown={(e) => e.preventDefault()} onClick={() => ask(p)}>{l}</button>
@@ -774,9 +762,9 @@ function WritingStudio({ setCtx, setApply, send }: EnvProps) {
                     <button
                       key={l}
                       className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] hover:bg-[var(--surface-2)]"
-                      onClick={() => {
+                      onClick={async () => {
                         setTplOpen(false)
-                        const topic = prompt(p.replace(': ', '?').replace('about', 'What should it be about'))
+                        const topic = await askText(l, 'What is it about?', 'Write it')
                         if (topic) send(p + topic)
                       }}
                     >
@@ -927,7 +915,7 @@ function OfficeDialog({ mode, file, defaultKind = 'xlsx', onClose, onDone }: { m
         <div className="flex justify-end gap-2"><button className="ws-btn" onClick={onClose}>Cancel</button>
           {pre && <button className="ws-btn" disabled={busy} onClick={() => setPre(null)}>Try again</button>}
           {pre && <button className="studio-primary-btn h-8 px-3 rounded-lg text-[13px] font-medium flex items-center gap-1.5" disabled={busy} onClick={save}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}Save as new file</button>}
-          {!pre && <button className="studio-primary-btn h-8 px-3 rounded-lg text-[13px] font-medium flex items-center gap-1.5" disabled={busy || text.trim().length < 3} onClick={go}>{busy ? <Loader2 size={14} className="animate-spin" /> : mode === 'new' ? <FilePlus2 size={14} /> : <Wand2 size={14} />}{busy ? 'Working…' : mode === 'new' ? 'Create' : 'Show changes'}</button>}</div>
+          {!pre && <button className="studio-primary-btn h-8 px-3 rounded-lg text-[13px] font-medium flex items-center gap-1.5" disabled={busy || text.trim().length < 3} onClick={go}>{busy ? <Loader2 size={14} className="animate-spin" /> : mode === 'new' ? <FilePlus2 size={14} /> : <PenLine size={14} />}{busy ? 'Working…' : mode === 'new' ? 'Create' : 'Show changes'}</button>}</div>
       </div>
     </div>
   )
@@ -994,7 +982,7 @@ function AskAllDialog({ onClose, onOpen, onAdded }: { onClose: () => void; onOpe
         {res && <div className="min-h-0 overflow-y-auto space-y-3">
           <div className="bn text-[14px] leading-relaxed select-text" dir="auto"><Rich text={res.answer} /></div>
           {!!res.sources.length && <div className="space-y-1">
-            <div className="text-[11px] uppercase tracking-wider text-[var(--text-3)]">Sources{res.model ? <span className="normal-case tracking-normal"> · {res.model.replace(/^api:[^/]+\//, '')}</span> : null}</div>
+            <div className="text-[12px] text-[var(--text-3)]">Sources{res.model ? <span className="normal-case tracking-normal"> · {res.model.replace(/^api:[^/]+\//, '')}</span> : null}</div>
             {res.sources.map((s) => <div key={s.n} className="rounded-xl bg-[var(--surface-2)] px-3 py-2 text-[12.5px]">
               <div className="flex items-center gap-2"><button className="text-left text-[var(--text-2)] hover:text-[var(--text-1)] flex-1 min-w-0 truncate" onClick={() => setOpen(open === s.n ? null : s.n)}>[{s.n}] {s.name}{s.page ? `, p.${s.page}` : ''}</button>
                 {s.src.startsWith('f:') && <button className="ws-chip" onClick={() => onOpen(s.src.slice(2))}>Open</button>}</div>
@@ -1045,23 +1033,23 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
   }
   const split = async () => {
     if (!cur || cur.ext !== '.pdf') return
-    const r = prompt(`Pages to copy into a new PDF (1-${cur.pages}), e.g. 2-5`)
+    const r = await askText('Copy pages into a new PDF', `Pages 1 to ${cur.pages}, for example 2-5`, 'Create PDF')
     const m = r?.match(/^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/)
     if (!m) return
     setBusy('Splitting…')
     try { const n = await post('/api/ws/pdf/split', { id: cur.id, first: +m[1], last: +(m[2] || m[1]) }); await load(); open(n.id); toast(`Created ${n.name}. The original is unchanged.`) } catch (e: any) { toast(String(e.message || e), false) }
     setBusy('')
   }
-  const del = async (f: FileMeta) => { if (!confirm(`Remove "${f.name}" from the workspace? It moves to the workspace trash.`)) return; await api(`/api/ws/files/${f.id}`, { method: 'DELETE' }); if (cur?.id === f.id) { setCur(null); docSel = null } load() }
+  const del = async (f: FileMeta) => { if (!(await sure(`Remove "${f.name}" from the workspace? It moves to the workspace trash.`))) return; await api(`/api/ws/files/${f.id}`, { method: 'DELETE' }); if (cur?.id === f.id) { setCur(null); docSel = null } load() }
   const filteredFiles = (files || []).filter((f) => !fileSearch.trim() || f.name.toLowerCase().includes(fileSearch.trim().toLowerCase()))
 
   const docCaps = [
-    { title: 'Read & Ask PDFs', desc: 'Search, summarize, and chat with PDFs', icon: FileText, tint: 'bg-rose-500/12 text-rose-500', key: 'docs.pdf_read', fn: () => pick(root.current) },
-    { title: 'PDF Studio Tools', desc: 'Merge, split, rotate & reorder pages', icon: Combine, tint: 'bg-purple-500/12 text-purple-500', key: 'docs.pdf_merge', fn: () => pick(root.current) },
-    { title: 'Word Documents', desc: 'Create, read, and edit .docx files', icon: FileText, tint: 'bg-blue-500/12 text-blue-500', key: 'docs.docx_edit', fn: () => { setNewKind('docx'); setDialog('new') } },
-    { title: 'Excel Workbooks', desc: 'Build and analyze .xlsx spreadsheets', icon: FileSpreadsheet, tint: 'bg-emerald-500/12 text-emerald-500', key: 'docs.xlsx_create', fn: () => { setNewKind('xlsx'); setDialog('new') } },
-    { title: 'Presentations', desc: 'Design and edit .pptx slide decks', icon: Presentation, tint: 'bg-amber-500/12 text-amber-500', key: 'docs.pptx_create', fn: () => { setNewKind('pptx'); setDialog('new') } },
-    { title: 'Multi-File Q&A', desc: 'Ask questions across all uploaded files', icon: Sparkles, tint: 'bg-[var(--accent-soft)] text-[var(--accent-hi)]', key: 'docs.ask', fn: () => setDialog('ask') },
+    { title: 'Read a PDF', desc: 'Search it, sum it up, ask about it', icon: FileText, key: 'docs.pdf_read', fn: () => pick(root.current) },
+    { title: 'Change a PDF', desc: 'Merge, split, rotate & reorder pages', icon: Combine, key: 'docs.pdf_merge', fn: () => pick(root.current) },
+    { title: 'Word document', desc: 'Create, read, and edit .docx files', icon: FileText, key: 'docs.docx_edit', fn: () => { setNewKind('docx'); setDialog('new') } },
+    { title: 'Excel workbook', desc: 'Build and analyze .xlsx spreadsheets', icon: FileSpreadsheet, key: 'docs.xlsx_create', fn: () => { setNewKind('xlsx'); setDialog('new') } },
+    { title: 'Presentation', desc: 'Design and edit .pptx slide decks', icon: Presentation, key: 'docs.pptx_create', fn: () => { setNewKind('pptx'); setDialog('new') } },
+    { title: 'Ask all files', desc: 'One question to everything you uploaded', icon: Search, key: 'docs.ask', fn: () => setDialog('ask') },
   ]
 
   return (
@@ -1072,7 +1060,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
           search={fileSearch}
           onSearch={setFileSearch}
           searchPlaceholder="Search files…"
-          primaryAction={{ label: 'Upload File', icon: Plus, onClick: () => pick(root.current) }}
+          primaryAction={{ label: 'Upload a file', icon: Plus, onClick: () => pick(root.current) }}
           action={<button className="ws-icon" title="Upload" onClick={() => pick(root.current)}><Upload size={15} /></button>}
         >
           {files === null && <Loader2 size={15} className="animate-spin m-3 text-[var(--text-3)]" />}
@@ -1113,7 +1101,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
 
           <Bar>
             <span className="text-[15px] font-semibold text-[var(--text-1)] mr-auto truncate">
-              {cur ? cur.name : 'All Files'}
+              {cur ? cur.name : 'All files'}
             </span>
             {cur && !cur.error && (
               <>
@@ -1121,8 +1109,8 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
                   <Search size={13} className="text-[var(--text-3)]" />
                   <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} placeholder="Search in file" className="bg-transparent outline-none text-[12.5px] w-24 sm:w-36" />
                 </div>
-                {EDITABLE.includes(cur.ext) && <button className="ws-btn" onClick={() => setDialog('edit')} title="Change this file with AI"><Wand2 size={14} />Edit</button>}
-                <button className="ws-btn" onClick={() => send('Summarize this document: purpose, main points and conclusions.')}><Sparkles size={14} />Summarize</button>
+                {EDITABLE.includes(cur.ext) && <button className="ws-btn" onClick={() => setDialog('edit')} title="Change this file with AI"><PenLine size={14} />Edit</button>}
+                <button className="ws-btn" onClick={() => send('Summarize this document: purpose, main points and conclusions.')}><AlignLeft size={14} />Summarize</button>
                 <button className="ws-btn hidden xl:inline-flex" onClick={() => send('Extract key information from this document: names, dates, amounts, decisions, and action items.')}>Key info</button>
                 {cur.ext === '.pdf' && <button className="ws-btn" onClick={split} title="Copy a page range into a new PDF"><Scissors size={14} />Split</button>}
               </>
@@ -1135,7 +1123,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
               <FilePlus2 size={14} /><span>New file</span>
             </button>
             <button className="studio-soft-btn h-8 px-3 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5" onClick={() => setDialog('ask')}>
-              <Sparkles size={13} /><span>Ask all files</span>
+              <Search size={13} /><span>Ask all files</span>
             </button>
             {busy && <span className="text-[12px] text-[var(--text-3)] flex items-center gap-1.5"><Loader2 size={13} className="animate-spin" />{busy}</span>}
           </Bar>
@@ -1148,9 +1136,6 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
                     {['.pdf', '.docx', '.pptx', '.xlsx', '.txt'].map((ext) => (
                       <span key={ext}>{extPill(ext)}</span>
                     ))}
-                  </div>
-                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-hi)] grid place-items-center mb-3.5">
-                    <Upload size={22} strokeWidth={1.75} />
                   </div>
                   <h2 className="text-[20px] font-semibold text-[var(--text-1)]">Open a document</h2>
                   <p className="mt-2 text-[13.5px] text-[var(--text-3)] max-w-md mx-auto leading-relaxed">
@@ -1170,9 +1155,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
                   {docCaps.map((c) => (
                     <button key={c.title} type="button" onClick={c.fn} className="studio-card p-4 text-left flex flex-col gap-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className={`w-8 h-8 rounded-lg grid place-items-center ${c.tint}`}>
-                          <c.icon size={16} strokeWidth={1.75} />
-                        </span>
+                        <c.icon size={19} strokeWidth={1.6} className="text-[var(--text-3)]" />
                         <CapTag k={c.key} />
                       </div>
                       <div>
@@ -1216,7 +1199,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
                   )}
                   {(cur.pages_text || []).map((t, i) => (
                     <section key={i} className="studio-paper max-w-[820px] mx-auto mb-4 rounded-xl p-5 sm:p-7">
-                      {(cur.pages_text!.length > 1) && <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-3)] mb-2">{cur.ext === '.pptx' ? 'Slide' : cur.ext === '.xlsx' ? 'Sheet' : 'Page'} {i + 1}</div>}
+                      {(cur.pages_text!.length > 1) && <div className="text-[12px] font-medium text-[var(--text-3)] mb-2">{cur.ext === '.pptx' ? 'Slide' : cur.ext === '.xlsx' ? 'Sheet' : 'Page'} {i + 1}</div>}
                       <pre className="bn whitespace-pre-wrap break-words font-sans text-[14px] leading-relaxed">{t || '(no text on this page)'}</pre>
                     </section>
                   ))}
@@ -1232,7 +1215,7 @@ function DocumentStudio({ setCtx, setApply, send }: EnvProps) {
   )
 }
 
-// ── 3. Development Studio (admin, this PC) ──────────────────────────────────────────────────
+// ── 3. Code (admin, this PC) ──────────────────────────────────────────────────
 type Node = { name: string; path: string; dir?: boolean; children?: Node[] | null; size?: number }
 type Tab = { path: string; text: string; saved: string; mtime: number }
 const dev: { root: string; tree: Node | null; tabs: Tab[]; cur: string } = { root: localStorage.getItem('ws.code.root') || '', tree: null, tabs: [], cur: '' }
@@ -1266,12 +1249,12 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
     try { const f = await api(`/api/ws/code/file?path=${encodeURIComponent(p)}`); setTabs([...tabs, { path: f.path, text: f.text, saved: f.text, mtime: f.mtime }]); setCur(f.path) }
     catch (e: any) { toast(String(e.message || e), false) }
   }
-  const close = (p: string) => { const t = tabs.find((x) => x.path === p); if (t && t.text !== t.saved && !confirm('Close without saving your changes?')) return
+  const close = async (p: string) => { const t = tabs.find((x) => x.path === p); if (t && t.text !== t.saved && !(await sure('Close without saving your changes?'))) return
     const rest = tabs.filter((x) => x.path !== p); setTabs(rest); if (cur === p) setCur(rest[rest.length - 1]?.path || '') }
   const edit = (text: string) => setTabs(tabs.map((t) => (t.path === cur ? { ...t, text } : t)))
   const save = async () => {
     if (!tab) return
-    if (!confirm(`Save changes to ${tab.path}? A checkpoint of the old version is kept so you can restore it.`)) return
+    if (!(await sure(`Save changes to ${tab.path}? A checkpoint of the old version is kept so you can restore it.`))) return
     try { const r = await post('/api/ws/code/file', { path: tab.path, text: tab.text, mtime: tab.mtime }); setTabs(tabs.map((t) => (t.path === cur ? { ...t, saved: t.text, mtime: r.mtime } : t))); toast('Saved. A checkpoint of the old version was kept.') }
     catch (e: any) { toast(String(e.message || e), false) }
   }
@@ -1288,11 +1271,11 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
   }
   setCtx(() => (tab ? { context: `Project: ${root}\nFile: ${tab.path}\n\n${tab.text.slice(0, 22000)}${ran?.path === tab.path ? `\n\nLast run (${ran.ok ? 'worked' : 'failed'}):\n${ran.stopped}\n${ran.out.slice(-3000)}` : ''}` } : { context: tree ? `Project: ${root}\nTop-level: ${(tree.children || []).map((c) => c.name).join(', ')}` : '' }))
   useEffect(() => {
-    setApply([{ label: 'Put code in editor', run: (t) => {
+    setApply([{ label: 'Put code in editor', run: async (t) => {
       const m = t.match(/```[\w+-]*\n([\s\S]*?)```/)
       if (!m) return toast('No code block in this answer', false)
       if (!dev.cur) return toast('Open a file first', false)
-      if (!confirm('Replace the editor text with this code? Nothing is saved to disk until you press Save.')) return
+      if (!(await sure('Replace the editor text with this code? Nothing is saved to disk until you press Save.'))) return
       setTabs((ts) => ts.map((x) => (x.path === dev.cur ? { ...x, text: m[1] } : x)))
     } }])
   }, [])
@@ -1318,7 +1301,7 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
           <button className="ws-chip w-full justify-center" onClick={async () => setCks(cks ? null : (await api('/api/ws/code/checkpoints')).checkpoints)}><RotateCcw size={12} />Checkpoints</button>
           {cks && <div className="mt-1.5 max-h-40 overflow-y-auto">{!cks.length && <p className="text-[11px] text-[var(--text-3)]">No checkpoints yet.</p>}
             {cks.map((c) => <button key={c.id} className="w-full text-left text-[11px] text-[var(--text-3)] hover:text-[var(--text-1)] py-0.5 truncate" title={`Restore ${c.path} as saved before ${c.when}`}
-              onClick={async () => { if (confirm(`Restore ${c.path} to the version from ${c.when}? The current version gets its own checkpoint first.`)) { await post('/api/ws/code/restore', { id: c.id }); toast('Restored'); close(c.path); openFile(c.path) } }}>{c.when.slice(9, 15).replace(/(\d\d)(\d\d)(\d\d)/, '$1:$2')} · {c.path.split(/[\\/]/).pop()}</button>)}</div>}
+              onClick={async () => { if (await sure(`Restore ${c.path} to the version from ${c.when}? The current version gets its own checkpoint first.`)) { await post('/api/ws/code/restore', { id: c.id }); toast('Restored'); await close(c.path); openFile(c.path) } }}>{c.when.slice(9, 15).replace(/(\d\d)(\d\d)(\d\d)/, '$1:$2')} · {c.path.split(/[\\/]/).pop()}</button>)}</div>}
         </div>
       </aside>
       <div className="flex-1 min-w-0 flex flex-col">
@@ -1335,7 +1318,7 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
           <span className="ml-auto text-[11px] text-[var(--text-3)]">{lines} lines</span>
         </Bar>}
         {!tab ? <Empty icon={Code2} title={tree ? 'Open a file' : 'Open a project'} text={tree ? 'Pick a file in the explorer. The assistant reads the open file before it suggests changes; nothing is written to disk until you press Save, and every save keeps a checkpoint.' : 'Enter the folder of a project on this PC. FULATO shows its structure, opens files in tabs and helps you explain, review, refactor and test code.'} /> : (
-          <div className="flex-1 min-h-0 flex overflow-auto bg-[#0b0e13] font-mono text-[13px] leading-[1.55]">
+          <div className="flex-1 min-h-0 flex overflow-auto bg-[#0e0e0d] font-mono text-[13px] leading-[1.55]">
             <pre aria-hidden className="select-none text-right text-slate-600 py-3 pl-3 pr-2 shrink-0">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
             <div className="relative flex-1 min-w-fit" style={{ height: `${lines * 1.55 + 2}em` }}>
             <pre aria-hidden className="hl m-0 py-3 pr-4 whitespace-pre text-slate-200 pointer-events-none" dangerouslySetInnerHTML={{ __html: codeHtml + '\n' }} />
@@ -1350,7 +1333,7 @@ function DevStudio({ setCtx, setApply, send }: EnvProps) {
           <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12.5px]">
             <span className={ran.ok ? 'text-emerald-500 font-medium' : 'text-rose-500 font-medium'}>{ran.ok ? 'It worked' : ran.stopped || `It failed (exit code ${ran.code})`}</span>
             {!!ran.tries && ran.tries.length > 1 && <span className="text-[var(--text-3)]">{ran.tries.length} tries</span>}
-            {!ran.ok && <button className="ws-chip" disabled={!!running} title="The AI corrects the code and runs it again, at most 5 times" onClick={() => runCode(true)}>{running === 'fix' ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}{running === 'fix' ? 'Correcting and running…' : 'Fix and run again'}</button>}
+            {!ran.ok && <button className="ws-chip" disabled={!!running} title="The AI corrects the code and runs it again, at most 5 times" onClick={() => runCode(true)}>{running === 'fix' ? <Loader2 size={12} className="animate-spin" /> : <Wrench size={12} />}{running === 'fix' ? 'Correcting and running…' : 'Fix and run again'}</button>}
             <button className="ws-icon !w-7 !h-7 ml-auto" aria-label="Close the result" onClick={() => setRan(null)}><X size={13} /></button>
           </div>
           <pre className="m-0 px-3 pb-2.5 max-h-52 overflow-auto font-mono text-[12.5px] leading-[1.5] whitespace-pre-wrap break-words text-[var(--text-1)]">{ran.out.trim() || '(it printed nothing)'}{Object.entries(ran.made || {}).map(([n, x]) => `\n\n[${n}]\n${x.slice(0, 2000)}`).join('')}</pre>
@@ -1427,13 +1410,13 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
   // titles and links come from web pages: never let them add HTML or a script link to the report
   const safeHtml = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
   const safeUrl = (v: unknown) => (/^https?:\/\//i.test(String(v ?? '')) ? safeHtml(v) : '#')
-  const fullHtml = () => (rep.current?.innerHTML || '') + (sources.length ? '<h2>Sources</h2><ol>' + sources.map((s) => `<li id="src-${safeHtml(s.n)}">${safeHtml(s.title)} — ${safeHtml(s.source)}${s.date ? ', ' + safeHtml(s.date) : ''}. <a href="${safeUrl(s.url)}">${safeHtml(s.url)}</a></li>`).join('') + '</ol>' : '')
+  const fullHtml = () => (rep.current?.innerHTML || '') + (sources.length ? '<h2>Sources</h2><ol>' + sources.map((s) => `<li id="src-${safeHtml(s.n)}">${safeHtml(s.title)}, ${safeHtml(s.source)}${s.date ? ', ' + safeHtml(s.date) : ''}. <a href="${safeUrl(s.url)}">${safeHtml(s.url)}</a></li>`).join('') + '</ol>' : '')
   const filteredReports = docs.filter((d) => !reportSearch.trim() || d.title.toLowerCase().includes(reportSearch.trim().toLowerCase()))
 
   const examples = [
-    { badge: 'Comparison', pill: 'bg-blue-500/12 text-blue-500', q: 'Compare the top 3 budget laptops for students in 2026' },
-    { badge: 'Live News', pill: 'bg-rose-500/12 text-rose-500', q: 'Latest news on global AI breakthroughs this week' },
-    { badge: 'Explainer', pill: 'bg-emerald-500/12 text-emerald-500', q: 'How does solar net metering work?' },
+    { badge: 'Comparison', pill: 'bg-blue-500/12 text-blue-500', q: 'Compare three good laptops for students on a budget' },
+    { badge: 'News', pill: 'bg-rose-500/12 text-rose-500', q: 'What happened in space exploration this week?' },
+    { badge: 'Explainer', pill: 'bg-emerald-500/12 text-emerald-500', q: 'How do heat pumps work, and when do they pay off?' },
   ]
 
   return (
@@ -1443,7 +1426,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
         search={reportSearch}
         onSearch={setReportSearch}
         searchPlaceholder="Search reports…"
-        primaryAction={{ label: 'New Research', icon: Sparkles, onClick: resetResearch }}
+        primaryAction={{ label: 'New Research', icon: Plus, onClick: resetResearch }}
         action={<button className="ws-icon" title="New research" onClick={resetResearch}><Plus size={15} /></button>}
       >
         {!filteredReports.length && <p className="text-[12px] text-[var(--text-3)] px-2.5 py-2">Saved reports appear here.</p>}
@@ -1455,7 +1438,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
             title={d.title}
             sub={ago(d.updated)}
             onClick={() => openDoc(d)}
-            onDelete={async () => { if (confirm('Delete this report?')) { await api(`/api/ws/docs/${d.id}`, { method: 'DELETE' }); list() } }}
+            onDelete={async () => { if (await sure('Delete this report?')) { await api(`/api/ws/docs/${d.id}`, { method: 'DELETE' }); list() } }}
           />
         ))}
       </Side>
@@ -1466,9 +1449,9 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
             <div className="studio-bar shrink-0 p-3">
               <div className="flex gap-2 max-w-[900px] mx-auto">
                 <input dir="auto" value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run()} placeholder="What do you want to research?" className="bn studio-input flex-1 h-10 px-3 text-[14px]" />
-                <select value={depth} onChange={(e) => setDepth(e.target.value)} className="studio-input h-10 px-2.5 text-[13px] w-28" aria-label="Depth">
+                <Select value={depth} onChange={(e) => setDepth(e.target.value)} className="studio-input h-10 px-2.5 text-[13px] w-28" aria-label="Depth">
                   <option value="standard">Standard</option><option value="deep">Deep</option>
-                </select>
+                </Select>
                 <button className="studio-primary-btn h-10 px-4 rounded-xl text-[13.5px] font-medium flex items-center gap-1.5" onClick={() => run()} disabled={busy || !question.trim()}>
                   {busy ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}<span>Research</span>
                 </button>
@@ -1489,7 +1472,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
               </div>
               {sources.length > 0 && (
                 <div className="studio-side xl:w-[320px] shrink-0 max-h-[40%] xl:max-h-none overflow-y-auto scroll-thin border-t xl:border-t-0 xl:border-l p-2.5">
-                  <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-3)] px-2 py-1.5">Sources ({sources.length})</div>
+                  <div className="text-[12px] font-medium text-[var(--text-3)] px-2 py-1.5">Sources ({sources.length})</div>
                   {sources.map((s) => (
                     <a key={s.n} id={`src-${s.n}`} href={s.url} target="_blank" rel="noopener noreferrer" className="block rounded-xl px-2.5 py-2 hover:bg-[var(--surface-2)] scroll-mt-4">
                       <div className="flex items-start gap-2">
@@ -1509,15 +1492,13 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
         ) : (
           <div className="studio-canvas flex-1 min-h-0 overflow-y-auto scroll-thin p-4 sm:p-8 flex flex-col items-center justify-center">
             <div className="w-full max-w-[740px] flex flex-col items-center text-center">
-              <div className="w-14 h-14 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-hi)] grid place-items-center mb-4">
-                <Globe size={26} strokeWidth={1.75} />
-              </div>
+              <Globe size={28} strokeWidth={1.5} className="mb-4 text-[var(--text-3)]" />
               <h2 className="text-[22px] sm:text-[25px] font-semibold tracking-tight text-[var(--text-1)]">Start a research question</h2>
               <p className="mt-2 text-[13.5px] text-[var(--text-3)] max-w-md leading-relaxed">
                 Searches the web, reads live pages, and writes a structured report that cites only real sources.
               </p>
 
-              {/* Elevated centered search box */}
+              {/* Search box */}
               <div className="studio-paper w-full rounded-2xl p-3 sm:p-4 mt-6 text-left">
                 <div className="flex items-center gap-2.5 px-2 pb-2.5 border-b border-[var(--border-1)]">
                   <Search size={18} className="text-[var(--text-3)] shrink-0" />
@@ -1536,10 +1517,10 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
                     <span>Cites verified live pages</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <select value={depth} onChange={(e) => setDepth(e.target.value)} className="studio-input h-9 px-2.5 text-[13px]" aria-label="Depth">
+                    <Select value={depth} onChange={(e) => setDepth(e.target.value)} className="studio-input h-9 px-2.5 text-[13px]" aria-label="Depth">
                       <option value="standard">Standard</option>
                       <option value="deep">Deep</option>
-                    </select>
+                    </Select>
                     <button className="studio-primary-btn h-9 px-4 rounded-xl text-[13.5px] font-medium flex items-center gap-1.5" onClick={() => run()} disabled={busy || !question.trim()}>
                       <Search size={14} /><span>Research</span>
                     </button>
@@ -1584,64 +1565,7 @@ function ResearchStudio({ setCtx, setApply }: EnvProps) {
   )
 }
 
-// ── 5. App Launcher (admin, this PC) ────────────────────────────────────────────────────────
-type App = { name: string; category: string; icon: string; path: string }
-function AppLauncher({ setCtx, setApply }: EnvProps) {
-  const [apps, setApps] = useState<App[] | null>(null)
-  const [q, setQ] = useState('')
-  const [favs, setFavs] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('ws.fav.apps') || '[]') } catch { return [] } })
-  const [err, setErr] = useState('')
-  const load = () => api('/api/ws/apps').then((r) => setApps(r.apps)).catch((e) => setErr(String(e.message || e)))
-  useEffect(() => { load() }, [])
-  useEffect(() => { setApply([]) }, [])
-  setCtx(() => ({ context: apps ? `Installed Windows apps (${apps.length}):\n` + apps.slice(0, 120).map((a) => `${a.name} (${a.category})`).join(', ') : '' }))
-  const launch = async (a: App) => {
-    try { await post('/api/ws/apps/launch', { path: a.path, name: a.name }); toast(`Opening ${a.name}`) }
-    catch (e: any) { toast(String(e.message || e), false) }
-  }
-  const fav = (name: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    const next = favs.includes(name) ? favs.filter((x) => x !== name) : [name, ...favs].slice(0, 12)
-    setFavs(next); localStorage.setItem('ws.fav.apps', JSON.stringify(next))
-  }
-  const shown = (apps || []).filter((a) => !q.trim() || a.name.toLowerCase().includes(q.toLowerCase()) || a.category.toLowerCase().includes(q.toLowerCase()))
-  const cats = [...new Set(shown.map((a) => a.category))]
-  const pinned = shown.filter((a) => favs.includes(a.name))
-  const Grid = ({ items }: { items: App[] }) => (
-    <div className="ws-grid">
-      {items.map((a) => (
-        <button key={a.path} onClick={() => launch(a)} title={`${a.name}\n${a.path}`}
-          className="studio-card group relative flex flex-col items-center gap-1.5 p-2.5 text-center">
-          <span className={`absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 ${favs.includes(a.name) ? '!opacity-100 text-amber-400' : 'text-[var(--text-3)]'}`}
-            onClick={(e) => fav(a.name, e)} title="Pin"><Star size={11} fill={favs.includes(a.name) ? 'currentColor' : 'none'} /></span>
-          {a.icon ? <img src={mediaUrl(a.icon)} alt="" className="w-9 h-9 object-contain" loading="lazy" />
-            : <span className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] grid place-items-center text-sm font-semibold text-[var(--accent-hi)]">{a.name[0]}</span>}
-          <span className="text-[11.5px] leading-tight line-clamp-2">{a.name}</span>
-        </button>
-      ))}
-    </div>
-  )
-  return (
-    <div className="flex-1 min-h-0 flex flex-col">
-      <Bar>
-        <div className="studio-input flex items-center h-9 px-3 gap-2 flex-1 max-w-md">
-          <Search size={14} className="text-[var(--text-3)]" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search installed apps…" className="bg-transparent outline-none text-[13.5px] w-full" autoFocus />
-        </div>
-        <span className="text-[12px] text-[var(--text-3)] ml-auto">{apps ? `${apps.length} apps on this PC` : 'Scanning Start Menu…'}</span>
-      </Bar>
-      <div className="studio-canvas flex-1 min-h-0 overflow-y-auto scroll-thin p-4">
-        {err && <p className="text-[13px] text-rose-400 p-2">{err}</p>}
-        {apps === null && !err && <div className="flex items-center gap-2 text-[var(--text-3)] p-4"><Loader2 size={15} className="animate-spin" />Reading installed apps…</div>}
-        {pinned.length > 0 && <><div className="ws-h">Pinned</div><Grid items={pinned} /></>}
-        {cats.map((c) => <div key={c}><div className="ws-h">{c}</div><Grid items={shown.filter((a) => a.category === c)} /></div>)}
-        {apps && !shown.length && <Empty icon={AppWindow} title="No matching apps" text="Try another name." />}
-      </div>
-    </div>
-  )
-}
-
-// ── 6. Visual Intelligence ──────────────────────────────────────────────────────────────────
+// ── 5. Pictures ──────────────────────────────────────────────────────────────────
 let visSel: string[] = []
 function VisualStudio({ setCtx, setApply, send }: EnvProps) {
   const { files, load } = useFiles('image')
@@ -1694,12 +1618,12 @@ function VisualStudio({ setCtx, setApply, send }: EnvProps) {
   const filteredPics = (files || []).filter((f) => !picSearch.trim() || f.name.toLowerCase().includes(picSearch.trim().toLowerCase()))
 
   const visCaps = [
-    { title: 'Describe Image', desc: 'Detailed scene analysis, captions & descriptions', icon: Camera, tint: 'bg-blue-500/12 text-blue-500', prompt: quick[0][1] },
-    { title: 'Identify Objects', desc: 'Detect objects, labels & visual elements', icon: Search, tint: 'bg-purple-500/12 text-purple-500', prompt: quick[1][1] },
-    { title: 'Read Text (OCR)', desc: 'Extract text, handwriting & tables from images', icon: ScanText, tint: 'bg-emerald-500/12 text-emerald-500', prompt: quick[2][1] },
-    { title: 'Explain Diagram', desc: 'Understand charts, architecture & flow diagrams', icon: Workflow, tint: 'bg-amber-500/12 text-amber-500', prompt: quick[3][1] },
-    { title: 'Check Screenshot', desc: 'Review UI/UX, designs, code & bugs in screens', icon: Monitor, tint: 'bg-sky-500/12 text-sky-500', prompt: quick[4][1] },
-    { title: 'Compare Images', desc: 'Compare two images side-by-side for differences', icon: GitCompare, tint: 'bg-indigo-500/12 text-indigo-500', prompt: 'Compare the two pictures: what is the same and what is different?' },
+    { title: 'Describe Image', desc: 'Detailed scene analysis, captions & descriptions', icon: Camera, prompt: quick[0][1] },
+    { title: 'Identify Objects', desc: 'Detect objects, labels & visual elements', icon: Search, prompt: quick[1][1] },
+    { title: 'Read Text (OCR)', desc: 'Extract text, handwriting & tables from images', icon: ScanText, prompt: quick[2][1] },
+    { title: 'Explain Diagram', desc: 'Understand charts, architecture & flow diagrams', icon: Workflow, prompt: quick[3][1] },
+    { title: 'Check Screenshot', desc: 'Review UI/UX, designs, code & bugs in screens', icon: Monitor, prompt: quick[4][1] },
+    { title: 'Compare Images', desc: 'Compare two images side-by-side for differences', icon: GitCompare, prompt: 'Compare the two pictures: what is the same and what is different?' },
   ]
 
   return (
@@ -1736,7 +1660,7 @@ function VisualStudio({ setCtx, setApply, send }: EnvProps) {
                 {sel.indexOf(f.id) >= 0 && sel.length > 1 && <span className="absolute top-1.5 left-1.5 text-[10px] bg-[#2563eb] text-white rounded px-1.5 py-0.5 font-semibold">{sel.indexOf(f.id) + 1}</span>}
                 <span
                   className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 bg-black/70 text-white rounded-md p-1"
-                  onClick={async (e) => { e.stopPropagation(); if (confirm(`Remove ${f.name}?`)) { await api(`/api/ws/files/${f.id}`, { method: 'DELETE' }); setSel(sel.filter((x) => x !== f.id)); load() } }}
+                  onClick={async (e) => { e.stopPropagation(); if (await sure(`Remove ${f.name}?`)) { await api(`/api/ws/files/${f.id}`, { method: 'DELETE' }); setSel(sel.filter((x) => x !== f.id)); load() } }}
                 >
                   <Trash2 size={11} />
                 </span>
@@ -1775,9 +1699,7 @@ function VisualStudio({ setCtx, setApply, send }: EnvProps) {
                       </span>
                     ))}
                   </div>
-                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-hi)] grid place-items-center mb-3.5">
-                    <ImageIcon size={22} strokeWidth={1.75} />
-                  </div>
+                  <ImageIcon size={28} strokeWidth={1.5} className="mx-auto mb-3.5 text-[var(--text-3)]" />
                   <h2 className="text-[20px] font-semibold text-[var(--text-1)]">Add a picture</h2>
                   <p className="mt-2 text-[13.5px] text-[var(--text-3)] max-w-md mx-auto leading-relaxed">
                     Upload or drop a photo, screenshot, or diagram, then ask about it. Pictures are analyzed by a vision model; your originals are never changed.
@@ -1801,9 +1723,7 @@ function VisualStudio({ setCtx, setApply, send }: EnvProps) {
                       onClick={() => (cur ? send(c.prompt) : pick(root.current))}
                       className="studio-card p-4 text-left flex flex-col gap-2.5"
                     >
-                      <span className={`w-8 h-8 rounded-lg grid place-items-center ${c.tint}`}>
-                        <c.icon size={16} strokeWidth={1.75} />
-                      </span>
+                      <c.icon size={19} strokeWidth={1.6} className="text-[var(--text-3)]" />
                       <div>
                         <div className="text-[14px] font-semibold text-[var(--text-1)]">{c.title}</div>
                         <div className="text-[12.5px] text-[var(--text-3)] mt-0.5 leading-snug">{c.desc}</div>
@@ -1814,7 +1734,7 @@ function VisualStudio({ setCtx, setApply, send }: EnvProps) {
               </div>
             </div>
           ) : (
-            <div className="flex-1 min-h-0 relative overflow-hidden bg-[#07090d] cursor-grab active:cursor-grabbing select-none"
+            <div className="flex-1 min-h-0 relative overflow-hidden bg-[#090908] cursor-grab active:cursor-grabbing select-none"
               onWheel={(e) => setZoom((z) => Math.min(8, Math.max(0.25, z * (e.deltaY < 0 ? 1.1 : 0.9))))}
               onPointerDown={(e) => { drag.current = { x: e.clientX - pan.x, y: e.clientY - pan.y }; (e.target as HTMLElement).setPointerCapture?.(e.pointerId) }}
               onPointerMove={(e) => drag.current && setPan({ x: e.clientX - drag.current.x, y: e.clientY - drag.current.y })}

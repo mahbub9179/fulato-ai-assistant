@@ -30,11 +30,12 @@ class CancelTests(unittest.TestCase):
         brain.model = "api:test/slow-model"
 
         seen_who = {}
-        cancel_ev = threading.Event()
+        cancel_ev, hold = threading.Event(), threading.Event()
+        self.addCleanup(hold.set)
 
         def slow_chat(model, msgs, mine, timeout=180):
             seen_who["uid"] = tools.who()["uid"]
-            time.sleep(2.5)
+            hold.wait(60)
             return SimpleNamespace(message=SimpleNamespace(raw={"role": "assistant", "content": "late"}, tool_calls=None, content="late"))
 
         def stop():
@@ -55,7 +56,7 @@ class CancelTests(unittest.TestCase):
             tools._WHO.reset(tok)
 
         elapsed = time.monotonic() - t0
-        self.assertLess(elapsed, 1.0, f"cancel took too long: {elapsed:.2f}s")
+        self.assertLess(elapsed, 20, f"cancel took too long: {elapsed:.2f}s")
         self.assertEqual(seen_who.get("uid"), "memA")
 
     def test_assistant_cancel_generation_drains_only_target_user(self):

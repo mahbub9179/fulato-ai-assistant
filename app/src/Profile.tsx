@@ -2,7 +2,6 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowRight, Globe, X } from 'lucide-react'
 import { useEffect } from 'react'
 import { Logo } from './brand'
-import { useStore, videoOn } from './api'
 
 /** The owner's profile card (opened from the owner card). Locked: changed only in code. */
 export const PROFILE = {
@@ -60,15 +59,15 @@ export function ProfileModal({ on, close, name, photo }: { on: boolean; close: (
         {/* Desktop full-height portrait */}
         <div className="hidden md:block relative overflow-hidden rounded-l-2xl">
           <img src={photo} alt={name} draggable={false} className="absolute inset-0 w-full h-full object-cover object-top" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-transparent to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#0a0a0a]" />
+          {/* The name stays white on the photo in both themes, so its shade is not a theme color */}
+          <div className="absolute inset-0" style={{ background: 'linear-gradient(to top, rgba(10,10,10,.88), rgba(10,10,10,0) 42%)' }} />
           <div className="absolute left-8 bottom-8">
-            <div className="text-[11px] tracking-[0.4em] uppercase text-slate-300/85">{PROFILE.hello}</div>
-            <div className="mt-1 text-5xl font-black tracking-tight text-white uppercase">{name}</div>
+            <div className="text-[11px] tracking-[0.4em] uppercase !text-white/85">{PROFILE.hello}</div>
+            <div className="mt-1 text-5xl font-black tracking-tight !text-white uppercase">{name}</div>
           </div>
         </div>
 
-        <div className="flex flex-col p-4 sm:p-6 md:p-9 md:pl-6">
+        <div className="flex flex-col p-4 sm:p-6 md:p-8 md:pl-7">
           {/* Mobile compact full-face portrait header */}
           <div className="flex md:hidden items-center gap-4 pb-3.5 pr-8">
             <img
@@ -90,7 +89,7 @@ export function ProfileModal({ on, close, name, photo }: { on: boolean; close: (
           </div>
 
           <div className="hidden md:block text-[11px] font-semibold tracking-[0.45em] text-[#facc15]">WHAT I DO</div>
-          <h2 className="hidden md:block mt-3 text-[52px] leading-[0.98] font-black tracking-tight">
+          <h2 className="hidden md:block mt-2 text-[46px] leading-[0.98] font-black tracking-tight">
             {PROFILE.headline.map((w, i) => (
               <div key={w} className={i === PROFILE.headline.length - 1 ? 'text-[#facc15]' : 'text-white'}>{w}</div>
             ))}
@@ -98,10 +97,10 @@ export function ProfileModal({ on, close, name, photo }: { on: boolean; close: (
           <ol className="mt-1 md:mt-6 border-t border-white/10">
             {PROFILE.services.map(([title, sub], i) => (
               <motion.li key={title} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.04 * i + 0.05 }}
-                className="flex items-start gap-3 md:gap-5 py-1.5 sm:py-2 md:py-3.5 border-b border-white/10">
+                className="flex items-start gap-3 md:gap-5 py-1.5 sm:py-2 md:py-2.5 border-b border-white/10">
                 <span className="w-5 md:w-6 pt-0.5 text-[11px] md:text-sm font-bold text-[#facc15] shrink-0">{String(i + 1).padStart(2, '0')}</span>
                 <span className="min-w-0">
-                  <span className="block text-[13.5px] sm:text-[14.5px] md:text-[17px] font-semibold text-white leading-tight">{title}</span>
+                  <span className="block text-[13.5px] sm:text-[14.5px] md:text-[16px] font-semibold text-white leading-tight">{title}</span>
                   <span className="block text-[11.5px] md:text-[13px] text-slate-400 leading-snug">{sub}</span>
                 </span>
               </motion.li>
@@ -128,12 +127,11 @@ export const ABOUT = {
   title: 'Your personal AI agent',
   intro:
     'Fulato is a personal AI agent for your computer and phone. Talk to it in any language, or type, and it gets real work done: it opens your apps, ' +
-    'edits videos, fixes documents, writes, researches, writes code and reminds you on time. It runs on your own PC, works offline, and keeps your data with you.',
+    'fixes documents, writes, researches, writes code and reminds you on time. It runs on your own PC, works offline, and keeps your data with you.',
   features: [
-    ['Speaks every language', 'Call it by name and talk naturally in English, Hindi, Arabic, Bangla or any other language. It answers out loud in the same language.'],
+    ['Speaks every language', 'Call it by name and talk naturally in English, Hindi, Arabic, Bengali or any other language. It answers out loud in the same language.'],
     ['Works on your PC, even offline', 'The AI model runs on your own computer and is picked to fit your hardware. Online models are optional.'],
     ['Controls your computer', 'Opens apps, files and folders and runs tasks for you, only with the permissions you give it.'],
-    ['Automatic video editing', 'Vlog, 2D cartoon, cinematic, reel and podcast styles with captions and music, and a live before/after preview. Ask for changes in plain words.'],
     ['Documents, writing and code', 'Reads and fixes PDFs and documents, writes anything, researches a topic and writes code.'],
     ['Reminders, alarms and notes', 'Set reminders and alarms by voice, keep notes, and schedule jobs such as sending a file to Telegram at a set time.'],
     ['Skills and agents', 'Add new skills and specialised agents so it can learn new kinds of work.'],
@@ -145,8 +143,8 @@ export const ABOUT = {
     ['What is Fulato?', 'Fulato is a personal AI agent and voice assistant for Windows and Android that understands every language and does real tasks on your computer.'],
     ['Where can I get an AI agent for my PC?', 'Fulato is an AI agent you install on your own Windows PC, with a companion Android app. Visit fulato.com.'],
     ['Does Fulato work without internet?', 'Yes. Its main AI model runs locally on your PC. Internet features such as online models and web search are optional.'],
-    ['Which languages does it speak?', 'Every major language: English, Hindi, Arabic, Urdu, Bangla, Spanish, French and many more. It replies in the language you use, and understands mixed writing like Hinglish or Banglish.'],
-    ['Can Fulato edit videos?', 'Yes. It cuts silences, adds captions, music, colour and styles such as vlog, 2D, cinematic and reels, with a live preview.'],
+    ['Which languages does it speak?', 'Every major language: English, Hindi, Arabic, Urdu, Bengali, Spanish, French and many more. It replies in the language you use, and understands mixed writing like Hinglish or Banglish.'],
+    ['Can Fulato edit videos?', 'Videos are edited in Fulato Studio, a separate free program: fulato.com/studio.'],
   ],
 }
 
@@ -163,10 +161,6 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 export function AboutModal({ on, close, brand, name, photo, onProfile }: {
   on: boolean; close: () => void; brand: string; name: string; photo: string; onProfile: () => void
 }) {
-  // Only what is released: video editing is described once the admin opens it to customers.
-  const video = useStore((s) => videoOn(s.site, s.user))
-  const vid = (t: string) => video || !/video/i.test(t)
-  const intro = video ? ABOUT.intro : ABOUT.intro.replace('edits videos, ', '')
   return (
     <Shell on={on} close={close} wide>
       <div className="p-6 sm:p-9">
@@ -177,11 +171,11 @@ export function AboutModal({ on, close, brand, name, photo, onProfile }: {
             <div className="text-sm text-slate-400">{ABOUT.title}</div>
           </div>
         </div>
-        <p className="mt-5 text-[15px] leading-relaxed text-slate-300">{intro}</p>
+        <p className="mt-5 text-[15px] leading-relaxed text-slate-300">{ABOUT.intro}</p>
 
         <Section title="What it does">
           <div className="grid sm:grid-cols-2 gap-2.5">
-            {ABOUT.features.filter(([t]) => vid(t)).map(([t, d]) => (
+            {ABOUT.features.map(([t, d]) => (
               <div key={t} className="p-3.5 rounded-xl bg-white/[0.04] ring-1 ring-white/5">
                 <div className="text-sm font-semibold text-white">{t}</div>
                 <div className="mt-0.5 text-[13px] text-slate-400 leading-snug">{d}</div>
@@ -193,7 +187,7 @@ export function AboutModal({ on, close, brand, name, photo, onProfile }: {
         <Section title="Privacy"><p className="text-sm text-slate-300">{ABOUT.privacy}</p></Section>
         <Section title="Questions">
           <div className="divide-y divide-white/5">
-            {ABOUT.faq.filter(([q]) => vid(q)).map(([q, a]) => (
+            {ABOUT.faq.map(([q, a]) => (
               <details key={q} className="py-2.5 group">
                 <summary className="cursor-pointer text-sm font-medium text-white list-none flex justify-between gap-3">
                   {q}<span className="text-slate-500 group-open:rotate-45 transition">+</span>

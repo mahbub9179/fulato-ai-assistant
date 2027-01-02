@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "dictate",
+  "description": "The small label shown while FULATO writes what is said: it may only hide itself",
+  "windows": ["dictate"],
+  "remote": {
+    "urls": ["http://127.0.0.1:8765/*", "http://127.0.0.1:8765"]
+  },
+  "permissions": ["core:window:allow-close"]
+}

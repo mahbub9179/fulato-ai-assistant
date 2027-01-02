@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.11' }
-      - run: python -m pip install psutil python-dateutil requests rapidfuzz openpyxl python-pptx pypdf mcp fastapi cryptography uvicorn websockets numpy numba onnxruntime ollama pillow scipy soundfile librosa opencv-contrib-python-headless faster-whisper
+      - run: python -m pip install psutil python-dateutil requests rapidfuzz openpyxl python-pptx pypdf mcp fastapi cryptography uvicorn websockets numpy onnxruntime ollama pillow soundfile librosa faster-whisper sounddevice send2trash
       - run: choco install -y --no-progress ffmpeg
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
@@ -30,10 +30,7 @@ jobs:
         working-directory: app
       - run: npm run build
         working-directory: app
-      - name: Tools for scenes made from code
-        shell: bash
-        run: mkdir -p tools && cp -r setup/scenes tools/scenes && npm ci --no-audit --no-fund --prefix tools/scenes
-      - name: Tests (what draws films runs alone, the rest three files at a time; a file that fails says so at the end)
+      - name: Tests (what opens a browser runs alone, the rest three files at a time; a file that fails says so at the end)
         shell: bash
         env:
           PYTHONUTF8: '1'
@@ -44,7 +41,7 @@ jobs:
           one() { s=$SECONDS; if python -c "$WATCHED" "$1" > "logs/tests/$1.log" 2>&1; then echo "ok     $1  $((SECONDS - s)) s  $(tail -1 "logs/tests/$1.log")"
             else echo "WRONG  $1  $((SECONDS - s)) s"; touch "logs/tests/$1.bad"; fi; }
           export -f one
-          heavy="test_stress test_engine test_encoders test_browsers test_editor_page test_exchange test_window_bar test_viewer test_beatcut test_camera"
+          heavy="test_window_bar"
           for f in $heavy; do one "$f"; done
           ls tests/test_*.py | xargs -n1 basename | sed 's/\.py$//' | grep -vxF "$(printf '%s\n' $heavy)" | xargs -P 3 -I{} bash -c 'one {}'
           for f in logs/tests/*.bad; do [ -e "$f" ] || exit 0; n=$(basename "$f" .bad); echo "::group::$n"; tail -c 9000 "logs/tests/$n.log"; echo "::endgroup::"

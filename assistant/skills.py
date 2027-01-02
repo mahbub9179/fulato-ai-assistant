@@ -3,7 +3,7 @@
 A skill is a folder with a SKILL.md file (the common Agent Skills format on GitHub):
 
     ---
-    name: video-edit
+    name: web-research
     description: One line that says when to use it.
     ---
     Instructions, steps, commands...

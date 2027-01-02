@@ -2,13 +2,13 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-// base './' so the same build works when served by the PC, inside Electron and inside the phone app.
+// base './' so the same build works when served by the PC, inside the desktop app and inside the phone app.
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss()],
   build: {
     outDir: 'dist', chunkSizeWarningLimit: 700,
-    // libraries that seldom change stay in files of their own, so an update of the studio is a small download
+    // libraries that seldom change stay in files of their own, so an update is a small download
     rolldownOptions: { output: { codeSplitting: { groups: [
       { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler|zustand)[\\/]/, priority: 3 },
       { name: 'motion', test: /node_modules[\\/](framer-motion|motion-dom|motion-utils)[\\/]/, priority: 2 },

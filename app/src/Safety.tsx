@@ -13,7 +13,7 @@ const NAMES: Record<string, string> = {
   browser_open: 'Open a page on your local network',
 }
 
-/** Title-bar SOS / Emergency Stop switch (admins only) with Hard SOS Lockdown modal + password unlock. */
+/** Title-bar SOS / Emergency Stop switch (admins only) with Full lockdown modal + password unlock. */
 export function EmergencyStop() {
   const halted = useStore((s) => s.halted)
   const sos = useStore((s) => s.sos)
@@ -44,7 +44,7 @@ export function EmergencyStop() {
     try {
       const r = await post('/api/admin/halt', { on })
       set({ halted: !!r.halted, sos: !!r.sos_active })
-      toast(on ? 'Emergency stop enabled — PC actions paused.' : 'Emergency stop lifted.', true)
+      toast(on ? 'Emergency stop is on. PC actions are paused.' : 'Emergency stop lifted.', true)
       setOpen(false)
     } catch (e: any) {
       setErr(String(e?.message || e))
@@ -59,7 +59,7 @@ export function EmergencyStop() {
       await post('/api/admin/sos', { reason: reason.trim() })
       set({ halted: true, sos: true, approvals: [] })
       setReason('')
-      toast('HARD SOS LOCKDOWN ACTIVE — remote access revoked.', true)
+      toast('Lockdown is on. Every other device is signed out.', true)
       setOpen(false)
     } catch (e: any) {
       setErr(String(e?.message || e))
@@ -76,7 +76,7 @@ export function EmergencyStop() {
       await post('/api/admin/sos/unlock', { password: pw })
       set({ halted: false, sos: false })
       setPw('')
-      toast('SOS Lockdown lifted on this PC.', true)
+      toast('Lockdown lifted.', true)
       setOpen(false)
     } catch (ex: any) {
       setErr(String(ex?.message || ex))
@@ -85,7 +85,7 @@ export function EmergencyStop() {
     }
   }
 
-  const label = sos ? 'SOS LOCKED' : halted ? 'Stopped' : 'SOS'
+  const label = sos ? 'Locked' : halted ? 'Stopped' : 'SOS'
 
   return (
     <>
@@ -93,19 +93,13 @@ export function EmergencyStop() {
         whileTap={{ scale: 0.92 }}
         onClick={() => { setErr(''); setOpen(true) }}
         title={sos
-          ? 'Hard SOS Lockdown is active — unlock with Admin password on this PC'
+          ? 'Lockdown is on. Unlock it with the admin password on this PC'
           : halted
-            ? 'Emergency stop is on — click to manage or lift'
-            : 'SOS Security & Emergency Stop (Ctrl+Shift+Backspace)'}
-        className={`topbar-estop-btn no-drag shrink-0 whitespace-nowrap flex items-center gap-1.5 text-[12.5px] font-semibold px-2.5 h-8 rounded-full border transition ${
-          sos
-            ? 'is-halted border-rose-500 bg-rose-600/25 text-rose-500 dark:text-rose-100 animate-pulse'
-            : halted
-              ? 'is-halted border-amber-400/70 bg-amber-500/20 text-amber-600 dark:text-amber-100'
-              : 'border-rose-500/35 text-rose-600 dark:text-rose-300 hover:bg-rose-500/12'
-        }`}
+            ? 'Emergency stop is on. Click to lift it'
+            : 'Emergency stop (Ctrl+Shift+Backspace)'}
+        className={`topbar-estop-btn no-drag ${halted || sos ? 'is-halted' : ''}`}
       >
-        {sos ? <Lock size={14} /> : <OctagonX size={14} />}
+        {sos ? <Lock size={17} strokeWidth={1.7} /> : <OctagonX size={17} strokeWidth={1.7} />}
         <span className="hidden xl:inline">{label}</span>
       </motion.button>
 
@@ -134,12 +128,12 @@ export function EmergencyStop() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <h2 className="text-[16px] font-semibold text-[var(--text-1)] leading-tight">
-                    {sos ? 'Hard SOS Lockdown Active' : halted ? 'Emergency Stop Active' : 'SOS Security Controls'}
+                    {sos ? 'Lockdown is on' : halted ? 'Emergency stop is on' : 'Emergency stop'}
                   </h2>
                   <p className="text-[12px] text-[var(--text-3)] mt-0.5 leading-snug">
                     {sos
-                      ? 'All remote sessions, paired phones, and PC actions are frozen. Enter your Admin password on this PC to lift lockdown.'
-                      : 'Immediately pause PC actions, or trigger Hard SOS Lockdown to revoke every remote device and session.'}
+                      ? 'Phones, other sessions and PC actions are blocked. Enter your admin password on this PC to lift it.'
+                      : 'Pause what FULATO does on this PC, or lock everything and sign out every other device.'}
                   </p>
                 </div>
                 <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="stg-close !w-8 !h-8 shrink-0">
@@ -171,7 +165,7 @@ export function EmergencyStop() {
                   </label>
                   <button type="submit" disabled={!!busy || !pw.trim()} className="btn btn-primary w-full !h-10 text-[13px]">
                     {busy === 'unlock' ? <Loader2 size={14} className="animate-spin" /> : <Unlock size={14} />}
-                    Unlock System
+                    Unlock
                   </button>
                 </form>
               ) : (
@@ -179,8 +173,8 @@ export function EmergencyStop() {
                   <div className="rounded-xl border border-[var(--border-1)] bg-[var(--surface-2)] p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <div className="text-[13px] font-semibold text-[var(--text-1)]">Quick Emergency Stop</div>
-                        <div className="text-[11.5px] text-[var(--text-3)]">Stops running commands, Pilot &amp; speech. Keeps your devices signed in.</div>
+                        <div className="text-[13px] font-semibold text-[var(--text-1)]">Pause</div>
+                        <div className="text-[11.5px] text-[var(--text-3)]">Stops commands, Bloom and speech. Your devices stay signed in.</div>
                       </div>
                       <button
                         type="button"
@@ -197,17 +191,17 @@ export function EmergencyStop() {
                   <div className="rounded-xl border border-rose-500/35 bg-rose-500/8 p-3.5 space-y-2.5">
                     <div>
                       <div className="text-[13px] font-semibold text-rose-600 dark:text-rose-200 flex items-center gap-1.5">
-                        <Lock size={13} />Hard SOS Lockdown
+                        <Lock size={13} />Full lockdown
                       </div>
                       <div className="text-[11.5px] text-[var(--text-2)] mt-0.5 leading-snug">
-                        Kills all PC actions &amp; Pilot, revokes all other sessions, disconnects all LAN &amp; E2EE phones, and blocks remote access (HTTP 423) until unlocked with your Admin password on this PC.
+                        Stops everything, signs out every phone and other session, and blocks access from outside until you enter your admin password on this PC.
                       </div>
                     </div>
                     <input
                       type="text"
                       maxLength={160}
                       className="field w-full !text-[12.5px]"
-                      placeholder="Optional incident note (e.g. Lost phone)"
+                      placeholder="Reason, if you like (e.g. lost phone)"
                       value={reason}
                       onChange={(e) => setReason(e.target.value)}
                     />
@@ -218,7 +212,7 @@ export function EmergencyStop() {
                       className="w-full h-10 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-[13px] inline-flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
                     >
                       {busy === 'sos' ? <Loader2 size={14} className="animate-spin" /> : <Lock size={14} />}
-                      Activate Hard SOS Lockdown
+                      Lock everything
                     </button>
                   </div>
                 </div>
@@ -252,7 +246,7 @@ export function ApprovalPrompt() {
         <motion.div key={a.id} className="fixed inset-0 z-[80] grid place-items-center bg-black/60 backdrop-blur-sm p-4"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
           <motion.div role="alertdialog" aria-modal="true" aria-labelledby="appr-title"
-            className="w-full max-w-md rounded-2xl border border-amber-300/40 bg-[#0b1220] p-5 grid gap-4 shadow-2xl"
+            className="w-full max-w-md rounded-2xl border border-amber-300/40 bg-[#0f0f0f] p-5 grid gap-4 shadow-2xl"
             initial={{ scale: 0.95, y: 8 }} animate={{ scale: 1, y: 0 }}>
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full grid place-items-center bg-amber-300/15 text-amber-200"><ShieldAlert size={20} /></div>

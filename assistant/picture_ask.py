@@ -1,5 +1,5 @@
 """Understands "remove the background" (and "make the background white") sent with a picture in the chat, and does it on
-this PC: BiRefNet when the user has downloaded it for the Video Studio, else a small free model (U-2-Net small, 4.6 MB).
+this PC: BiRefNet when it is on this PC, else a small free model (U-2-Net small, 4.6 MB).
 The words are in picture_ask.json, shared with the phone (app/src/pictureAsk.ts)."""
 from __future__ import annotations
 

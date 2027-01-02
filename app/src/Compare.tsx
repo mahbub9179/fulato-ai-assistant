@@ -1,6 +1,8 @@
 /** One question to several models, with the answers next to each other. */
 import { useEffect, useRef, useState } from 'react'
-import { Check, Cloud, Copy, Cpu, Loader2, Send, Sparkles, X } from 'lucide-react'
+import {
+  Check, Cloud, Combine, Copy, Cpu, Loader2, Send, X,
+} from 'lucide-react'
 import { post, toast, useStore } from './api'
 import { modelList, setChatModel, type ModelOpt } from './ModelPicker'
 import { useCompare } from './overlays'
@@ -104,7 +106,7 @@ export default function Compare() {
               <p dir="auto" className="bn text-[13.5px] font-medium break-words flex-1 min-w-0">{asked}</p>
               {doneAnswers.length >= 2 && (
                 <button type="button" className="ws-btn !h-8 shrink-0" disabled={synth.state === 'busy'} onClick={synthesize}>
-                  {synth.state === 'busy' ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                  {synth.state === 'busy' ? <Loader2 size={13} className="animate-spin" /> : <Combine size={13} />}
                   <span>Synthesize Best Answer</span>
                 </button>
               )}
@@ -113,7 +115,7 @@ export default function Compare() {
               <article className="mb-4 rounded-2xl border border-[#2f7cf6]/45 stg-hero-card overflow-hidden min-w-0 flex flex-col">
                 <header className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-[#2f7cf6]/20">
                   <span className="w-7 h-7 rounded-lg bg-[#2f7cf6]/15 text-[#2f7cf6] grid place-items-center shrink-0">
-                    <Sparkles size={14} />
+                    <Combine size={14} />
                   </span>
                   <div className="flex-1 min-w-0">
                     <span className="text-[13.5px] font-semibold text-[var(--text-1)]">Synthesized Best Answer</span>

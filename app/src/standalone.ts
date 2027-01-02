@@ -5,7 +5,8 @@
  */
 import { backgroundAsk, backgroundDone } from './pictureAsk'
 import { registerPlugin } from '@capacitor/core'
-import { DEFAULT_SITE, isNative, Msg, useStore } from './api'
+import { addPartial, DEFAULT_SITE, dropPartial, isNative, Msg, useStore } from './api'
+import { geminiThinking, isReasoningOnly, orderForChat, orderForSpeed, speedFields, takesTemperature } from './models'
 import { playReceiveSound } from './sounds'
 
 interface SecureVaultBridge {
@@ -155,12 +156,12 @@ export const STANDALONE_PRESETS: Record<string, PresetInfo> = {
 
 const FALLBACK_MODELS: Record<string, string[]> = {
   perplexity: ['sonar', 'sonar-pro', 'sonar-reasoning-pro', 'sonar-deep-research'],
-  anthropic: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest'],
+  anthropic: ['claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-5-6'],
 }
 
 const VISION_HINTS = [
-  'claude-3', 'claude-sonnet', 'claude-opus', 'claude-haiku',
-  'gpt-4o', 'gpt-4.1', 'gpt-5', 'gemini-', 'llama-4', 'qwen2.5-vl', 'qwen3-vl', 'grok-2-vision', 'grok-4', 'pixtral',
+  'claude-', 'gpt-4o', 'gpt-4.1', 'gpt-5', 'gpt-6', 'gpt-7', 'gemini-', 'gemma-3', 'gemma-4', 'llama-4', 'qwen2.5-vl', 'qwen3-vl', 'qwen3.8',
+  'grok-2-vision', 'grok-4', 'grok-5', 'pixtral', 'mistral-small', 'mistral-large-4', 'ministral', 'deepseek-flash', 'deepseek-v4.1', '-vl', '-omni',
 ]
 
 const PROVS_VAULT_KEY = 'fulato.standalone.vault'
@@ -188,7 +189,12 @@ type VaultData = {
   activeSession: string
   activeUserId: string
   cloudSession: CloudSession | null
+  pcKnown?: Record<string, number>  // chat id -> its time when phone and PC were last the same
+  pcMemory?: string[]  // the memory both had then
+  owner?: string  // whose chats and memory these are
+  others?: Record<string, Personal>  // of the other accounts that were signed in on this phone
 }
+type Personal = Pick<VaultData, 'history' | 'memories' | 'memoryPaused' | 'pcKnown' | 'pcMemory'>
 
 let _vault: VaultData | null = null
 let _vaultReady: Promise<void> | null = null
@@ -292,9 +298,16 @@ export async function initStandaloneVault(): Promise<void> {
           activeSession: typeof parsed?.activeSession === 'string' ? parsed.activeSession : '',
           activeUserId: typeof parsed?.activeUserId === 'string' ? parsed.activeUserId : '',
           cloudSession: parsed?.cloudSession && parsed.cloudSession.access_token ? parsed.cloudSession : null,
+          replyLanguage: typeof parsed?.replyLanguage === 'string' ? parsed.replyLanguage : 'auto',
+          memories: Array.isArray(parsed?.memories) ? parsed.memories : [],
+          memoryPaused: parsed?.memoryPaused === true,
+          pcKnown: parsed?.pcKnown && typeof parsed.pcKnown === 'object' ? parsed.pcKnown : {},
+          pcMemory: Array.isArray(parsed?.pcMemory) ? parsed.pcMemory : [],
+          owner: typeof parsed?.owner === 'string' ? parsed.owner : '',
+          others: parsed?.others && typeof parsed.others === 'object' ? parsed.others : {},
         }
       }
-      if (needsKeystoreMigration) {
+      if (needsKeystoreMigration || (_vault.cloudSession?.user.id || _vault.activeUserId || _vault.owner) !== _vault.owner) {
         await persistVault()
       }
     } catch {
@@ -342,8 +355,38 @@ export function loadStandaloneProviders(): StandaloneProvider[] {
   return _vault ? [..._vault.providers] : []
 }
 
-async function persistVault(): Promise<void> {
+let _saving: Promise<void> = Promise.resolve()
+/** One save at a time and in order, so a slow older one never lands on top of a newer one. */
+function persistVault(): Promise<void> {
+  _saving = _saving.then(writeVault, writeVault)
+  return _saving
+}
+const accountId = () => _vault?.owner || _vault?.activeUserId || 'default'
+
+/** Chats and memory belong to the account that is signed in. When another one signs in on the same phone, those of the first
+ *  are put aside and come back with it. */
+function settleOwner(): void {
+  const now = _vault?.cloudSession?.user.id || _vault?.activeUserId
+  if (!_vault || !now || _vault.owner === now) return
+  const others = { ..._vault.others }
+  if (_vault.owner) {
+    others[_vault.owner] = { history: _vault.history, memories: _vault.memories, memoryPaused: _vault.memoryPaused, pcKnown: _vault.pcKnown, pcMemory: _vault.pcMemory }
+    Object.assign(_vault, { history: [], memories: [], memoryPaused: false, pcKnown: {}, pcMemory: [] }, others[now])
+    delete others[now]
+  } else {  // kept until now without a name: they are of whoever is signed in
+    for (const k of ['standalone.chats', 'custom_instructions', 'saved_prompts', 'translate.prefs']) {
+      const old = `fulato.${k}.v1.default`, mine = `fulato.${k}.v1.${now}`, v = localStorage.getItem(old)
+      if (v === null) continue
+      try { if (localStorage.getItem(mine) === null) localStorage.setItem(mine, v); localStorage.removeItem(old) } catch {}
+    }
+  }
+  _vault.owner = now
+  _vault.others = others
+}
+
+async function writeVault(): Promise<void> {
   if (!_vault) return
+  settleOwner()
   const payload = JSON.stringify(_vault)
   if (isNative) {
     try {
@@ -379,10 +422,10 @@ type StandaloneThread = {
   updated_at: number
   messages: Msg[]
 }
-type StandaloneChatStore = { active_id: string; threads: StandaloneThread[] }
+type StandaloneChatStore = { active_id: string; threads: StandaloneThread[]; deleted?: Record<string, number> }
 
 function standaloneChatKey(): string {
-  const uid = _vault?.activeUserId || 'default'
+  const uid = accountId()
   return `fulato.standalone.chats.v1.${uid}`
 }
 
@@ -390,7 +433,7 @@ function loadStandaloneChatStore(): StandaloneChatStore {
   try {
     const raw = JSON.parse(localStorage.getItem(standaloneChatKey()) || '{}')
     const threads: StandaloneThread[] = Array.isArray(raw?.threads) ? raw.threads.filter((t: any) => t && t.id) : []
-    return { active_id: String(raw?.active_id || ''), threads }
+    return { active_id: String(raw?.active_id || ''), threads, deleted: raw?.deleted && typeof raw.deleted === 'object' ? raw.deleted : {} }
   } catch {
     return { active_id: '', threads: [] }
   }
@@ -404,7 +447,16 @@ function saveStandaloneChatStore(store: StandaloneChatStore): void {
       const unpinned = threads.filter((t) => !t.pinned).sort((a, b) => b.updated_at - a.updated_at)
       threads = [...pinned, ...unpinned.slice(0, Math.max(0, 80 - pinned.length))]
     }
-    localStorage.setItem(standaloneChatKey(), JSON.stringify({ active_id: store.active_id, threads }))
+    for (;;) {
+      try {
+        localStorage.setItem(standaloneChatKey(), JSON.stringify({ active_id: store.active_id, threads, deleted: store.deleted || {} }))
+        return
+      } catch (e) {  // the phone's storage is full: the oldest chat makes room, the newest is never lost
+        const oldest = threads.filter((t) => t.id !== store.active_id).sort((a, b) => Number(a.pinned) - Number(b.pinned) || a.updated_at - b.updated_at)[0]
+        if (!oldest) return
+        threads = threads.filter((t) => t !== oldest)
+      }
+    }
   } catch {}
 }
 
@@ -441,6 +493,68 @@ function syncStandaloneThread(msgs: Msg[]): void {
   found.updated_at = now
   saveStandaloneChatStore(store)
 }
+
+// ── kept the same as the PC (pcsync.ts carries it there and back) ──
+export type PcParts = { threads: StandaloneThread[]; index: Record<string, number>; deleted: Record<string, number>; memory: string[]; memory_base: string[] }
+
+export async function pcParts(): Promise<{ owner: string; parts: PcParts }> {
+  await initStandaloneVault()
+  const store = loadStandaloneChatStore(), known = _vault?.pcKnown || {}
+  const full = store.threads.filter((t) => t.messages?.length)
+  return {
+    owner: accountId(),
+    parts: {
+      threads: full.filter((t) => known[t.id] !== t.updated_at).map((t) => ({ ...t, messages: t.messages.map((m) => ({ type: m.type, text: m.text, t: m.t, ...(m.model ? { model: m.model } : {}) })) as Msg[] })),
+      index: Object.fromEntries(full.map((t) => [t.id, t.updated_at])),
+      deleted: store.deleted || {},
+      memory: getStandaloneMemories(),
+      memory_base: _vault?.pcMemory || [],
+    },
+  }
+}
+
+/** What both have, once, in the order it was written. Something may have been said on the phone while the PC answered. */
+function joinMessages(a: Msg[], b: Msg[]): Msg[] {
+  const seen = new Set<string>()
+  return [...a, ...b].sort((x, y) => x.t - y.t).filter((m) => { const k = `${m.type}|${m.t.toFixed(2)}|${m.text}`; return !seen.has(k) && !!seen.add(k) }).slice(-80)
+}
+
+export async function takeFromPc(sent: PcParts, got: { threads: StandaloneThread[]; deleted: Record<string, number>; memory: string[] }): Promise<void> {
+  _vault ??= emptyVault()
+  const store = loadStandaloneChatStore(), known: Record<string, number> = { ..._vault.pcKnown, ...sent.index }
+  let open = false
+  for (const t of got.threads || []) {
+    const mine = store.threads.find((x) => x.id === t.id)
+    known[t.id] = t.updated_at
+    if (!mine) { if (!(t.id in (store.deleted || {}))) store.threads.push({ ...t, messages: t.messages.slice(-80) }); continue }
+    const busy = mine.updated_at !== sent.index[t.id]  // changed here meanwhile: goes to the PC next time
+    const messages = joinMessages(mine.messages, t.messages)
+    if (t.id === store.active_id && messages.length !== mine.messages.length) open = true
+    Object.assign(mine, { messages, title: busy ? mine.title : t.title, updated_at: Math.max(mine.updated_at, t.updated_at) })
+  }
+  for (const [id, at] of Object.entries(got.deleted || {})) {
+    const mine = store.threads.find((t) => t.id === id)
+    if (mine && mine.updated_at <= at) { store.threads = store.threads.filter((t) => t !== mine); if (store.active_id === id) { store.active_id = ''; open = true } }
+  }
+  const old = Date.now() / 1000 - 180 * 86400
+  store.deleted = Object.fromEntries(Object.entries(store.deleted || {}).filter(([, at]) => at > old))
+  saveStandaloneChatStore(store)
+  _vault.pcKnown = Object.fromEntries(Object.entries(known).filter(([id]) => store.threads.some((t) => t.id === id)))
+  if (Array.isArray(got.memory)) {
+    const was = new Set(sent.memory.map((m) => m.toLowerCase()))
+    const since = getStandaloneMemories().filter((m) => !was.has(m.toLowerCase()))  // remembered while the PC answered
+    _vault.memories = [...new Set([...got.memory, ...since])].slice(-200)
+    _vault.pcMemory = got.memory
+  }
+  if (open) {
+    const now = store.threads.find((t) => t.id === store.active_id)?.messages || []
+    _vault.history = [...now]
+    if (isStandaloneOpen()) useStore.getState().set({ msgs: [...now] })
+  }
+  await persistVault()
+}
+
+const isStandaloneOpen = () => useStore.getState().conn?.base === STANDALONE_BASE && useStore.getState().state !== 'thinking'
 
 export function loadStandaloneHistory(): Msg[] {
   return _vault ? [..._vault.history] : []
@@ -481,37 +595,9 @@ const NON_CHAT_HINTS = [
 
 const GEMINI_PAID_OR_RETIRED_HINTS = [
   'gemini-2.5-pro', 'gemini-2.0-pro', 'gemini-1.5-pro', 'gemini-1.0',
-  'gemini-ultra', 'gemini-3-pro', 'gemini-3.1-pro',
+  'gemini-ultra', 'gemini-3-pro', 'gemini-3.1-pro', 'gemini-1.5-', 'gemini-2.0-', 'gemini-3.1-flash-lite-preview',
 ]
 const GITHUB_PAID_HINTS = ['o1-pro', 'o3-pro', 'gpt-5-pro']
-
-const PROVIDER_PREFERRED_MODELS: Record<string, string[]> = {
-  gemini: ['gemini-3-flash-preview', 'gemini-3-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-1.5-flash'],
-  groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'qwen/qwen3-32b', 'meta-llama/llama-4-scout-17b-16e-instruct', 'mixtral-8x7b-32768'],
-  openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
-  anthropic: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest', 'claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
-  openrouter: ['google/gemini-2.0-flash-exp:free', 'meta-llama/llama-3.3-70b-instruct:free', 'deepseek/deepseek-chat-v3-0324:free', 'qwen/qwen-2.5-72b-instruct:free'],
-  nvidia: ['meta/llama-3.3-70b-instruct', 'deepseek-ai/deepseek-v3', 'qwen/qwen2.5-72b-instruct', 'mistralai/mistral-large-2-instruct'],
-  github: ['gpt-4o-mini', 'gpt-4o', 'Meta-Llama-3.1-70B-Instruct', 'DeepSeek-V3'],
-  sambanova: ['Meta-Llama-3.3-70B-Instruct', 'DeepSeek-V3-0324', 'Qwen2.5-72B-Instruct'],
-  cerebras: ['llama-3.3-70b', 'llama3.1-8b', 'qwen-3-32b'],
-  mistral: ['mistral-small-latest', 'mistral-large-latest', 'open-mistral-nemo'],
-  huggingface: ['meta-llama/Llama-3.3-70B-Instruct', 'Qwen/Qwen2.5-72B-Instruct', 'mistralai/Mistral-7B-Instruct-v0.3'],
-  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
-  xai: ['grok-3-mini', 'grok-3', 'grok-2-latest'],
-  perplexity: ['sonar', 'sonar-pro'],
-  together: ['meta-llama/Llama-3.3-70B-Instruct-Turbo', 'Qwen/Qwen2.5-72B-Instruct-Turbo', 'deepseek-ai/DeepSeek-V3'],
-  fireworks: ['accounts/fireworks/models/llama-v3p3-70b-instruct', 'accounts/fireworks/models/deepseek-v3'],
-}
-
-const PREFERRED_CHAT_MODELS = [
-  'gemini-3-flash-preview', 'gemini-3-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite',
-  'gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash',
-  'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'llama-3.3-70b',
-  'gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1',
-  'claude-sonnet-4', 'claude-3-7-sonnet', 'claude-3-5-sonnet',
-  'deepseek-chat', 'deepseek-v3', 'qwen2.5-72b', 'qwen3-32b', 'mistral-small-latest', 'mistral-large-latest', 'grok-3-mini', 'sonar',
-]
 
 function isChatModel(modelId: string, kind = ''): boolean {
   const low = modelId.toLowerCase()
@@ -538,24 +624,7 @@ function filterModelsForKind(kind: string, models: string[]): string[] {
 }
 
 function rankChatModels(models: string[], kind = ''): string[] {
-  const list = filterModelsForKind(kind, models)
-  const providerPrefs = PROVIDER_PREFERRED_MODELS[kind] || []
-  const score = (m: string): number => {
-    const low = m.toLowerCase()
-    for (let i = 0; i < providerPrefs.length; i++) {
-      const p = providerPrefs[i].toLowerCase()
-      if (low === p || low.startsWith(p + '-') || low.endsWith('/' + p)) return i
-    }
-    for (let i = 0; i < PREFERRED_CHAT_MODELS.length; i++) {
-      const pref = PREFERRED_CHAT_MODELS[i]
-      if (low === pref || low.startsWith(pref + '-') || low.endsWith('/' + pref)) return 20 + i
-    }
-    if (low.includes('gemini') && low.includes('flash') && !low.includes('image')) return 60
-    if (low.includes('llama-3.3') || low.includes('llama-3.1')) return 65
-    if (low.includes('qwen') || low.includes('deepseek')) return 70
-    return 100
-  }
-  return [...list].sort((a, b) => score(a) - score(b) || a.localeCompare(b))
+  return orderForChat(kind, filterModelsForKind(kind, models))
 }
 
 function getReplyLanguage(): string {
@@ -668,7 +737,7 @@ async function tryStandaloneMemoryCommand(text: string): Promise<string | null> 
       const before = getStandaloneMemories().length
       const after = await addStandaloneMemory(fact)
       return after.length > before
-        ? 'Got it — I saved that to your personal memory.'
+        ? 'Got it. I saved that to your personal memory.'
         : 'That is already saved in your memory.'
     } catch (e: any) {
       return String(e?.message || 'Could not save that to memory.')
@@ -691,7 +760,10 @@ async function tryStandaloneMemoryCommand(text: string): Promise<string | null> 
 
 const failedModels = new Set<string>()
 function modelKey(pid: string, model: string): string { return `api:${pid}/${model}` }
-function clearFailedModels(): void { failedModels.clear() }
+function clearFailedModels(): void { failedModels.clear(); restingModels.clear() }
+/** Over its limit or too busy a moment ago: asked last for a few minutes instead of making every message wait for it. */
+const restingModels = new Map<string, number>()
+const isResting = (key: string) => (restingModels.get(key) || 0) > Date.now()
 function markModelFailed(pid: string, model: string): void { failedModels.add(modelKey(pid, model)) }
 
 function headersFor(p: StandaloneProvider): Record<string, string> {
@@ -826,7 +898,9 @@ function resolveModel(requested?: string): { provider: StandaloneProvider; model
         else paidCands.push({ provider: pr, model: m })
       }
     }
-    return [...freeCands, ...paidCands].slice(0, 6)
+    const all = [...freeCands, ...paidCands]
+    const rests = (c: ModelCandidate) => isResting(modelKey(c.provider.id, c.model))
+    return [...all.filter((c) => !rests(c)), ...all.filter(rests)].slice(0, 6)
   }
   if (chosen && chosen.startsWith('api:')) {
     const rest = chosen.slice(4)
@@ -876,12 +950,7 @@ type ImageGenAttempt = { result: ImageGenResult | null; error?: string }
 
 async function tryGeminiImageEdit(p: StandaloneProvider, text: string, images: string[]): Promise<ImageGenAttempt> {
   if (p.kind !== 'gemini' || !p.api_key) return { result: null }
-  const imgModels = [
-    'gemini-2.5-flash-image',
-    'gemini-2.5-flash-image-preview',
-    'gemini-2.0-flash-preview-image-generation',
-    'gemini-2.0-flash-exp-image-generation',
-  ]
+  const imgModels = ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-3', 'gemini-2.5-flash-image']
   const parts: any[] = [{ text: `${text}\n\n(${languageInstruction()})` }]
   for (const raw of images.filter(Boolean)) {
     const { mime, b64 } = stripDataUrl(raw)
@@ -890,9 +959,9 @@ async function tryGeminiImageEdit(p: StandaloneProvider, text: string, images: s
   let lastErr = ''
   for (const m of imgModels) {
     try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(p.api_key)}`, {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': p.api_key },
         body: JSON.stringify({
           contents: [{ role: 'user', parts }],
           generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
@@ -983,6 +1052,40 @@ async function tryAnyProviderImageGen(preferred: StandaloneProvider | null, text
   return { result: null, error: lastErr || undefined }
 }
 
+/** Reads an answer that arrives in pieces. "pick" finds the new words in one piece. */
+async function readPieces(r: Response, pick: (ev: any) => string, onText: (t: string) => void): Promise<string> {
+  const reader = r.body!.getReader()
+  const dec = new TextDecoder()
+  let buf = '', out = ''
+  const line = (raw: string) => {
+    if (!raw.startsWith('data:')) return
+    const body = raw.slice(5).trim()
+    if (!body || body === '[DONE]') return
+    let ev: any
+    try { ev = JSON.parse(body) } catch { return }
+    if (ev?.error) throw new Error(String(ev.error?.message || 'The answer stopped halfway.'))
+    const t = pick(ev)
+    if (t) { out += t; onText(t) }
+  }
+  for (;;) {
+    const { done, value } = await reader.read()
+    buf += done ? dec.decode() : dec.decode(value, { stream: true })
+    const lines = buf.split(/\r?\n/)
+    buf = done ? '' : lines.pop() || ''
+    lines.forEach(line)
+    if (done) return out
+  }
+}
+const inPieces = (r: Response) => Boolean(r.body) && /event-stream/i.test(r.headers.get('content-type') || '')
+
+/** Sends a request with the fields that make the answer start sooner; a provider that refuses them is asked without. */
+async function askQuickly(send: (extra: Record<string, unknown>) => Promise<Response>, extra: Record<string, unknown>): Promise<Response> {
+  const r = await send(extra)
+  if (r.ok || !Object.keys(extra).length || (r.status !== 400 && r.status !== 422)) return r
+  const why = await r.clone().text().catch(() => '')
+  return /reason|think|effort|output_config|unknown|unrecognized|unsupported|extra|not permitted/i.test(why) ? send({}) : r
+}
+
 async function callGeminiNative(
   p: StandaloneProvider,
   model: string,
@@ -991,6 +1094,7 @@ async function callGeminiNative(
   normImages: { mime: string; b64: string }[],
   effectiveSystem: string,
   signal?: AbortSignal,
+  onText?: (t: string) => void,
 ): Promise<string> {
   const contents: any[] = recent
     .filter((m) => m.text && !m.text.startsWith('Error:'))
@@ -1004,24 +1108,23 @@ async function callGeminiNative(
   }
   contents.push({ role: 'user', parts: userParts })
   const cleanModel = model.replace(/^models\//, '')
-  const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(p.api_key)}`,
+  const words = (j: any): string => (j?.candidates?.[0]?.content?.parts || []).filter((x: any) => x.text && !x.thought).map((x: any) => x.text).join('')
+  const r = await askQuickly((extra) => fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:${onText ? 'streamGenerateContent?alt=sse' : 'generateContent'}`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': p.api_key },
       signal,
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: effectiveSystem }] },
         contents,
-        generationConfig: { maxOutputTokens: 2048, temperature: 0.4 },
+        generationConfig: { maxOutputTokens: 4096, temperature: 0.4, ...extra },
       }),
     },
-  )
+  ), (() => { const t = geminiThinking(cleanModel, false); return t ? { thinkingConfig: t } : {} as Record<string, unknown> })())
   if (!r.ok) throw new Error(`${p.name} error ${r.status}: ${(await r.text()).slice(0, 220)}`)
-  const j = await r.json()
-  const parts = j?.candidates?.[0]?.content?.parts || []
-  const out = parts.filter((x: any) => x.text).map((x: any) => x.text).join('').trim()
-  return out || '(empty reply)'
+  const out = onText && inPieces(r) ? await readPieces(r, words, onText) : words(await r.json())
+  return out.trim() || '(empty reply)'
 }
 
 async function callProviderChat(
@@ -1033,10 +1136,11 @@ async function callProviderChat(
   systemPrompt?: string,
   signal?: AbortSignal,
   skipLangInstruction = false,
+  onText?: (t: string) => void,
 ): Promise<string> {
   const customInstr = (() => {
     try {
-      const uid = _vault?.activeUserId || 'default'
+      const uid = accountId()
       const ci = JSON.parse(localStorage.getItem(`fulato.custom_instructions.v1.${uid}`) || '{}')
       const parts: string[] = []
       if (ci?.about_me) parts.push(`About the user: ${String(ci.about_me).trim()}`)
@@ -1050,7 +1154,7 @@ async function callProviderChat(
   const recent = history.slice(-16).filter((m) => m.text && !m.text.startsWith('Error:'))
   const normImages = images.filter(Boolean).map(stripDataUrl)
   if (p.kind === 'gemini' && p.api_key) {
-    return callGeminiNative(p, model, recent, text, normImages, effectiveSystem, signal)
+    return callGeminiNative(p, model, recent, text, normImages, effectiveSystem, signal, onText)
   }
   if (p.kind === 'anthropic') {
     const messages: any[] = recent.map((m) => ({
@@ -1067,7 +1171,7 @@ async function callProviderChat(
     } else {
       messages.push({ role: 'user', content: text })
     }
-    const r = await fetch(`${p.base_url}/messages`, {
+    const r = await askQuickly((extra) => fetch(`${p.base_url}/messages`, {
       method: 'POST',
       headers: headersFor(p),
       signal,
@@ -1075,10 +1179,13 @@ async function callProviderChat(
         model,
         system: effectiveSystem,
         messages,
-        max_tokens: 2048,
+        max_tokens: 4096,
+        ...(onText ? { stream: true } : {}),
+        ...extra,
       }),
-    })
+    }), speedFields(p.kind, model, false))
     if (!r.ok) throw new Error(`${p.name} error ${r.status}: ${(await r.text()).slice(0, 220)}`)
+    if (onText && inPieces(r)) return await readPieces(r, (ev) => (ev?.delta?.type === 'text_delta' ? ev.delta.text || '' : ''), onText) || '(empty reply)'
     const j = await r.json()
     return (j.content || []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('') || '(empty reply)'
   }
@@ -1098,13 +1205,21 @@ async function callProviderChat(
   } else {
     messages.push({ role: 'user', content: text })
   }
-  const r = await fetch(`${p.base_url}/chat/completions`, {
+  const r = await askQuickly((extra) => fetch(`${p.base_url}/chat/completions`, {
     method: 'POST',
     headers: headersFor(p),
     signal,
-    body: JSON.stringify({ model, messages, max_tokens: 2048, temperature: 0.4 }),
-  })
+    body: JSON.stringify({
+      model,
+      messages,
+      ...(isReasoningOnly(model) ? { max_completion_tokens: 4096 } : { max_tokens: 4096 }),
+      ...(takesTemperature(model) ? { temperature: 0.4 } : {}),
+      ...(onText ? { stream: true } : {}),
+      ...extra,
+    }),
+  }), speedFields(p.kind, model, false))
   if (!r.ok) throw new Error(`${p.name} error ${r.status}: ${(await r.text()).slice(0, 220)}`)
+  if (onText && inPieces(r)) return await readPieces(r, (ev) => ev?.choices?.[0]?.delta?.content || '', onText) || '(empty reply)'
   const j = await r.json()
   return j?.choices?.[0]?.message?.content || '(empty reply)'
 }
@@ -1117,11 +1232,7 @@ type StandaloneFile = {
 const _wsDocs = new Map<string, StandaloneDoc>()
 const _wsFiles = new Map<string, StandaloneFile>()
 
-let _studioUrl: ((path: string) => string) | null = null
-/** Set by phoneStudioApi once it is loaded: addresses of the Studio's files on this phone. */
-export const setStudioUrl = (f: (path: string) => string) => { _studioUrl = f }
 export function getStandaloneMediaUrl(path: string): string {
-  if (path.startsWith('/api/video/studio/')) return _studioUrl?.(path) || ''
   const m = path.match(/^\/api\/ws\/files\/([^/]+)\/raw/)
   if (!m) return ''
   return _wsFiles.get(m[1])?.dataUrl || ''
@@ -1195,7 +1306,6 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   const body = typeof opts.body === 'string' && opts.body ? JSON.parse(opts.body) : {}
   const st = useStore.getState()
 
-  if (pathname.startsWith('/api/video/')) return (await import('./phoneStudioApi')).studioApi(reqUrl, method, body) as Promise<T>
   if (path === '/api/ping') return { ok: true } as T
   if (pathname === '/api/weather' && method === 'GET') {
     const cityParam = (reqUrl.searchParams.get('city') || '').trim()
@@ -1401,8 +1511,8 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   }
   if (path === '/api/plugins' || path === '/api/connectors') {
     const items = [
-      { id: 'gmail', name: 'Gmail', tagline: 'Draft-only Inbox Access', category: 'google', description: 'Search your inbox, read emails, and draft replies — never auto-sends.', access_badge: 'Draft-only', actions: ['search_emails', 'read_email', 'create_draft'], connected: false },
-      { id: 'google_calendar', name: 'Google Calendar', tagline: 'Live Schedule & Events', category: 'google', description: 'Read upcoming events and create calendar entries from chat or Pilot.', access_badge: 'Read & Write', actions: ['list_events', 'create_event'], connected: false },
+      { id: 'gmail', name: 'Gmail', tagline: 'Draft-only Inbox Access', category: 'google', description: 'Search your inbox, read emails, and draft replies. Nothing is sent by itself.', access_badge: 'Draft-only', actions: ['search_emails', 'read_email', 'create_draft'], connected: false },
+      { id: 'google_calendar', name: 'Google Calendar', tagline: 'Live Schedule & Events', category: 'google', description: 'Read upcoming events and create calendar entries from chat or Bloom.', access_badge: 'Read & Write', actions: ['list_events', 'create_event'], connected: false },
       { id: 'google_drive', name: 'Google Drive & Docs', tagline: 'Files, Docs & Sheets', category: 'google', description: 'Search Drive files and read Docs or Sheets directly into AI context.', access_badge: 'Read-only', actions: ['search_files', 'read_file'], connected: false },
       { id: 'github', name: 'GitHub', tagline: 'Repos, Issues & PRs', category: 'developer', description: 'Browse repositories, inspect open issues, and file issues from chat.', access_badge: 'Read & Write', actions: ['list_repos', 'list_issues', 'create_issue'], connected: false },
       { id: 'notion', name: 'Notion', tagline: 'Pages, Wikis & Notes', category: 'developer', description: 'Search pages, read notes, and append fresh ideas to Notion.', access_badge: 'Read & Append', actions: ['search_pages', 'read_page', 'append_note'], connected: false },
@@ -1735,13 +1845,13 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     st.add(userMsg)
     st.set({ state: 'thinking', status: 'Thinking…' })
     const afterUser = [...hist, userMsg]
-    await saveStandaloneHistory(afterUser)
+    void saveStandaloneHistory(afterUser)  // in the background: the question is on its way meanwhile
     if (!images.length) {
       const memReply = await tryStandaloneMemoryCommand(text)
       if (memReply) {
         const replyMsg: Msg = { type: 'reply', text: memReply, t: Date.now() / 1000, model: 'Memory' }
         st.add(replyMsg)
-        await saveStandaloneHistory([...afterUser, replyMsg])
+        void saveStandaloneHistory([...afterUser, replyMsg])
         st.set({ state: 'idle', status: 'Ready' })
         return { ok: true, reply: memReply } as T
       }
@@ -1760,7 +1870,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       } catch (e: any) { replyText = String(e?.message || 'The background could not be removed from this picture.') }
       const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: 'On this phone', ...(thumbs.length ? { thumbs } : {}) }
       st.add(replyMsg)
-      await saveStandaloneHistory([...afterUser, replyMsg])
+      void saveStandaloneHistory([...afterUser, replyMsg])
       st.set({ state: 'idle', status: 'Ready' })
       return { ok: true, reply: replyText } as T
     }
@@ -1782,7 +1892,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
             : 'On-device local AI models currently support text only and cannot inspect photos. Connect online with a vision-capable API key (such as Google Gemini or OpenAI in Settings → API Keys) to analyze images.'
           const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: 'local-guard' }
           st.add(replyMsg)
-          await saveStandaloneHistory([...afterUser, replyMsg])
+          void saveStandaloneHistory([...afterUser, replyMsg])
           st.set({ state: 'idle', status: 'Ready (Offline AI)' })
           return { ok: true, reply: replyText } as T
         }
@@ -1793,7 +1903,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
           : localRes.text
         const replyMsg: Msg = { type: 'reply', text: cleanLocal, t: Date.now() / 1000, model: localRes.model }
         st.add(replyMsg)
-        await saveStandaloneHistory([...afterUser, replyMsg])
+        void saveStandaloneHistory([...afterUser, replyMsg])
         st.set({ state: 'idle', status: 'Ready (Offline AI)' })
         return { ok: true, reply: cleanLocal } as T
       }
@@ -1809,7 +1919,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
             thumbs: imgAttempt.result.images,
           }
           st.add(replyMsg)
-          await saveStandaloneHistory([...afterUser, replyMsg])
+          void saveStandaloneHistory([...afterUser, replyMsg])
           st.set({ state: 'idle', status: 'Ready (API Mode)' })
           return { ok: true, reply: imgAttempt.result.text } as T
         }
@@ -1820,7 +1930,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
             : 'This kind of edit needs an image-capable AI provider. Add a Google Gemini or OpenAI API key in Settings → API Keys. Removing a background works without a key: write "remove background".'
           const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: 'image-guard' }
           st.add(replyMsg)
-          await saveStandaloneHistory([...afterUser, replyMsg])
+          void saveStandaloneHistory([...afterUser, replyMsg])
           st.set({ state: 'idle', status: 'Ready (API Mode)' })
           return { ok: true, reply: replyText } as T
         }
@@ -1831,7 +1941,9 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
       for (const c of candidates) {
         if (ac.signal.aborted) break
         try {
-          const raw = await callProviderChat(c.provider, c.model, hist, text, images, undefined, ac.signal)
+          dropPartial()
+          st.set({ partial: '' })
+          const raw = await callProviderChat(c.provider, c.model, hist, text, images, undefined, ac.signal, false, (t) => { if (!ac.signal.aborted) addPartial(t) })
           if (ac.signal.aborted) break
           if (isDegenerateReply(raw)) {
             lastErr = new Error(`${c.provider.name} (${c.model}) returned an unreadable response`)
@@ -1845,32 +1957,37 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
           if (ac.signal.aborted || err?.name === 'AbortError') break
           lastErr = err
           const msg = String(err?.message || '')
+          if (/\b(429|500|502|503|504|529)\b/.test(msg)) restingModels.set(modelKey(c.provider.id, c.model), Date.now() + 180_000)
           if (/400|403|404|not enabled|not supported|not found|not available|billing|credit/i.test(msg)) {
             markModelFailed(c.provider.id, c.model)
             notifyModelsChanged()
           }
-          if (!/400|404|429|503|not enabled|not supported|not found/i.test(msg)) break
+          if (!/400|404|429|50[0-4]|529|not enabled|not supported|not found/i.test(msg)) break
         }
       }
       if (ac.signal.aborted) {
+        dropPartial()
         if (_activeCmdAbort === ac) _activeCmdAbort = null
         st.set({ partial: '', state: 'idle', status: 'Ready (API Mode)' })
         return { ok: true, cancelled: true } as T
       }
+      dropPartial()
       if (lastErr) throw lastErr
       const replyMsg: Msg = { type: 'reply', text: replyText, t: Date.now() / 1000, model: usedModel }
+      st.set({ partial: '' })
       st.add(replyMsg)
       playReceiveSound()
-      await saveStandaloneHistory([...afterUser, replyMsg])
+      void saveStandaloneHistory([...afterUser, replyMsg])
       st.set({ state: 'idle', status: 'Ready (API Mode)' })
       return { ok: true, reply: replyText } as T
     } catch (e: any) {
+      dropPartial()
       if (ac.signal.aborted || e?.name === 'AbortError') {
         if (_activeCmdAbort === ac) _activeCmdAbort = null
         st.set({ partial: '', state: 'idle', status: 'Ready (API Mode)' })
         return { ok: true, cancelled: true } as T
       }
-      st.set({ state: 'idle', status: 'Ready (API Mode)' })
+      st.set({ partial: '', state: 'idle', status: 'Ready (API Mode)' })
       const errMsg: Msg = { type: 'reply', text: `Error: ${e?.message || e}`, t: Date.now() / 1000 }
       st.add(errMsg)
       throw e
@@ -1952,6 +2069,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     if (method === 'DELETE' && !action) {
       const wasActive = store.active_id === tid
       store.threads.splice(idx, 1)
+      store.deleted = { ...(store.deleted || {}), [tid]: Date.now() / 1000 }  // the PC deletes it too
       if (wasActive) {
         store.active_id = ''
         await saveStandaloneHistory([])
@@ -1962,7 +2080,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
   }
   if (pathname === '/api/custom-instructions') {
-    const uid = _vault?.activeUserId || 'default'
+    const uid = accountId()
     const key = `fulato.custom_instructions.v1.${uid}`
     if (method === 'POST') {
       const next = {
@@ -1980,7 +2098,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
   }
   if (pathname === '/api/prompts' || pathname.startsWith('/api/prompts/')) {
-    const uid = _vault?.activeUserId || 'default'
+    const uid = accountId()
     const key = `fulato.saved_prompts.v1.${uid}`
     const loadList = (): any[] => { try { const a = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(a) ? a : [] } catch { return [] } }
     const saveList = (a: any[]) => { try { localStorage.setItem(key, JSON.stringify(a.slice(0, 60))) } catch {} }
@@ -2002,7 +2120,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
     }
   }
   if (pathname === '/api/translate/prefs') {
-    const uid = _vault?.activeUserId || 'default'
+    const uid = accountId()
     const key = `fulato.translate.prefs.v1.${uid}`
     const def = { source: 'auto', target: 'en', recent: ['en', 'bn', 'ar', 'es', 'fr'] }
     let cur = { ...def }
@@ -2174,23 +2292,31 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   return { ok: true } as T
 }
 
+/** Bloom's own choice. "auto" is the quickest suitable model of the keys given here, never the heavier chat model. */
+const PILOT_KINDS = ['gemini', 'groq', 'openai', 'cerebras', 'anthropic', 'mistral', 'openrouter', 'xai', 'deepseek']
 export function getActiveStandalonePilotConfig(requestedModel?: string): {
   providerKind: string
   apiKey: string
   baseUrl: string
   model: string
+  models: string[]
 } | null {
   try {
-    const { provider, candidates } = resolveModel(requestedModel)
-    const first = candidates[0]
-    const p = first?.provider || provider
-    if (!p?.api_key) return null
-    return {
-      providerKind: p.kind || 'openai',
-      apiKey: p.api_key,
-      baseUrl: p.base_url || '',
-      model: first?.model || p.models[0] || '',
+    const provs = loadStandaloneProviders().filter((p) => p.enabled && p.api_key && p.models.length)
+    const quick = (p: StandaloneProvider) => orderForSpeed(p.kind, filterModelsForKind(p.kind, p.models)).filter((m) => !failedModels.has(modelKey(p.id, m)))
+    let p: StandaloneProvider | undefined, own = ''
+    if (requestedModel && requestedModel !== 'auto') {
+      const asked = resolveModel(requestedModel)
+      p = asked.provider
+      own = asked.model
+    } else {
+      const place = (k: string) => { const i = PILOT_KINDS.indexOf(k); return i < 0 ? PILOT_KINDS.length : i }
+      p = provs.filter((x) => quick(x).length).sort((a, b) => place(a.kind) - place(b.kind))[0]
     }
+    if (!p?.api_key) return null
+    const models = [...new Set([...(own ? [own] : []), ...quick(p)])].slice(0, 5)
+    if (!models.length) return null
+    return { providerKind: p.kind || 'openai', apiKey: p.api_key, baseUrl: p.base_url || '', model: models[0], models }
   } catch {
     return null
   }
