@@ -158,7 +158,7 @@ export const LOCAL_MODEL_REGISTRY: LocalModelSpec[] = [
     downloadUrl: 'https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task',
     promptFormat: 'chatml',
     badges: ['Fastest', 'No Token'],
-    notes: 'Fastest offline multilingual model — runs directly on-device via Google LiteRT-LM on 6 GB+ RAM phones.',
+    notes: 'Fastest offline multilingual model. Runs on the phone itself with Google LiteRT-LM, on 6 GB+ RAM phones.',
   },
   {
     id: 'qwen2.5-1.5b-litert',

@@ -238,7 +238,7 @@ CLOUD_AUTH_KEY = "sb_publishable_Y0ARvZnNtVYtyma42_Zryw_g4zNeLQU"
 
 def _cloud_verify(email: str, password: str) -> dict | None:
     """Verify an email + password against FULATO Cloud Auth (Supabase) so accounts created
-    on fulato.com or Android also sign in seamlessly on Windows PC (even after reinstall)."""
+    on fulato.com or Android also sign in on Windows PC (even after reinstall)."""
     if not email or not password or "@" not in email:
         return None
     try:

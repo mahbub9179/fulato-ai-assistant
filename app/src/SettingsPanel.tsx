@@ -1,12 +1,12 @@
 import { HomeButton } from './HomeButton'
 import { AnimatePresence, motion } from 'framer-motion'
-import { AppWindow, LayoutGrid, ShieldCheck, AlarmClock, ArrowRight, Bot, Brain, Check, CheckCircle2, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Infinity as InfinityIcon, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, Keyboard, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
+import { AppWindow, LayoutGrid, ShieldCheck, AlarmClock, Bot, Brain, Check, ChevronRight, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, HardDrive, Heart, Info, Languages, Lock, LogOut, Mic, Monitor, Moon, Palette, Pencil, Shield, Sun, RotateCcw, GitBranch, Keyboard, KeyRound, Loader2, Plug, Plus, Radio, RefreshCw, Camera, Save, Search, Settings2, Smartphone, Sparkles, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wifi, X, Zap } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { PrivacyTab } from './Privacy'
 import { api, clearTlsPin, isNative, isStandaloneConn, myPhotoUrl, post, signOut, startWake, toast, useStore, Wake, wakeWanted } from './api'
-import { askSignOut } from './ConfirmDialog'
+import { askSignOut, sure } from './ConfirmDialog'
 import { openTranslate } from './overlays'
 import { useMedia } from './hooks'
 import { applyThemeAnimated, getGlass, getTheme, setGlass, ThemeMode } from './theme'
@@ -262,7 +262,7 @@ function MemoryList() {
   }
 
   const drop = async (i: number) => {
-    if (!items || !confirm(`Forget this?\n\n${items[i]}`)) return
+    if (!items || !(await sure(`Forget this?\n\n${items[i]}`))) return
     setBusy(true)
     try {
       apply(await post('/api/memory/forget', { index: i, text: items[i] }))
@@ -276,7 +276,7 @@ function MemoryList() {
   }
 
   const clearAll = async () => {
-    if (!items?.length || !confirm(`Clear all ${items.length} saved memories for this account?`)) return
+    if (!items?.length || !(await sure(`Clear all ${items.length} saved memories for this account?`))) return
     setBusy(true)
     try {
       apply(await post('/api/memory/clear', {}))
@@ -766,7 +766,7 @@ function PluginsQuickBanner({ goPlugins }: { goPlugins: () => void }) {
             )}
           </div>
           <p className="text-[11.5px] text-[var(--text-3)] truncate mt-0.5">
-            {count > 0 ? 'Manage connected apps, 1-click OAuth & live data preview' : '1-click connect Gmail, Calendar, Drive, GitHub & more'}
+            {count > 0 ? 'See and change your connected apps' : 'Gmail, Calendar, Drive, GitHub and more'}
           </p>
         </div>
         <ChevronRight size={16} className="text-[var(--text-3)] group-hover:text-[#2f7cf6] group-hover:translate-x-0.5 transition shrink-0" />
@@ -819,74 +819,15 @@ function AccessCard({ goKeys }: { goKeys: () => void }) {
 
   if (!info) return null
 
-  // Default today: 100% Free & Unlimited (no payment prompts, no artificial credit caps)
+  // Nothing is sold at the moment: say what it costs and where the AI comes from
   if (!info.billing_enabled) {
     return (
-      <Section
-        icon={Zap}
-        title="Access & Usage"
-        subtitle="Everything in FULATO is unlocked with zero subscriptions or credit limits."
-        right={
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25">
-            <CheckCircle2 size={11} />100% Free · $0
-          </span>
-        }
-      >
-        <div className="stg-free-hero p-4 space-y-3.5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-3 min-w-0 flex-1">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-[#2563eb] text-white grid place-items-center shrink-0 shadow-sm">
-                <InfinityIcon size={21} strokeWidth={2.2} />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[16px] font-semibold text-[var(--text-1)] tracking-[-0.015em] leading-snug">
-                  Unlimited Access
-                </div>
-                <p className="text-[12px] text-[var(--text-2)] leading-relaxed mt-0.5">
-                  Completely free — no subscriptions, no paywalls, and no token caps from FULATO.
-                </p>
-              </div>
-            </div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/14 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-[12px] font-semibold shrink-0">
-              <InfinityIcon size={14} />Unlimited
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11.5px]">
-              <span className="font-medium text-[var(--text-2)]">Usage allowance</span>
-              <span className="font-semibold text-emerald-600 dark:text-emerald-300 tabular-nums">Unlimited · $0 Forever</span>
-            </div>
-            <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
-              <div className="h-full w-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-[#2f7cf6]" />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {[
-              ['Unlimited AI Chat & Pilot', 'Connect 16+ Free & Paid API providers (Gemini, Groq, OpenRouter, GitHub & more)'],
-              ['Zero-Cost Offline AI', 'Run private local models on PC or Android with zero internet fees'],
-              ['All Features Unlocked', 'Meetings, Live Plugins, Autopilot & Sync included'],
-              ['Windows, Web & Android', 'One private workspace across all your devices with zero paywalls'],
-            ].map(([head, sub]) => (
-              <div key={head} className="stg-free-tile flex items-start gap-2">
-                <Check size={14} className="text-emerald-500 dark:text-emerald-400 mt-0.5 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-[12.5px] font-semibold text-[var(--text-1)] leading-snug">{head}</div>
-                  <div className="text-[11px] text-[var(--text-3)] leading-snug mt-0.5">{sub}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-1)]">
-            <span className="text-[11.5px] text-[var(--text-3)]">
-              Use free-tier keys or local models anytime — you never pay FULATO a cent.
-            </span>
-            <button type="button" onClick={goKeys} className="btn btn-primary !h-8 !px-3 text-xs shrink-0">
-              <KeyRound size={12} />Manage Free API Keys<ArrowRight size={12} />
-            </button>
-          </div>
+      <Section icon={Zap} title="What it costs" subtitle="FULATO is free. The AI runs with your own key or on this device.">
+        <div className="stg-card p-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[12.5px] text-[var(--text-2)] leading-relaxed min-w-0 flex-1 basis-64">
+            Free keys have a daily limit set by their provider. A paid key is billed by that provider, never by FULATO.
+          </p>
+          <button type="button" onClick={goKeys} className="btn !h-9 !px-3.5 text-[12.5px] shrink-0"><KeyRound size={13} />Manage keys</button>
         </div>
       </Section>
     )
@@ -958,7 +899,7 @@ function RemoteDevicesCard() {
       setPaired(res)
       setLabel('')
       refresh()
-      toast('Remote device paired — copy its key now (shown once)')
+      toast('Device paired. Copy its key now, it is shown only once')
     } catch (e: any) {
       toast(String(e?.message || e), false)
     } finally {
@@ -1457,23 +1398,23 @@ function ProfileAccountCard({ onAdmin, say }: { onAdmin: () => void; say: (t: st
   return (
     <Section
       icon={User}
-      title="Profile & Account"
-      subtitle="Manage your identity, profile photo, and account security."
+      title="Your account"
+      subtitle="Name, photo and password."
     >
       <div className="stg-card p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3.5">
-          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1 basis-60">
             <div className="relative shrink-0">
               {user.photo_v ? (
                 <img src={myPhotoUrl(user.photo_v)} alt="" className="w-14 h-14 rounded-2xl object-cover ring-2 ring-[#2f7cf6]/35" />
               ) : (
-                <span className="w-14 h-14 rounded-2xl grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-[16px] font-semibold shadow-sm">
-                  {user.role === 'admin' ? <Shield size={22} /> : initials}
+                <span className="w-14 h-14 rounded-2xl grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] !text-white text-[16px] font-semibold shadow-sm">
+                  {initials}
                 </span>
               )}
               <label
                 title={user.photo_v ? 'Change photo' : 'Add photo'}
-                className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] text-white grid place-items-center ring-2 ring-[var(--surface-solid)] cursor-pointer transition"
+                className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-[#2563eb] hover:brightness-110 !text-white grid place-items-center ring-2 ring-[var(--surface-solid)] cursor-pointer transition"
               >
                 {photoBusy ? <Loader2 size={11} className="animate-spin" /> : <Camera size={11} />}
                 <input type="file" accept="image/*" className="hidden" onChange={(e) => { pickPhoto(e.target.files?.[0]); e.target.value = '' }} />
@@ -1558,7 +1499,7 @@ function AppearanceCard({ say }: { say: (t: string) => void }) {
     <Section
       icon={Palette}
       title="Appearance"
-      subtitle="Choose your preferred color theme and visual polish."
+      subtitle="Light, dark, or the same as your device."
     >
       <div className="stg-card p-4 space-y-3.5">
         <div className="grid grid-cols-3 gap-2.5" role="radiogroup" aria-label="Appearance theme">
@@ -1592,12 +1533,12 @@ function AppearanceCard({ say }: { say: (t: string) => void }) {
                     </div>
                   )}
                   {id === 'dark' && (
-                    <div className="w-full h-full bg-[#0d111a] p-1.5 flex flex-col gap-1">
+                    <div className="w-full h-full bg-[rgb(13,17,26)] p-1.5 flex flex-col gap-1">
                       <div className="flex items-center gap-1">
                         <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
                         <span className="h-1.5 w-8 rounded-full bg-[#3b82f6]" />
                       </div>
-                      <div className="flex-1 rounded bg-[#151c2c] border border-white/10 p-1 flex flex-col gap-1">
+                      <div className="flex-1 rounded bg-[rgb(21,28,44)] border border-white/10 p-1 flex flex-col gap-1">
                         <span className="h-1 w-9 rounded-full bg-slate-500" />
                         <span className="h-1 w-6 rounded-full bg-slate-700" />
                       </div>
@@ -1609,9 +1550,9 @@ function AppearanceCard({ say }: { say: (t: string) => void }) {
                         <span className="h-1.5 w-5 rounded-full bg-[#2563eb]" />
                         <div className="flex-1 rounded-sm bg-white border border-slate-200" />
                       </div>
-                      <div className="w-1/2 h-full bg-[#0d111a] p-1 flex flex-col gap-1">
+                      <div className="w-1/2 h-full bg-[rgb(13,17,26)] p-1 flex flex-col gap-1">
                         <span className="h-1.5 w-5 rounded-full bg-[#3b82f6]" />
-                        <div className="flex-1 rounded-sm bg-[#151c2c] border border-white/10" />
+                        <div className="flex-1 rounded-sm bg-[rgb(21,28,44)] border border-white/10" />
                       </div>
                     </>
                   )}
@@ -1753,7 +1694,7 @@ function PcLinkCard({ say }: { say: (t: string) => void }) {
         <SwitchRow title="Keep both the same" desc={l.last ? `Last done ${new Date(l.last).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : 'Starts as soon as the PC answers.'} on={l.on} set={setPcSync} label="Keep phone and PC the same" />
         <div className="flex gap-2">
           <button type="button" className="btn flex-1 !h-10" disabled={busy} onClick={now}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} />Do it now</button>
-          <button type="button" className="btn !h-10" onClick={() => { if (confirm('Forget this PC? Chats and memory already on the phone stay.')) forgetPc() }}>Forget PC</button>
+          <button type="button" className="btn !h-10" onClick={async () => { if (await sure('Forget this PC? Chats and memory already on the phone stay.')) forgetPc() }}>Forget PC</button>
         </div>
       </div>
     </Section>
@@ -1917,7 +1858,7 @@ function PersonalizationAndSync({ say }: { say: (t: string) => void }) {
                   <div key={pr.id} className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-1)] px-3 py-2 text-[12.5px]">
                     <span className="font-mono font-semibold text-[#2f7cf6] shrink-0">{pr.slash}</span>
                     <span className="font-medium text-[var(--text-1)] truncate">{pr.title}</span>
-                    <span className="text-[11.5px] text-[var(--text-3)] truncate flex-1 hidden sm:inline">— {pr.body}</span>
+                    <span className="text-[11.5px] text-[var(--text-3)] truncate flex-1 hidden sm:inline">{pr.body}</span>
                     <button type="button" onClick={() => delPrompt(pr.id)} title="Delete prompt" aria-label={`Delete ${pr.title}`}
                       className="w-7 h-7 rounded-lg grid place-items-center text-[var(--text-3)] hover:text-rose-400 hover:bg-rose-500/10 shrink-0">
                       <Trash2 size={13} />
@@ -1980,7 +1921,7 @@ function SoftwareUpdateCard({ say }: { say: (t: string) => void }) {
       const r = await checkAppUpdate(force)
       setInfo(r)
       if (r.applied_now) {
-        say(`Updated to v${r.latest_version} — reloading…`)
+        say(`Updated to v${r.latest_version}, reloading…`)
       } else if (force) {
         say(r.error ? r.error : r.update_available ? `Update v${r.latest_version} available` : `Up to date (v${r.current_version})`)
       }
@@ -2170,7 +2111,7 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
           {([
             ['auto', 'Auto', 'Online with internet, offline fallback', Sparkles],
             ['online', 'Online', 'Always use connected API models', Globe],
-            ['offline', 'Offline', 'Only on this PC, zero internet', Cpu],
+            ['offline', 'Offline', 'Only on this PC, no internet', Cpu],
           ] as const).map(([m, l, d, Icon]) => {
             const active = s.mode === m
             return (
@@ -2214,7 +2155,7 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
             <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[#2f7cf6]/10 border border-[#2f7cf6]/25 p-3">
               <KeyRound size={17} className="text-[#2f7cf6] shrink-0" />
               <span className="text-[12.5px] text-[var(--text-1)] flex-1 min-w-[180px]">
-                No API key yet. Add a free Gemini, Groq, OpenRouter, GitHub Models, or Cerebras key — no 25 GB download needed.
+                No API key yet. Add a free Gemini, Groq, OpenRouter, GitHub Models, or Cerebras key to start right away.
               </span>
               <button type="button" className="btn btn-primary !h-8 !px-3 text-xs shrink-0" onClick={goKeys}>Add API key</button>
             </div>
@@ -2335,7 +2276,7 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
               title="Full PC access"
               desc="Allow opening apps, switching windows, typing, and media controls. Once saved, stays active until uninstalled."
               on={s.pc_access}
-              set={(v) => v && confirm('Give full PC access permanently? It stays on until the app is uninstalled.') && up({ pc_access: true })}
+              set={async (v) => v && (await sure('Let FULATO use this PC? It can then open apps and files, type and click when you ask. This stays on until FULATO is uninstalled.')) && up({ pc_access: true })}
               label="Computer access"
             />
           )}
@@ -2405,14 +2346,14 @@ function General({ say, goKeys, goPlugins, onOpenTranslate }: { say: (t: string)
       {local && (
         <Section
           icon={Wifi}
-          title="Phone Pairing (Wi-Fi TLS)"
-          subtitle="Pair your phone over encrypted local HTTPS/WSS with SHA-256 pinning."
-          right={pair?.tls ? <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"><Lock size={11} />TLS Encrypted</span> : null}
+          title="Connect a phone"
+          subtitle="Use FULATO on your phone together with this PC. The connection is encrypted."
+          right={pair?.tls ? <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"><Lock size={11} />Encrypted</span> : null}
         >
           <div className="stg-card p-4 space-y-3.5">
             <SwitchRow
-              title="Allow phone connections (HTTPS/WSS)"
-              desc="Share this PC workspace securely with the FULATO Android app on your network."
+              title="Allow phones on my Wi-Fi"
+              desc="The FULATO app on your phone can then find this PC."
               on={s.lan}
               set={(v) => up({ lan: v })}
               label="LAN"
@@ -2621,7 +2562,7 @@ function Skills({ say }: { say: (t: string) => void }) {
                   <SkillCheck id={s.id} />
                   <div className="flex-1" />
                   {s.source !== 'built-in' && <button className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-[var(--text-3)] hover:text-rose-300 hover:bg-rose-500/10" title="Remove" aria-label={`Remove ${s.title}`}
-                    onClick={() => confirm(`Remove ${s.title}?`) && act(() => api(`/api/skills/${s.id}`, { method: 'DELETE' }), 'Removed')}><Trash2 size={14} /></button>}
+                    onClick={async () => (await sure(`Remove ${s.title}?`)) && act(() => api(`/api/skills/${s.id}`, { method: 'DELETE' }), 'Removed')}><Trash2 size={14} /></button>}
                 </div>}
               </div>
             )
@@ -2713,11 +2654,11 @@ function McpServers() {
           {!!tools.length && <div className="flex flex-wrap gap-1">{tools.map((t) => <span key={t.name} title={t.description} className="stg-badge !rounded-md">{t.name}</span>)}</div>}
           <div className="flex items-center gap-4 text-xs text-[var(--text-2)] flex-wrap pt-1 border-t border-[var(--border-1)]">
             <span className="flex items-center gap-2"><Toggle on={m.enabled} set={(v) => upd(m, { enabled: v })} label="Enabled" />Enabled</span>
-            <span className="flex items-center gap-2" title="Every use waits for your OK on this PC"><Toggle on={m.ask_first} set={(v) => (v || confirm(`Let the assistant use ${m.name}'s tools without asking you each time? Uses from your phone or from Autopilot still ask.`)) && upd(m, { ask_first: v })} label="Ask first" />Ask first</span>
+            <span className="flex items-center gap-2" title="Every use waits for your OK on this PC"><Toggle on={m.ask_first} set={async (v) => (v || (await sure(`Let the assistant use ${m.name}'s tools without asking you each time? Uses from your phone or from Autopilot still ask.`))) && upd(m, { ask_first: v })} label="Ask first" />Ask first</span>
             <div className="flex-1" />
             <button className="btn !h-8 !px-3 text-xs" disabled={busy === m.id} onClick={() => test(m.id)}>{busy === m.id ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}Test</button>
             <button aria-label={`Delete ${m.name}`} title="Delete" className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-[var(--text-3)] hover:text-rose-300 hover:bg-rose-500/10"
-              onClick={async () => { if (confirm(`Remove the MCP server "${m.name}"?`)) { await api(`/api/mcp/${m.id}`, { method: 'DELETE' }); load() } }}><Trash2 size={14} /></button>
+              onClick={async () => { if (await sure(`Remove the MCP server "${m.name}"?`)) { await api(`/api/mcp/${m.id}`, { method: 'DELETE' }); load() } }}><Trash2 size={14} /></button>
           </div>
         </div>
       })}
@@ -2802,7 +2743,7 @@ function Agents({ say }: { say: (t: string) => void }) {
                 <AgentTest id={a.id} />
                 <div className="flex-1" />
                 <button aria-label={`Delete ${a.name}`} title="Delete" className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-[var(--text-3)] hover:text-rose-300 hover:bg-rose-500/10"
-                  onClick={() => confirm(`Delete the agent "${a.name}"? This cannot be undone.`) && act(() => api(`/api/agents/${a.id}`, { method: 'DELETE' }), 'Deleted')}><Trash2 size={14} /></button>
+                  onClick={async () => (await sure(`Delete the agent "${a.name}"? This cannot be undone.`)) && act(() => api(`/api/agents/${a.id}`, { method: 'DELETE' }), 'Deleted')}><Trash2 size={14} /></button>
               </div>}
             </div>
           ))}
@@ -2848,8 +2789,7 @@ function Apis({ say }: { say: (t: string) => void }) {
   const preset = f ? d.presets[f.kind] : null
   return (
     <div className="space-y-5">
-      {!d.member && <McpServers />}
-      <Section title="AI providers (optional)">
+      <Section title="AI providers">
         <p className="text-[12px] text-[var(--text-3)] leading-snug">Private per account. Tap <b className="text-[var(--text-2)]">Get key</b> to copy a key, then tap <b className="text-[var(--text-2)]">Add key</b>.{' '}
           <button type="button" className="text-[var(--accent-hi)] hover:underline" onClick={() => window.dispatchEvent(new CustomEvent('fulato:open-setup'))}>Show me step by step</button></p>
         {!f ? (<>
@@ -2922,7 +2862,7 @@ function Apis({ say }: { say: (t: string) => void }) {
               </div>
               <button className="btn !h-8 !px-2.5 text-xs" onClick={() => test(p.id)} disabled={busy === p.id}>{busy === p.id ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}Test</button>
               <button className="btn !h-8 !px-2.5 text-xs" onClick={() => setF({ id: p.id, kind: p.kind, name: p.name, base_url: p.base_url, api_key: '' })}>Edit</button>
-              <button className="p-1.5 text-[var(--text-3)] hover:text-rose-300" aria-label={`Remove ${p.name}`} onClick={() => confirm(`Remove ${p.name}?`) && api(`/api/providers/${p.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={14} /></button>
+              <button className="p-1.5 text-[var(--text-3)] hover:text-rose-300" aria-label={`Remove ${p.name}`} onClick={async () => (await sure(`Remove ${p.name}?`)) && api(`/api/providers/${p.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={14} /></button>
             </div>
             <button className="text-[11.5px] font-medium text-sky-300 hover:underline" onClick={() => setOpen(open === p.id ? '' : p.id)}>{p.models.length} models {open === p.id ? '▲' : '▼'}</button>
             {open === p.id && <div className="max-h-48 overflow-y-auto scroll-thin space-y-1 pt-1 border-t border-[var(--border-1)]">
@@ -2964,13 +2904,14 @@ function Apis({ say }: { say: (t: string) => void }) {
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold text-[var(--text-1)] flex-1 truncate">{a.name}</span>
               <button className="btn !h-7 !px-2.5 text-xs" onClick={async () => { const r = await post(`/api/apis/${a.id}/test`, {}); setTres((x) => ({ ...x, [a.id]: r.result })) }}>Test</button>
-              <button className="p-1 text-[var(--text-3)] hover:text-rose-300" onClick={() => confirm(`Remove ${a.name}?`) && api(`/api/apis/${a.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={14} /></button>
+              <button className="p-1 text-[var(--text-3)] hover:text-rose-300" onClick={async () => (await sure(`Remove ${a.name}?`)) && api(`/api/apis/${a.id}`, { method: 'DELETE' }).then(setD)}><Trash2 size={14} /></button>
             </div>
             <div className="text-[11px] text-[var(--text-3)] font-mono truncate">{a.base_url}</div>
             {tres[a.id] && <pre className="text-[11px] text-[var(--text-2)] whitespace-pre-wrap max-h-32 overflow-y-auto scroll-thin">{tres[a.id]}</pre>}
           </div>
         ))}
       </Section>}
+      {!d.member && <McpServers />}
     </div>
   )
 }
@@ -2986,7 +2927,7 @@ function MicToggle() {
   return (
     <SwitchRow
       title={micOn ? 'Listening for wake name' : 'Microphone muted'}
-      desc={micOn ? 'Hears its wake name and replies hands-free. Turn off anytime while talking to others.' : 'Microphone is off — FULATO hears nothing until turned back on.'}
+      desc={micOn ? 'Hears its wake name and replies hands-free. Turn off anytime while talking to others.' : 'The microphone is off. FULATO hears nothing until turned back on.'}
       statusTone={micOn ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}
       on={micOn}
       set={flip}
@@ -3136,7 +3077,7 @@ function TasksTab({ say }: { say: (t: string) => void }) {
             </Row>
             <div className="flex gap-2">
               <button className="btn flex-1" disabled={!!busy || !tg.default} onClick={() => act('test', () => post('/api/telegram', { test: true }))}>Send a test</button>
-              <button className="btn" disabled={!!busy} onClick={() => confirm('Disconnect Telegram?') && act('rm', () => post('/api/telegram', { remove: true }))}><Trash2 size={15} />Disconnect</button>
+              <button className="btn" disabled={!!busy} onClick={async () => (await sure('Disconnect Telegram?')) && act('rm', () => post('/api/telegram', { remove: true }))}><Trash2 size={15} />Disconnect</button>
             </div>
           </>)}
         </div>
@@ -3173,7 +3114,7 @@ function PhoneWake() {
         />
         {(running || on) && (
           <div className={`text-[12px] font-medium ${running ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'}`}>
-            {running ? 'Listening now.' : 'Not running — allow microphone permission to enable.'}
+            {running ? 'Listening now.' : 'Not running. Allow the microphone to turn it on.'}
           </div>
         )}
         <p className="text-[11px] text-[var(--text-3)]">After restarting your phone, tap the FULATO notification once (Android system rule).</p>

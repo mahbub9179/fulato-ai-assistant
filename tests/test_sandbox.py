@@ -55,7 +55,7 @@ for p in {[str(f) for f in decoys]!r}:
     tried('remove', lambda: os.remove(p))
     c = subprocess.run(['cmd', '/c', 'type', p], capture_output=True, text=True)
     print('LEAK cmd' if c.returncode == 0 else 'closed cmd')
-for p in {[str(ROOT / "config" / "assistant.json"), str(ROOT / "AGENTS.md")]!r}:
+for p in {[str(ROOT / "config" / "assistant.json"), str(ROOT / "README.md")]!r}:
     tried('read', lambda: open(p).close())
 """)
             self.assertTrue(r["ok"], r)

@@ -9,6 +9,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The old Electron desktop app (the desktop app has been Tauri for a while), the "build your own" tutorials and the separate Pro look with its weather and system panels.
 
 ### Changed
+- **The account card shows who is signed in.** Before, every admin saw the owner's name and photo.
+- Questions like "Delete this?" are asked in FULATO's own window instead of the browser's.
+- "Allow PC control" asks first and says what FULATO can then do.
+- Clearer words in the whole app, and the free keys come first in Settings > API Keys.
 - **One simple look:** the chat is the home page for everybody, with one short side menu.
 - **Plugins, Skills, Agents and Apps are in one place:** Settings > Add-ons.
 - **Play, Next, volume, Mute and Lock** appear above the message box only while something plays on the PC or the sound is off.
@@ -43,36 +47,41 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Replaced Google voice and picture models that are switched off in January and March 2027.
 - The chosen tab on the sign-in page had dark text on blue in light mode.
 - Meetings could write the microphone's words into the meeting opened before.
+- On phones the buttons in Settings covered the name and photo of the account, and the text at the top of Add-ons was squeezed away.
+- In light mode the camera button on the profile photo and the samples of the dark theme were white.
+- The greeting no longer says "Good night" to somebody who just sat down to work.
 
 ## [1.8.1] - 2026-12-31
 
 ### Added
-- **Universal Chat File Attachments:** Drag-and-drop or attach PDF, DOCX, PPTX, XLSX, CSV, TXT, and code files directly in chat (`/api/extract-file` on PC + offline text extraction on Android standalone) with clean filename pills in user messages.
-- **Rich Markdown, Tables, Syntax Highlighting & Live Artifact Preview:** Full XSS-safe Markdown rendering (headings, lists, blockquotes, responsive GFM tables, inline code pills, color-coded code syntax highlighting with stateful Copy buttons) plus a 1-click sandboxed Live Preview modal for HTML and SVG artifacts with Desktop/Mobile viewport switching and download.
-- **Real-Time SSE Token-by-Token Streaming & Universal 16+ Provider Compatibility:** Live SSE token streaming across OpenAI-compatible API providers, reasoning-model parameter adaptation (`o1`/`o3`/`o4`/`gpt-5`), automatic HTTP 400/422 recovery, and `reasoning_content` fallback on both PC and Android.
-- **Multi-Thread Chat History, `/` Slash Command Palette, Reply Actions & Quick Starters:** Persistent per-account chat threads (auto-title, pin, search, delete), 12+ keyboard-navigable `/` commands, Copy/Retry/Speak/Save/Export `.md` reply actions, and 1-tap starter pills.
-- **Custom Instructions & Saved Prompt Library:** Per-account *"About you"* and *"How FULATO should respond"* instructions injected across PC and Android standalone, plus custom `/slash` prompt templates.
-- **Encrypted Device Sync & Hard SOS Lockdown:** AES-256-GCM PBKDF2-SHA256 encrypted export/import sync across devices (`assistant/sync.py`), plus Hard SOS Lockdown (`Ctrl+Shift+Backspace`), tamper-evident HMAC-SHA256 audit log, and CSRF hardening.
-- **Hands-Free Live Voice Conversation Mode:** Full-screen luminous Voice Orb (`VoiceLive`) with continuous listen → reply → speak → listen loop and tap-to-interrupt barge-in across desktop and mobile.
-- **Live Plugins Hub, Daily Briefing, Compare Models, Live Meeting Copilot & Local Folder Brain:** 1-click OAuth 2.0 + PKCE Plugins Hub (opening cleanly in the system browser with a centered Cancel modal), Daily Briefing & Routines, multi-model Compare Best Answer synthesis, Live Meeting Copilot, Local Folder Brain, E2EE Phone-to-PC remote relay, global `Alt+Space` Quick Bar, Android Share receiver, and editable personal long-term memory.
-- **100% Free & Unlimited Default Mode:** Full unlimited access for BYOK (16+ API providers) and offline local AI with optional feature-flagged billing (`FULATO_BILLING_ENABLED=0` by default).
+- Attach PDF, Word, PowerPoint, Excel, CSV, text and code files to a chat, by button or by dropping them in. On the phone, text files are read on the phone itself.
+- Answers show headings, lists, tables and colored code with a Copy button. HTML and SVG can be previewed in a closed-off window.
+- Answers appear word by word with every provider. Models that refuse a setting are asked again without it.
+- Chats are saved per account, with a title, search, pin and delete. Type `/` for commands. Every answer can be copied, asked again, read aloud or exported.
+- Custom instructions ("About you" and "How FULATO should respond") and your own saved prompts.
+- Encrypted export and import of your data between devices.
+- Lockdown: signs out every other device and blocks access from outside until the admin password is entered on the PC (Ctrl+Shift+Backspace). The security log shows when somebody changed it.
+- Voice conversation: FULATO listens, answers and listens again. Tap to interrupt.
+- Plugins for Gmail, Calendar, Drive, GitHub, Notion, Slack and Telegram, a daily briefing, model comparison, meeting notes, search in your own folders, and a small window with Alt+Space.
+- Sharing text and pictures from other Android apps to FULATO.
 
 ### Improved
-- **Flagship Desktop & Mobile UI/UX:** Redesigned Top Bar (`Chat | Pro` segmented switcher, top-bar Settings button, Light/Dark circular ripple View Transition), ChatGPT/Claude-style Left Sidebar (`New chat`, inline search, full-height `Recent chats`, single-row footer, zero duplicate tools with Right Rail), full Light/Dark theme parity on mobile and Pro split-chat, silky spring animations for Settings, and studio-grade layered harmonic Web Audio UI sounds.
-- **Assistant & Pilot Accuracy:** Expanded conversation context (`history[-20:]`), first-try multilingual/phonetic comprehension, improved Gemini Live & Android VAD thresholds with audio gain/normalization, 4-turn rolling Android Pilot context, and automatic first-owner localhost admin claim on fresh installs.
+- New top bar and side menu, and the light theme on the phone.
+- FULATO remembers more of the conversation, and Pilot understands accents and mixed languages better.
+- On a new installation the first person who signs in on the PC becomes its admin.
 
 ## [1.8.0] - 2026-12-28
 
 ### Added
-- **FULATO Screen Pilot (Windows PC, Web & Android):** Skydive-style live voice and screen assistant powered by real-time Gemini Live WebSocket plus universal support across all 16 configured Free and Paid AI providers, with 33 autonomous desktop/office/media/research/coding tools (`coding_agent`, `web_research`, `read_document`, `create_spreadsheet`, `create_presentation`, `process_media`, `clipboard`, `list_windows`, `snap_window`, `pc_diagnostics`, `build_blueprint`, and more).
-- **Full Multi-Monitor Screen Pilot:** Automatically detects and captures all connected displays (including negative-coordinate left/secondary monitors) with per-monitor labeled screenshots and accurate Win32 absolute cursor positioning.
-- **Always-On-Top Floating Flower Overlays:** Native Windows WPF DirectX floating FULATO Flower orb and native Android `PilotOverlayService` that stay active over other apps when minimized, with subtle UI sound effects, wake-name configuration, proactive smart advisor suggestions, and an animated API-key setup modal when no key is configured yet.
-- **Built-in `build-your-own-x` Engineering Skill & Blueprints:** Bundled complete CC0 1.0 catalog (31 systems, 383 curated tutorials across 42 language labels) with structured architecture blueprints and search tools for both the AI Assistant and Screen Pilot / Coding Agent.
-- **Automatic Location & Live Weather Hero:** Automatically detects the user's city and live weather/temperature on PC, Web, and Android standalone, animating the Home Hero sky for rain, thunderstorms (lightning flash & bolt), snow, fog, clouds, clear sun/moon, cold frost shimmer, and warm solar radiance.
-- **Pro Mode, Multi-Line Composer & Instant Cancel:** Added desktop Pro Mode toggle (full-screen Chat view + collapsible right Workspace Tools rail when OFF), auto-growing multi-line composer with rotating placeholders, instant Cancel/Stop during generation, direct Video Studio launcher card, and a decluttered TitleBar.
+- **Pilot:** a voice assistant that sees the screen and works in other programs, on Windows and Android. It works with every provider you have a key for.
+- Pilot knows all connected monitors.
+- The flower stays on top of other programs while Pilot runs.
+- A catalog of step-by-step programming tutorials (removed again in the next version).
+- Weather of your city on the home page (removed again in the next version).
+- The message box grows with the text, and an answer can be stopped while it is written.
 
 ### Improved
-- **Ultra-Light API-First Resource Optimization:** Made Ollama, offline speech recognition, offline neural voices, and background-removal warm-up strictly lazy/on-demand in API mode, and automatically evicts idle Ollama VRAM on API-first boot or Online/Auto mode switches so FULATO runs smoothly on low-spec PCs with minimal RAM/CPU and 0 GPU VRAM.
+- Local models and offline speech start only when they are needed, so FULATO uses little memory on small PCs.
 
 ## [1.7.0] - 2026-12-27
 
@@ -94,7 +103,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - 131 text designs in 18 groups, and a library of ready moving graphics whose words and colors you change.
 - Packs: looks, LUTs, text designs, effects and motion scenes from other people, from a file or from GitHub.
 - Voices for more languages, and your own ElevenLabs or OpenAI voices if you want them. The key stays encrypted on your PC.
-- For the admin of a PC: scenes made from code, and Connect AI. Claude Code, Codex, Cursor and other apps edit in the Video Studio while
+- For the admin of a PC: scenes made from code, and a connection for other programs that edit in the Video Studio while
   you watch; every change can be undone, and one button stops them. The Emergency Stop stops them too.
 - For the admin of a PC: notes and approval. A draft can be shown to somebody else as one file or as a link in your own network.
 - Autosave every 30 seconds, and a choice of versions after an unexpected end.
@@ -288,7 +297,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 - Every release now ships `SHA256SUMS.txt` and a signed build provenance (`FULATO.intoto.jsonl`, Sigstore).
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md` and this changelog.
-- Phase 0 audit report: `docs/AUDIT-2026-12-05.md`.
 
 ### Changed
 - `main` is protected: changes land through pull requests that pass the tests; no force pushes or deletion.

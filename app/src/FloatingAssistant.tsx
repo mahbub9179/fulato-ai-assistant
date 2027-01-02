@@ -22,8 +22,8 @@ export default function FloatingAssistant() {
       <motion.button
         type="button"
         onClick={stopAll}
-        title="Listening — tap to stop"
-        aria-label="Listening — tap to stop"
+        title="Listening. Tap to stop"
+        aria-label="Listening. Tap to stop"
         initial={{ opacity: 0, scale: 0.7 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.7 }}

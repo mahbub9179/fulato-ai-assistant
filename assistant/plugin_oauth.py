@@ -526,7 +526,7 @@ def callback_html(result: dict) -> str:
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>FULATO — {html.escape(title)}</title>
+<title>FULATO: {html.escape(title)}</title>
 <style>
   body {{ margin:0; min-height:100vh; display:grid; place-items:center; background:#0b0d12; color:#eef0f5; font-family:system-ui,-apple-system,sans-serif; }}
   .card {{ width:min(400px,90vw); padding:28px; border-radius:18px; background:#151a25; border:1px solid rgba(255,255,255,.1); text-align:center; box-shadow:0 24px 60px rgba(0,0,0,.5); }}

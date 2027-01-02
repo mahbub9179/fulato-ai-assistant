@@ -123,7 +123,7 @@ export function ModelPicker({ compact = false, placement = 'up' }: { compact?: b
       } else {
         setSt((s) => s && { ...s, models: s.models.filter((x) => x.value !== m.value) })
         cache = cache && cache.then((s) => ({ ...s, models: s.models.filter((x) => x.value !== m.value) }))
-        setSkipNote(`${m.label} unavailable — hidden`)
+        setSkipNote(`${m.label} is not available and was hidden`)
       }
     } catch (e: any) {
       setSt((s) => s && { ...s, models: s.models.filter((x) => x.value !== m.value) })

@@ -10,7 +10,7 @@ Thanks for helping. Bug reports, ideas, documentation and code are all welcome.
 
 ## Set up a development copy
 
-1. Follow the Windows install steps in the [README](README.md#-install-on-windows-step-by-step).
+1. Follow the Windows install steps in the [README](README.md#install-on-windows).
 2. The engine is Python (`assistant/`). The UI is React + TypeScript (`app/src/`).
 3. Run the UI in development mode:
    ```powershell

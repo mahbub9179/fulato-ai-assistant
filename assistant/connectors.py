@@ -35,7 +35,7 @@ CATALOG: dict[str, dict[str, Any]] = {
         "name": "Gmail",
         "tagline": "Draft-only Inbox Access",
         "category": "google",
-        "description": "Search your inbox, read emails in full, and draft replies — never auto-sends without you.",
+        "description": "Search your inbox, read emails in full, and draft replies. Nothing is sent by itself.",
         "scopes": ["gmail.readonly", "gmail.compose"],
         "draft_only": True,
         "access_badge": "Draft-only",

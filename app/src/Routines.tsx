@@ -2,7 +2,7 @@
 import { motion } from 'framer-motion'
 import { CalendarDays, Clock, Loader2, Moon, Pencil, Play, Plus, Sun, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Alert, api, nextAlerts, post, toast, useStore } from './api'
+import { Alert, api, nextAlerts, toast, useStore } from './api'
 import { ask } from './ConfirmDialog'
 import { SpeakButton } from './voice'
 

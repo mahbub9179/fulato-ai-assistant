@@ -101,7 +101,7 @@ def sos_activate(actor: str = "admin", reason: str = "", keep_session_token: str
         "active": True,
         "activated_at": round(time.time(), 2),
         "actor": str(actor or "admin")[:100],
-        "reason": str(reason or "Manual Hard SOS Lockdown")[:160],
+        "reason": str(reason or "Lockdown started by hand")[:160],
         "revoked_sessions": int(revoked_sessions),
         "revoked_devices": int(paired_before),
         "revoked_remote": int(revoked_remote),
@@ -124,7 +124,7 @@ def sos_activate(actor: str = "admin", reason: str = "", keep_session_token: str
 
 
 def sos_unlock(uid: str, password: str, is_local: bool, ip: str = "") -> dict:
-    """Lift Hard SOS Lockdown — strictly local PC + valid admin password + brute-force limit."""
+    """Lift the lockdown: only on this PC, with the admin password, and with a limit on wrong tries."""
     from . import accounts, security_audit
 
     if not is_local:
@@ -152,7 +152,7 @@ def sos_unlock(uid: str, password: str, is_local: bool, ip: str = "") -> dict:
     SOS_FILE.unlink(missing_ok=True)
     halt(False)
     security_audit.record("sos_cleared", actor=uid or "admin", ip=ip, severity="info",
-                          detail="Hard SOS Lockdown lifted on host PC")
+                          detail="Lockdown lifted on the PC")
     if _hub:
         _hub.emit("sos", to="admin", active=False, info=None)
     return {"active": False, "halted": False}

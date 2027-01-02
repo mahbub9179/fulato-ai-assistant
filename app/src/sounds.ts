@@ -1,4 +1,4 @@
-/** Studio-grade Web Audio API tactile sound design for FULATO.
+/** The small sounds of FULATO, made with Web Audio.
  *
  *  Uses layered acoustic harmonics, dynamic low-pass filtering, micro-noise
  *  transients, and a subtle algorithmic room-air tail (zero external audio
@@ -44,7 +44,7 @@ function getEngine(): {
       _master.gain.value = 0.92
       _master.connect(silk)
 
-      // Subtle 240 ms silky room-air impulse response (gives glass/marimba depth)
+      // A short room echo, 240 ms
       const sr = _ctx.sampleRate
       const irLen = Math.floor(sr * 0.24)
       const ir = _ctx.createBuffer(2, irLen, sr)
@@ -173,7 +173,7 @@ function microTick(centerFreq: number, gain = 0.035, delay = 0) {
   } catch {}
 }
 
-/** Luminous Fmaj9 crystal bloom when opening FULATO Pilot. */
+/** Fmaj9 chord when Pilot opens. */
 export function playPilotOpen() {
   microTick(2600, 0.022, 0)
   bellNote(587.33, 0.24, { delay: 0, gain: 0.068, endFreq: 659.25, brightness: 3400 })      // D5 -> E5 glide

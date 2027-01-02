@@ -282,7 +282,7 @@ export function PilotIsland({
       if (open) {
         if (!Capacitor.isPluginAvailable('PilotOverlay')) {
           setAndroidFallbackClient(true)
-          toast('Install the latest FULATO APK for floating cross-app Pilot — using in-app Pilot for now.')
+          toast('Update FULATO to use Pilot over other apps. For now it works inside FULATO.')
           return
         }
         const w = getPilotWakeName()
@@ -313,14 +313,14 @@ export function PilotIsland({
             setMicReady(Boolean(res?.running))
             setNativeOverlay(Boolean(res?.overlay))
             if (res?.running) {
-              toast('FULATO Pilot is floating over your screen — stays active even if you minimize the app.')
+              toast('Pilot is on your screen and stays there when you leave FULATO.')
             }
           })
           .catch((err: any) => {
             const msg = String(err?.message || '')
             if (/not implemented/i.test(msg)) {
               setAndroidFallbackClient(true)
-              toast('Install the latest FULATO APK for floating cross-app Pilot — using in-app Pilot for now.')
+              toast('Update FULATO to use Pilot over other apps. For now it works inside FULATO.')
               return
             }
             toast(msg || 'Could not start Android Pilot overlay', false)
@@ -764,7 +764,7 @@ export function PilotIsland({
                 post('/api/pilot/wake', {}).catch(() => {})
               }
             }}
-            title={st.running || speaking ? 'Click to stop' : 'Listening — drag anywhere'}
+            title={st.running || speaking ? 'Click to stop' : 'Listening. Drag me anywhere'}
           >
             <span
               className="pilot-orb-ring"

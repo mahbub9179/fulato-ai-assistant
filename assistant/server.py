@@ -101,7 +101,7 @@ class Hub:
                 asyncio.run_coroutine_threadsafe(ws.close(code=code), self.loop)
 
     def drop_remote(self, code: int = 4403) -> int:
-        """Disconnect every non-local WebSocket immediately (used by Hard SOS Lockdown)."""
+        """Disconnect every non-local WebSocket immediately (used by the lockdown)."""
         socks = [ws for ws in list(self.clients) if ws not in self.local_admins]
         for ws in socks:
             self.forget(ws)
@@ -291,7 +291,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
             request.state.local = local
             if safety.sos_active() and not local:
                 return JSONResponse(
-                    {"error": "System is in Hard SOS Lockdown. Unlock on the host PC."},
+                    {"error": "FULATO is locked. Unlock it on the PC."},
                     status_code=423,
                 )
             origin_hdr = request.headers.get("origin")
@@ -1457,7 +1457,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         t = time.time()
         try:
             r = providers.chat(f"api:{pid}/{body.get('model', '')}", [{"role": "user", "content": "Say hi in 3 words."}], [])
-            return {"ok": True, "reply": r.message.content[:300] or "(it answered — thinking only)", "ms": int((time.time() - t) * 1000)}
+            return {"ok": True, "reply": r.message.content[:300] or "(it answered without text)", "ms": int((time.time() - t) * 1000)}
         except Exception as e:
             return {"ok": False, "error": wsp.safe_error(e)}
 

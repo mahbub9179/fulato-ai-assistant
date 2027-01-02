@@ -737,7 +737,7 @@ async function tryStandaloneMemoryCommand(text: string): Promise<string | null> 
       const before = getStandaloneMemories().length
       const after = await addStandaloneMemory(fact)
       return after.length > before
-        ? 'Got it — I saved that to your personal memory.'
+        ? 'Got it. I saved that to your personal memory.'
         : 'That is already saved in your memory.'
     } catch (e: any) {
       return String(e?.message || 'Could not save that to memory.')
@@ -1511,7 +1511,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   }
   if (path === '/api/plugins' || path === '/api/connectors') {
     const items = [
-      { id: 'gmail', name: 'Gmail', tagline: 'Draft-only Inbox Access', category: 'google', description: 'Search your inbox, read emails, and draft replies — never auto-sends.', access_badge: 'Draft-only', actions: ['search_emails', 'read_email', 'create_draft'], connected: false },
+      { id: 'gmail', name: 'Gmail', tagline: 'Draft-only Inbox Access', category: 'google', description: 'Search your inbox, read emails, and draft replies. Nothing is sent by itself.', access_badge: 'Draft-only', actions: ['search_emails', 'read_email', 'create_draft'], connected: false },
       { id: 'google_calendar', name: 'Google Calendar', tagline: 'Live Schedule & Events', category: 'google', description: 'Read upcoming events and create calendar entries from chat or Pilot.', access_badge: 'Read & Write', actions: ['list_events', 'create_event'], connected: false },
       { id: 'google_drive', name: 'Google Drive & Docs', tagline: 'Files, Docs & Sheets', category: 'google', description: 'Search Drive files and read Docs or Sheets directly into AI context.', access_badge: 'Read-only', actions: ['search_files', 'read_file'], connected: false },
       { id: 'github', name: 'GitHub', tagline: 'Repos, Issues & PRs', category: 'developer', description: 'Browse repositories, inspect open issues, and file issues from chat.', access_badge: 'Read & Write', actions: ['list_repos', 'list_issues', 'create_issue'], connected: false },

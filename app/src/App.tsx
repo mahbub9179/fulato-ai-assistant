@@ -22,7 +22,7 @@ import { AboutModal, ProfileModal } from './Profile'
 import { ApprovalPrompt, EmergencyStop } from './Safety'
 import ChatPictures from './ChatPictures'
 import { backgroundAsk } from './pictureAsk'
-import { ConfirmHost, askSignOut } from './ConfirmDialog'
+import { ConfirmHost, ask, askSignOut } from './ConfirmDialog'
 import FloatingAssistant from './FloatingAssistant'
 import { PilotIsland, type PilotEngine, type PilotMode } from './FlowerPilot'
 import { playCancelSound, playSendSound, playToggleSound } from './sounds'
@@ -749,9 +749,9 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
     window.dispatchEvent(new Event('fulato:chats-changed'))
   }
   const togglePc = async () => {
-    if (pcLocked) return toast('PC access is on permanently. It stays on until the app is uninstalled.')
+    if (pcLocked && pcAccess) return toast('PC access is already on.')
     if (useStore.getState().user?.role !== 'admin') return toast('Only an admin can give PC access.', false)
-    if (!confirm('Give full PC access? The assistant will be able to open apps, type, press keys and control this PC by voice. This stays on permanently until the app is uninstalled.')) return
+    if (!(await ask({ title: 'Let FULATO use this PC?', text: 'It can then open apps and files, type, click and change the volume when you ask. Risky steps still wait for your OK, and the SOS button stops everything. This stays on until FULATO is uninstalled.', yes: 'Allow' }))) return
     try { await post('/api/settings', { pc_access: true }); set({ pcAccess: true, pcLocked: true }); toast('PC access granted', true) }
     catch (e: any) { toast(String(e.message || e), false) }
   }
@@ -817,9 +817,9 @@ function TitleBar({ onSettings, onMenu }: { onSettings: () => void; onMenu: () =
             ))}
           </div>
           {!pcAccess && (
-            <motion.button whileTap={{ scale: 0.94 }} onClick={togglePc} title="Grant full PC access to the assistant"
+            <motion.button whileTap={{ scale: 0.94 }} onClick={togglePc} title="Let FULATO open apps, type and click on this PC"
               className="topbar-pc-btn no-drag shrink-0 whitespace-nowrap hidden md:inline-flex items-center gap-1.5 h-8 text-[12.5px] font-medium px-3 rounded-full border transition">
-              <MonitorCog size={14} /><span>Grant PC access</span>
+              <MonitorCog size={14} /><span>Allow PC control</span>
             </motion.button>
           )}
           <div className="no-drag flex items-center"><EmergencyStop /></div>
@@ -1071,6 +1071,7 @@ function RecentChats({ query, onPick, fill = false, touch = false }: { query?: s
 
 function Sidebar(p: NavProps) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const ownerHere = useOwnerHere()
   const onlineAdmin = useStore((s) => !!s.user?.online_admin)
   const brand = useStore((s) => s.site.brand)
   const [chatQuery, setChatQuery] = useState('')
@@ -1206,7 +1207,7 @@ function Sidebar(p: NavProps) {
       <div className="pt-2.5 mt-2 border-t border-[var(--border-1)] shrink-0">
         {collapsed ? (
           <div className="flex flex-col items-center gap-1.5">
-            {isAdmin ? <OwnerCard compact /> : <AccountCard onOpen={p.onOpen} compact />}
+            {ownerHere ? <OwnerCard compact /> : <AccountCard onOpen={p.onOpen} compact />}
             <button
               type="button"
               onClick={async () => { if (await askSignOut()) signOut() }}
@@ -1220,7 +1221,7 @@ function Sidebar(p: NavProps) {
         ) : (
           <div className="sidebar-footer-row flex items-center gap-1.5 p-1 rounded-xl">
             <div className="flex-1 min-w-0">
-              {isAdmin ? <OwnerCard inline /> : <AccountCard onOpen={p.onOpen} inline />}
+              {ownerHere ? <OwnerCard inline /> : <AccountCard onOpen={p.onOpen} inline />}
             </div>
             <button
               type="button"
@@ -1241,6 +1242,7 @@ function Sidebar(p: NavProps) {
 /** Phones and small windows: search and New chat on top, the main tools in one calm list, chats by day, the account at the bottom. */
 function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
   const isAdmin = useStore((s) => s.user?.role === 'admin')
+  const ownerHere = useOwnerHere()
   const onlineAdmin = useStore((s) => !!s.user?.online_admin)
   const brand = useStore((s) => s.site.brand)
   const [chatQuery, setChatQuery] = useState('')
@@ -1307,7 +1309,7 @@ function MobileNav({ onClose, ...p }: NavProps & { onClose: () => void }) {
         </div>
         <div className="drawer-foot">
           <div className="flex-1 min-w-0">
-            {isAdmin ? <OwnerCard wide inline /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide inline />}
+            {ownerHere ? <OwnerCard wide inline /> : <AccountCard onOpen={(t) => { onClose(); p.onOpen(t) }} wide inline />}
           </div>
           <button type="button" className="drawer-icon" onClick={() => { onClose(); p.onOpen('general') }} aria-label="Settings" title="Settings"><Settings size={20} strokeWidth={1.7} /></button>
           <button type="button" className="drawer-icon" onClick={async () => { if (await askSignOut()) signOut() }} aria-label="Sign out" title="Sign out"><LogOut size={19} strokeWidth={1.7} /></button>
@@ -1334,16 +1336,23 @@ function AccountCard({ onOpen, wide = false, compact = false, inline = false }: 
       className={`${wrapClass} flex items-center gap-2.5 text-left w-full transition rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)]`}>
       {user.photo_v
         ? <img src={myPhotoUrl(user.photo_v)} alt="" draggable={false} className={`${avatarSize} rounded-full object-cover ring-2 ring-[#2f8cff]/50 shrink-0`} />
-        : <span className={`${avatarSize} rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] text-white text-[11px] font-semibold shrink-0`}>
+        : <span className={`${avatarSize} rounded-full grid place-items-center bg-gradient-to-br from-[#2f8cff] to-[#1d4ed8] !text-white text-[11px] font-semibold shrink-0`}>
             {((user.first[0] || '') + (user.last[0] || '')).toUpperCase() || '?'}</span>}
       {showDetails && (
         <div className="min-w-0 flex-1 leading-tight">
           <div className={`${inline ? 'text-[13px]' : 'text-[13.5px]'} font-semibold text-[var(--text-1)] truncate`}>{name}</div>
-          <div className="text-[11px] text-[var(--text-3)] truncate">{user.online_admin ? 'Online admin' : 'Member'}</div>
+          <div className="text-[11px] text-[var(--text-3)] truncate">{user.role === 'admin' ? 'Admin' : user.online_admin ? 'Online admin' : 'Member'}</div>
         </div>
       )}
     </button>
   )
+}
+
+/** Whether the person signed in is the owner named in Admin > Content. Another admin sees their own name and photo. */
+function useOwnerHere() {
+  const { site } = useBrand()
+  const user = useStore((s) => s.user)
+  return user?.role === 'admin' && !!user.first && user.first.trim().toLowerCase() === site.owner_name.trim().split(/\s+/)[0].toLowerCase()
 }
 
 /** The owner's card. Locked: only an admin can change it (Admin > Content). Tap it for the owner's profile. */
@@ -1567,7 +1576,7 @@ function RightToolsRail() {
               key={t.label}
               type="button"
               onClick={t.run}
-              title={collapsed ? `${t.label} — ${t.desc}` : t.label}
+              title={collapsed ? `${t.label}: ${t.desc}` : t.label}
               aria-label={t.label}
               className={`right-tool-item group w-full flex items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hi)] ${
                 collapsed ? 'justify-center h-11 px-0' : 'gap-2.5 px-2 py-2 text-left'

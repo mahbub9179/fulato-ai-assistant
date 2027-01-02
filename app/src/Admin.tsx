@@ -4,6 +4,7 @@ import {
   Activity, Ban, Camera, Check, Crown, KeyRound, LayoutDashboard, Loader2, LogIn, Plus, RotateCcw, Save, Search,
   ShieldCheck, Trash2, UserPlus, Users, Wand2, Package, Smartphone, OctagonX,
 } from 'lucide-react'
+import { sure } from './ConfirmDialog'
 import { useEffect, useMemo, useState } from 'react'
 import { api, photoUrl, post, toast, useStore, type Task } from './api'
 import CatalogTab from './Catalog'
@@ -226,7 +227,7 @@ function UsersTab() {
     try { await post(`/api/admin/users/${u.id}`, body); toast(ok); load() } catch (e) { err(e) }
   }
   const remove = async (u: AUser) => {
-    if (!confirm(`Delete ${u.first} ${u.last} (${u.email})? This can't be undone.`)) return
+    if (!(await sure(`Delete ${u.first} ${u.last} (${u.email})? This can't be undone.`))) return
     try { await api(`/api/admin/users/${u.id}`, { method: 'DELETE' }); toast('Account deleted'); load() } catch (e) { err(e) }
   }
   const saveEdit = async () => {
@@ -463,11 +464,11 @@ function DevicesTab() {
   const load = () => api('/api/admin/devices').then((r) => { setList(r.devices); useStore.getState().set({ halted: !!r.halted }) }).catch(err)
   useEffect(() => { load() }, [])
   const revoke = async (d: Device) => {
-    if (!confirm(`Remove "${d.name}"? It must pair again with a new code.`)) return
+    if (!(await sure(`Remove "${d.name}"? It must pair again with a new code.`))) return
     try { setList((await api(`/api/admin/devices/${d.id}`, { method: 'DELETE' })).devices); toast('Device removed', true) } catch (e) { err(e) }
   }
   const revokeAll = async () => {
-    if (!confirm('Sign out every paired phone and browser, and make a new pair code?')) return
+    if (!(await sure('Sign out every paired phone and browser, and make a new pair code?'))) return
     try { await post('/api/admin/devices/revoke_all', {}); setList([]); toast('All devices removed. The pair code changed.', true) } catch (e) { err(e) }
   }
   const halt = async (on: boolean) => {

@@ -6,6 +6,7 @@ import {
   AlertTriangle, CheckCircle2, Cpu, Download, ExternalLink, Info, KeyRound,
   Loader2, Monitor, Pause, Play, RefreshCw, ShieldCheck, Smartphone, Trash2, WifiOff, X,
 } from 'lucide-react'
+import { sure } from './ConfirmDialog'
 import { api, isNative, post, toast, useStore } from './api'
 import {
   CompatibilityState, DownloadedModelFile, DownloadProgressEvent,
@@ -230,7 +231,7 @@ function PcModelsView({ say }: { say: (t: string) => void }) {
   }
 
   const remove = async (m: PcCatalogModel) => {
-    if (!confirm(`Delete ${m.name} (${m.installed_size_gb || m.download_size_gb} GB) from local Ollama storage?`)) return
+    if (!(await sure(`Delete ${m.name} (${m.installed_size_gb || m.download_size_gb} GB) from local Ollama storage?`))) return
     setBusyId(m.id)
     try {
       await post('/api/local-models/pc/delete', { model_id: m.id })
@@ -603,7 +604,7 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
     if (activeId === m.id) {
       return toast('Switch or unload the active model before deleting it.', false)
     }
-    if (!confirm(`Delete ${m.name} (${m.downloadSizeMb} MB) from device storage?`)) return
+    if (!(await sure(`Delete ${m.name} (${m.downloadSizeMb} MB) from device storage?`))) return
     try {
       await LocalModelsBridge.deleteModel({ filename: m.filename })
       toast(`Deleted ${m.name}`)
@@ -625,7 +626,7 @@ function AndroidModelsView({ say }: { say: (t: string) => void }) {
       localStorage.setItem(OFFLINE_MODE_KEY, '1')
       setOfflineMode(true)
       LocalModelsBridge.setPrefs({ activeModelId: m.id, offlineMode: true }).catch(() => {})
-      toast(`${m.name} loaded (${r.backend || 'LiteRT'}, ${(r.ms / 1000).toFixed(1)}s) — Offline AI ready!`)
+      toast(`${m.name} loaded (${r.backend || 'LiteRT'}, ${(r.ms / 1000).toFixed(1)}s). Offline AI is ready.`)
     } catch (e: any) {
       if (isNativeRuntimeMissingError(e)) {
         setNeedNativeApk(true)

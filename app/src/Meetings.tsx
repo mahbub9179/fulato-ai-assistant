@@ -233,7 +233,7 @@ export default function Meetings() {
       if (standalone) {
         const transcript = active.segments.map((s) => `${s.speaker}: ${s.text}`).join('\n')
         const r = await post('/api/command', {
-          text: `Summarize this meeting transcript concisely (executive summary, key decisions, action items):\n\n${transcript}`,
+          text: `Summarize this meeting transcript concisely (summary, key decisions, action items):\n\n${transcript}`,
           speak: false,
           model: chatModel(),
         })
@@ -326,7 +326,7 @@ export default function Meetings() {
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="text-[15px] font-semibold leading-tight truncate">{active ? <><span className="md:hidden">{active.title}</span><span className="hidden md:inline">Meetings</span></> : 'Meetings'}</h2>
-          <p className="hidden md:block text-[12px] text-[var(--text-3)] truncate">Live transcription, executive summaries, action items &amp; instant Q&amp;A</p>
+          <p className="hidden md:block text-[12px] text-[var(--text-3)] truncate">Record or paste, then get the summary, decisions and to-dos</p>
         </div>
         {recording && (
           <span className="inline-flex items-center gap-2 text-[12px] font-semibold text-rose-500 bg-rose-500/12 border border-rose-500/25 px-3 py-1 rounded-full shrink-0">
@@ -397,7 +397,7 @@ export default function Meetings() {
                           <span>{m.segments} line{m.segments === 1 ? '' : 's'}</span>
                           {m.has_summary && (
                             <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-300 font-medium">
-                              <Sparkles size={10} />AI Notes
+                              <Sparkles size={10} />Notes ready
                             </span>
                           )}
                         </div>
@@ -426,13 +426,13 @@ export default function Meetings() {
                 <Mic size={28} strokeWidth={1.7} />
               </div>
               <div className="space-y-1.5">
-                <h3 className="text-[19px] font-semibold text-[var(--text-1)] tracking-tight">Turn conversations into clear decisions</h3>
+                <h3 className="text-[19px] font-semibold text-[var(--text-1)] tracking-tight">Record your first meeting</h3>
                 <p className="text-[13px] text-[var(--text-3)] leading-relaxed">
-                  Record live audio or paste notes in any language. FULATO extracts executive summaries, decisions, 1-click tasks, and answers follow-up questions.
+                  Speak or paste notes in any language. FULATO writes the summary, the decisions and the to-do list, and answers questions about it.
                 </p>
               </div>
               <button type="button" className="btn btn-primary !h-10 !px-5 text-[13px] mx-auto" onClick={() => create()}>
-                <Plus size={15} />Start New Meeting
+                <Plus size={15} />New meeting
               </button>
             </div>
           ) : (

@@ -1621,7 +1621,7 @@ html[data-theme="light"] .stg-hero-card {
   box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.12);
 }
 
-/* ── Settings General: Flagship Cards, Theme Tiles & Free Unlimited Hero ── */
+/* ── Settings: cards and theme tiles ── */
 .stg-icon-badge {
   width: 28px;
   height: 28px;
@@ -1637,37 +1637,6 @@ html[data-theme="light"] .stg-icon-badge {
   background: #eff6ff;
   border-color: rgba(37, 99, 235, 0.18);
   color: #2563eb;
-}
-
-.stg-free-hero {
-  position: relative;
-  overflow: hidden;
-  border-radius: 16px;
-  background:
-    radial-gradient(120% 90% at 0% 0%, rgba(16, 185, 129, 0.15) 0%, rgba(16, 185, 129, 0) 58%),
-    radial-gradient(90% 80% at 100% 100%, rgba(47, 124, 246, 0.14) 0%, rgba(47, 124, 246, 0) 60%),
-    #141b27;
-  border: 1px solid rgba(16, 185, 129, 0.28);
-  box-shadow: 0 12px 32px -18px rgba(16, 185, 129, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-html[data-theme="light"] .stg-free-hero {
-  background:
-    radial-gradient(120% 90% at 0% 0%, rgba(16, 185, 129, 0.11) 0%, rgba(16, 185, 129, 0) 58%),
-    radial-gradient(90% 80% at 100% 100%, rgba(37, 99, 235, 0.08) 0%, rgba(37, 99, 235, 0) 60%),
-    #ffffff;
-  border-color: rgba(5, 150, 105, 0.26);
-  box-shadow: 0 10px 26px -14px rgba(15, 23, 42, 0.12);
-}
-
-.stg-free-tile {
-  border-radius: 11px;
-  padding: 10px 11px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-}
-html[data-theme="light"] .stg-free-tile {
-  background: rgba(248, 250, 252, 0.9);
-  border-color: rgba(15, 23, 42, 0.07);
 }
 
 .stg-theme-tile {
@@ -2179,7 +2148,7 @@ html[data-theme="light"] .pilot-key-cancel:hover {
   background: #f1f5f9;
 }
 
-/* ── Daily-Driver Upgrades: Recent Chats, Slash Palette, Reply Actions & Starters ── */
+/* ── Recent chats, commands, answer buttons and starters ── */
 .chat-thread-row {
   position: relative;
   display: flex;

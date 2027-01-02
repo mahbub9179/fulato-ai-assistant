@@ -260,7 +260,7 @@ export async function api<T = any>(path: string, opts: RequestInit = {}, conn?: 
     try {
       r = await fetch(c.base + path, { ...opts, headers: { ...headers, ...(opts.headers as any) } })
     } catch {
-      throw new Error('Local engine is starting — please try again in a second.')
+      throw new Error('FULATO is starting. Try again in a second.')
     }
   }
   if (!r.ok) {
@@ -383,7 +383,7 @@ export function connectLive(): () => void {
       else if (m.type === 'approval') st.set({ approvals: [...useStore.getState().approvals, { ...m, t: Date.now() }] })
       else if (m.type === 'approval_done') st.set({ approvals: useStore.getState().approvals.filter((a) => a.id !== m.id) })
       else if (m.type === 'update_installed') {
-        st.set({ status: `Updated to v${m.version || ''} — reloading…` })
+        st.set({ status: `Updated to v${m.version || ''}, reloading…` })
         setTimeout(() => { try { window.location.reload() } catch {} }, 1500)
       }
       else if (m.type === 'user' && m.images) {

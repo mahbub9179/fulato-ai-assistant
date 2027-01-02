@@ -31,10 +31,10 @@ function StepIcon({ s }: { s: string }) {
 }
 
 const HOW_STEPS = [
-  ['1. Analyze Goal', 'understand intent & plan tools'],
-  ['2. Step Execution', 'run tools autonomously'],
-  ['3. Result Verification', 'check output & validate'],
-  ['4. Done & Report', 'deliver final report'],
+  ['1. Plan', 'Splits your goal into steps'],
+  ['2. Work', 'Does one step at a time'],
+  ['3. Check', 'Looks at what really came back'],
+  ['4. Report', 'Tells you what was done'],
 ] as const
 
 export function Autopilot() {
@@ -90,7 +90,7 @@ export function Autopilot() {
         </div>
         <div className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-medium shrink-0 ${activeRunning ? 'ap-status-busy' : 'ap-status-idle'}`}>
           <span className={`w-1.5 h-1.5 rounded-full bg-current ${activeRunning ? 'animate-pulse' : ''}`} />
-          <span>{activeRunning ? 'Running task…' : 'System Idle, ready for tasks'}</span>
+          <span>{activeRunning ? 'Running task…' : 'Ready'}</span>
         </div>
       </header>
 
@@ -109,7 +109,7 @@ export function Autopilot() {
                   void start()
                 }
               }}
-              placeholder="For example: Find today's weather in Dhaka and save a note saying if I need an umbrella."
+              placeholder="For example: Look up tomorrow's weather and save a note if I need an umbrella."
               className="ap-input bn"
             />
             <div className="flex items-center gap-2">
@@ -185,10 +185,10 @@ export function Autopilot() {
                 </svg>
               </div>
               <h2 className="text-[22px] sm:text-[24px] font-semibold text-[var(--text-1)] tracking-tight">
-                Autopilot is ready for your task
+                What should Autopilot do?
               </h2>
               <p className="text-[13.5px] text-[var(--text-3)] mt-1.5 max-w-md">
-                Enter a goal on the left to begin autonomous execution.
+                Write a goal on the left. You see every step while it works.
               </p>
 
               <div className="ap-card w-full max-w-[680px] p-5 sm:p-6 mt-7 text-center space-y-4">

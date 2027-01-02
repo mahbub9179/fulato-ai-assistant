@@ -46,7 +46,7 @@ function parseError(j: any, fallback: string): string {
   const msg = String(j?.msg || j?.error_description || j?.error || j?.message || '').trim()
   if (!msg) return fallback
   if (/invalid login credentials/i.test(msg)) return 'Incorrect email or password.'
-  if (/email not confirmed/i.test(msg)) return 'Please confirm your email first — check your inbox for the link from noreply@fulato.com.'
+  if (/email not confirmed/i.test(msg)) return 'Please confirm your email first. The link is in your inbox, from noreply@fulato.com.'
   if (/already registered/i.test(msg)) return 'An account with this email already exists. Tap Sign in below.'
   return msg
 }

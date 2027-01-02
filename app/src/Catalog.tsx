@@ -3,6 +3,7 @@ import {
   AlertTriangle, ArrowUpCircle, Bot, Box, Check, Download, ExternalLink, FileCode2, History, Loader2, Package, Power,
   RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Workflow, X,
 } from 'lucide-react'
+import { sure } from './ConfirmDialog'
 import { useEffect, useState } from 'react'
 import { api, post, toast } from './api'
 
@@ -106,7 +107,7 @@ export default function CatalogTab() {
         </div>
         <button className="btn !h-9 text-sm" disabled={!!busy} onClick={() => act('check', {}, 'check')}>
           {busy === 'check' ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}Check for updates</button>
-        <button className="btn btn-primary !h-9 text-sm" disabled={!!busy} onClick={() => confirm(`Install the reviewed core pack (${sum.core.length} low-risk skills and agents, under 2 MB)?`) && act('core', {}, 'core')}>
+        <button className="btn btn-primary !h-9 text-sm" disabled={!!busy} onClick={async () => (await sure(`Install the reviewed core pack (${sum.core.length} low-risk skills and agents, under 2 MB)?`)) && act('core', {}, 'core')}>
           {busy === 'core' ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}{sum.core_done ? 'Core pack installed' : 'Install core pack'}</button>
       </div>
 
@@ -213,13 +214,13 @@ function DetailSheet({ id, onClose, act, busy }: { id: string; onClose: () => vo
 
             <div className="flex flex-wrap gap-2">
               {['available', 'credentials'].includes(d.status) && (
-                <button className="btn btn-primary !h-9 text-sm" disabled={working} onClick={() => run('install', { approve: !!d.duplicate_of && confirm(`FULATO already has "${d.duplicate_of}" for this. Install anyway?`) })}>
+                <button className="btn btn-primary !h-9 text-sm" disabled={working} onClick={async () => run('install', { approve: !!d.duplicate_of && (await sure(`FULATO already has "${d.duplicate_of}" for this. Install anyway?`)) })}>
                   {working ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}Install</button>)}
               {d.status === 'update' && <button className="btn btn-primary !h-9 text-sm" disabled={working} onClick={() => run('update')}><ArrowUpCircle size={14} />Update</button>}
               {d.local && <button className="btn !h-9 text-sm" disabled={working} onClick={() => run('enable', { on: d.status === 'disabled' })}>
                 <Power size={14} />{d.status === 'disabled' ? 'Enable' : 'Disable'}</button>}
               {d.local && !!d.backups.length && <button className="btn !h-9 text-sm" disabled={working} onClick={() => run('rollback')}><RotateCcw size={14} />Restore previous</button>}
-              {d.local && <button className="btn !h-9 text-sm text-rose-200" disabled={working} onClick={() => confirm('Remove this component? FULATO\'s own skills are not touched.') && run('remove')}><Trash2 size={14} />Remove</button>}
+              {d.local && <button className="btn !h-9 text-sm text-rose-200" disabled={working} onClick={async () => (await sure('Remove this component? FULATO\'s own skills are not touched.')) && run('remove')}><Trash2 size={14} />Remove</button>}
               <a className="btn !h-9 text-sm" href={d.source} target="_blank" rel="noreferrer"><ExternalLink size={14} />View source</a>
             </div>
 

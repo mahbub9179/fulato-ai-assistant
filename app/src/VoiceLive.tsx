@@ -238,14 +238,14 @@ export default function VoiceLive({ open, onClose }: { open: boolean; onClose: (
       {open && (
         <motion.div
           role="dialog"
-          aria-label="Live Voice Conversation"
+          aria-label="Voice conversation"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
           className="fixed inset-0 z-[95] bg-[var(--bg)]/95 backdrop-blur-xl flex flex-col items-center justify-between p-6 pt-safe pb-safe"
         >
-          <div className="w-full max-w-md flex items-center justify-between text-[13px] text-[var(--text-3)]">
+          <div className="w-full max-w-4xl pt-5 flex items-center justify-between text-[13px] text-[var(--text-3)]">
             <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-1)]">
               <Volume2 size={15} className="text-[#2f7cf6]" />
               Live Voice
