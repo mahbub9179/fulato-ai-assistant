@@ -111,7 +111,7 @@ def speed_fields(kind: str, model: str, fast: bool = False, tools: bool = False)
         return {"reasoning_effort": _gemini_effort(low, fast)} if re.match(r"gemini-([3-9]|helium)", low) else {}
     if "gpt-oss" in low:
         return {"reasoning_effort": "low"}
-    if re.match(r"gpt-[6-9].*(luna|terra)", low):
+    if re.match(r"gpt-[6-9]", low) and ("luna" in low or "terra" in low):
         return {"reasoning_effort": "none" if fast or tools else "low"}
     if re.match(r"(gpt-[5-9]|o[1-9])", low):
         return {"reasoning_effort": "low"}

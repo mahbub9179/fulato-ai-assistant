@@ -1,4 +1,6 @@
 """What Bloom does with files, tables, the web, projects, code and its memory. Everything happens in a folder of its own."""
+import os
+import sys
 import json
 import sqlite3
 import tempfile
@@ -211,6 +213,13 @@ class Memory(Folder):
 
 
 class Code(Folder):
+    def test_a_correction_in_the_same_second_is_seen(self):
+        for sign, said in (("-", "-1"), ("+", "5")):
+            p = self.put("calc.py", f"def add(a, b):\n    return a {sign} b\n")
+            os.utime(p, (1_700_000_000, 1_700_000_000))
+            code, out = bloom_code.run(self.dir, f'& "{sys.executable}" -c "import calc; print(calc.add(2, 3))"')
+            self.assertEqual((code, out), (0, said))
+
     def test_an_edit_needs_one_clear_place(self):
         self.assertIsNone(bloom_code.swap("a = 1\nb = 1\n", "= 1", "= 2")[0])
         self.assertEqual(bloom_code.swap("def f():\n    return 1\n", "return 1", "return 2")[0], "def f():\n    return 2\n")

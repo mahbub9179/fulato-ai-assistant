@@ -83,7 +83,7 @@ class PilotSkillsTests(unittest.TestCase):
             self.assertIn("no extractable text", p_txt)
 
     def _new_file(self, told: str, folder: str) -> Path:
-        return next(p for p in Path(folder).iterdir() if str(p) in told and p.name != "pic.png")
+        return next(p for p in Path(folder).iterdir() if (str(p) in told or str(p.resolve()) in told) and p.name != "pic.png")
 
     def test_process_media_image_and_pdf_and_safety(self):
         with tempfile.TemporaryDirectory() as td:

@@ -912,7 +912,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 return {"envelope": sync_mod.encrypt_envelope(part, secret)}
             return {"ok": True, "bundle": sync_mod.export_account_sync(uid, secret)}
         except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
         finally:
             tools._WHO.reset(tok)
 
@@ -926,7 +926,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
                 return sync_mod.merge_account_payload(uid, sync_mod.decrypt_envelope(body["envelope"], secret))
             return {"ok": True, "imported": sync_mod.import_account_sync(uid, body.get("bundle") or {}, secret)}
         except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
+            return JSONResponse({"error": wsp.safe_error(e)}, status_code=400)
         finally:
             tools._WHO.reset(tok)
 

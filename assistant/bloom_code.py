@@ -445,7 +445,9 @@ def run(root: Path, command: str, seconds: float = 120, stop: threading.Event | 
     with tempfile.TemporaryFile() as sink:
         p = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", line], cwd=str(root), stdout=sink, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                             env={**os.environ, "PYTHONIOENCODING": "utf-8", "CI": "1", "NO_COLOR": "1"})
+                             env={**os.environ, "PYTHONIOENCODING": "utf-8", "CI": "1", "NO_COLOR": "1",
+                                  # a correction within the same second and of the same length would else run the old compiled file
+                                  "PYTHONDONTWRITEBYTECODE": "1"})
         end, why = time.monotonic() + seconds, ""
         while p.poll() is None:
             if stop is not None and stop.is_set():
