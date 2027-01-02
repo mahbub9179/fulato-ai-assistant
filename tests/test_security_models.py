@@ -36,7 +36,10 @@ class ModelChoice(unittest.TestCase):
     def test_manual_choice_is_used_exactly(self):
         with mock.patch.object(workspace, "models", return_value=self.LIST):
             self.assertEqual(workspace.pick_model("small:4b", "main:9b", False, True)[0], "small:4b")
-            self.assertEqual(workspace.pick_model("auto", "main:9b", False, True)[0], "main:9b")
+            with mock.patch("assistant.router.online_models", return_value=[]):  # not the keys of the PC the test runs on
+                self.assertEqual(workspace.pick_model("auto", "main:9b", False, True)[0], "main:9b")
+            with mock.patch("assistant.router.online_models", return_value=["api:x/quick"]):
+                self.assertEqual(workspace.pick_model("auto", "main:9b", False, True)[0], "api:x/quick")
 
     def test_bad_choices_are_refused_not_swapped(self):
         with mock.patch.object(workspace, "models", return_value=self.LIST):
