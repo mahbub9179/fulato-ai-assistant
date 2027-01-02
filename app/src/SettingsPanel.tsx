@@ -93,8 +93,8 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
   return (
     <Section
       icon={Languages}
-      title="Language & Screen Pilot"
-      subtitle="Control reply language, voice pilot model, and wake phrase."
+      title="Language & Bloom"
+      subtitle="Control reply language, voice model, and wake phrase."
     >
       <div className="stg-card p-4 space-y-3.5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -103,14 +103,14 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
               {REPLY_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
             </Select>
           </Row>
-          <Row label="Screen Pilot AI" hint="Uses any Free or Paid key from API Keys. Auto picks the fastest.">
+          <Row label="Bloom AI" hint="Uses any Free or Paid key from API Keys. Auto picks the fastest.">
             <Select
               split
               value={pilotModel}
               onChange={(e) => {
                 const next = setPilotModel(e.target.value)
                 setPilotModelState(next)
-                say(next === 'auto' ? 'Screen Pilot AI: Auto (Fastest connected API)' : 'Screen Pilot AI model updated')
+                say(next === 'auto' ? 'Bloom AI: Auto (Fastest connected API)' : 'Bloom AI model updated')
               }}
             >
               <option value="auto">Auto (Fastest connected API)</option>
@@ -125,7 +125,7 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
           </Row>
         </div>
         <div className="pt-3 border-t border-[var(--border-1)] space-y-3">
-          <Row label="Screen Pilot wake name" hint="Say this name before a command in Screen Pilot (leave blank to listen to all speech).">
+          <Row label="Bloom wake name" hint="Say this name before a command in Bloom (leave blank to listen to all speech).">
             <div className="flex items-center gap-2">
               <input
                 className="field flex-1 min-w-0"
@@ -138,7 +138,7 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
                     const clean = setPilotWakeName(wake)
                     setWake(clean)
                     setSavedWake(clean)
-                    say(clean ? `Pilot wake name saved: "${clean}"` : 'Pilot wake name cleared (listens to all speech)')
+                    say(clean ? `Bloom wake name saved: "${clean}"` : 'Bloom wake name cleared (listens to all speech)')
                   }
                 }}
               />
@@ -149,7 +149,7 @@ function ReplyLanguageCard({ value, onChange, say, onOpenTranslate }: { value: s
                   const clean = setPilotWakeName(wake)
                   setWake(clean)
                   setSavedWake(clean)
-                  say(clean ? `Pilot wake name saved: "${clean}"` : 'Pilot wake name cleared (listens to all speech)')
+                  say(clean ? `Bloom wake name saved: "${clean}"` : 'Bloom wake name cleared (listens to all speech)')
                 }}
                 className="btn btn-primary !h-9 !px-3.5 text-xs shrink-0"
               >
@@ -504,7 +504,7 @@ function FolderBrainCard() {
     >
       <div className="stg-card p-3.5 space-y-3">
         <p className="text-[12px] text-[var(--text-3)] leading-relaxed">
-          Mount local folders so Chat &amp; Pilot answer questions directly from your PDFs, docs, and code with citations. Secret files (<code>.env</code>, keys) are skipped automatically.
+          Mount local folders so Chat &amp; Bloom answer questions directly from your PDFs, docs, and code with citations. Secret files (<code>.env</code>, keys) are skipped automatically.
         </p>
         <div className="flex flex-wrap gap-1.5">
           {([['documents', 'Documents'], ['desktop', 'Desktop'], ['downloads', 'Downloads']] as const).map(([preset, label]) => (
@@ -742,7 +742,7 @@ function PluginsQuickBanner({ goPlugins }: { goPlugins: () => void }) {
     <Section
       icon={Plug}
       title="Live App Plugins"
-      subtitle="Connect your real accounts so Chat and Pilot take direct action."
+      subtitle="Connect your real accounts so Chat and Bloom take direct action."
     >
       <button
         type="button"

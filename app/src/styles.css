@@ -1424,7 +1424,7 @@ html body .src-box:focus, html body .src-box:focus-visible { outline: none; }
 .src-box :is(button):focus-visible { outline: 2px solid var(--nle-acc-hi); outline-offset: 2px; }
 @media (max-width: 767px) { .src-back { padding: 0; place-items: end stretch; } .src-box { width: 100%; border-radius: 18px 18px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); } .src-pic video { max-height: 30vh; } .src-bar { height: 44px; } .src-ways { grid-template-columns: 1fr 1fr; } .src-ways small { display: none; } .src-ways button { min-height: 48px; align-items: center; } }
 
-/* ── FULATO Screen Pilot & Animated 5-Petal Flower Companion ──────────────── */
+/* ── FULATO Bloom & Animated 5-Petal Flower Companion ──────────────── */
 
 .pilot-toggle {
   display: inline-flex;
@@ -1456,7 +1456,7 @@ html body .src-box:focus, html body .src-box:focus-visible { outline: none; }
   box-shadow: 0 6px 18px -4px rgba(37, 99, 235, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
 
-/* Light theme crisp contrast overrides for Screen Pilot */
+/* Light theme crisp contrast overrides for Bloom */
 html[data-theme="light"] .pilot-toggle {
   background: #f8fafc;
   color: #334155;
@@ -1920,7 +1920,7 @@ html[data-theme="light"] .thinking-cancel-btn:hover {
   color: #be123c;
 }
 
-/* ── Pilot API Key Setup Guided Modal (Dark & Light) ─────────────────────── */
+/* ── Bloom API Key Setup Guided Modal (Dark & Light) ─────────────────────── */
 @keyframes pilotKeyFloat {
   0%, 100% { transform: translateY(0px); }
   50% { transform: translateY(-5px); }

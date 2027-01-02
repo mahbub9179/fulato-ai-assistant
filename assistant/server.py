@@ -328,7 +328,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
                     return JSONResponse({"error": "Only an admin can change this. Ask the admin, or sign in "
                                                   "with an admin account."}, status_code=403)
                 if path.startswith("/api/pilot") and not local and user.get("role") != "admin":
-                    return JSONResponse({"error": "Only an admin can use Screen Pilot remotely."}, status_code=403)
+                    return JSONResponse({"error": "Only an admin can use Bloom remotely."}, status_code=403)
                 request.state.user = user
                 tools.set_who(user, remote=not local)
         return await call_next(request)
@@ -1244,7 +1244,7 @@ def create_app(hub: Hub, asst) -> FastAPI:
         screen_pilot.pilot.stop("Stopped")
         return {"ok": True}
 
-    # ── Screen Pilot (local PC users + remote Admin live screen & voice control) ──
+    # ── Bloom (local PC users + remote Admin live screen & voice control) ──
     @app.get("/api/pilot/status")
     def pilot_status():
         return screen_pilot.pilot.status()

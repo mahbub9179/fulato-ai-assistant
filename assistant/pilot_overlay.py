@@ -1,4 +1,4 @@
-"""Native Windows WPF always-on-top floating FULATO Screen Pilot overlay.
+"""Native Windows WPF always-on-top floating FULATO Bloom overlay.
 
 Runs out-of-process via built-in Windows PowerShell + PresentationFramework (DirectX WPF),
 so it stays razor-sharp (HiDPI vector), freely draggable across the entire display, and
@@ -40,7 +40,7 @@ Add-Type -AssemblyName WindowsBase
 $xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FULATO Screen Pilot"
+        Title="FULATO Bloom"
         Width="210"
         Height="142"
         WindowStyle="None"
@@ -439,7 +439,7 @@ class DesktopPilotOverlay:
                     target=self._read_stdout, args=(proc,), daemon=True, name="pilot-overlay-reader"
                 ).start()
             except Exception as exc:
-                log.warning("Failed starting WPF Pilot overlay: %s", exc)
+                log.warning("Failed starting WPF Bloom overlay: %s", exc)
                 self._cleanup_locked()
                 return False
 
@@ -454,7 +454,7 @@ class DesktopPilotOverlay:
                     except Exception:
                         pass
                 self._cleanup_locked()
-            log.warning("WPF Pilot overlay did not signal ready in time. %s", err_txt)
+            log.warning("WPF Bloom overlay did not signal ready in time. %s", err_txt)
             return False
         return True
 

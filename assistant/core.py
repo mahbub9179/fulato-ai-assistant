@@ -67,7 +67,7 @@ class Assistant:
                     self.speaker = None
                 if self.use_mic:
                     # Keep offline STT/VAD completely unloaded on boot (0 GPU VRAM, ~1 GB RAM saved).
-                    # Screen Pilot manages its own lightweight mic stream; legacy PC wake-word
+                    # Bloom manages its own lightweight mic stream; legacy PC wake-word
                     # listener is loaded lazily only if the user explicitly turns it on.
                     self.listener = None
                     self.cfg["mic_on"] = False

@@ -21,7 +21,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.util.ArrayList;
 
 /**
- * Capacitor bridge for FULATO's always-on-top Android Floating Flower Pilot.
+ * Capacitor bridge for FULATO's always-on-top Android Floating Flower Bloom.
  * Methods: PilotOverlay.start({ providerKind, apiKey, baseUrl, model, models, wakeName }),
  *          PilotOverlay.stop(), PilotOverlay.status().
  */
@@ -47,7 +47,7 @@ public class PilotOverlayPlugin extends Plugin {
     @PermissionCallback
     private void afterPermissions(PluginCall call) {
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
-            call.reject("Microphone permission is needed for FULATO Pilot.");
+            call.reject("Microphone permission is needed for FULATO Bloom.");
             return;
         }
         launchOverlay(call);
@@ -84,7 +84,7 @@ public class PilotOverlayPlugin extends Plugin {
         try {
             ContextCompat.startForegroundService(getContext(), svc);
         } catch (Exception e) {
-            call.reject("Could not start Pilot overlay: " + e.getMessage());
+            call.reject("Could not start Bloom overlay: " + e.getMessage());
             return;
         }
         JSObject out = new JSObject();

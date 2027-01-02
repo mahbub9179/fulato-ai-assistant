@@ -32,7 +32,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Pilot's line to the AI provider. Everything here is about a short wait: the quickest model first, little or no
+ * Bloom's line to the AI provider. Everything here is about a short wait: the quickest model first, little or no
  * thinking before the answer, one warm connection that is used again, and a second model that is asked as well when
  * the first one takes too long. The key stays in memory and is never written down or logged.
  */
@@ -149,7 +149,7 @@ final class PilotBrain {
         } catch (Exception ignored) {}
     }
 
-    /** Sound in, Pilot's answer out, in one step. Gemini only. */
+    /** Sound in, Bloom's answer out, in one step. Gemini only. */
     String hear(Turn turn, String system, String instruction, PilotAudio.Clip clip) throws Exception {
         JSONArray parts = new JSONArray()
                 .put(new JSONObject().put("text", instruction))
@@ -159,7 +159,7 @@ final class PilotBrain {
         return firstAnswer(turn, m -> gemini(turn, m, system, parts));
     }
 
-    /** Words in, Pilot's answer out. */
+    /** Words in, Bloom's answer out. */
     String ask(Turn turn, String system, String text) throws Exception {
         if (isGemini()) {
             JSONArray parts = new JSONArray().put(new JSONObject().put("text", text));

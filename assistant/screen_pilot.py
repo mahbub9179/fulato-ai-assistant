@@ -1,4 +1,4 @@
-"""FULATO Screen Pilot: model-agnostic screen-and-voice computer-use engine.
+"""FULATO Bloom: model-agnostic screen-and-voice computer-use engine.
 
 Architecture:
 - Change-gated screen capture (mss + PIL, <= 1280 px wide, perceptual hash)
@@ -99,7 +99,7 @@ _RISKY_WORDS = (
 
 _RISKY_KEYS = {"alt+f4", "ctrl+alt+del", "win+l", "win+r"}
 
-_PILOT_SYSTEM_PROMPT = """You are FULATO Screen Pilot, an autonomous all-language voice-first Windows assistant (inspired by Skydive).
+_PILOT_SYSTEM_PROMPT = """You are FULATO Bloom, an autonomous all-language voice-first Windows assistant (inspired by Skydive).
 You receive a live screenshot of the user's screen (dimensions WxH given in the user message) and a spoken request in ANY language (Bengali, English, Hindi, Arabic, Spanish, French, etc.).
 Reply ONLY with one command per line — no markdown fences, no commentary outside commands.
 
@@ -553,7 +553,7 @@ def pick_vision_models(requested: str = "") -> list[str]:
             if v not in out:
                 out.append(v)
     except Exception:
-        log.exception("Failed listing configured API models for Screen Pilot")
+        log.exception("Failed listing configured API models for Bloom")
 
     return out[:4]
 
@@ -606,7 +606,7 @@ def _call_vision_planner(models: list[str], task: str, frame: ScreenFrame, histo
                 return content, int(round((time.perf_counter() - t0) * 1000)), model
         except Exception as exc:
             last_err = exc
-            log.warning("Screen Pilot API model %s failed: %s", model, exc)
+            log.warning("Bloom API model %s failed: %s", model, exc)
             continue
 
     raise RuntimeError(str(last_err or "No configured API model returned a valid plan."))
@@ -948,7 +948,7 @@ def call_gemini_audio_vision_one_shot(
     wake_name: str = "",
     awake: bool = True,
 ) -> tuple[str, int, str]:
-    """One Gemini call that hears the spoken request and sees the screen, and returns Pilot commands."""
+    """One Gemini call that hears the spoken request and sees the screen, and returns Bloom commands."""
     gem = _get_gemini_provider()
     if not gem:
         return "", 0, ""
@@ -969,7 +969,7 @@ def call_gemini_audio_vision_one_shot(
         f"and look at the attached {frame.width}x{frame.height} screenshot.\n"
         f"- If the audio has NO clear human speech (only silence, breathing, clicks, or background noise), reply ONLY with: [SILENCE]\n"
         f"- If the speaker says 'stop', 'cancel', or 'থামো', reply ONLY with: [STOP]\n"
-        f"- Otherwise, output the Pilot command lines directly (one per line)."
+        f"- Otherwise, output the Bloom command lines directly (one per line)."
     )
 
     payload: dict[str, Any] = {
@@ -988,7 +988,7 @@ def call_gemini_audio_vision_one_shot(
         },
     }
 
-    txt, mid = _ask_gemini(gem, payload, "Pilot 1-call")
+    txt, mid = _ask_gemini(gem, payload, "Bloom 1-call")
     return txt, int(round((time.perf_counter() - t0) * 1000)), f"gemini:{mid}" if mid else ""
 
 
@@ -1134,7 +1134,7 @@ def _render_gemini_tts_wav(text: str) -> bytes:
     try:
         r = requests.post(url, headers=headers, json=payload, timeout=9.0)
         if not r.ok:
-            log.warning("Pilot Gemini TTS HTTP %s", r.status_code)
+            log.warning("Bloom Gemini TTS HTTP %s", r.status_code)
             return b""
         cands = r.json().get("candidates") or []
         parts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
@@ -1152,7 +1152,7 @@ def _render_gemini_tts_wav(text: str) -> bytes:
             wf.writeframes(pcm)
         return buf.getvalue()
     except Exception as exc:
-        log.warning("Pilot Gemini TTS failed (%s): %s", type(exc).__name__, exc)
+        log.warning("Bloom Gemini TTS failed (%s): %s", type(exc).__name__, exc)
         return b""
 
 
@@ -1177,7 +1177,7 @@ def _render_openai_tts_mp3(text: str) -> bytes:
         )
         return r.content if r.ok and len(r.content) > 500 else b""
     except Exception as exc:
-        log.warning("Pilot OpenAI TTS failed (%s): %s", type(exc).__name__, exc)
+        log.warning("Bloom OpenAI TTS failed (%s): %s", type(exc).__name__, exc)
         return b""
 
 
@@ -1202,7 +1202,7 @@ def _render_edge_tts_mp3(text: str) -> bytes:
         finally:
             loop.close()
     except Exception as exc:
-        log.warning("Pilot edge-tts render failed (%s): %s", type(exc).__name__, exc)
+        log.warning("Bloom edge-tts render failed (%s): %s", type(exc).__name__, exc)
         return b""
 
 
@@ -1384,7 +1384,7 @@ def _call_gui_grounder(models: list[str], task: str, frame: ScreenFrame, history
                 return content, model
         except Exception as exc:
             last_err = exc
-            log.warning("Pilot GUI grounder %s failed: %s", model, exc)
+            log.warning("Bloom GUI grounder %s failed: %s", model, exc)
     raise RuntimeError(str(last_err or "No vision API model available."))
 
 
@@ -2017,7 +2017,7 @@ def _open_windows_settings_tool(section: str) -> str:
     return "Windows Settings is only available on Windows."
 
 
-# ── Pilot Manager (singleton session controller) ─────────────────────────────
+# ── Bloom Manager (singleton session controller) ─────────────────────────────
 class ScreenPilotManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -2091,7 +2091,7 @@ class ScreenPilotManager:
                 audio_bytes, suffix, backend = render_voice_audio(msg, prefer_provider=self._listen_model)
                 tts_ms = int(round((time.perf_counter() - t0) * 1000))
                 if audio_bytes:
-                    log.info("Pilot TTS (%s): %d bytes in %d ms", backend, len(audio_bytes), tts_ms)
+                    log.info("Bloom TTS (%s): %d bytes in %d ms", backend, len(audio_bytes), tts_ms)
                     ffplay = shutil.which("ffplay")
                     if ffplay:
                         fd, tmp_path = tempfile.mkstemp(suffix=suffix or ".wav")
@@ -2116,9 +2116,9 @@ class ScreenPilotManager:
                         self._emit(phase="speak", text=msg[:240], audio=b64)
                         time.sleep(max(1.4, min(6.0, len(msg) / 14.0)))
                 else:
-                    log.warning("Pilot TTS returned empty audio after %d ms for: %s", tts_ms, msg[:80])
+                    log.warning("Bloom TTS returned empty audio after %d ms for: %s", tts_ms, msg[:80])
             except Exception as exc:
-                log.warning("Pilot ffplay speak failed: %s", exc)
+                log.warning("Bloom ffplay speak failed: %s", exc)
             finally:
                 if tmp_path:
                     try:
@@ -2465,7 +2465,7 @@ class ScreenPilotManager:
                 frame = capture_screen(max_width=1280, quality=76, monitor=mon_req)
                 raw_reply, used_model = _call_gui_grounder(models, task, frame, history)
                 cmds = parse_commands(raw_reply)
-                log.info("Pilot GUI turn %d (mon=%d, %s): %s", turn, mon_req, used_model, [c.raw for c in cmds])
+                log.info("Bloom GUI turn %d (mon=%d, %s): %s", turn, mon_req, used_model, [c.raw for c in cmds])
                 if not cmds:
                     summary = raw_reply[:240]
                     break
@@ -2559,10 +2559,10 @@ class ScreenPilotManager:
                 "needs_api_key": True,
                 "listening": False,
                 "overlay": False,
-                "error": "Connect an AI API key in Settings → API Keys to activate FULATO Pilot.",
+                "error": "Connect an AI API key in Settings → API Keys to activate FULATO Bloom.",
             }
 
-        # Turning Pilot ON explicitly from Admin on this PC clears any stale Emergency Stop flag
+        # Turning Bloom ON explicitly from Admin on this PC clears any stale Emergency Stop flag
         if safety.halted():
             safety.halt(False)
 
@@ -2585,7 +2585,7 @@ class ScreenPilotManager:
                 )
                 self._overlay = ov if started else None
             except Exception as exc:
-                log.warning("Could not launch native Pilot overlay: %s", exc)
+                log.warning("Could not launch native Bloom overlay: %s", exc)
                 self._overlay = None
         else:
             self._sync_overlay()
@@ -2660,7 +2660,7 @@ class ScreenPilotManager:
         try:
             import sounddevice as sd
         except Exception as exc:
-            log.warning("sounddevice unavailable for Pilot mic: %s", exc)
+            log.warning("sounddevice unavailable for Bloom mic: %s", exc)
             self._emit(phase="error", error="Microphone library unavailable.")
             with self._lock:
                 self._listening = False
@@ -2729,7 +2729,7 @@ class ScreenPilotManager:
                     elif not busy:
                         before.append(chunk)
         except Exception as exc:
-            log.exception("Pilot mic loop failed")
+            log.exception("Bloom mic loop failed")
             self._emit(phase="error", error=f"Microphone error: {str(exc)[:140]}")
         finally:
             with self._lock:
@@ -2770,13 +2770,13 @@ class ScreenPilotManager:
             if not cmds:
                 # Model answered in plain text directly — speak it right away
                 summary = raw_reply.strip()[:260]
-                log.info("Pilot 1-call reply (%s, %d ms, %d chars)", used_model, inf_ms, len(summary))
+                log.info("Bloom 1-call reply (%s, %d ms, %d chars)", used_model, inf_ms, len(summary))
                 self._emit(phase="done", run_id=uuid.uuid4().hex[:10], summary=summary)
                 threading.Thread(target=self.speak_pc, args=(summary,), daemon=True).start()
                 return
 
             log.info(
-                "Pilot 1-call plan (%s, obs=%dms, api=%dms, total=%dms): %d cmd(s)",
+                "Bloom 1-call plan (%s, obs=%dms, api=%dms, total=%dms): %d cmd(s)",
                 used_model,
                 frame.capture_ms,
                 inf_ms,
@@ -2796,7 +2796,7 @@ class ScreenPilotManager:
         if not text or len(text) < 2:
             return
 
-        log.info("Pilot heard utterance (%d chars)", len(text))
+        log.info("Bloom heard utterance (%d chars)", len(text))
         self._emit(phase="heard", text=text)
 
         if text.lower().strip(" .!?") in _STOP_WORDS:
@@ -2816,10 +2816,10 @@ class ScreenPilotManager:
         elif now_awake:
             self._awake_until = 0.0
 
-        log.info("Pilot starting task (%s, %d chars)", self._listen_mode, len(cmd))
+        log.info("Bloom starting task (%s, %d chars)", self._listen_mode, len(cmd))
         res = self.start(task=cmd, mode=self._listen_mode, model=self._listen_model, max_turns=12)
         if not res.get("ok"):
-            err = res.get("error") or "Could not start Pilot."
+            err = res.get("error") or "Could not start Bloom."
             self._emit(phase="error", error=err)
             threading.Thread(target=self.speak_pc, args=(err,), daemon=True).start()
 
@@ -2982,16 +2982,16 @@ class ScreenPilotManager:
         self._apply_user_ctx(user)
         task = (task or "").strip()
         if not task:
-            return {"ok": False, "error": "Please enter a task for Screen Pilot."}
+            return {"ok": False, "error": "Please enter a task for Bloom."}
         mode = mode if mode in VALID_MODES else "drive"
-        # Allow Pilot to always answer questions & read the screen in any language even if
+        # Allow Bloom to always answer questions & read the screen in any language even if
         # Emergency Stop is active; evaluate_safety() still blocks physical clicks/keys/apps.
 
         candidates = pick_vision_models(model)
         if not candidates and not try_instant_command(task):
             return {
                 "ok": False,
-                "error": "No AI API key configured. Add an API key (e.g. Google Gemini) in Settings → API Keys to use Screen Pilot.",
+                "error": "No AI API key configured. Add an API key (e.g. Google Gemini) in Settings → API Keys to use Bloom.",
             }
         chosen_model = candidates[0] if candidates else "instant"
 
@@ -3192,7 +3192,7 @@ class ScreenPilotManager:
                 threading.Thread(target=self.speak_pc, args=(final_summary,), daemon=True).start()
 
         except Exception as exc:
-            log.exception("Screen Pilot error")
+            log.exception("Bloom error")
             msg = str(exc)[:240]
             with self._lock:
                 self._running = False

@@ -1,4 +1,4 @@
-"""FULATO Pilot Coder: autonomous multi-file coding, website builder, debugging,
+"""FULATO Bloom Coder: autonomous multi-file coding, website builder, debugging,
 project management, batch task automation, and content-creation agent.
 
 Strictly API-only (never uses local Ollama). Reuses assistant/providers.py and

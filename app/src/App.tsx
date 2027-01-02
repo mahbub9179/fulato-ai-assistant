@@ -2502,12 +2502,12 @@ function Composer({ big = false }: { big?: boolean }) {
               <button
                 type="button"
                 onClick={() => setPilotOpen((v) => !v)}
-                title={pilotOpen ? 'Close FULATO Screen Pilot' : 'Open FULATO Screen Pilot at top-center'}
+                title={pilotOpen ? 'Close FULATO Bloom' : 'Open FULATO Bloom at top-center'}
                 aria-pressed={pilotOpen}
                 className={`pilot-toggle ${pilotOpen ? 'is-on' : ''}`}
               >
                 <Logo size={18} mood={pilotOpen ? 'dance' : 'calm'} />
-                <span className="max-[480px]:hidden">Pilot</span>
+                <span className="max-[480px]:hidden">Bloom</span>
               </button>
             )}
             <ModelPicker compact={false} />

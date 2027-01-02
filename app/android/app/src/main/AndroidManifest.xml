@@ -119,7 +119,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
-    <!-- Only asked for when Pilot is told to open a chat with or call somebody by name. Read on the phone, never sent. -->
+    <!-- Only asked for when Bloom is told to open a chat with or call somebody by name. Read on the phone, never sent. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- The phone's speech services & launcher apps (Android 11+ hides them unless asked for) -->

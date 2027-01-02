@@ -1,4 +1,4 @@
-"""Unit tests for FULATO Screen Pilot (instant commands, parser, safety gate, tools, coding_agent)."""
+"""Unit tests for FULATO Bloom (instant commands, parser, safety gate, tools, coding_agent)."""
 import json
 import os
 import tempfile

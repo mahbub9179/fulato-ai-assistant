@@ -1,4 +1,4 @@
-"""Unit tests for FULATO Screen Pilot expert skills, safety guards, memory, and wiring."""
+"""Unit tests for FULATO Bloom expert skills, safety guards, memory, and wiring."""
 import json
 import tempfile
 import unittest

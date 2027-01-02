@@ -1,4 +1,4 @@
-"""FULATO Gemini Live Screen Pilot: real-time speech-to-speech + Windows computer-use.
+"""FULATO Gemini Live Bloom: real-time speech-to-speech + Windows computer-use.
 
 Connects directly to Google's Gemini Live WebSocket (`BidiGenerateContent`):
 - Streams 16 kHz mono PCM from the PC microphone in real time
@@ -641,7 +641,7 @@ class _StreamingSpeaker:
                 if rc != 0 and proc.stderr:
                     err = proc.stderr.read().decode(errors="ignore").strip()
                     if err:
-                        log.warning("Pilot ffplay exited %s: %s", rc, err[-200:])
+                        log.warning("Bloom ffplay exited %s: %s", rc, err[-200:])
             except Exception:
                 try:
                     proc.kill()
@@ -804,7 +804,7 @@ class GeminiLiveSession:
                 rms = float(np.sqrt(np.mean(pcm_f32 * pcm_f32)))
                 now = time.monotonic()
 
-                # Mute uplink while Pilot is speaking (prevents speaker->mic echo loop)
+                # Mute uplink while Bloom is speaking (prevents speaker->mic echo loop)
                 speaking_now = self._speaker.active or (now < self._speaking_until)
                 if not speaking_now:
                     noise_floor[0] = noise_floor[0] * 0.95 + min(rms, 0.02) * 0.05
@@ -825,7 +825,7 @@ class GeminiLiveSession:
                 pcm16 = (np.clip(boosted, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
 
                 if speaking_now or self._working:
-                    # Keep a ~400 ms pre-roll so opening words spoken right after Pilot ends are never clipped
+                    # Keep a ~400 ms pre-roll so opening words spoken right after Bloom ends are never clipped
                     if not speaking_now:
                         pre_roll.append(pcm16)
                         if len(pre_roll) > 4:

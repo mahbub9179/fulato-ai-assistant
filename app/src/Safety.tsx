@@ -180,7 +180,7 @@ export function EmergencyStop() {
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <div className="text-[13px] font-semibold text-[var(--text-1)]">Pause</div>
-                        <div className="text-[11.5px] text-[var(--text-3)]">Stops commands, Pilot and speech. Your devices stay signed in.</div>
+                        <div className="text-[11.5px] text-[var(--text-3)]">Stops commands, Bloom and speech. Your devices stay signed in.</div>
                       </div>
                       <button
                         type="button"

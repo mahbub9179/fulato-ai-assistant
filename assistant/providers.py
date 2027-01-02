@@ -272,7 +272,7 @@ _PILOT_KINDS = ("gemini", "groq", "openai", "cerebras", "anthropic", "mistral", 
 
 
 def quickest(models: list[dict], sees: bool = True, order=model_speed.order_for_speed) -> list[str]:
-    """all_models() in the order Pilot asks them: the quickest of every key first, those that see the screen ahead."""
+    """all_models() in the order Bloom asks them: the quickest of every key first, those that see the screen ahead."""
     kinds = {p["id"]: p.get("kind", "") for p in _load().get("providers", [])}
     groups: dict[tuple, dict] = {}
     for m in models:

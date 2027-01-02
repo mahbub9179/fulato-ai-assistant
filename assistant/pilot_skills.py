@@ -1,4 +1,4 @@
-"""FULATO Screen Pilot Expert Skills: web research, Office/PDF generation & reading,
+"""FULATO Bloom Expert Skills: web research, Office/PDF generation & reading,
 image/video/PDF media processing, clipboard & window control, hybrid Windows UI Automation,
 local knowledge RAG, reminders/notes, PC diagnostics, and thread-safe session memory.
 
@@ -33,7 +33,7 @@ log = logging.getLogger("assistant.pilot_skills")
 
 # ── Session Memory ───────────────────────────────────────────────────────────
 class PilotMemory:
-    """Thread-safe short-term working memory shared across Pilot calls & Coder."""
+    """Thread-safe short-term working memory shared across Bloom calls & Coder."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()

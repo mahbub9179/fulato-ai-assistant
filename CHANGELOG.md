@@ -15,6 +15,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - **New menus of choices:** every list to pick from has FULATO's own look. It opens at the field on the PC and from the bottom on the phone; long lists can be searched.
 - "Allow PC control" asks first and says what FULATO can then do.
 - Clearer words in the whole app, and the free keys come first in Settings > API Keys.
+- **Pilot is now called Bloom.** The voice assistant that sees the screen and works in other programs has a new name; your wake name, model and settings stay as they were.
 - **One simple look:** the chat is the home page for everybody, with one short side menu.
 - **Plugins, Skills and Agents are in one place:** Settings > Add-ons.
 - **Play, Next, volume, Mute and Lock** appear above the message box only while something plays on the PC or the sound is off.
@@ -27,13 +28,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - **Phone and PC stay the same:** a phone that was connected once brings its chats and memory to the PC and takes what it is missing, over your own Wi-Fi, with no cloud in between. Deleted chats stay deleted on both.
 - **On the phone:** a bar for the home screen (ask, talk, translate), the same choices when you hold the icon, "Ask FULATO" in the menu of marked text in any app, and shared PDFs are really read: their text on Android 15 and newer, the first pages as pictures otherwise.
 - **Share an answer as a picture:** five looks, three shapes, any language.
-- **Pilot on the phone opens a chat with a person by name:** "Go to WhatsApp and open Rahim" is one step now, for WhatsApp, Telegram and Messages, and "call ..." opens the dialer. The phone asks for the contacts permission the first time a name is used; contacts are read on the phone only.
-- Pilot on the phone can do several separate things from one request.
+- **Bloom on the phone opens a chat with a person by name:** "Go to WhatsApp and open Rahim" is one step now, for WhatsApp, Telegram and Messages, and "call ..." opens the dialer. The phone asks for the contacts permission the first time a name is used; contacts are read on the phone only.
+- Bloom on the phone can do several separate things from one request.
 
 ### Improved
 - **Every API answers sooner:** the quickest suitable model of each key is chosen by family and version, so new models are picked up by themselves; models think less before short answers; a model that is over its limit or switched off is not asked first again; connections are kept open.
-- **Pilot on the phone:** it sends the request while the pause after your words is still running, listens with less waiting, sends smaller sound files, knows your apps ahead of time and asks a second model when the first one is slow.
-- **Pilot on the PC:** shorter pause before it acts, Google's current live voice model first, and the quickest model of any key for the other providers.
+- **Bloom on the phone:** it sends the request while the pause after your words is still running, listens with less waiting, sends smaller sound files, knows your apps ahead of time and asks a second model when the first one is slow.
+- **Bloom on the PC:** shorter pause before it acts, Google's current live voice model first, and the quickest model of any key for the other providers.
 - Chat answers in the phone app and from Claude on the PC appear word by word.
 - **Phone design:** a new side menu with search, chats by day and account; short suggestions that stay on one line; Meetings has the same Home and Back buttons as the other pages.
 - **New opening and icon:** the living flower opens its petals and blinks while FULATO starts, on the phone and the PC, in light or dark; the app icon is white with the smiling flower, and follows the phone's own icon colors on Android 13 and newer.

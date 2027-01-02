@@ -1512,7 +1512,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   if (path === '/api/plugins' || path === '/api/connectors') {
     const items = [
       { id: 'gmail', name: 'Gmail', tagline: 'Draft-only Inbox Access', category: 'google', description: 'Search your inbox, read emails, and draft replies. Nothing is sent by itself.', access_badge: 'Draft-only', actions: ['search_emails', 'read_email', 'create_draft'], connected: false },
-      { id: 'google_calendar', name: 'Google Calendar', tagline: 'Live Schedule & Events', category: 'google', description: 'Read upcoming events and create calendar entries from chat or Pilot.', access_badge: 'Read & Write', actions: ['list_events', 'create_event'], connected: false },
+      { id: 'google_calendar', name: 'Google Calendar', tagline: 'Live Schedule & Events', category: 'google', description: 'Read upcoming events and create calendar entries from chat or Bloom.', access_badge: 'Read & Write', actions: ['list_events', 'create_event'], connected: false },
       { id: 'google_drive', name: 'Google Drive & Docs', tagline: 'Files, Docs & Sheets', category: 'google', description: 'Search Drive files and read Docs or Sheets directly into AI context.', access_badge: 'Read-only', actions: ['search_files', 'read_file'], connected: false },
       { id: 'github', name: 'GitHub', tagline: 'Repos, Issues & PRs', category: 'developer', description: 'Browse repositories, inspect open issues, and file issues from chat.', access_badge: 'Read & Write', actions: ['list_repos', 'list_issues', 'create_issue'], connected: false },
       { id: 'notion', name: 'Notion', tagline: 'Pages, Wikis & Notes', category: 'developer', description: 'Search pages, read notes, and append fresh ideas to Notion.', access_badge: 'Read & Append', actions: ['search_pages', 'read_page', 'append_note'], connected: false },
@@ -2292,7 +2292,7 @@ export async function standaloneApi<T = any>(path: string, opts: RequestInit = {
   return { ok: true } as T
 }
 
-/** Pilot's own choice. "auto" is the quickest suitable model of the keys given here, never the heavier chat model. */
+/** Bloom's own choice. "auto" is the quickest suitable model of the keys given here, never the heavier chat model. */
 const PILOT_KINDS = ['gemini', 'groq', 'openai', 'cerebras', 'anthropic', 'mistral', 'openrouter', 'xai', 'deepseek']
 export function getActiveStandalonePilotConfig(requestedModel?: string): {
   providerKind: string

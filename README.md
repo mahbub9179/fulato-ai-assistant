@@ -22,6 +22,11 @@ FULATO is free and open source. It needs an AI to think with, and you choose whi
 
 ## Features
 
+**FULATO Bloom**
+- **Say it, and it is done on your PC.** Tap the flower and talk: Bloom sees the screen, opens programs, clicks, types and answers in your language. A free, open-source alternative to Skydive, for Windows.
+- **On the phone** the flower stays above other apps. It opens apps, chats and calls by name, sets alarms and starts navigation.
+- It works with the API key you already use, and Emergency Stop ends everything it is doing.
+
 **Everyday**
 - **Talk or type**, in any language. Answers can be read aloud.
 - **In any Windows program:** mark text and press Alt+Space to rewrite, translate or answer it, then put the result back in one click. Ctrl+Alt+D types what you say.

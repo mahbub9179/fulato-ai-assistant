@@ -173,7 +173,7 @@ function microTick(centerFreq: number, gain = 0.035, delay = 0) {
   } catch {}
 }
 
-/** Fmaj9 chord when Pilot opens. */
+/** Fmaj9 chord when Bloom opens. */
 export function playPilotOpen() {
   microTick(2600, 0.022, 0)
   bellNote(587.33, 0.24, { delay: 0, gain: 0.068, endFreq: 659.25, brightness: 3400 })      // D5 -> E5 glide
@@ -182,7 +182,7 @@ export function playPilotOpen() {
   bellNote(1760.0, 0.34, { delay: 0.13, gain: 0.022, brightness: 5800 })                    // A6 airy sparkle
 }
 
-/** Cozy descending velvet chime when closing FULATO Pilot. */
+/** Cozy descending velvet chime when closing FULATO Bloom. */
 export function playPilotClose() {
   microTick(1600, 0.018, 0)
   bellNote(783.99, 0.19, { delay: 0, gain: 0.055, endFreq: 659.25, brightness: 2600 })      // G5 -> E5

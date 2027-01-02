@@ -79,7 +79,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
- * Always-on-top system-wide FULATO Floating Flower Pilot for Android.
+ * Always-on-top system-wide FULATO Floating Flower Bloom for Android.
  * Uses silent AudioRecord + adaptive RMS VAD (zero continuous tick/beep sounds),
  * plays a single soft chime on start and stop only, sends audio directly to
  * Gemini or Groq/OpenAI Whisper for accurate multilingual recognition, and
@@ -192,7 +192,7 @@ public class PilotOverlayService extends Service {
     }
 
     private static final String SYSTEM_PROMPT =
-            "You are FULATO Pilot on an Android phone. You hear or read one request and answer ONLY with one compact JSON object: " +
+            "You are FULATO Bloom on an Android phone. You hear or read one request and answer ONLY with one compact JSON object: " +
             "{\"action\":\"...\", <its fields>, \"reply\":\"...\"}. " +
             "Understand every language, accent, mixed language and phonetic spelling the first time, and act on the clear intent without asking back. " +
             "A request with several steps that one action covers is ONE action ('go to WhatsApp, then open Rahim' is open_chat). " +
@@ -264,7 +264,7 @@ public class PilotOverlayService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(
                     CHANNEL_ID,
-                    "FULATO Pilot",
+                    "FULATO Bloom",
                     NotificationManager.IMPORTANCE_LOW
             );
             ch.setDescription("Floating voice assistant overlay");
@@ -288,12 +288,12 @@ public class PilotOverlayService extends Service {
 
         Notification notif = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("FULATO Pilot is active")
+                .setContentTitle("FULATO Bloom is active")
                 .setContentText("Floating over your screen — speak anytime")
                 .setOngoing(true)
                 .setSilent(true)
                 .setContentIntent(openPi)
-                .addAction(0, "Stop Pilot", stopPi)
+                .addAction(0, "Stop Bloom", stopPi)
                 .build();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -593,7 +593,7 @@ public class PilotOverlayService extends Service {
             setIdleStatus();
             return;
         }
-        speaking = true;  // from now on, so the microphone does not take Pilot's own voice for a request
+        speaking = true;  // from now on, so the microphone does not take Bloom's own voice for a request
         mainHandler.post(() -> {
             try {
                 Locale loc = Locale.getDefault().getLanguage().isEmpty() || msg.matches("\\p{ASCII}*") ? Locale.US : Locale.getDefault();
@@ -880,7 +880,7 @@ public class PilotOverlayService extends Service {
         return "Listen to the request. " + (wakeName.isEmpty()
                 ? "If it is only silence, background noise, TV, music or cannot be understood, return {\"action\":\"ignore\"}. "
                 : "The wake word is \"" + wakeName + "\". Act only if the speaker addresses \"" + wakeName + "\"; otherwise, or for noise, return {\"action\":\"ignore\"}. ")
-                + "If the person asks to stop or close Pilot itself, return {\"action\":\"stop_pilot\",\"reply\":\"\"}.";
+                + "If the person asks to stop or close Bloom itself, return {\"action\":\"stop_pilot\",\"reply\":\"\"}.";
     }
 
     /** From words to an answer: a plain command needs no AI at all. */
@@ -889,7 +889,7 @@ public class PilotOverlayService extends Service {
         String text = spoken == null ? "" : spoken.trim();
         String low = text.toLowerCase(Locale.ROOT).replaceAll("[.!?।]+$", "");
         if (text.length() < 2) { h.ignore = true; return h; }
-        if (low.equals("stop") || low.equals("cancel") || low.equals("close pilot") || low.equals("stop pilot") || low.equals("থামো")) { h.stop = true; return h; }
+        if (low.equals("stop") || low.equals("cancel") || low.matches("(close|stop) (bloom|pilot)") || low.equals("থামো")) { h.stop = true; return h; }
         if (!wakeName.isEmpty()) {
             if (!low.contains(wakeName.toLowerCase(Locale.ROOT))) { h.ignore = true; return h; }
             text = text.replaceAll("(?iu)" + Pattern.quote(wakeName), "").replaceAll("^[\\s,.!?।]+", "").trim();

@@ -130,7 +130,7 @@ function speakBrowser(text: string, onStart: () => void, onEnd: () => void) {
 }
 
 /**
- * Universal Skydive-style floating FULATO Flower Pilot:
+ * Universal Skydive-style floating FULATO Flower Bloom:
  * - 'pc': Local Windows Admin -> native WPF Always-On-Top overlay + 32-tool PC backend
  * - 'android': Native Android app (everyone) -> system-wide always-on-top PilotOverlayService
  * - 'client': Browser Members & Web Standalone -> private browser mic + own AI account + speechSynthesis
@@ -202,7 +202,7 @@ export function PilotIsland({
     wasOpenRef.current = open
   }, [open, engine, androidFallbackClient, needsApiKey])
 
-  // Sync wake name & Pilot AI model changes from Settings → General live
+  // Sync wake name & Bloom AI model changes from Settings → General live
   useEffect(() => {
     const onWake = (e: Event) => {
       const next = typeof (e as CustomEvent).detail === 'string' ? (e as CustomEvent).detail : getPilotWakeName()
@@ -229,7 +229,7 @@ export function PilotIsland({
 
   // Engine lifecycle: 'pc' | 'android' | 'client'
   // IMPORTANT: Never stop native PC/Android overlays on component unmount or tab close —
-  // only stop when the user explicitly toggles Pilot OFF (open transitions true -> false).
+  // only stop when the user explicitly toggles Bloom OFF (open transitions true -> false).
   useEffect(() => {
     const wasOpen = prevOpenEngineRef.current
     prevOpenEngineRef.current = open
@@ -282,7 +282,7 @@ export function PilotIsland({
       if (open) {
         if (!Capacitor.isPluginAvailable('PilotOverlay')) {
           setAndroidFallbackClient(true)
-          toast('Update FULATO to use Pilot over other apps. For now it works inside FULATO.')
+          toast('Update FULATO to use Bloom over other apps. For now it works inside FULATO.')
           return
         }
         const w = getPilotWakeName()
@@ -306,24 +306,24 @@ export function PilotIsland({
         })
           .then((res) => {
             if (res?.needsOverlayPermission) {
-              toast('Allow "Display over other apps" for FULATO, then tap Pilot again.', false)
+              toast('Allow "Display over other apps" for FULATO, then tap Bloom again.', false)
               onCloseRef.current()
               return
             }
             setMicReady(Boolean(res?.running))
             setNativeOverlay(Boolean(res?.overlay))
             if (res?.running) {
-              toast('Pilot is on your screen and stays there when you leave FULATO.')
+              toast('Bloom is on your screen and stays there when you leave FULATO.')
             }
           })
           .catch((err: any) => {
             const msg = String(err?.message || '')
             if (/not implemented/i.test(msg)) {
               setAndroidFallbackClient(true)
-              toast('Update FULATO to use Pilot over other apps. For now it works inside FULATO.')
+              toast('Update FULATO to use Bloom over other apps. For now it works inside FULATO.')
               return
             }
-            toast(msg || 'Could not start Android Pilot overlay', false)
+            toast(msg || 'Could not start Android Bloom overlay', false)
             onCloseRef.current()
           })
       } else if (wasOpen) {
@@ -374,7 +374,7 @@ export function PilotIsland({
             cmdText = spoken.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '').trim()
             if (!cmdText) return
           }
-          if (/^(stop|cancel|close pilot|থামো)$/i.test(cmdText)) {
+          if (/^(stop|cancel|close (?:bloom|pilot)|থামো)$/i.test(cmdText)) {
             onCloseRef.current()
             return
           }
@@ -410,7 +410,7 @@ export function PilotIsland({
         sr.onerror = (ev: any) => {
           setHearing(false)
           if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
-            toast('Allow microphone permission in your browser to talk to Pilot.', false)
+            toast('Allow microphone permission in your browser to talk to Bloom.', false)
           }
         }
         sr.onend = () => {
@@ -668,10 +668,10 @@ export function PilotIsland({
             </div>
 
             <h2 id="pilot-key-title" className="pilot-key-title">
-              Connect an API Key to Activate Pilot
+              Connect an API Key to Activate Bloom
             </h2>
             <p className="pilot-key-sub">
-              FULATO Pilot uses your AI API key for real-time voice, live screen vision across all monitors, and hands-free automation.
+              FULATO Bloom uses your AI API key for real-time voice, live screen vision across all monitors, and hands-free automation.
             </p>
 
             <div className="pilot-key-steps">
@@ -688,7 +688,7 @@ export function PilotIsland({
                 },
                 {
                   icon: KeyRound,
-                  title: '3. Tap Pilot Anywhere',
+                  title: '3. Tap Bloom Anywhere',
                   desc: 'Instant floating voice & screen control',
                 },
               ].map((step, i) => {
@@ -752,7 +752,7 @@ export function PilotIsland({
           exit={{ opacity: 0, y: -22, x: '-50%', scale: 0.88 }}
           transition={{ type: 'spring', stiffness: 260, damping: 26 }}
           className="pilot-orb-wrap"
-          aria-label="FULATO Screen Pilot"
+          aria-label="FULATO Bloom"
         >
           <button
             type="button"
@@ -794,7 +794,7 @@ export function PilotIsland({
                   <Square size={10} />
                 </button>
               ) : (
-                <button type="button" onClick={onClose} className="pilot-orb-mini" title="Close Pilot" aria-label="Close Pilot">
+                <button type="button" onClick={onClose} className="pilot-orb-mini" title="Close Bloom" aria-label="Close Bloom">
                   <X size={11} />
                 </button>
               )}
