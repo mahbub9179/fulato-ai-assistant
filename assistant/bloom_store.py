@@ -1,6 +1,6 @@
 """What Bloom keeps on this PC: its switches, what it did, how to take that back, and what it was shown.
 
-All of it lies in data/bloom and is never sent anywhere."""
+All of it lies in data/bloom. The names of chats go to the live voice when it may see the screen; nothing else is sent."""
 from __future__ import annotations
 
 import json
@@ -60,6 +60,34 @@ def set_options(new: dict) -> dict:
     return now
 
 
+# ── names the person uses ────────────────────────────────────────────────────
+def _whose() -> str:
+    from . import tools
+    return tools.who()["uid"] or "owner"
+
+
+def known_names() -> list[str]:
+    """Chats that were open or in the list, the last ones first. Each account has its own."""
+    with _lock:
+        d = _read("names.json", {})
+    got = d.get(_whose(), []) if isinstance(d, dict) else []
+    return [str(n) for n in got]
+
+
+def learn_names(new: list[str]) -> None:
+    new = [n for n in dict.fromkeys(" ".join(n.split())[:60] for n in new) if 1 < len(n)]
+    if not new:
+        return
+    with _lock:
+        d = _read("names.json", {})
+        d = d if isinstance(d, dict) else {}
+        old = d.get(_whose(), [])
+        now = list(dict.fromkeys(new + old))[:150]
+        if now != old:
+            d[_whose()] = now
+            _write("names.json", d)
+
+
 # ── what it did ──────────────────────────────────────────────────────────────
 def add(what: str, steps: list[str], result: str, state: str, undo: list[dict]) -> dict:
     row = {"id": uuid.uuid4().hex[:10], "at": time.time(), "what": what[:300], "steps": [s[:160] for s in steps][-40:],
@@ -84,6 +112,7 @@ def clear() -> None:
         for r in _read("history.json", []):
             _drop_copies(r)
         _write("history.json", [])
+        _write("names.json", {})
 
 
 def _copies() -> Path:

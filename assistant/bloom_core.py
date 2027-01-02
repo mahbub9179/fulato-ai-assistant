@@ -135,7 +135,14 @@ class BloomCore:
             yes = bool(args.get("yes")) and bloom_gate.said(words) is not False
             job.answer(yes)
             return self._next(job)
+        target = str(args.get("person") or args.get("name") or "").strip() if name in ("open_chat", "click_on", "message_person") else ""
+        # the voice often asks again before the answer is there; starting over each time would never finish anything
+        busy = self.board.screen()
+        if target and busy and not busy.stop.is_set() and (busy.args == (name, args) or name in ("open_chat", "click_on") and busy.target
+                                                          and (bloom_fast.score(target, busy.target) or bloom_fast.near(target, busy.target))):
+            return self._join(busy)
         job = self.board.start(name, describe(name, args), lambda j: self._tool(name, args))
+        job.target, job.args = target, (name, args)
         if name in bloom_jobs.BACKGROUND:
             # short ones answer right here; what takes longer goes on behind the conversation
             kind, text = job.news(6.0)
@@ -150,6 +157,14 @@ class BloomCore:
     def _question(self, q: str) -> str:
         return (f"NOT DONE YET. Ask the person aloud, in their language: {q} Then wait for their own words. "
                 "After they have answered call answer(yes=true) or answer(yes=false).")
+
+    def _join(self, job: bloom_jobs.Job) -> str:
+        """The same thing was asked for again while it is being done: wait for that one."""
+        while not job.ended:
+            if job.state == "asking":
+                return self._question(job.question)
+            time.sleep(0.03)
+        return f"(one call was enough) {job.result}"
 
     def _next(self, job: bloom_jobs.Job) -> str:
         while True:
@@ -240,6 +255,8 @@ class BloomCore:
         for c in cmds:
             if no := work._do(c):
                 return no
+            if c.op == "type" and work.history and "NOT in the field" in work.history[-1]:
+                return "NOT DONE: the text did not go into a field, so nothing more was pressed. Click the right field first."
         last = work.history[-1] if work.history else ""
         return f"{done} ({last.split(': ', 1)[-1]})" if last else done
 

@@ -5,13 +5,14 @@ person wants, so nothing has to look at a picture again."""
 from __future__ import annotations
 
 import contextvars
+import difflib
 import queue
 import re
 import threading
 import time
 import unicodedata
 
-from . import bloom_gate, screen_map
+from . import bloom_gate, bloom_store, screen_map
 from .bloom_jobs import Ended, here
 
 ROWS = ("ListItem", "TreeItem", "DataItem", "TabItem", "Link", "Hyperlink", "Button")
@@ -66,27 +67,64 @@ def score(want: str, name: str) -> float:
     return 0.0
 
 
+def near(want: str, name: str) -> float:
+    """For a name that was heard a little wrong: every word of it stands in `name`, in any place, give or take a letter.
+    Always less than what score() gives for a real match."""
+    a, b = _words(want), _words(name)
+    if not a or not b:
+        return 0.0
+    if all(w in b for w in a) and any(len(w) > 2 for w in a):
+        return 1.9
+    total = 0.0
+    for w in a:
+        best = 0.0
+        for o in b:
+            like = difflib.SequenceMatcher(None, w, o).ratio() if min(len(w), len(o)) >= 4 and abs(len(w) - len(o)) <= 2 else 0.0
+            sw, so = sound(w).lstrip("a"), sound(o).lstrip("a")
+            best = max(best, 1.0 if w == o else like if like >= 0.78 else 0.0, 0.85 if sw == so and len(sw) >= 2 else 0.0)
+        if not best:
+            return 0.0
+        total += best
+    return 0.6 + 0.6 * total / len(a)
+
+
 def names(text: str, also: str = "") -> list[str]:
     out = [p.strip() for p in f"{text}|{also}".replace("،", "|").replace(",", "|").split("|")]
     return list(dict.fromkeys(p for p in out if p))
 
 
+_KIND = re.compile(r"(?i)^(?:(?:bot|channel|group|supergroup|forum|secret chat|pinned|unread)\s*,\s*)+")
+
+
 def label(row: screen_map.Item, found: list[screen_map.Item]) -> str:
     """The name in a chat row. The row itself often carries the last message and the time as well."""
-    parts = [i.name for i in found if i is not row and i.name and row.name.startswith(i.name) and row.holds(*i.center)]
-    best = max((p for p in parts if len(p) < len(row.name)), key=len, default="") if parts else ""
+    whole = _KIND.sub("", row.name)
+    parts = [i.name for i in found if i is not row and i.name and whole.startswith(i.name) and row.holds(*i.center)
+             and not whole[len(i.name):len(i.name) + 1].isalnum()]
+    best = max((p for p in parts if len(p) < len(whole)), key=len, default="") if parts else ""
     first = min(parts, key=len, default="")
-    return (first or best or re.split(r"[,\n]", row.name)[0]).strip()[:60]
+    return (first or best or re.split(r"[,\n]", whole)[0]).strip()[:60]
+
+
+def _no_messages(found: list[screen_map.Item]) -> list[screen_map.Item]:
+    """Without the messages of the open chat: they also begin with the name of a person, but pressing them opens nothing."""
+    field, search = _message_field(found), _search_field(found)
+    if not field or not search or search.right > field.left:
+        return found
+    x = field.center[0]
+    return [i for i in found if not (i.kind in ("ListItem", "DataItem") and i.left <= x < i.right and i.top < field.top)]
 
 
 def rows(want: list[str], found: list[screen_map.Item]) -> list[tuple[str, screen_map.Item]]:
     """The chats or entries with this name, best ones only. More than one means: ask which."""
     hits: dict[str, tuple[float, screen_map.Item]] = {}
+    found = _no_messages(found)
     for it in found:
         if it.kind not in ROWS:
             continue
         name = label(it, found)
-        s = max((max(score(w, name), score(w, it.name) - 0.5) for w in want), default=0)
+        s = max((max(score(w, name), score(w, _KIND.sub("", it.name)) - 0.5,
+                     near(w, name) if it.kind in ("ListItem", "TreeItem") else 0) for w in want), default=0)
         if s <= 0:
             continue
         s += 0.2 if it.kind in ("ListItem", "TreeItem") else 0
@@ -105,10 +143,11 @@ def seen(smap=screen_map, limit: int = 45) -> str:
     h = smap.foreground()
     title = smap.window_title(h)
     found = [i for i in smap.items(h) if i.name and not i.password and i.kind not in screen_map.CONTAINERS]
-    found.sort(key=lambda i: i.kind in ("DataItem", "Text"))
+    first = {id(i) for i in _no_messages(found)}
+    found.sort(key=lambda i: (id(i) not in first, i.kind in ("DataItem", "Text")))
     out, had = [], set()
     for i in found:
-        n = " ".join(i.name.split())[:42]
+        n = " ".join((label(i, found) if i.kind in ("ListItem", "TreeItem") and id(i) in first else i.name).split())[:42]
         if n.lower() in had:
             continue
         had.add(n.lower())
@@ -278,6 +317,17 @@ def app_in(text: str) -> str:
     return next((a for a in PROGRAMS if re.search(rf"\b{a}\b", low)), "")
 
 
+def chat_names(found: list[screen_map.Item]) -> list[str]:
+    """Who stands in the list of chats now."""
+    return [label(i, found) for i in _no_messages(found) if i.kind == "ListItem"]
+
+
+def known(want: list[str]) -> list[str]:
+    """Names from before that sound like the one that was heard, the best first."""
+    got = [(max(max(score(w, n), near(w, n)) for w in want), n) for n in bloom_store.known_names()]
+    return [n for s, n in sorted((g for g in got if g[0] > 0), key=lambda g: -g[0])][:2]
+
+
 class Chat:
     def __init__(self, steps: Steps, app: str, bring) -> None:
         self.s, self.app, self.bring = steps, app.strip().lower(), bring
@@ -308,7 +358,10 @@ class Chat:
         if len(hits) > 1:
             return False, f'There are several: {"; ".join(n for n, _ in hits[:5])}. Ask the person which one, then use that exact name.'
         name, it = hits[0]
+        others = chat_names(s.work.items) if _search_field(s.work.items) else []
         no = s.press(it)
+        if not no:
+            bloom_store.learn_names([name, *others])
         return (False, no) if no else (True, name)
 
     def _search(self, want):
@@ -316,8 +369,11 @@ class Chat:
         # first the spelling in the script the other names here are written in
         there = "".join(i.name[:12] for i in s.work.items if i.kind in ("ListItem", "DataItem"))
         latin = sum(ch.isascii() for ch in there if ch.isalpha()) * 2 >= sum(ch.isalpha() for ch in there)
-        tries = sorted(want, key=lambda w: w.isascii() != latin)[:4]
+        real = known(want)  # never search for a name that was heard wrong when the right one is known
+        tries = real + [w for w in sorted(want, key=lambda w: w.isascii() != latin)[:4] if w not in real]
         start = next((w[:3] for w in tries if w.isascii() and len(w) > 4), "")
+        words = sorted((w for t in want if t.isascii() for w in t.split() if len(w) > 3 and " " in t), key=len, reverse=True)
+        tries += [w for w in dict.fromkeys(words) if w not in tries][:2]  # one word of it was perhaps heard right
         tries += [start] if start else []  # spelled differently here: the first letters are mostly the same
         for n, w in enumerate(tries):
             field = _search_field(s.look())
@@ -328,7 +384,8 @@ class Chat:
             f = s.smap.focused()
             if not f or f[0].kind not in ("Edit", "ComboBox"):
                 return []  # nothing to type into: letters would land somewhere else
-            self._empty()
+            if self._empty() and n == 0 and (hits := s.until(lambda f: rows(want, f), 0.6)):
+                return hits  # the list was only filtered by an older search
             s.work._do(c("type", {"text": w}))
             s.work.typed = ""
             if hits := s.until(lambda f: rows(want, f), 2.0 if n == len(tries) - 1 else 1.2):
@@ -336,17 +393,18 @@ class Chat:
         self._empty()  # the person finds the list as it was
         return s.until(lambda f: rows(want, f), 0.5)  # it may have been filtered before
 
-    def _empty(self) -> None:
+    def _empty(self) -> bool:
         """Clears the search field. Not every program knows Ctrl+A."""
         def left() -> str:
             f = self.s.smap.focused()
             return (f[1] or "") if f and f[0].kind in ("Edit", "ComboBox") and bloom_gate.SEARCHY.search(f[0].name or "") else ""
         if not left():
-            return
+            return False
         self.s.work.w.keys("ctrl+a")
         self.s.work.w.keys("backspace")
         for _ in range(min(60, len(left()))):
             self.s.work.w.keys("backspace")
+        return True
 
     def write(self, to: str, text: str) -> str:
         """Types the message and asks. Enter goes out only after a yes."""

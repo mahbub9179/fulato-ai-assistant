@@ -7,10 +7,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from assistant import pilot_coder, screen_pilot
+from assistant import config, pilot_coder, screen_pilot
 
 
 class TestScreenPilot(unittest.TestCase):
+    def setUp(self):
+        own = tempfile.TemporaryDirectory()  # never the history of the person on this PC
+        self.addCleanup(own.cleanup)
+        p = patch.object(config, "DATA", Path(own.name))
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_instant_commands(self):
         cmds = screen_pilot.try_instant_command("scroll down")
         self.assertIsNotNone(cmds)

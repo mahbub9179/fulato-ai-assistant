@@ -35,6 +35,7 @@ class Job:
     def __init__(self, name: str, what: str, board: "Board") -> None:
         self.id = uuid.uuid4().hex[:8]
         self.name, self.what, self.board = name, what, board
+        self.target, self.args = "", None  # whom or what it is about, and the call it came from
         self.stop = threading.Event()
         self.began = time.time()
         self.ended = 0.0

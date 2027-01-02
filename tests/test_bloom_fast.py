@@ -1,10 +1,16 @@
 """Bloom without a second AI: names in any script, chats, steps in a row, several models at once."""
+import asyncio
+import json
+import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from assistant import bloom_fast, bloom_jobs, bloom_youtube, screen_pilot
+import numpy as np
+
+from assistant import bloom_fast, bloom_jobs, bloom_store, bloom_voice, bloom_youtube, config, gemini_live_pilot, screen_pilot
 from assistant.screen_map import Item
 from tests.test_bloom import Screen, button, work
 
@@ -62,8 +68,18 @@ class ChatWindow(Screen):
             self.draft = ""
 
 
-class Fast(unittest.TestCase):
+class Own(unittest.TestCase):
     def setUp(self):
+        own = tempfile.TemporaryDirectory()  # never the names and history of the person on this PC
+        self.addCleanup(own.cleanup)
+        p = mock.patch.object(config, "DATA", Path(own.name))
+        p.start()
+        self.addCleanup(p.stop)
+
+
+class Fast(Own):
+    def setUp(self):
+        super().setUp()
         self.board = bloom_jobs.Board()
 
     def chat(self, s, do, yes=True, app="telegram"):
@@ -111,6 +127,48 @@ class Fast(unittest.TestCase):
         s = ChatWindow("Rahim", hidden=["Milon fd"])
         _, out = self.chat(s, lambda c: str(c.open("মিলন", "Milan")))
         self.assertEqual(s.open, "Milon fd", out)
+
+    def test_a_name_heard_a_little_wrong_is_pressed_without_a_search(self):
+        """Seen on the PC of the owner: heard "Arbbe Malaysia", on the screen stood "Rabbe Malaysia", and Bloom searched."""
+        for said in ("Arbbe Malaysia", "Rabbi Malaysia", "আরব্বে মালয়েশিয়া", "Malaysia Rabbe"):
+            s = ChatWindow("Shuttler Rabbi", "Rabbe Malaysia", "Milon fd")
+            s.write = lambda *a: self.fail("it searched")
+            _, out = self.chat(s, lambda c, said=said: str(c.open(said)))
+            self.assertEqual(s.open, "Rabbe Malaysia", (said, out))
+
+    def test_near_is_not_just_anybody(self):
+        for said, there in (("Rahim", "Karim"), ("Rabbe Malaysia", "Shuttler Rabbi"), ("Sara", "Sakib"), ("Milon", "Mahbub")):
+            self.assertEqual(bloom_fast.near(said, there), 0, (said, there))
+
+    def test_messages_and_kinds_are_not_names(self):
+        def row(kind, name, x, y, x2):
+            return Item(kind, name, x, y, x2, y + 50)
+        found = [Item("Edit", "Search", 0, 0, 300, 30), Item("Edit", "Write a message...", 400, 700, 800, 730),
+                 row("ListItem", "BotFather Done! at 12:10", 310, 100, 900), row("DataItem", "BotFather", 310, 100, 900),
+                 row("ListItem", "Bot, BotFather, Verified, Success", 0, 200, 300), row("DataItem", "Bot", 0, 200, 300),
+                 row("DataItem", "BotFather", 0, 200, 300)]
+        self.assertEqual([(n, i.left) for n, i in bloom_fast.rows(["BotFather"], found)], [("BotFather", 0)])
+
+    def test_searches_for_the_right_name_when_it_is_known(self):
+        bloom_store.learn_names(["Rabbe Malaysia", "Milon fd"])
+        s, typed = ChatWindow("Rahim", hidden=["Rabbe Malaysia"]), []
+        real = s.write
+        s.write = lambda text, chat: (typed.append(text), real(text, chat))
+        _, out = self.chat(s, lambda c: str(c.open("Arbbe Malaysia")))
+        self.assertEqual((s.open, typed), ("Rabbe Malaysia", ["Rabbe Malaysia"]), out)
+
+    def test_finds_by_the_word_that_was_heard_right(self):
+        s = ChatWindow("Rahim", hidden=["Rabbe Malaysia"])
+        _, out = self.chat(s, lambda c: str(c.open("Arbbe Malaysia")))
+        self.assertEqual(s.open, "Rabbe Malaysia", out)
+
+    def test_the_voice_knows_the_names_only_when_it_may_see(self):
+        bloom_store.learn_names(["Rabbe Malaysia"])
+        self.assertIn("Rabbe Malaysia", gemini_live_pilot._build_system_instruction(""))
+        bloom_store.set_options({"see": False})
+        self.assertNotIn("Rabbe Malaysia", gemini_live_pilot._build_system_instruction(""))
+        bloom_store.clear()
+        self.assertEqual(bloom_store.known_names(), [])
 
     def test_two_with_that_name_are_asked_about(self):
         s = ChatWindow("Milon fd", "Milon Khan")
@@ -173,7 +231,7 @@ class Fast(unittest.TestCase):
         self.assertNotIn("secret", text)
 
 
-class PlainWords(unittest.TestCase):
+class PlainWords(Own):
     """The orders the voice really gave on the PC of the owner."""
 
     def steps(self, text):
@@ -202,6 +260,121 @@ class PlainWords(unittest.TestCase):
             return str(st.run(bloom_fast.plain_steps("In the Telegram search bar, type Milan and select Milan's contact", command)))
         out = board.run("do_on_screen", "x", go)
         self.assertEqual(s.open, "Milon fd", out)
+
+
+class Again(Own):
+    def test_the_same_call_again_does_not_start_over(self):
+        """Seen on the PC of the owner: ten calls in fifteen seconds, each ended the one before it."""
+        m, n = screen_pilot.ScreenPilotManager(), []
+        m._apply_user_ctx = lambda *a: None
+
+        def tool(name, args):
+            n.append(name)
+            time.sleep(0.5)
+            return "opened"
+        m._tool = tool
+        out = []
+        calls = [("open_chat", {"app": "telegram", "person": "Arbbe Malaysia"}), ("click_on", {"name": "Rabbe Malaysia"}),
+                 ("open_chat", {"app": "telegram", "person": "Arbbe Malaysia"})]
+        ts = [threading.Thread(target=lambda c=c: out.append(m._live_call(*c))) for c in calls]
+        for t in ts:
+            t.start()
+            time.sleep(0.1)
+        for t in ts:
+            t.join(5)
+        self.assertEqual((n, len(out)), (["open_chat"], 3))
+        self.assertTrue(all("opened" in o for o in out), out)
+
+
+class Together(Own):
+    """Seen on the PC of the owner: a click and a text came together, the text ended the click and went somewhere else."""
+
+    def talk(self, tool):
+        sent, calls = [], [{"id": "1", "name": "click_on", "args": {"name": "Write a message"}},
+                           {"id": "2", "name": "type_text", "args": {"text": "hi", "press_enter": True}}]
+        live = gemini_live_pilot.GeminiLiveSession("k", "", lambda **k: None, tool)
+
+        class WS:
+            def __init__(self):
+                self.q = asyncio.Queue()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def send(self, raw):
+                m = json.loads(raw)
+                if "setup" in m:
+                    await self.q.put({"setupComplete": {}})
+                    for c in calls:
+                        await self.q.put({"toolCall": {"functionCalls": [c]}})
+                elif "toolResponse" in m:
+                    sent.extend(m["toolResponse"]["functionResponses"])
+                    if len(sent) == 2:
+                        live._stop_ev.set()
+
+            async def recv(self):
+                return json.dumps(await self.q.get())
+        mic = mock.MagicMock()
+        with mock.patch("websockets.connect", lambda *a, **k: WS()), mock.patch("sounddevice.InputStream", mic):
+            asyncio.run(asyncio.wait_for(live._run_once(gemini_live_pilot.LIVE_MODELS[0]), 10))
+        return {r["id"]: r["response"]["result"] for r in sent}
+
+    def test_one_after_the_other(self):
+        did = []
+
+        def tool(name, args):
+            time.sleep(0.3 if name == "click_on" else 0)
+            did.append(name)
+            return "ok"
+        self.talk(tool)
+        self.assertEqual(did, ["click_on", "type_text"])
+
+    def test_nothing_is_typed_when_the_click_did_not_work(self):
+        did = []
+        out = self.talk(lambda name, args: did.append(name) or 'STOPPED, not finished. Step 1: "Write a message" is not in the window.')
+        self.assertEqual(did, ["click_on"])
+        self.assertIn("NOT DONE", out["2"])
+
+
+class Microphone(unittest.TestCase):
+    """What reaches the model has to be the voice itself, only louder."""
+
+    def run_it(self, loud, noise=0.0008, seconds=6):
+        rng, n = np.random.default_rng(1), 640
+        t = np.arange(16000 * seconds) / 16000
+        words = (np.sin(2 * np.pi * 2.5 * t) > -0.3) * (t > 1)  # syllables after a second of silence
+        x = (loud * words * (np.sin(2 * np.pi * 180 * t) + 0.5 * np.sin(2 * np.pi * 900 * t)) + rng.normal(0, noise, len(t))).astype(np.float32)
+        mic, out = bloom_voice.MicLevel(), []
+        for i in range(0, len(x), n):
+            b = x[i:i + n]
+            mic.learn(float(np.sqrt(np.mean(b * b))))
+            out.append(mic.apply(b))
+        return x, np.concatenate(out), mic
+
+    def wrong(self, x, y):
+        """How much of the last three seconds is not simply a louder copy."""
+        a, b = x[-48000:], y[-48000:]
+        k = float(a @ b) / float(a @ a)
+        return float(np.sqrt(np.mean((b - k * a) ** 2) / np.mean(b * b))), k
+
+    def test_a_quiet_voice_gets_louder_and_stays_the_same(self):
+        bad, k = self.wrong(*self.run_it(0.015)[:2])
+        self.assertGreater(k, 3)
+        self.assertLess(bad, 0.03)
+
+    def test_a_loud_voice_is_left_alone(self):
+        x, y, _ = self.run_it(0.5)
+        bad, k = self.wrong(x, y)
+        self.assertAlmostEqual(k, 1, delta=0.02)
+        self.assertLess(bad, 0.01)
+
+    def test_a_long_sentence_is_not_noise(self):
+        _, _, mic = self.run_it(0.1, seconds=20)
+        self.assertLess(mic.noise, 0.003)
+        self.assertTrue(mic.hears(0.05))
 
 
 class Race(unittest.TestCase):

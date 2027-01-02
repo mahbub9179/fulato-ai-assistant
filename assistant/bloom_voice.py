@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 import time
 
+import numpy as np
+
 
 class EchoGate:
     """While Bloom talks, the microphone hears Bloom too. This learns how loud that is in the first moments; only
@@ -32,6 +34,43 @@ class EchoGate:
             self.loud = 0
             self.peak = max(self.peak * 0.998, rms)
         return self.loud >= self.NEED
+
+
+class MicLevel:
+    """Brings a quiet microphone to a good level without changing it in the middle of a word. Loud voices stay as they are.
+    The noise of the room is learned in the pauses only, never from the voice."""
+    GOOD = 0.10       # how loud speech should be (rms)
+    MOST = 6.0
+
+    def __init__(self) -> None:
+        self.noise, self.voice, self.gain = 0.003, 0.0, 1.0
+
+    @property
+    def threshold(self) -> float:
+        return max(0.004, self.noise * 3.2)
+
+    def hears(self, rms: float) -> bool:
+        return rms > self.threshold
+
+    def learn(self, rms: float) -> None:
+        """One block of 40 ms while Bloom is silent."""
+        # down at once, up very slowly: a long sentence must not count as noise
+        self.noise = self.noise * 0.8 + rms * 0.2 if rms < self.noise else min(0.02, self.noise * 1.004)
+        if self.hears(rms):
+            self.voice = max(rms, self.voice * 0.995)
+
+    def apply(self, x):
+        want = 1.0
+        if self.voice:
+            want = min(self.MOST, max(1.0, self.GOOD / self.voice), max(1.0, 0.02 / max(self.noise, 1e-4)))
+        new = self.gain + (want - self.gain) * 0.15
+        top = float(np.max(np.abs(x))) if len(x) else 0.0
+        if top * max(new, self.gain) > 0.97:   # never cut the tops off
+            new = max(1.0, 0.97 / top)
+            self.gain = min(self.gain, new)
+        out = x * np.linspace(self.gain, new, len(x), dtype=np.float32)
+        self.gain = new
+        return np.clip(out, -1.0, 1.0)
 
 
 class EarlyStart:
