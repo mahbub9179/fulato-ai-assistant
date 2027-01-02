@@ -15,6 +15,7 @@ import re
 import secrets
 import ssl
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
