@@ -22,6 +22,17 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The app is much smaller: the phone and desktop screens load less code, and the installer no longer downloads video libraries.
 
 ### Added
+- **Bloom listens while it works.** Say "stop", or "no, the blue one", and it does that at once. Esc twice stops everything.
+- **Bloom checks every step.** It looks whether the click did something, tries another way when it did not, and says so when a task is not done. It finds buttons by their name, on every monitor.
+- **Bloom asks first** before it sends, deletes or pays, by voice and with Yes and No on the screen. It never types into password fields.
+- **Your mouse comes first:** move it and Bloom waits until you stop.
+- **Bloom shows you where:** it draws circles and arrows on the screen when you ask how something works.
+- **Teach it a task:** do it once while Bloom watches, later one sentence is enough. Passwords and card numbers are never kept.
+- **Long work runs in the background** and Bloom tells you when it is ready.
+- **Bloom without the internet:** an AI that can see, on your PC, hears, sees and clicks. Slower, and nothing leaves the PC.
+- **What Bloom did:** a list in Settings > General, with undo for files and other things that can be taken back.
+- **Bloom in any app on the phone** (APK from GitHub): it reads the screen, taps, types and scrolls, reads notifications aloud and answers them. Both are off until you turn them on in Android's settings.
+- **PC and phone together:** send files both ways, and tell the PC what the phone should do.
 - **Ready in a minute:** on the first start a short guide opens the page of a free key, checks the key you paste and shows what you can ask.
 - **FULATO in any Windows program:** mark text and press Alt+Space. FULATO takes it, and one click puts the answer back in its place. Ctrl+Alt+D types what you say, wherever the cursor is. Both can be switched off in Settings > General.
 - **Routines run by themselves:** the Morning Digest and the others start at their time, also a little later when the PC was off, and tell you the result. Write your own: what to do, when, on which days.

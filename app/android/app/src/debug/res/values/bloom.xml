@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bloom_hands">FULATO Bloom</string>
+    <string name="bloom_notes">FULATO Bloom</string>
+    <string name="bloom_hands_about">Lets Bloom use other apps for you: it reads what is on the screen, taps, types and scrolls. It looks only while it does a task you asked for, sends what it reads to the AI you chose, never fills in passwords, and asks before it sends, deletes or pays.</string>
+</resources>

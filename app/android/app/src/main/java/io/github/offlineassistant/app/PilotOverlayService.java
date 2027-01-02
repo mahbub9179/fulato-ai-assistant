@@ -71,11 +71,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -182,8 +185,15 @@ public class PilotOverlayService extends Service {
     }
 
     private synchronized String systemPromptWithContext() {
-        if (recentTurns.isEmpty()) return SYSTEM_PROMPT;
         StringBuilder sb = new StringBuilder(SYSTEM_PROMPT);
+        if (BloomHands.on != null) sb.append(" More actions: on_phone (task: the whole task in one clear sentence, with every name, text and detail) = does anything inside any app by reading the screen, tapping, typing and scrolling. "
+                + "Use it when no other action does ALL of what was asked, for example to change a setting, to find, read or fill in something in an app, or to send a message and not only prepare it. Also for questions about what is on the screen now.");
+        if (BloomNotes.on != null) sb.append(" More actions: read_notifications (app, contact, contact_latin: each only if it was said) = reads new messages and notifications aloud; "
+                + "answer_notification (app: only if said, contact, contact_latin, message: the text to send) = answers a message that came in.");
+        Work w = work;
+        if (w != null && w.question.isEmpty()) sb.append("\nYou are working on this task right now: ").append(w.task)
+                .append(". If the person wants it to end: {\"action\":\"stop_work\",\"reply\":\"\"}. If they correct or add something to it: {\"action\":\"change_work\",\"text\":\"what they want\",\"reply\":\"\"}. Anything else is a new request.");
+        if (recentTurns.isEmpty()) return sb.toString();
         sb.append("\nRecent conversation context (use this to resolve follow-ups like 'send it', 'open that', 'try again'):\n");
         for (String line : recentTurns) {
             sb.append("- ").append(line).append('\n');
@@ -252,6 +262,12 @@ public class PilotOverlayService extends Service {
             startAudioLoop();
         } else {
             setStatus("Tap to speak", false);
+        }
+        String task = intent == null ? null : intent.getStringExtra("task");
+        if (task != null && !task.trim().isEmpty()) {
+            waiting = fromPc;
+            fromPc = null;
+            typed(task.trim());
         }
         return START_NOT_STICKY;
     }
@@ -367,6 +383,7 @@ public class PilotOverlayService extends Service {
         );
         pillLp.topMargin = dp(2);
         rootLayout.addView(pill, pillLp);
+        addAskCard();
 
         int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -509,6 +526,11 @@ public class PilotOverlayService extends Service {
             setIdleStatus();
             return;
         }
+        Work w = work;
+        if (w != null && w.question.isEmpty() && !inSpeech) {
+            w.stop();
+            return;
+        }
         if (inSpeech && supportsDirectAudio()) {
             forceSendSpeech = true;
             return;
@@ -524,6 +546,11 @@ public class PilotOverlayService extends Service {
     }
 
     private void setIdleStatus() {
+        Work w = work;
+        if (w != null && !w.stopped()) {
+            setStatus(w.question.isEmpty() ? w.label : "Yes or no?", true);
+            return;
+        }
         if (!supportsDirectAudio()) {
             setStatus("Tap to speak", false);
         } else {
@@ -839,6 +866,7 @@ public class PilotOverlayService extends Service {
     }
 
     private static final class Early {
+        final long made = SystemClock.elapsedRealtime();
         final PilotBrain.Turn turn = new PilotBrain.Turn();
         Future<Heard> heard;
     }
@@ -860,6 +888,8 @@ public class PilotOverlayService extends Service {
 
     private void finishTurn(Early e) {
         if (destroyed || busy) { e.turn.cancel(); return; }
+        Work w = work;
+        if (w != null && !w.question.isEmpty() && e.made < w.askedAt) { e.turn.cancel(); return; }  // said before the question
         busy = true;
         setStatus("Thinking…", true);
         executor.execute(() -> {
@@ -877,6 +907,9 @@ public class PilotOverlayService extends Service {
     }
 
     private String hearingInstruction() {
+        Work w = work;
+        if (w != null && !w.question.isEmpty()) return "You just asked the person: " + w.question + " Listen to the answer. A clear yes: {\"action\":\"answer\",\"yes\":true}. "
+                + "A no, or anything that is not a clear yes: {\"action\":\"answer\",\"yes\":false}. Silence, noise, or other people: {\"action\":\"ignore\"}.";
         return "Listen to the request. " + (wakeName.isEmpty()
                 ? "If it is only silence, background noise, TV, music or cannot be understood, return {\"action\":\"ignore\"}. "
                 : "The wake word is \"" + wakeName + "\". Act only if the speaker addresses \"" + wakeName + "\"; otherwise, or for noise, return {\"action\":\"ignore\"}. ")
@@ -888,7 +921,14 @@ public class PilotOverlayService extends Service {
         Heard h = new Heard();
         String text = spoken == null ? "" : spoken.trim();
         String low = text.toLowerCase(Locale.ROOT).replaceAll("[.!?।]+$", "");
+        Work w = work;
+        if (w != null && !w.question.isEmpty()) {
+            Boolean yes = BloomGate.said(text);
+            if (yes == null) h.ignore = true; else h.instant = () -> w.answer(yes);
+            return h;
+        }
         if (text.length() < 2) { h.ignore = true; return h; }
+        if (w != null && (low.equals("stop") || low.equals("cancel") || low.equals("থামো"))) { h.instant = w::stop; return h; }
         if (low.equals("stop") || low.equals("cancel") || low.matches("(close|stop) (bloom|pilot)") || low.equals("থামো")) { h.stop = true; return h; }
         if (!wakeName.isEmpty()) {
             if (!low.contains(wakeName.toLowerCase(Locale.ROOT))) { h.ignore = true; return h; }
@@ -1034,6 +1074,16 @@ public class PilotOverlayService extends Service {
                         mainHandler.post(this::stopSelf);
                         return;
                     }
+                    Work w = work;
+                    if ("answer".equals(act) || "stop_work".equals(act) || "change_work".equals(act)) {
+                        busy = false;
+                        if (w != null && "answer".equals(act)) w.answer(one.optBoolean("yes", false));
+                        else if (w != null && "stop_work".equals(act)) w.stop();
+                        else if (w != null) w.notes.add(one.optString("text", "").trim());
+                        setIdleStatus();
+                        return;
+                    }
+                    if (w != null && !w.question.isEmpty()) { w.answer(false); }
                     if (!"reply".equals(act)) setStatus("Working…", true);
                     if (i > 0) Thread.sleep(700);  // the screen of the step before appears first
                     reply = act(act, one, reply);
@@ -1043,8 +1093,201 @@ public class PilotOverlayService extends Service {
             }
         }
         busy = false;
+        if (work != null && reply.isEmpty()) { setIdleStatus(); return; }  // a task has begun: it speaks at its end
         rememberTurn("", reply);
+        if (work == null) tell(reply);
         speak(reply);
+    }
+
+    // ── tasks in other apps ─────────────────────────────────────────────────
+    private static final long ANSWER_MS = 45_000;
+    private volatile Work work;
+    private volatile Consumer<String> waiting;   // the PC, when it asked for the task
+
+    private void tell(String text) {
+        Consumer<String> w = waiting;
+        waiting = null;
+        if (w != null) w.accept(text);
+    }
+
+    /** One task that takes a while. The microphone stays open: it can be stopped, changed and answered by voice. */
+    private final class Work implements BloomWork.Person {
+        final String task;
+        final PilotBrain.Turn turn = new PilotBrain.Turn();
+        final ConcurrentLinkedQueue<String> notes = new ConcurrentLinkedQueue<>();
+        private final SynchronousQueue<Boolean> answers = new SynchronousQueue<>();
+        volatile String question = "", label = "Working…";
+        volatile long askedAt;
+        private volatile boolean ended;
+
+        Work(String task) { this.task = task; }
+
+        @Override public boolean ask(String q) {
+            question = q;
+            askedAt = SystemClock.elapsedRealtime();
+            showQuestion(q);
+            speak(q);
+            Boolean yes = null;
+            try {
+                long end = SystemClock.elapsedRealtime() + ANSWER_MS;
+                while (yes == null && !ended && !destroyed && SystemClock.elapsedRealtime() < end) yes = answers.poll(200, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            question = "";
+            showQuestion("");
+            return Boolean.TRUE.equals(yes);
+        }
+        void answer(boolean yes) { try { answers.offer(yes, 500, TimeUnit.MILLISECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
+        void stop() { ended = true; turn.cancel(); }
+        @Override public void step(String text) { label = text; setStatus(text, true); }
+        @Override public boolean stopped() { return ended || destroyed; }
+        @Override public String note() {
+            StringBuilder sb = new StringBuilder();
+            for (String n; (n = notes.poll()) != null; ) sb.append(n).append(". ");
+            return sb.toString().trim();
+        }
+    }
+
+    private interface Doing { String go(Work w) throws Exception; }
+
+    /** Ends what runs and begins this. */
+    private synchronized void begin(String task, Doing doing) {
+        Work old = work;
+        if (old != null) old.stop();
+        Work w = new Work(task);
+        work = w;
+        setStatus(w.label, true);
+        thinking.execute(() -> {
+            String said;
+            try {
+                said = doing.go(w);
+            } catch (Exception e) {
+                said = w.stopped() ? "Stopped." : "I lost the connection to the AI. The task is not finished.";
+            }
+            if (work != w) return;  // another task took over and speaks for itself
+            work = null;
+            rememberTurn("", said);
+            tell(said);
+            if ("Stopped.".equals(said)) setStatus("Stopped", false);
+            speak(said);
+        });
+    }
+
+    private String onPhone(String task) {
+        if (task.isEmpty()) return "What should I do?";
+        if (BloomHands.on == null) return "First turn on Use other apps in FULATO, under Settings, General.";
+        begin(task, w -> new BloomWork(task, new BloomWork.Phone() {
+            private BloomHands hands() {
+                BloomHands h = BloomHands.on;
+                if (h == null) throw new IllegalStateException("switched off");
+                return h;
+            }
+            @Override public String app() { return hands().app(); }
+            @Override public List<BloomWork.Item> read() { return hands().read(); }
+            @Override public boolean tap(BloomWork.Item it) { return hands().tap(it); }
+            @Override public boolean type(BloomWork.Item field, String text) { return hands().type(field, text); }
+            @Override public boolean scroll(String where) { return hands().scroll(where); }
+            @Override public boolean key(String name) { return hands().key(name); }
+            @Override public boolean open(String app) { return launchInstalledApp(app); }
+            @Override public void rest(long ms) { SystemClock.sleep(ms); }
+        }, (system, question) -> brain.ask(w.turn, system, question, false), w).run());
+        return "";
+    }
+
+    private String readNotes(JSONObject o) {
+        BloomNotes n = BloomNotes.on;
+        if (n == null) return "First turn on Read and answer notifications in FULATO, under Settings, General.";
+        String who = o.optString("contact", "").trim();
+        List<BloomNotes.Note> all = n.recent(o.optString("app", "").trim(), who, o.optString("contact_latin", "").trim());
+        if (all.isEmpty()) return who.isEmpty() ? "There is nothing new." : "Nothing new from " + who + ".";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < all.size() && i < 5; i++) sb.append(all.get(i).line()).append(". ");
+        if (all.size() > 5) sb.append("And ").append(all.size() - 5).append(" more.");
+        return sb.toString().trim();
+    }
+
+    private String answerNote(JSONObject o) {
+        BloomNotes n = BloomNotes.on;
+        String text = o.optString("message", "").trim(), who = o.optString("contact", "").trim();
+        if (n == null) return "First turn on Read and answer notifications in FULATO, under Settings, General.";
+        if (text.isEmpty()) return "What should I answer?";
+        BloomNotes.Note to = null;
+        for (BloomNotes.Note x : n.recent(o.optString("app", "").trim(), who, o.optString("contact_latin", "").trim())) if (x.answer != null) { to = x; break; }
+        if (to == null) return who.isEmpty() ? "There is no message I can answer." : "I see no new message from " + who + " that I can answer.";
+        BloomNotes.Note note = to;
+        begin("answer " + note.title, w -> !w.ask("Send \"" + text + "\" to " + note.title + " in " + note.app + "?") ? (w.stopped() ? "Stopped." : "All right, I did not send it.")
+                : BloomNotes.answer(this, note, text) ? "Sent." : "That message can no longer be answered.");
+        return "";
+    }
+
+    /** A request that was not spoken here, e.g. from the PC. */
+    private void typed(String text) {
+        busy = true;
+        setStatus("Thinking…", true);
+        executor.execute(() -> {
+            try {
+                dispatchAiResponse(brain.ask(new PilotBrain.Turn(), systemPromptWithContext(), text));
+            } catch (Exception e) {
+                busy = false;
+                tell("The phone could not reach its AI.");
+                showBriefError("Connection error");
+            }
+        });
+    }
+    static volatile Consumer<String> fromPc;  // set just before the service is asked to do a task
+
+    private LinearLayout askCard;
+    private TextView askText;
+
+    private void showQuestion(String q) {
+        mainHandler.post(() -> {
+            if (askCard == null) return;
+            askText.setText(q);
+            askCard.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+        });
+    }
+
+    private TextView askButton(String label, int color, Runnable go) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dp(44));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(12));
+        b.setBackground(bg);
+        b.setOnClickListener(v -> thinking.execute(go));
+        return b;
+    }
+
+    /** The question with Yes and No, under the flower. */
+    private void addAskCard() {
+        askCard = new LinearLayout(this);
+        askCard.setOrientation(LinearLayout.VERTICAL);
+        askCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(245, 15, 23, 42));
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), Color.argb(48, 255, 255, 255));
+        askCard.setBackground(bg);
+        askText = new TextView(this);
+        askText.setTextColor(Color.parseColor("#F8FAFC"));
+        askText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        askText.setMaxLines(7);
+        askCard.addView(askText, new LinearLayout.LayoutParams(dp(252), LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        half.rightMargin = dp(8);
+        row.addView(askButton("No", Color.parseColor("#334155"), () -> { Work w = work; if (w != null) w.answer(false); }), half);
+        row.addView(askButton("Yes", Color.parseColor("#2563EB"), () -> { Work w = work; if (w != null) w.answer(true); }), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(12);
+        askCard.addView(row, rowLp);
+        askCard.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        rootLayout.addView(askCard, lp);
     }
 
     /** Does one thing on the phone at once and returns what to say about it. */
@@ -1101,6 +1344,12 @@ public class PilotOverlayService extends Service {
                 String app = act.equals("sms_send") ? "messages" : obj.optString("app", "whatsapp");
                 return openChat(obj, app, reply);
             }
+            case "on_phone":
+                return onPhone(obj.optString("task", "").trim());
+            case "read_notifications":
+                return readNotes(obj);
+            case "answer_notification":
+                return answerNote(obj);
             case "call_contact":
                 return callContact(obj, reply);
             case "email_send": {
@@ -1457,6 +1706,9 @@ public class PilotOverlayService extends Service {
     public void onDestroy() {
         destroyed = true;
         isRunning = false;
+        Work w = work;
+        if (w != null) w.stop();
+        tell("Bloom was closed on the phone.");
         mainHandler.removeCallbacksAndMessages(null);
         if (!stopChimePlayed) {
             stopChimePlayed = true;

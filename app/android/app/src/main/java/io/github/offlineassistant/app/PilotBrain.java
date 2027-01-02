@@ -156,14 +156,16 @@ final class PilotBrain {
                 .put(new JSONObject().put("inlineData", new JSONObject()
                         .put("mimeType", clip.mime)
                         .put("data", Base64.encodeToString(clip.bytes, Base64.NO_WRAP))));
-        return firstAnswer(turn, m -> gemini(turn, m, system, parts));
+        return firstAnswer(turn, m -> gemini(turn, m, system, parts, true));
     }
 
     /** Words in, Bloom's answer out. */
-    String ask(Turn turn, String system, String text) throws Exception {
+    String ask(Turn turn, String system, String text) throws Exception { return ask(turn, system, text, true); }
+
+    String ask(Turn turn, String system, String text, boolean json) throws Exception {
         if (isGemini()) {
             JSONArray parts = new JSONArray().put(new JSONObject().put("text", text));
-            return firstAnswer(turn, m -> gemini(turn, m, system, parts));
+            return firstAnswer(turn, m -> gemini(turn, m, system, parts, json));
         }
         if ("anthropic".equals(kind)) return firstAnswer(turn, m -> claude(turn, m, system, text));
         return firstAnswer(turn, m -> openAiStyle(turn, m, system, text));
@@ -231,10 +233,10 @@ final class PilotBrain {
     }
     private boolean rests(String m, long now) { Long t = resting.get(m); return t != null && t > now; }
 
-    private String gemini(Turn turn, String model, String system, JSONArray parts) throws Exception {
+    private String gemini(Turn turn, String model, String system, JSONArray parts, boolean json) throws Exception {
         String m = low(model);
         JSONObject cfg = new JSONObject().put("temperature", 0.2).put("maxOutputTokens", MAX_TOKENS);
-        if (m.startsWith("gemini-")) cfg.put("responseMimeType", "application/json");
+        if (json && m.startsWith("gemini-")) cfg.put("responseMimeType", "application/json");
         JSONObject think = m.matches("gemini-2\\.5-(?!pro).*") ? new JSONObject().put("thinkingBudget", 0)
                 : m.matches("gemini-(4|3\\.8).*|gemini-.*pro.*") ? new JSONObject().put("thinkingLevel", "low")
                 : m.matches("gemini-([3-9]|helium).*") ? new JSONObject().put("thinkingLevel", "minimal") : null;

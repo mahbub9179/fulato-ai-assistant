@@ -24,6 +24,10 @@ FULATO is free and open source. It needs an AI to think with, and you choose whi
 
 **FULATO Bloom**
 - **Say it, and it is done on your PC.** Tap the flower and talk: Bloom sees the screen, opens programs, clicks, types and answers in your language. A free, open-source alternative to Skydive, for Windows.
+- **You stay in charge.** Talk to it while it works to stop or change the task, move the mouse and it waits, and it asks before it sends, deletes or pays.
+- **Teach it once.** Show Bloom a task a single time, and later one sentence does it. What it did is listed, and much of it can be undone.
+- **On the phone too.** With the APK from GitHub, Bloom reads the screen, taps and types in any app, and reads and answers notifications. You turn that on yourself in Android's settings.
+- **Also without the internet.** With an AI on your PC that can see, Bloom works offline, more slowly.
 - **On the phone** the flower stays above other apps. It opens apps, chats and calls by name, sets alarms and starts navigation.
 - It works with the API key you already use, and Emergency Stop ends everything it is doing.
 
